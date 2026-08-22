@@ -1,0 +1,91 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Post,
+  Query,
+  BadRequestException,
+} from '@nestjs/common';
+import { PatchService } from '../protheus/patch.service';
+import { AuditLogService } from '../persistence';
+
+@Controller('api/patch')
+export class PatchController {
+  private readonly logger = new Logger(PatchController.name);
+
+  constructor(
+    private readonly patch: PatchService,
+    private readonly audit: AuditLogService,
+  ) {}
+
+  @Get('inspect')
+  async inspect(
+    @Query('patchPath') patchPath?: string,
+    @Query('targetPath') targetPath?: string,
+  ) {
+    if (!patchPath) {
+      throw new BadRequestException('Informe "patchPath".');
+    }
+    return this.patch.inspect(patchPath, targetPath);
+  }
+
+  @Get('backups')
+  async backups() {
+    return this.patch.listBackups();
+  }
+
+  @Post('restore')
+  async restore(@Body() body: { backupPath?: string; targetPath?: string }) {
+    const backupPath = body.backupPath?.trim();
+    if (!backupPath) {
+      throw new BadRequestException('Informe "backupPath".');
+    }
+
+    this.logger.log(`Restaurando backup "${backupPath}".`);
+    const result = await this.patch.restore(backupPath, body.targetPath);
+
+    this.audit.record({
+      actor: 'web-ui',
+      action: 'patch.restore',
+      target: result.targetPath ?? backupPath,
+      result: result.ok ? 'success' : 'failure',
+      detail: {
+        backupPath,
+        restored: result.restored?.length ?? 0,
+        removed: result.removed?.length ?? 0,
+        failed: result.failed,
+      },
+    });
+
+    return result;
+  }
+
+  @Post('apply')
+  async apply(@Body() body: { patchPath?: string; targetPath?: string }) {
+    const patchPath = body.patchPath?.trim();
+    const targetPath = body.targetPath?.trim();
+    if (!patchPath || !targetPath) {
+      throw new BadRequestException('Informe "patchPath" e "targetPath".');
+    }
+
+    this.logger.log(`Aplicando patch "${patchPath}" em "${targetPath}".`);
+    const result = await this.patch.apply(patchPath, targetPath);
+
+    this.audit.record({
+      actor: 'web-ui',
+      action: 'patch.apply',
+      target: targetPath,
+      result: result.ok ? 'success' : 'failure',
+      detail: {
+        patchPath,
+        backupPath: result.backupPath,
+        copied: result.copied?.length ?? 0,
+        replaced: result.replaced?.length ?? 0,
+        failed: result.failed,
+      },
+    });
+
+    return result;
+  }
+}

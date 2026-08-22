@@ -1,0 +1,28 @@
+import { Module } from '@nestjs/common';
+import { EnvironmentsController } from './environments.controller';
+import { SchedulesController } from './schedules.controller';
+import { AuditController } from './audit.controller';
+import { HealthController } from './health.controller';
+import { SettingsController } from './settings.controller';
+import { SystemController } from './system.controller';
+import { PatchController } from './patch.controller';
+import { BrowseController } from './browse.controller';
+import { RpoController } from './rpo.controller';
+import { ProtheusModule } from '../protheus/protheus.module';
+import { PersistenceModule } from '../persistence/persistence.module';
+
+@Module({
+  imports: [ProtheusModule, PersistenceModule],
+  controllers: [
+    EnvironmentsController,
+    SchedulesController,
+    AuditController,
+    HealthController,
+    SettingsController,
+    SystemController,
+    PatchController,
+    BrowseController,
+    RpoController,
+  ],
+})
+export class WebModule {}

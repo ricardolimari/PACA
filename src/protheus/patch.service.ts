@@ -1,0 +1,421 @@
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { existsSync, type Dirent, type Stats } from 'node:fs';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'node:path';
+import { pacaConfig } from '../config/paca.config';
+
+export interface PatchFileItem {
+  source: string;
+  relative: string;
+  size: number;
+  willReplace: boolean;
+}
+
+export interface PatchInspection {
+  ok: boolean;
+  error?: string;
+  patchPath?: string;
+  targetPath?: string;
+  totalFiles?: number;
+  totalBytes?: number;
+  replacements?: number;
+  files?: PatchFileItem[];
+  note?: string;
+}
+
+export interface PatchApplyResult {
+  ok: boolean;
+  error?: string;
+  patchPath?: string;
+  targetPath?: string;
+  backupPath?: string;
+  copied?: string[];
+  replaced?: string[];
+  failed?: Array<{ relative: string; reason: string }>;
+}
+
+interface BackupInfo {
+  createdAt: string;
+  patchPath: string;
+  targetPath: string;
+  replaced: string[];
+  copied: string[];
+}
+
+export interface BackupEntry {
+  name: string;
+  path: string;
+  createdAt: string;
+  patchPath: string;
+  targetPath: string;
+  replacedCount: number;
+  fileCount: number;
+}
+
+export interface RestoreResult {
+  ok: boolean;
+  error?: string;
+  backupPath?: string;
+  targetPath?: string;
+  restored?: string[];
+  removed?: string[];
+  failed?: Array<{ relative: string; reason: string }>;
+}
+
+const BACKUP_META = 'paca-backup-info.json';
+
+@Injectable()
+export class PatchService {
+  private readonly logger = new Logger(PatchService.name);
+  backupBaseDir = join(pacaConfig.dataDir, 'backups');
+
+  async inspect(
+    patchPath: string,
+    targetPath?: string,
+  ): Promise<PatchInspection> {
+    let patchStat: Stats;
+    try {
+      patchStat = await stat(patchPath);
+    } catch {
+      return {
+        ok: false,
+        error: `O caminho "${patchPath}" não existe.`,
+      };
+    }
+
+    const isFile = patchStat.isFile();
+    const files = isFile
+      ? [
+          {
+            source: patchPath,
+            relative: basename(patchPath),
+            size: patchStat.size,
+          },
+        ]
+      : await this.collectFiles(patchPath);
+    if (files.length === 0) {
+      return {
+        ok: false,
+        error: 'Nenhum arquivo encontrado na pasta do patch.',
+        patchPath,
+      };
+    }
+
+    const items: PatchFileItem[] = files.map((f) => ({
+      source: f.source,
+      relative: f.relative,
+      size: f.size,
+      willReplace:
+        targetPath !== undefined && existsSync(join(targetPath, f.relative)),
+    }));
+
+    const totalBytes = items.reduce((sum, i) => sum + i.size, 0);
+    const replacements = items.filter((i) => i.willReplace).length;
+
+    return {
+      ok: true,
+      patchPath,
+      targetPath,
+      totalFiles: items.length,
+      totalBytes,
+      replacements,
+      files: items,
+      note: isFile
+        ? 'Patch de arquivo único: o arquivo é aplicado direto na pasta do ambiente.'
+        : 'Arquivos dentro de "bin\\" do patch são aplicados direto na pasta do ambiente.',
+    };
+  }
+
+  async apply(
+    patchPath: string,
+    targetPath: string,
+  ): Promise<PatchApplyResult> {
+    const inspection = await this.inspect(patchPath, targetPath);
+    if (!inspection.ok || !inspection.files) {
+      return { ok: false, error: inspection.error, patchPath, targetPath };
+    }
+    if (!existsSync(targetPath)) {
+      return {
+        ok: false,
+        error: `A pasta alvo "${targetPath}" não existe.`,
+        patchPath,
+        targetPath,
+      };
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backupDir = join(
+      this.backupBaseDir,
+      `patch-${stamp}-${sanitizeName(basename(targetPath))}`,
+    );
+    await mkdir(backupDir, { recursive: true });
+
+    const replaced: string[] = [];
+    const copied: string[] = [];
+    const failed: Array<{ relative: string; reason: string }> = [];
+
+    for (const item of inspection.files) {
+      const dest = join(targetPath, item.relative);
+      const existed = existsSync(dest);
+      try {
+        if (existed) {
+          const backupDest = join(backupDir, item.relative);
+          await mkdir(dirname(backupDest), { recursive: true });
+          await cp(dest, backupDest, { recursive: true, force: true });
+        }
+        await mkdir(dirname(dest), { recursive: true });
+        await cp(item.source, dest, { recursive: true, force: true });
+        copied.push(item.relative);
+        if (existed) {
+          replaced.push(item.relative);
+        }
+      } catch (error) {
+        failed.push({
+          relative: item.relative,
+          reason: String(error),
+        });
+      }
+    }
+
+    this.logger.log(
+      `Patch aplicado em "${targetPath}": ${replaced.length} substituído(s), ` +
+        `${failed.length} falha(s), backup em "${backupDir}".`,
+    );
+
+    try {
+      const info: BackupInfo = {
+        createdAt: new Date().toISOString(),
+        patchPath,
+        targetPath,
+        replaced,
+        copied,
+      };
+      await writeFile(
+        join(backupDir, BACKUP_META),
+        JSON.stringify(info, null, 2),
+        'utf8',
+      );
+    } catch (error) {
+      this.logger.warn(`Falha ao gravar metadados do backup: ${String(error)}`);
+    }
+
+    return {
+      ok: failed.length === 0,
+      patchPath,
+      targetPath,
+      backupPath: backupDir,
+      copied,
+      replaced,
+      failed: failed.length > 0 ? failed : undefined,
+    };
+  }
+
+  async listBackups(): Promise<BackupEntry[]> {
+    if (!existsSync(this.backupBaseDir)) {
+      return [];
+    }
+
+    let names: Dirent[];
+    try {
+      names = await readdir(this.backupBaseDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+
+    const entries: BackupEntry[] = [];
+    for (const name of names) {
+      if (!name.isDirectory() || !name.name.startsWith('patch-')) {
+        continue;
+      }
+      const dir = join(this.backupBaseDir, name.name);
+      let info: BackupInfo | undefined;
+      try {
+        info = JSON.parse(
+          await readFile(join(dir, BACKUP_META), 'utf8'),
+        ) as BackupInfo;
+      } catch {
+        /* backup sem metadados: lista mesmo assim */
+      }
+      const fileCount = (await this.collectFiles(dir)).filter(
+        (f) => !f.relative.endsWith(BACKUP_META),
+      ).length;
+      entries.push({
+        name: name.name,
+        path: dir,
+        createdAt: info?.createdAt ?? name.name,
+        patchPath: info?.patchPath ?? '',
+        targetPath: info?.targetPath ?? '',
+        replacedCount: info?.replaced.length ?? 0,
+        fileCount,
+      });
+    }
+
+    entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return entries;
+  }
+
+  async restore(
+    backupPath: string,
+    targetPath?: string,
+  ): Promise<RestoreResult> {
+    const relToBase = relative(
+      resolve(this.backupBaseDir),
+      resolve(backupPath),
+    );
+    if (
+      relToBase === '' ||
+      relToBase.startsWith('..') ||
+      isAbsolute(relToBase)
+    ) {
+      return {
+        ok: false,
+        error: `Backup "${backupPath}" está fora da pasta de backups gerenciada.`,
+        backupPath,
+      };
+    }
+
+    let info: BackupInfo | null = null;
+    try {
+      info = JSON.parse(
+        await readFile(join(backupPath, BACKUP_META), 'utf8'),
+      ) as BackupInfo;
+    } catch {
+      return {
+        ok: false,
+        error: `Backup sem metadados em "${backupPath}".`,
+        backupPath,
+      };
+    }
+
+    const dest = targetPath?.trim() || info.targetPath;
+    if (!dest || !existsSync(dest)) {
+      return {
+        ok: false,
+        error: `Pasta alvo "${dest}" não existe para restaurar o backup.`,
+        backupPath,
+      };
+    }
+
+    const restored: string[] = [];
+    const removed: string[] = [];
+    const failed: Array<{ relative: string; reason: string }> = [];
+
+    for (const rel of info.replaced) {
+      const src = join(backupPath, rel);
+      const destFile = join(dest, rel);
+      try {
+        if (!existsSync(src)) {
+          failed.push({
+            relative: rel,
+            reason: 'arquivo não existe no backup',
+          });
+          continue;
+        }
+        await mkdir(dirname(destFile), { recursive: true });
+        await cp(src, destFile, { force: true });
+        restored.push(rel);
+      } catch (error) {
+        failed.push({ relative: rel, reason: String(error) });
+      }
+    }
+
+    for (const rel of info.copied) {
+      if (info.replaced.includes(rel)) {
+        continue;
+      }
+      const file = join(dest, rel);
+      try {
+        if (existsSync(file)) {
+          await rm(file, { force: true });
+          removed.push(rel);
+        }
+      } catch (error) {
+        failed.push({ relative: rel, reason: String(error) });
+      }
+    }
+
+    this.logger.log(
+      `Restauração do backup "${backupPath}" em "${dest}": ` +
+        `${restored.length} restaurado(s), ${removed.length} removido(s), ${failed.length} falha(s).`,
+    );
+
+    return {
+      ok: failed.length === 0,
+      backupPath,
+      targetPath: dest,
+      restored,
+      removed,
+      failed: failed.length > 0 ? failed : undefined,
+    };
+  }
+
+  private async collectFiles(
+    root: string,
+  ): Promise<Array<{ source: string; relative: string; size: number }>> {
+    const results: Array<{ source: string; relative: string; size: number }> =
+      [];
+    const pending = [root];
+
+    while (pending.length > 0) {
+      const current = pending.pop()!;
+      let entries: Dirent[];
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (entry.name === '__MACOSX' || entry.name === '.DS_Store') {
+          continue;
+        }
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(full);
+        } else {
+          let size = 0;
+          try {
+            size = (await stat(full)).size;
+          } catch {
+            /* mantém 0 */
+          }
+          results.push({
+            source: full,
+            relative: this.mapRelative(root, full),
+            size,
+          });
+        }
+      }
+    }
+
+    results.sort((a, b) => a.relative.localeCompare(b.relative));
+    return results;
+  }
+
+  private mapRelative(root: string, file: string): string {
+    let rel = relative(root, file).replace(/\//g, '\\');
+    if (rel.toLowerCase().startsWith('bin\\')) {
+      rel = rel.slice(4);
+    }
+    return rel;
+  }
+}
+
+function sanitizeName(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, '_');
+}

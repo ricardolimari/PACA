@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "paca-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["dist/main.js"],
+      "port": 1010
+    }
+  ]
+}

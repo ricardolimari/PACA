@@ -1,0 +1,11 @@
+﻿PACA - Protheus Administration & Control Assistant
+
+Este software é licenciado por assinatura por servidor/ambiente.
+
+Ao instalar, você concorda com os termos de uso:
+- O PACA executa operações exclusivamente no servidor local.
+- Operações destrutivas (parar serviços, aplicar patch, rollback) são
+  sempre precedidas de backup e registradas em log de auditoria.
+- O PACA não executa ações remotamente acionadas por terceiros.
+
+Para suporte e renovação de licença, contate o fornecedor.

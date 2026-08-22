@@ -1,0 +1,2095 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { execFile, spawn } from 'node:child_process';
+import {
+  appendFile,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import * as iconv from 'iconv-lite';
+import { IniFile, type IniDocument } from './ini-file';
+import { ScService } from './sc.service';
+import { AuditLogService, SettingsRepository } from '../persistence';
+import { NotifyService } from './notify.service';
+import { pacaConfig } from '../config/paca.config';
+
+export interface RpoConfig {
+  compilaService: string;
+  compilaIni: string;
+  compilaServer: string;
+  prodServices: string[];
+  prodInis: string[];
+  iniServices: Record<string, string>;
+  advplsPath: string;
+  advplsArgs: string;
+  validateAction: string;
+  applyAction: string;
+  tdsUser: string;
+  tdsPsw: string;
+  includesDir: string;
+  /** Aplica patch mesmo com fontes/recursos mais antigos que o RPO (applyOldProgram=True). */
+  applyOldProgram?: boolean;
+}
+
+export interface RpoCheckItem {
+  level: 'ok' | 'warn' | 'block';
+  message: string;
+}
+
+export interface RpoCheck {
+  ok: boolean;
+  configured: boolean;
+  items: RpoCheckItem[];
+}
+
+export interface RpoImpactIni {
+  ini: string;
+  port?: number;
+  connections: number;
+  environments: string[];
+}
+
+export interface RpoImpact {
+  buildKillUsers: boolean;
+  totalConnections: number;
+  inis: RpoImpactIni[];
+}
+
+export interface RpoSectionRef {
+  name: string;
+  folder: string;
+}
+
+export interface RpoIniRewrite {
+  ini: string;
+  serviceName: string;
+  sections: Array<{ name: string; oldFolder: string; newFolder: string }>;
+}
+
+export interface RpoManifest {
+  environmentId: string;
+  stamp: string;
+  createdAt: string;
+  actor: string;
+  patchPath: string;
+  compilaService: string;
+  compilaServer: string;
+  validateExit: number;
+  applyExit: number;
+  productionHash: string;
+  compilaHashAfter: string;
+  rpoFolder: string;
+  distinctPaths: Array<{ folder: string; hash: string }>;
+  newFolders: Array<{ oldFolder: string; newFolder: string }>;
+  inis: RpoIniRewrite[];
+  buildKillUsers: boolean;
+  connectionsKilled: number;
+  restartPending: boolean;
+  restartedAt?: string;
+}
+
+export interface RpoDeployOptions {
+  restart?: boolean;
+  tdsUser?: string;
+  tdsPsw?: string;
+  saveCredentials?: boolean;
+  /**
+   * true = atualizar o compila mesmo com o RPO divergente (agendado/confirmado).
+   * false/undefined = se o RPO do compila estiver diferente do principal, o
+   * deploy NÃO toca em nada e devolve requireConfirmation para a UI perguntar.
+   */
+  confirmCloneCompila?: boolean;
+}
+
+export interface RpoDeployResult {
+  ok: boolean;
+  error?: string;
+  rolledBack?: boolean;
+  log?: string;
+  folder?: string;
+  stamp?: string;
+  check?: RpoCheck;
+  restartPending?: boolean;
+  /** UI deve perguntar ao usuÃ¡rio antes de reprocessar (ex.: atualizar compila). */
+  requireConfirmation?: {
+    type: 'cloneCompila';
+    productionHash: string;
+    compilaHash: string;
+  };
+}
+
+export interface RpoRestartResult {
+  ok: boolean;
+  error?: string;
+  log?: string;
+  stamp?: string;
+}
+
+export interface RpoRollbackResult {
+  ok: boolean;
+  error?: string;
+  manifest?: RpoManifest;
+  log?: string;
+}
+
+export interface RpoDiscoveredFolder {
+  folder: string;
+  hash: string;
+  inis: string[];
+}
+
+export interface RpoDiscovery {
+  ok: boolean;
+  configured: boolean;
+  distinct: RpoDiscoveredFolder[];
+  divergent: boolean;
+  items: RpoCheckItem[];
+}
+
+export type AdvplsRunner = (
+  command: string,
+  args: string[],
+  onOutput?: (chunk: string) => void,
+) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+
+const DEFAULT_ADVPLS_ARGS = 'cli {script}';
+const SCRIPT_EXT = '.ini';
+const MANIFEST_DIR = 'rpo';
+const DEPLOY_LOG_DIR = 'rpo-logs';
+
+@Injectable()
+export class RpoDeployService {
+  private readonly logger = new Logger(RpoDeployService.name);
+  runner: AdvplsRunner = defaultAdvplsRunner;
+  // Ambientes com deploy/rollback em andamento neste processo â evita que um
+  // segundo deploy (ex.: agendamento do resident-service coincidindo com um
+  // clique manual) reaproveite o mesmo stamp (granularidade de minuto) e
+  // mescle/sobrescreva a pasta e o manifest de um deploy jÃ¡ em curso.
+  private readonly busyEnvironments = new Set<string>();
+
+  // advpls (TDS-CLI) embarcado na instalaÃ§Ã£o (app\bin\advpls\advpls.exe).
+  private get embeddedAdvplsPath(): string {
+    return join(__dirname, '..', '..', 'bin', 'advpls', 'advpls.exe');
+  }
+
+  // Caminho efetivo do advpls: o configurado (se existir) ou o embarcado.
+  resolveAdvplsPath(cfg: RpoConfig): string {
+    if (cfg.advplsPath && existsSync(cfg.advplsPath)) {
+      return cfg.advplsPath;
+    }
+    const embedded = this.embeddedAdvplsPath;
+    return existsSync(embedded) ? embedded : cfg.advplsPath;
+  }
+
+  constructor(
+    private readonly sc: ScService,
+    private readonly audit: AuditLogService,
+    private readonly settings: SettingsRepository,
+    private readonly notify: NotifyService,
+  ) {}
+
+  private acquireLock(environmentId: string): boolean {
+    if (this.busyEnvironments.has(environmentId)) {
+      return false;
+    }
+    this.busyEnvironments.add(environmentId);
+    return true;
+  }
+
+  private releaseLock(environmentId: string): void {
+    this.busyEnvironments.delete(environmentId);
+  }
+
+  // ------------------------------------------------------------------ config
+
+  getConfig(environmentId: string): RpoConfig | null {
+    const raw = this.settings.get(`rpo.${environmentId}`);
+    if (!raw) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<RpoConfig>;
+      return {
+        compilaService: String(parsed.compilaService ?? ''),
+        compilaIni: String(parsed.compilaIni ?? ''),
+        compilaServer: String(parsed.compilaServer ?? 'localhost'),
+        prodServices: Array.isArray(parsed.prodServices)
+          ? parsed.prodServices.map(String)
+          : [],
+        prodInis: Array.isArray(parsed.prodInis)
+          ? parsed.prodInis.map(String)
+          : [],
+        iniServices:
+          parsed.iniServices && typeof parsed.iniServices === 'object'
+            ? parsed.iniServices
+            : {},
+        advplsPath: String(parsed.advplsPath ?? ''),
+        advplsArgs: String(parsed.advplsArgs ?? DEFAULT_ADVPLS_ARGS),
+        validateAction: String(parsed.validateAction ?? 'compile'),
+        applyAction: String(parsed.applyAction ?? 'compile'),
+        tdsUser: String(parsed.tdsUser ?? ''),
+        tdsPsw: String(parsed.tdsPsw ?? ''),
+        includesDir: String(parsed.includesDir ?? ''),
+        applyOldProgram: parsed.applyOldProgram === true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  saveConfig(environmentId: string, config: RpoConfig): void {
+    this.settings.set(
+      `rpo.${environmentId}`,
+      JSON.stringify({
+        ...config,
+        advplsArgs: config.advplsArgs?.trim() || DEFAULT_ADVPLS_ARGS,
+      }),
+    );
+    this.audit.record({
+      actor: 'web-ui',
+      action: 'rpo.config',
+      target: environmentId,
+      result: 'success',
+      detail: {
+        compilaService: config.compilaService,
+        compilaIni: config.compilaIni,
+        prodServices: config.prodServices,
+        prodInis: config.prodInis,
+      },
+    });
+  }
+
+  async detectAdvpls(): Promise<string[]> {
+    const candidates = new Set<string>();
+    const addIfExists = (p: string) => {
+      if (p && existsSync(p)) {
+        candidates.add(p);
+      }
+    };
+    addIfExists(this.embeddedAdvplsPath);
+    const roots = [
+      process.env.LOCALAPPDATA,
+      process.env.USERPROFILE,
+      process.env.PROGRAMFILES,
+      process.env['PROGRAMFILES(X86)'],
+    ].filter(Boolean) as string[];
+
+    for (const root of roots) {
+      for (const candidate of [
+        join(root, '.vscode', 'extensions'),
+        join(root, '.vscode-insiders', 'extensions'),
+        join(root, 'TOTVS'),
+      ]) {
+        try {
+          const entries = await readdir(candidate, { withFileTypes: true });
+          for (const entry of entries) {
+            if (entry.name.startsWith('.')) {
+              continue;
+            }
+            const deep = join(candidate, entry.name);
+            if (entry.isDirectory()) {
+              addIfExists(join(deep, 'advpls.exe'));
+              addIfExists(join(deep, 'bin', 'advpls.exe'));
+              addIfExists(join(deep, 'lib', 'advpls.exe'));
+            }
+          }
+        } catch {
+          /* pasta nÃ£o existe */
+        }
+      }
+    }
+    return [...candidates];
+  }
+
+  // -------------------------------------------------------------- parsing
+
+  private sectionsWithFolder(doc: IniDocument): RpoSectionRef[] {
+    const result: RpoSectionRef[] = [];
+    for (const [name, section] of Object.entries(doc)) {
+      if (!section || typeof section !== 'object') {
+        continue;
+      }
+      const sectionRec = section as Record<string, unknown>;
+      const keyName = Object.keys(sectionRec).find(
+        (k) => k.toLowerCase() === 'sourcepath',
+      );
+      if (keyName && typeof sectionRec[keyName] === 'string') {
+        const value = sectionRec[keyName];
+        if (value.trim()) {
+          result.push({ name, folder: value.trim() });
+        }
+      }
+    }
+    return result;
+  }
+
+  private envSectionNames(doc: IniDocument): string[] {
+    return this.sectionsWithFolder(doc).map((s) => s.name);
+  }
+
+  private portOf(doc: IniDocument, section: string): number | undefined {
+    const sec = doc[section] as Record<string, unknown> | undefined;
+    if (!sec || typeof sec !== 'object') {
+      return undefined;
+    }
+    const key = Object.keys(sec).find((k) => k.toLowerCase() === 'port');
+    const value = key ? sec[key] : undefined;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
+  }
+
+  // ----------------------------------------------------------- utilities
+
+  private manifestPath(environmentId: string, stamp: string): string {
+    return join(
+      pacaConfig.dataDir,
+      MANIFEST_DIR,
+      environmentId,
+      `rpo_${stamp}.json`,
+    );
+  }
+
+  private deployLogDir(environmentId: string): string {
+    return join(pacaConfig.dataDir, DEPLOY_LOG_DIR, environmentId);
+  }
+
+  private deployLogPath(environmentId: string, stamp: string): string {
+    return join(this.deployLogDir(environmentId), `${stamp}.log`);
+  }
+
+  private logChain: Promise<void> = Promise.resolve();
+
+  // Escritas serializadas no arquivo de log do deploy: evita que chunks de
+  // stdout do advpls (fire-and-forget) intercalem no meio de um milestone.
+  private enqueueDeployLog(path: string, content: string): Promise<void> {
+    const run = async () => {
+      await mkdir(dirname(path), { recursive: true });
+      await appendFile(path, content, 'utf8');
+    };
+    const next = this.logChain.then(run, run);
+    this.logChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next.catch(() => undefined);
+  }
+
+  private async appendDeployLog(
+    environmentId: string,
+    stamp: string,
+    line: string,
+  ): Promise<void> {
+    try {
+      const path = this.deployLogPath(environmentId, stamp);
+      const ts = new Date().toLocaleTimeString('pt-BR');
+      await this.enqueueDeployLog(path, `[${ts}] ${line}\r\n`);
+    } catch (error) {
+      this.logger.warn(`Falha ao anexar log de deploy: ${String(error)}`);
+    }
+  }
+
+  // SaÃ­da crua do advpls em tempo real (sem prefixo de hora: sÃ£o chunks que
+  // podem chegar no meio de uma linha).
+  private appendDeployLogRaw(
+    environmentId: string,
+    stamp: string,
+    chunk: string,
+  ): void {
+    if (!chunk) {
+      return;
+    }
+    void this.enqueueDeployLog(
+      this.deployLogPath(environmentId, stamp),
+      chunk,
+    ).catch(() => undefined);
+  }
+
+  async deployLog(
+    environmentId: string,
+  ): Promise<{ ok: boolean; stamp: string | null; lines: string }> {
+    const dir = this.deployLogDir(environmentId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    const logs = names
+      .filter((n) => n.endsWith('.log'))
+      .sort((a, b) => b.localeCompare(a));
+    if (logs.length === 0) {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    // SÃ³ o log do deploy mais recente: a UI incrementa por offsets de bytes e
+    // concatenaÃ§Ã£o de stamps histÃ³ricos embaralharia o display.
+    const stamp = logs[0].slice(0, -'.log'.length);
+    let lines = '';
+    try {
+      lines = await readFile(join(dir, logs[0]), 'utf8');
+    } catch {
+      /* arquivo sumiu */
+    }
+    return { ok: true, stamp, lines };
+  }
+
+  async loadManifest(
+    environmentId: string,
+    stamp: string,
+  ): Promise<RpoManifest | null> {
+    const path = this.manifestPath(environmentId, stamp);
+    try {
+      return JSON.parse(await readFile(path, 'utf8')) as RpoManifest;
+    } catch {
+      return null;
+    }
+  }
+
+  async listManifests(
+    environmentId: string,
+  ): Promise<Array<{ stamp: string; manifest: RpoManifest }>> {
+    const dir = join(pacaConfig.dataDir, MANIFEST_DIR, environmentId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const entries: Array<{ stamp: string; manifest: RpoManifest }> = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) {
+        continue;
+      }
+      const stamp = name.slice(0, -'.json'.length);
+      const manifest = await this.loadManifest(environmentId, stamp);
+      if (manifest) {
+        entries.push({ stamp, manifest });
+      }
+    }
+    entries.sort((a, b) => b.stamp.localeCompare(a.stamp));
+    return entries;
+  }
+
+  private async hashFolder(folder: string): Promise<string> {
+    const hash = createHash('sha256');
+    const pending = [folder];
+    const parts: string[] = [];
+    while (pending.length > 0) {
+      const current = pending.pop()!;
+      let entries: Dirent[];
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(full);
+        } else {
+          let data = Buffer.alloc(0);
+          try {
+            data = await readFile(full);
+          } catch {
+            continue;
+          }
+          hash.update(entry.name);
+          hash.update(data);
+          parts.push(`${entry.name}:${data.length}`);
+        }
+      }
+    }
+    parts.sort();
+    return `${hash.digest('hex')}:${parts.join('|')}`;
+  }
+
+  private async cloneFolder(source: string, dest: string): Promise<void> {
+    await mkdir(dest, { recursive: true });
+    await cp(source, dest, { recursive: true, force: true });
+  }
+
+  private async freeBytesOn(folder: string): Promise<number | null> {
+    const drive = `${folder.split('\\')[0]}\\`;
+    try {
+      const si = await import('systeminformation');
+      const disks = await si.fsSize();
+      const disk = disks.find(
+        (d) => d.fs.toLowerCase() === drive.toLowerCase(),
+      );
+      return disk ? disk.available : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async folderSize(folder: string): Promise<number> {
+    let total = 0;
+    const pending = [folder];
+    while (pending.length > 0) {
+      const current = pending.pop()!;
+      let entries: Dirent[];
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(full);
+        } else {
+          try {
+            total += (await stat(full)).size;
+          } catch {
+            /* ignora */
+          }
+        }
+      }
+    }
+    return total;
+  }
+
+  private async connectionsOn(port?: number): Promise<number> {
+    if (!port) {
+      return 0;
+    }
+    try {
+      const stdout = await new Promise<string>((resolve, reject) => {
+        execFile(
+          'netstat.exe',
+          ['-ano'],
+          { timeout: 20_000, windowsHide: true },
+          (error: Error | null, out) =>
+            error ? reject(error) : resolve(String(out ?? '')),
+        );
+      });
+      const needle = `:${port} `;
+      return stdout
+        .split(/\r?\n/)
+        .filter((line) => line.includes(needle) && line.includes('ESTABLISHED'))
+        .length;
+    } catch {
+      return 0;
+    }
+  }
+
+  // ------------------------------------------------------------ pre-checks
+
+  async impact(environmentId: string): Promise<RpoImpact> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return { buildKillUsers: false, totalConnections: 0, inis: [] };
+    }
+    const inis: RpoImpactIni[] = [];
+    let total = 0;
+    for (const iniPath of cfg.prodInis) {
+      let doc: IniDocument | null = null;
+      try {
+        doc = (await IniFile.read(iniPath)).document;
+      } catch {
+        continue;
+      }
+      const environments = this.envSectionNames(doc);
+      let port: number | undefined;
+      for (const name of environments) {
+        const p = this.portOf(doc, name);
+        if (p) {
+          port = p;
+          break;
+        }
+      }
+      const connections = await this.connectionsOn(port);
+      total += connections;
+      inis.push({ ini: iniPath, port, connections, environments });
+    }
+    let buildKillUsers = false;
+    if (cfg.prodInis.length > 0) {
+      try {
+        const doc = (await IniFile.read(cfg.prodInis[0])).document;
+        const general = doc['General'] as Record<string, unknown> | undefined;
+        if (general && typeof general === 'object') {
+          const key = Object.keys(general).find(
+            (k) => k.toLowerCase() === 'buildkillusers',
+          );
+          const value = key ? String(general[key]).trim().toLowerCase() : '';
+          buildKillUsers = value === '1' || value === 'true' || value === 'yes';
+        }
+      } catch {
+        /* sem ini legÃ­vel */
+      }
+    }
+    return { buildKillUsers, totalConnections: total, inis };
+  }
+
+  async check(environmentId: string): Promise<RpoCheck> {
+    const items: RpoCheckItem[] = [];
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return {
+        ok: false,
+        configured: false,
+        items: [
+          {
+            level: 'block',
+            message:
+              'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o, RPO alvo) primeiro.',
+          },
+        ],
+      };
+    }
+    if (!cfg.advplsPath) {
+      const embedded = this.embeddedAdvplsPath;
+      if (existsSync(embedded)) {
+        items.push({
+          level: 'ok',
+          message: `Usando o advpls embarcado na instalaÃ§Ã£o (${embedded}).`,
+        });
+      } else {
+        items.push({
+          level: 'block',
+          message: 'Caminho do advpls (TDS-CLI) nÃ£o definido.',
+        });
+      }
+    } else if (!existsSync(cfg.advplsPath)) {
+      items.push({
+        level: 'block',
+        message: `advpls nÃ£o encontrado em "${cfg.advplsPath}".`,
+      });
+    }
+    if (cfg.prodInis.length === 0) {
+      items.push({
+        level: 'block',
+        message:
+          'Nenhum appserver de produÃ§Ã£o configurado (pelo menos um .ini).',
+      });
+    }
+    if (!cfg.compilaIni) {
+      items.push({
+        level: 'block',
+        message: 'Ini do compila nÃ£o definido na configuraÃ§Ã£o.',
+      });
+    } else if (!existsSync(cfg.compilaIni)) {
+      items.push({
+        level: 'block',
+        message: `Ini do compila nÃ£o encontrado: "${cfg.compilaIni}".`,
+      });
+    }
+    if (cfg.compilaService) {
+      const query = await this.sc.query(cfg.compilaService);
+      if (!query.found) {
+        items.push({
+          level: 'block',
+          message: `ServiÃ§o do compila "${cfg.compilaService}" nÃ£o encontrado no Windows.`,
+        });
+      }
+    }
+
+    for (const iniPath of cfg.prodInis) {
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        const sections = this.sectionsWithFolder(doc);
+        if (sections.length === 0) {
+          items.push({
+            level: 'block',
+            message: `Nenhuma seÃ§Ã£o com SourcePath em "${iniPath}".`,
+          });
+        }
+      } catch {
+        items.push({
+          level: 'block',
+          message: `NÃ£o foi possÃ­vel ler "${iniPath}".`,
+        });
+      }
+    }
+
+    if (cfg.compilaIni) {
+      try {
+        const doc = (await IniFile.read(cfg.compilaIni)).document;
+        const tds = doc['TDS'] as Record<string, unknown> | undefined;
+        const allowKey = tds
+          ? Object.keys(tds).find((k) => k.toLowerCase() === 'allowapplypatch')
+          : undefined;
+        const allow = allowKey ? String(tds![allowKey]).trim() : '';
+        if (!allow || allow === '0' || allow.toLowerCase() === 'false') {
+          items.push({
+            level: 'block',
+            message:
+              '[TDS] AllowApplyPatch nÃ£o liberado no ini do compila (libere a estaÃ§Ã£o/IP ou use "*").',
+          });
+        } else {
+          items.push({
+            level: 'ok',
+            message: `[TDS] AllowApplyPatch liberado (${allow}).`,
+          });
+        }
+      } catch {
+        items.push({
+          level: 'block',
+          message: 'NÃ£o foi possÃ­vel ler o ini do compila.',
+        });
+      }
+    }
+
+    const impact = await this.impact(environmentId);
+    if (impact.buildKillUsers) {
+      items.push({
+        level: 'warn',
+        message:
+          'BuildKillUsers=1 no [General]: o restart encerra TODAS as sessÃµes do AppServer, inclusive de ambientes vizinhos.',
+      });
+    }
+    if (impact.totalConnections > 0) {
+      items.push({
+        level: 'warn',
+        message: `${impact.totalConnections} conexÃ£o(Ãµes) ativa(s) nos appservers de produÃ§Ã£o â serÃ£o encerradas no restart.`,
+      });
+    }
+    const primary = impact.inis[0];
+    if (primary && primary.environments.length > 1) {
+      items.push({
+        level: 'warn',
+        message: `O AppServer "${primary.ini}" hospeda ${primary.environments.length} ambiente(s) â o restart derruba os vizinhos: ${primary.environments.join(', ')}.`,
+      });
+    }
+
+    try {
+      const prod = await this.resolveProd(cfg);
+      const prodFolder = prod[0]?.sections[0]?.folder;
+      if (prodFolder) {
+        items.push({
+          level: 'ok',
+          message: `Clonagem ativa: o RPO de produÃ§Ã£o (${prodFolder}) serÃ¡ espelhado sobre o compila antes de aplicar.`,
+        });
+        const needed =
+          (await this.folderSize(prodFolder)) * 2 + 50 * 1024 * 1024;
+        const free = await this.freeBytesOn(prodFolder);
+        if (free !== null && free < needed) {
+          items.push({
+            level: 'block',
+            message: `EspaÃ§o em disco insuficiente para clone + pasta nova (disponÃ­vel: ${Math.round(free / 1048576)} MB).`,
+          });
+        } else if (free !== null) {
+          items.push({
+            level: 'ok',
+            message: `EspaÃ§o em disco suficiente (${Math.round(free / 1048576)} MB livres).`,
+          });
+        }
+      }
+    } catch (error) {
+      items.push({
+        level: 'block',
+        message: `Falha ao inspecionar RPOs: ${String(error)}`,
+      });
+    }
+
+    return {
+      ok: !items.some((i) => i.level === 'block'),
+      configured: true,
+      items,
+    };
+  }
+
+  // ------------------------------------------------------------ discovery
+
+  /**
+   * Descobre automaticamente os caminhos de RPO ativos no ambiente: lÃª o
+   * SourcePath de todos os appserver.ini de produÃ§Ã£o, deduplica os caminhos
+   * distintos e calcula o hash de cada um. Se os RPOs ativos em caminhos
+   * distintos (que deveriam estar sincronizados) divergirem, marca divergent.
+   */
+  async discover(environmentId: string): Promise<RpoDiscovery> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return {
+        ok: false,
+        configured: false,
+        distinct: [],
+        divergent: false,
+        items: [
+          {
+            level: 'block',
+            message:
+              'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o, RPO alvo) primeiro.',
+          },
+        ],
+      };
+    }
+    if (cfg.prodInis.length === 0) {
+      return {
+        ok: false,
+        configured: true,
+        distinct: [],
+        divergent: false,
+        items: [
+          {
+            level: 'block',
+            message:
+              'Nenhum appserver de produÃ§Ã£o configurado (pelo menos um .ini).',
+          },
+        ],
+      };
+    }
+
+    const items: RpoCheckItem[] = [];
+    const byFolder = new Map<string, Set<string>>();
+    for (const iniPath of cfg.prodInis) {
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        const sections = this.selectSections(
+          this.sectionsWithFolder(doc),
+          environmentId,
+        );
+        if (sections.length === 0) {
+          items.push({
+            level: 'warn',
+            message: `Nenhuma seÃ§Ã£o com SourcePath em "${iniPath}".`,
+          });
+          continue;
+        }
+        for (const s of sections) {
+          if (!byFolder.has(s.folder)) {
+            byFolder.set(s.folder, new Set());
+          }
+          byFolder.get(s.folder)!.add(iniPath);
+        }
+      } catch {
+        items.push({
+          level: 'block',
+          message: `NÃ£o foi possÃ­vel ler "${iniPath}".`,
+        });
+      }
+    }
+
+    const distinct: RpoDiscoveredFolder[] = [];
+    for (const [folder, iniSet] of byFolder) {
+      distinct.push({
+        folder,
+        hash: await this.hashFolder(folder),
+        inis: [...iniSet],
+      });
+    }
+
+    const divergent =
+      distinct.length > 1 &&
+      new Set(distinct.map((d) => d.hash)).size > 1;
+    if (distinct.length === 0) {
+      items.push({
+        level: 'block',
+        message: 'Nenhum caminho de RPO detectado nos appservers de produÃ§Ã£o.',
+      });
+    } else if (divergent) {
+      items.push({
+        level: 'block',
+        message: `DivergÃªncia detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estÃ£o sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
+      });
+    } else {
+      items.push({
+        level: 'ok',
+        message: `${distinct.length} caminho(s) distinto(s) de RPO detectado(s), ${divergent ? 'DIVERGENTES' : 'sincronizados entre si'}: ${distinct.map((d) => d.folder).join(' | ')}.`,
+      });
+    }
+
+    return {
+      ok: !items.some((i) => i.level === 'block'),
+      configured: true,
+      distinct,
+      divergent,
+      items,
+    };
+  }
+
+  // ------------------------------------------------------------ resolution
+
+  private async resolveCompila(cfg: RpoConfig): Promise<{
+    ini: string;
+    folder: string;
+    sectionName: string;
+  }> {
+    if (!cfg.compilaIni) {
+      throw new Error('Configure o caminho do ini do compila.');
+    }
+    if (!existsSync(cfg.compilaIni)) {
+      throw new Error(`Ini do compila nÃ£o encontrado: "${cfg.compilaIni}".`);
+    }
+    const file = await IniFile.read(cfg.compilaIni);
+    const sections = this.sectionsWithFolder(file.document);
+    if (sections.length === 0) {
+      throw new Error(
+        `Nenhuma seÃ§Ã£o com SourcePath no ini do compila "${cfg.compilaIni}".`,
+      );
+    }
+    const first = sections[0];
+    return {
+      ini: cfg.compilaIni,
+      folder: first.folder,
+      sectionName: first.name,
+    };
+  }
+
+  private async resolveProd(
+    cfg: RpoConfig,
+  ): Promise<Array<{ ini: string; sections: RpoSectionRef[] }>> {
+    const results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
+    for (const iniPath of cfg.prodInis) {
+      const file = await IniFile.read(iniPath);
+      results.push({
+        ini: iniPath,
+        sections: this.sectionsWithFolder(file.document),
+      });
+    }
+    if (results.length === 0 || results[0].sections.length === 0) {
+      throw new Error('Nenhum appserver de produÃ§Ã£o com RPO configurado.');
+    }
+    return results;
+  }
+
+  private selectSections(
+    sections: RpoSectionRef[],
+    environmentId: string,
+  ): RpoSectionRef[] {
+    const exact = sections.filter(
+      (s) => s.name.toLowerCase() === environmentId.toLowerCase(),
+    );
+    if (exact.length > 0) {
+      return exact;
+    }
+    this.logger.warn(
+      `Nenhuma seÃ§Ã£o com o nome do ambiente "${environmentId}" no ini; usando todas as seÃ§Ãµes com RPO.`,
+    );
+    return sections;
+  }
+
+  // --------------------------------------------------------------- scripts
+
+  buildScript(
+    cfg: RpoConfig,
+    action: string,
+    server: string,
+    environmentName: string,
+    patchPath: string,
+  ): string {
+    const [host, rawPort] = server.split(':');
+    const port = rawPort || '1234';
+    const lines = [
+      // ParÃ¢metros gerais do TDS-CLI: exibe no console (stdout, que o PACA
+      // transmite em tempo real para a "SaÃ­da do deploy") as mesmas mensagens
+      // [LOG]/[INFO]/[WARN] que a extensÃ£o TDS do VS Code mostra.
+      'showConsoleOutput=true',
+      '',
+      '[authentication]',
+      'action=authentication',
+      `server=${host}`,
+      `port=${port}`,
+      'secure=0',
+      'build=AUTO',
+      `environment=${environmentName}`,
+      `user=${cfg.tdsUser || ''}`,
+      `psw=${cfg.tdsPsw || ''}`,
+      '',
+    ];
+    if (action === 'auth') {
+      // Apenas a seÃ§Ã£o [authentication] jÃ¡ montada acima: valida credenciais
+      // sem tocar em nenhum serviÃ§o (usado antes de parar/subir o compila).
+    } else if (action === 'compile') {
+      const sources = this.listPatchSources(patchPath);
+      if (sources.length === 0) {
+        throw new Error(
+          `Nenhum fonte (.prw/.prx/.ch/.apo) e nenhum patch (.ptm/.upd/.pak) encontrado em "${patchPath}".`,
+        );
+      }
+      const linesForCompile = [
+        '[compile]',
+        'action=compile',
+        `program=${sources.join(',')}`,
+        'recompile=T',
+      ];
+      if (cfg.includesDir?.trim()) {
+        linesForCompile.push(
+          `includes=${cfg.includesDir.trim().replace(/\\/g, '/')}`,
+        );
+      }
+      lines.push(...linesForCompile);
+    } else {
+      const patchFile = this.resolvePatchTarget(patchPath) ?? patchPath;
+      const applyOld = cfg.applyOldProgram ? ['applyOldProgram=True'] : [];
+      lines.push(
+        `[${action}]`,
+        `action=${action}`,
+        `patchFile=${patchFile}`,
+        'localPatch=True',
+        ...applyOld,
+      );
+    }
+    return lines.join('\r\n');
+  }
+
+  private listPatchSources(patchPath: string): string[] {
+    const extensions = ['.prw', '.prx', '.ch', '.apo'];
+    try {
+      const entries = readdirSync(patchPath, { withFileTypes: true });
+      const files = entries
+        .filter(
+          (e) =>
+            e.isFile() &&
+            extensions.some((ext) => e.name.toLowerCase().endsWith(ext)),
+        )
+        .map((e) => join(patchPath, e.name));
+      return files;
+    } catch {
+      return [patchPath];
+    }
+  }
+
+  // Patch da TOTVS Ã© um arquivo .ptm/.upd/.pak: a validaÃ§Ã£o/aplicaÃ§Ã£o usam as
+  // aÃ§Ãµes patchValidate/patchApply do TDS-CLI (com patchFile=), NÃO a aÃ§Ã£o
+  // compile (que espera fontes e exige program OU programList).
+  private isPatchFile(patchPath: string): boolean {
+    return /\.(ptm|upd|pak)$/i.test(patchPath);
+  }
+
+  // O usuÃ¡rio pode selecionar o arquivo de patch ou a PASTA do pacote de
+  // correÃ§Ã£o (que contÃ©m o .ptm/.upd/.pak dentro). Retorna o caminho do
+  // arquivo de patch efetivo, ou undefined se nÃ£o houver.
+  private resolvePatchTarget(patchPath: string): string | undefined {
+    if (this.isPatchFile(patchPath)) {
+      return patchPath;
+    }
+    try {
+      const entries = readdirSync(patchPath, { withFileTypes: true });
+      const patches = entries
+        .filter(
+          (e) => e.isFile() && /\.(ptm|upd|pak)$/i.test(e.name),
+        )
+        .map((e) => join(patchPath, e.name));
+      return patches.sort((a, b) => b.length - a.length)[0];
+    } catch {
+      return undefined;
+    }
+  }
+
+  private resolvePatchActions(
+    cfg: RpoConfig,
+    patchPath: string,
+  ): { validate: string; apply: string } {
+    if (this.resolvePatchTarget(patchPath)) {
+      return { validate: 'patchValidate', apply: 'patchApply' };
+    }
+    return {
+      validate: cfg.validateAction || 'compile',
+      apply: cfg.applyAction || 'compile',
+    };
+  }
+
+  private async writeCp1252(path: string, content: string): Promise<void> {
+    await writeFile(path, iconv.encode(content, 'cp1252'));
+  }
+
+  private async runAdvpls(
+    cfg: RpoConfig,
+    scriptContent: string,
+    onOutput?: (chunk: string) => void,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const dir = join(pacaConfig.dataDir, 'advpls-scripts');
+    await mkdir(dir, { recursive: true });
+    const scriptFile = join(
+      dir,
+      `advpls-${Date.now()}${Math.floor(Math.random() * 1000)}${SCRIPT_EXT}`,
+    );
+    await this.writeCp1252(scriptFile, scriptContent);
+    try {
+      const template = (cfg.advplsArgs || DEFAULT_ADVPLS_ARGS).trim();
+      const args = template
+        .split(/\s+/)
+        .map((part) => part.replace('{script}', scriptFile));
+      this.logger.log(
+        `Executando advpls: "${this.resolveAdvplsPath(cfg)}" ${args.join(' ')}`,
+      );
+      const result = await this.runner(
+        this.resolveAdvplsPath(cfg),
+        args,
+        onOutput,
+      );
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      };
+    } finally {
+      void rm(scriptFile, { force: true }).catch(() => undefined);
+    }
+  }
+
+  // ---------------------------------------------------------------- ini io
+
+  private rewriteIniValue(
+    content: string,
+    targets: Array<{ name: string; folder: string }>,
+  ): { changed: boolean; changedSource: boolean; content: string } {
+    const wanted = new Map(
+      targets.map((t) => [t.name.toLowerCase(), t.folder]),
+    );
+    const lines = content.split(/\r?\n/);
+    let current = '';
+    let changedSource = false;
+    let changed = false;
+    // Captura o nome do arquivo RpoCustom de cada seÃ§Ã£o alvo ANTES de reescrever:
+    // o RpoCustom deve "andar junto" com o SourcePath (mesmo diretÃ³rio).
+    const rpocustomFile = new Map<string, string>();
+    for (const line of lines) {
+      const header = /^\s*\[(.+)\]\s*$/.exec(line);
+      if (header) {
+        current = header[1].trim().toLowerCase();
+        continue;
+      }
+      if (wanted.has(current)) {
+        const m = /^\s*rpocustom\s*=\s*(.*)$/i.exec(line);
+        if (m) {
+          const file = basename(m[1].trim());
+          if (file) {
+            rpocustomFile.set(current, file);
+          }
+        }
+      }
+    }
+    const srcRe = /^(\s*sourcepath\s*=\s*)(.*)$/i;
+    const rpoRe = /^(\s*rpocustom\s*=\s*)(.*)$/i;
+    const output = lines.map((line) => {
+      const header = /^\s*\[(.+)\]\s*$/.exec(line);
+      if (header) {
+        current = header[1].trim().toLowerCase();
+        return line;
+      }
+      const folder = wanted.get(current);
+      if (folder === undefined) {
+        return line;
+      }
+      const src = srcRe.exec(line);
+      if (src) {
+        changed = true;
+        changedSource = true;
+        return `${src[1]}${folder}`;
+      }
+      const rpo = rpoRe.exec(line);
+      const customFile = rpocustomFile.get(current);
+      if (rpo && customFile) {
+        changed = true;
+        return `${rpo[1]}${join(folder, customFile)}`;
+      }
+      return line;
+    });
+    return {
+      changed,
+      // sucesso exige pelo menos um SourcePath reescrito (Ã© o que descobre a seÃ§Ã£o)
+      changedSource,
+      content: changed ? output.join('\n') : content,
+    };
+  }
+
+  private async rewriteIniAtomic(
+    iniPath: string,
+    targets: Array<{ name: string; folder: string }>,
+  ): Promise<boolean> {
+    const original = iconv.decode(await readFile(iniPath), 'cp1252');
+    const result = this.rewriteIniValue(original, targets);
+    if (!result.changedSource) {
+      this.logger.warn(
+        `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${iniPath}".`,
+      );
+      return false;
+    }
+    const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
+    await mkdir(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    await writeFile(
+      join(backupDir, `${basename(iniPath)}-${stamp}.bak`),
+      iconv.encode(original, 'cp1252'),
+    );
+    const tmp = `${iniPath}.paca-tmp`;
+    await writeFile(tmp, iconv.encode(result.content, 'cp1252'));
+    await rename(tmp, iniPath);
+    this.logger.log(
+      `"${iniPath}" reescrito: ${targets.length} seÃ§Ã£o(Ãµes) apontando para "${targets[0].folder}".`,
+    );
+    return true;
+  }
+
+  // ---------------------------------------------------------------- deploy
+
+  async deploy(
+    environmentId: string,
+    patchPath: string,
+    actor = 'web-ui',
+    options: RpoDeployOptions = {},
+  ): Promise<RpoDeployResult> {
+    if (!this.acquireLock(environmentId)) {
+      return {
+        ok: false,
+        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+      };
+    }
+    try {
+      return await this.deployLocked(environmentId, patchPath, actor, options);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.warn(`Deploy de "${patchPath}" rejeitado: ${message}`);
+      return {
+        ok: false,
+        error: message,
+        log: '',
+      };
+    } finally {
+      this.releaseLock(environmentId);
+    }
+  }
+
+  private async deployLocked(
+    environmentId: string,
+    patchPath: string,
+    actor: string,
+    options: RpoDeployOptions = {},
+  ): Promise<RpoDeployResult> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return {
+        ok: false,
+        error:
+          'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o e RPO alvo) antes de aplicar.',
+      };
+    }
+    if (!patchPath || !existsSync(patchPath)) {
+      return {
+        ok: false,
+        error: `A pasta do patch "${patchPath}" nÃ£o existe.`,
+      };
+    }
+
+    if (options.tdsUser !== undefined) {
+      cfg.tdsUser = String(options.tdsUser).trim();
+    }
+    if (options.tdsPsw !== undefined) {
+      cfg.tdsPsw = String(options.tdsPsw);
+    }
+    if (options.saveCredentials) {
+      const saved: RpoConfig = { ...cfg, tdsUser: cfg.tdsUser, tdsPsw: cfg.tdsPsw };
+      this.saveConfig(environmentId, saved);
+      this.logger.log(
+        `Credenciais TDS de "${environmentId}" salvas na configuraÃ§Ã£o.`,
+      );
+    } else if (options.tdsPsw !== undefined) {
+      this.logger.log(
+        `Credenciais TDS de "${environmentId}" usadas apenas nesta execuÃ§Ã£o (nÃ£o salvas).`,
+      );
+    }
+
+    const check = await this.check(environmentId);
+    if (!check.ok) {
+      return {
+        ok: false,
+        error:
+          'PrÃ©-condiÃ§Ãµes bloqueiam a aplicaÃ§Ã£o: ' +
+          check.items
+            .filter((i) => i.level === 'block')
+            .map((i) => i.message)
+            .join(' '),
+        check,
+      };
+    }
+
+    const stamp = stampNow();
+    const capturedInis: RpoIniRewrite[] = [];
+    const progress = (line: string) =>
+      this.appendDeployLog(environmentId, stamp, line);
+    // SaÃ­da do advpls aparece na tela em tempo real (estilo "SaÃ­da" do VS Code).
+    const live = (chunk: string) =>
+      this.appendDeployLogRaw(environmentId, stamp, chunk);
+
+    try {
+      await progress(
+        `Deploy iniciado: patch "${patchPath}", ambiente "${environmentId}".`,
+      );
+      const compila = await this.resolveCompila(cfg);
+      const prod = await this.resolveProd(cfg);
+      const compilaSection = compila;
+
+      // Descoberta automÃ¡tica: caminhos distintos de RPO + checagem de divergÃªncia.
+      const discovery = await this.discover(environmentId);
+      const distinctFolders = discovery.distinct.map((d) => d.folder);
+      if (distinctFolders.length === 0) {
+        const message =
+          'Nenhum caminho de RPO detectado nos appservers de produÃ§Ã£o.';
+        this.audit.record({
+          actor,
+          action: 'rpo.deploy',
+          target: environmentId,
+          result: 'failure',
+          detail: { reason: message, rolledBack: false },
+        });
+        return { ok: false, error: message, check };
+      }
+      if (discovery.divergent) {
+        const message =
+          'DivergÃªncia detectada: os RPOs ativos nos caminhos distintos NÃO estÃ£o sincronizados entre si. Corrija antes de aplicar.';
+        this.audit.record({
+          actor,
+          action: 'rpo.deploy',
+          target: environmentId,
+          result: 'failure',
+          detail: { reason: message, rolledBack: false },
+        });
+        await this.notify.notify(
+          environmentId,
+          'rpo.deploy',
+          false,
+          `Deploy abortado: ${message}`,
+        );
+        return { ok: false, error: message, check };
+      }
+
+      const prodPrimary = prod[0].sections[0];
+      const productionHash = await this.hashFolder(prodPrimary.folder);
+      const server = cfg.compilaServer || 'localhost';
+      const actions = this.resolvePatchActions(cfg, patchPath);
+
+      // AutenticaÃ§Ã£o ANTES de qualquer parada/subida de serviÃ§o: credenciais
+      // erradas abortam o deploy sem tocar nos serviÃ§os.
+      await progress('Autenticando no compila (TDS-CLI)...');
+      const auth = await this.runAdvpls(
+        cfg,
+        this.buildScript(
+          cfg,
+          'auth',
+          server,
+          compilaSection.sectionName,
+          patchPath,
+        ),
+        live,
+      );
+      if (auth.exitCode !== 0) {
+        const message = `AutenticaÃ§Ã£o no compila falhou (exit code ${auth.exitCode}). Verifique usuÃ¡rio/senha TDS. Nenhum serviÃ§o foi parado ou reiniciado.`;
+        await progress(`ERRO: ${message}`);
+        await progress(`${auth.stdout}\n${auth.stderr}`.trim());
+        this.audit.record({
+          actor,
+          action: 'rpo.deploy',
+          target: environmentId,
+          result: 'failure',
+          detail: { reason: message, rolledBack: false },
+        });
+        await this.notify.notify(
+          environmentId,
+          'rpo.deploy',
+          false,
+          `Falha no deploy: ${message}`,
+        );
+        return {
+          ok: false,
+          error: message,
+          log: `${auth.stdout}\n${auth.stderr}`,
+          check,
+        };
+      }
+
+      // Clonagem condicional: produÃ§Ã£o â compila.
+      // Se o RPO do compila jÃ¡ for IDÃNTICO ao da produÃ§Ã£o, nÃ£o hÃ¡ motivo para
+      // parar/subir o serviÃ§o nem copiar ~600MB â o patch aplica direto.
+      // Se for DIFERENTE, a clonagem Ã© necessÃ¡ria (o compila deve ser espelho
+      // da produÃ§Ã£o antes de aplicar), mas o usuÃ¡rio decide: a UI pergunta
+      // "Atualizar o compila? Sim/NÃ£o" e reenvia com confirmCloneCompila=true.
+      const compilaServiceName = cfg.compilaService?.trim();
+      const compilaHash = await this.hashFolder(compilaSection.folder);
+      const compilaSynced = compilaHash === productionHash;
+      if (compilaSynced) {
+        await progress(
+          'Compila jÃ¡ sincronizado com a produÃ§Ã£o â pulando clonagem e reinÃ­cio do compila.',
+        );
+        this.logger.log(
+          `Compila (${compilaSection.folder}) idÃªntico Ã  produÃ§Ã£o (${prodPrimary.folder}): clonagem dispensada.`,
+        );
+      } else if (options.confirmCloneCompila !== true) {
+        const message =
+          'O RPO do compila estÃ¡ diferente do principal. Deseja atualizar o compila antes de aplicar?';
+        await progress(`AVISO: ${message}`);
+        this.logger.warn(
+          `Compila (${compilaSection.folder}) divergente da produÃ§Ã£o (${prodPrimary.folder}): aguardando confirmaÃ§Ã£o para clonar.`,
+        );
+        return {
+          ok: false,
+          error: message,
+          check,
+          requireConfirmation: {
+            type: 'cloneCompila',
+            productionHash,
+            compilaHash,
+          },
+        };
+      } else {
+        // O compila precisa estar PARADO durante a clonagem (o AppServer mantÃ©m
+        // o RPO aberto e bloqueia a sobrescrita â EBUSY). Depois da clonagem
+        // ele volta a subir para o advpls poder compilar.
+        if (compilaServiceName) {
+          const compilaState = await this.sc.query(compilaServiceName);
+          if (compilaState.found && compilaState.state === 'RUNNING') {
+            await progress(
+              `Parando o compila "${compilaServiceName}" para liberar o RPO (clonagem)...`,
+            );
+            this.logger.log(
+              `Parando o compila "${compilaServiceName}" para liberar o RPO durante a clonagem.`,
+            );
+            await this.sc.stop(compilaServiceName);
+          }
+        }
+        await progress(
+          `Clonando produÃ§Ã£o (${prodPrimary.folder}) sobre o compila...`,
+        );
+        this.logger.log(
+          `Clonando produÃ§Ã£o (${prodPrimary.folder}) sobre o compila (${compilaSection.folder}).`,
+        );
+        await this.cloneFolder(prodPrimary.folder, compilaSection.folder);
+        if (compilaServiceName) {
+          await progress(
+            `Subindo o compila "${compilaServiceName}" antes de aplicar o patch...`,
+          );
+          this.logger.log(
+            `Subindo o compila "${compilaServiceName}" antes de aplicar o patch.`,
+          );
+          await this.sc.start(compilaServiceName);
+        }
+      }
+
+      await progress(`Validando/compilando no compila (${actions.validate})...`);
+      const validate = await this.runAdvpls(
+        cfg,
+        this.buildScript(
+          cfg,
+          actions.validate,
+          server,
+          compilaSection.sectionName,
+          patchPath,
+        ),
+        live,
+      );
+      if (validate.exitCode !== 0) {
+        const validateOutput = `${validate.stdout}\n${validate.stderr}`;
+        const outdated = /older than RPO|outdated sources/i.test(
+          validateOutput,
+        );
+        if (outdated) {
+          // O patch contÃ©m fontes/recursos mais antigos que o RPO. NÃO Ã© um
+          // erro fatal: o patchApply segue aplicando SÃ os novos (padrÃ£o, sem
+          // applyOldProgram) ou todos (com applyOldProgram=True) â mesmo
+          // comportamento da extensÃ£o TDS do VS Code com "Apply old files".
+          await progress(
+            'AVISO: o patch contÃ©m fontes/recursos mais antigos que o RPO. A validaÃ§Ã£o nÃ£o Ã© bloqueante nesse caso â aplicando via patchApply.',
+          );
+        } else {
+          await progress(
+            `ERRO: validaÃ§Ã£o/compilaÃ§Ã£o falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
+          );
+          await progress(validateOutput.trim());
+          return {
+            ok: false,
+            error: `patchValidate falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
+            log: validateOutput,
+            check,
+          };
+        }
+      } else {
+        await progress('ValidaÃ§Ã£o OK.');
+      }
+
+      await progress(`Aplicando patch no compila (${actions.apply})...`);
+      const applied = await this.runAdvpls(
+        cfg,
+        this.buildScript(
+          cfg,
+          actions.apply,
+          server,
+          compilaSection.sectionName,
+          patchPath,
+        ),
+        live,
+      );
+      if (applied.exitCode !== 0) {
+        await progress(
+          `ERRO: aplicaÃ§Ã£o do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+        );
+        await progress(`${applied.stdout}\n${applied.stderr}`.trim());
+        return {
+          ok: false,
+          error: `AplicaÃ§Ã£o do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+          log: `${applied.stdout}\n${applied.stderr}`,
+          check,
+        };
+      }
+      await progress('Patch aplicado com sucesso no compila.');
+
+      const compilaHashAfter = await this.hashFolder(compilaSection.folder);
+
+      // Uma pasta nova por caminho distinto de RPO: appservers com folders em
+      // discos/hosts diferentes nÃ£o podem compartilhar uma Ãºnica pasta nova.
+      // A pasta nova nasce no "anchor": dentro da pasta antiga, ou â se a
+      // antiga jÃ¡ for uma pasta de deploy (timestamp) â ao lado dela, no pai.
+      // O nome herda o prefixo da pasta antiga antes do "_" + timestamp.
+      const newFolderByOldFolder = new Map<string, string>();
+      const newFolders: Array<{ oldFolder: string; newFolder: string }> = [];
+      let primaryNewFolder: string | undefined;
+      const cloneNewFolderFor = async (oldFolder: string): Promise<string> => {
+        let target = newFolderByOldFolder.get(oldFolder);
+        if (!target) {
+          target = join(
+            rpoAnchorFolder(oldFolder),
+            rpoFolderNameFor(oldFolder, stamp),
+          );
+          await mkdir(target, { recursive: true });
+          await this.cloneFolder(compilaSection.folder, target);
+          newFolderByOldFolder.set(oldFolder, target);
+          newFolders.push({ oldFolder, newFolder: target });
+          primaryNewFolder ??= target;
+        }
+        return target;
+      };
+
+      const inis: RpoIniRewrite[] = [];
+      for (const entry of prod) {
+        const sections = this.selectSections(entry.sections, environmentId);
+        if (sections.length === 0) {
+          await this.autoRollback(cfg, capturedInis);
+          const message = `Nenhuma seÃ§Ã£o com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
+          await progress(`ERRO: ${message} Rollback automÃ¡tico executado.`);
+          this.audit.record({
+            actor,
+            action: 'rpo.deploy',
+            target: environmentId,
+            result: 'failure',
+            detail: { reason: message, rolledBack: true },
+          });
+          await this.notify.notify(
+            environmentId,
+            'rpo.deploy',
+            false,
+            `${message} Rollback automÃ¡tico executado.`,
+          );
+          return { ok: false, error: message, rolledBack: true, check };
+        }
+
+        const rewriteTargets: Array<{ name: string; folder: string }> = [];
+        const iniSections: RpoIniRewrite['sections'] = [];
+        for (const s of sections) {
+          const target = await cloneNewFolderFor(s.folder);
+          rewriteTargets.push({ name: s.name, folder: target });
+          iniSections.push({
+            name: s.name,
+            oldFolder: s.folder,
+            newFolder: target,
+          });
+        }
+
+        const iniState: RpoIniRewrite = {
+          ini: entry.ini,
+          serviceName: cfg.iniServices[entry.ini] ?? '',
+          sections: iniSections,
+        };
+        try {
+          await progress(
+            `Criando pasta nova de RPO e reapontando "${entry.ini}"...`,
+          );
+          const rewritten = await this.rewriteIniAtomic(
+            entry.ini,
+            rewriteTargets,
+          );
+          if (!rewritten) {
+            throw new Error(
+              `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${entry.ini}".`,
+            );
+          }
+          inis.push(iniState);
+          capturedInis.push(iniState);
+        } catch (error) {
+          await this.autoRollback(cfg, capturedInis);
+          const message = `Falha ao reescrever "${entry.ini}": ${String(error)}`;
+          await progress(`ERRO: ${message} Rollback automÃ¡tico executado.`);
+          this.audit.record({
+            actor,
+            action: 'rpo.deploy',
+            target: environmentId,
+            result: 'failure',
+            detail: { reason: message, rolledBack: true },
+          });
+          await this.notify.notify(
+            environmentId,
+            'rpo.deploy',
+            false,
+            `${message} Rollback automÃ¡tico executado.`,
+          );
+          return { ok: false, error: message, rolledBack: true, check };
+        }
+      }
+
+      const newFolder =
+        primaryNewFolder ??
+        join(
+          rpoAnchorFolder(prodPrimary.folder),
+          rpoFolderNameFor(prodPrimary.folder, stamp),
+        );
+
+      // ReinÃ­cio opcional: manual pode adiar (estado "reinÃ­cio pendente" no
+      // manifest e na UI); agendado/automÃ¡tico sempre reinicia.
+      // O restart SÃ acontece aqui â depois do patch validado, aplicado e dos
+      // inis reescritos com sucesso.
+      const restart = options.restart !== false;
+      if (restart) {
+        await progress(
+          `Patch promovido. Reiniciando ${inis.length} appserver(s) de produÃ§Ã£o...`,
+        );
+        for (const iniState of inis) {
+          if (iniState.serviceName) {
+            await this.restartService(iniState.serviceName);
+          }
+        }
+        await progress('ProduÃ§Ã£o reiniciada com o novo RPO.');
+      } else {
+        await progress(
+          'Patch promovido. ReinÃ­cio ADIADO â conclua pelo histÃ³rico ("Reiniciar agora").',
+        );
+      }
+
+      const impact = await this.impact(environmentId);
+      const manifest: RpoManifest = {
+        environmentId,
+        stamp,
+        createdAt: new Date().toISOString(),
+        actor,
+        patchPath,
+        compilaService: cfg.compilaService,
+        compilaServer: server,
+        validateExit: validate.exitCode,
+        applyExit: applied.exitCode,
+        productionHash,
+        compilaHashAfter,
+        rpoFolder: newFolder,
+        distinctPaths: distinctFolders.map((folder) => ({
+          folder,
+          hash: discovery.distinct.find((d) => d.folder === folder)?.hash ?? '',
+        })),
+        newFolders,
+        inis,
+        buildKillUsers: impact.buildKillUsers,
+        connectionsKilled: impact.totalConnections,
+        restartPending: !restart,
+      };
+      await this.saveManifest(manifest);
+      this.audit.record({
+        actor,
+        action: 'rpo.deploy',
+        target: environmentId,
+        result: 'success',
+        detail: {
+          stamp,
+          folder: newFolder,
+          distinctPaths: distinctFolders.length,
+          newFolders: newFolders.length,
+          inis: inis.length,
+          restartPending: !restart,
+          buildKillUsers: manifest.buildKillUsers,
+          connectionsKilled: manifest.connectionsKilled,
+        },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.deploy',
+        true,
+        `Deploy concluÃ­do (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
+          restart ? ', reiniciados.' : ' â reinÃ­cio adiado (pendente).'
+        }`,
+      );
+      await progress(
+        `Deploy concluÃ­do (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s).`,
+      );
+      return {
+        ok: true,
+        folder: newFolder,
+        stamp,
+        restartPending: !restart,
+        log: `${validate.stdout}\n${applied.stdout}`,
+        check,
+      };
+    } catch (error) {
+      const message = String(error);
+      await progress(`ERRO inesperado: ${message}`);
+      if (capturedInis.length > 0) {
+        await this.autoRollback(cfg, capturedInis);
+      }
+      this.audit.record({
+        actor,
+        action: 'rpo.deploy',
+        target: environmentId,
+        result: 'failure',
+        detail: {
+          reason: message,
+          rolledBack: capturedInis.length > 0,
+        },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.deploy',
+        false,
+        `Falha no deploy: ${message}${
+          capturedInis.length > 0 ? ' (rollback automÃ¡tico executado)' : ''
+        }`,
+      );
+      return {
+        ok: false,
+        error: message,
+        rolledBack: capturedInis.length > 0,
+        check,
+      };
+    }
+  }
+
+  private async autoRollback(
+    cfg: RpoConfig,
+    inis: RpoIniRewrite[],
+  ): Promise<void> {
+    this.logger.warn(`Rollback automÃ¡tico do deploy (${inis.length} ini(s)).`);
+    for (const iniState of inis) {
+      try {
+        const rewritten = await this.rewriteIniAtomic(
+          iniState.ini,
+          iniState.sections.map((s) => ({
+            name: s.name,
+            folder: s.oldFolder,
+          })),
+        );
+        if (!rewritten) {
+          this.logger.error(
+            `Rollback automÃ¡tico nÃ£o encontrou linha sourcepath= para reverter em "${iniState.ini}" â revise manualmente, o ambiente pode ter ficado apontando para a pasta nova.`,
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `Falha no rollback de "${iniState.ini}": ${String(error)}`,
+        );
+      }
+      if (iniState.serviceName) {
+        try {
+          await this.restartService(iniState.serviceName);
+        } catch (error) {
+          this.logger.error(
+            `Falha ao subir "${iniState.serviceName}" apÃ³s rollback: ${String(error)}`,
+          );
+        }
+      }
+    }
+  }
+
+  private async restartService(serviceName: string): Promise<void> {
+    this.logger.log(`Reiniciando produÃ§Ã£o: "${serviceName}".`);
+    const result = await this.sc.restart(serviceName);
+    if (!result.found || result.state === 'UNKNOWN') {
+      throw new Error(
+        `Falha ao reiniciar "${serviceName}" (estado ${result.state}).`,
+      );
+    }
+  }
+
+  private async saveManifest(manifest: RpoManifest): Promise<void> {
+    const path = this.manifestPath(manifest.environmentId, manifest.stamp);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify(manifest, null, 2), 'utf8');
+    this.logger.log(`Manifest gravado: ${path}`);
+  }
+
+  // -------------------------------------------------------------- rollback
+
+  async rollback(
+    environmentId: string,
+    stamp: string,
+    actor = 'web-ui',
+  ): Promise<RpoRollbackResult> {
+    if (!this.acquireLock(environmentId)) {
+      return {
+        ok: false,
+        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+      };
+    }
+    try {
+      return await this.rollbackLocked(environmentId, stamp, actor);
+    } finally {
+      this.releaseLock(environmentId);
+    }
+  }
+
+  private async rollbackLocked(
+    environmentId: string,
+    stamp: string,
+    actor: string,
+  ): Promise<RpoRollbackResult> {
+    const manifest = await this.loadManifest(environmentId, stamp);
+    if (!manifest) {
+      return {
+        ok: false,
+        error: `Manifest "${stamp}" nÃ£o encontrado para "${environmentId}".`,
+      };
+    }
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return { ok: false, error: 'ConfiguraÃ§Ã£o do ambiente nÃ£o encontrada.' };
+    }
+    const distinctFolders = [
+      ...new Set(
+        manifest.inis.flatMap((iniState) =>
+          iniState.sections.map((s) => s.newFolder),
+        ),
+      ),
+    ];
+    const missingFolder = distinctFolders.find((f) => !existsSync(f));
+    if (missingFolder) {
+      return {
+        ok: false,
+        error: `Pasta de RPO "${missingFolder}" nÃ£o existe mais (rollback pristino indisponÃ­vel).`,
+      };
+    }
+
+    const logs: string[] = [];
+    try {
+      for (const iniState of manifest.inis) {
+        const sections: RpoSectionRef[] = iniState.sections.map((s) => ({
+          name: s.name,
+          folder: s.newFolder,
+        }));
+        const rewritten = await this.rewriteIniAtomic(iniState.ini, sections);
+        if (!rewritten) {
+          throw new Error(
+            `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${iniState.ini}".`,
+          );
+        }
+        const targets = [...new Set(sections.map((s) => s.folder))].join(', ');
+        logs.push(`${iniState.ini} â ${targets}`);
+        if (iniState.serviceName) {
+          await this.restartService(iniState.serviceName);
+        }
+      }
+      this.audit.record({
+        actor,
+        action: 'rpo.rollback',
+        target: environmentId,
+        result: 'success',
+        detail: {
+          stamp,
+          folder: manifest.rpoFolder,
+          inis: manifest.inis.length,
+        },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.rollback',
+        true,
+        `Rollback para ${manifest.rpoFolder} concluÃ­do.`,
+      );
+      return { ok: true, manifest, log: logs.join('\n') };
+    } catch (error) {
+      this.audit.record({
+        actor,
+        action: 'rpo.rollback',
+        target: environmentId,
+        result: 'failure',
+        detail: { stamp, reason: String(error) },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.rollback',
+        false,
+        `Falha no rollback: ${String(error)}`,
+      );
+      return {
+        ok: false,
+        error: String(error),
+        manifest,
+        log: logs.join('\n'),
+      };
+    }
+  }
+
+  // ----------------------------------------------- reinÃ­cio adiado (pending)
+
+  /**
+   * Conclui o reinÃ­cio de um deploy que foi feito com restart adiado
+   * (restartPending). Reinicia os serviÃ§os que o manifest registrou e
+   * atualiza o manifest marcando o reinÃ­cio como concluÃ­do.
+   */
+  async restartNow(
+    environmentId: string,
+    stamp: string,
+    actor = 'web-ui',
+  ): Promise<RpoRestartResult> {
+    if (!this.acquireLock(environmentId)) {
+      return {
+        ok: false,
+        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+      };
+    }
+    try {
+      const manifest = await this.loadManifest(environmentId, stamp);
+      if (!manifest) {
+        return {
+          ok: false,
+          error: `Manifest "${stamp}" nÃ£o encontrado para "${environmentId}".`,
+        };
+      }
+      if (!manifest.restartPending) {
+        return {
+          ok: false,
+          error: `O deploy "${stamp}" nÃ£o estÃ¡ com reinÃ­cio pendente (restartPending=false).`,
+        };
+      }
+      const serviceNames = [
+        ...new Set(manifest.inis.map((i) => i.serviceName).filter(Boolean)),
+      ];
+      if (serviceNames.length === 0) {
+        return {
+          ok: false,
+          error: 'Nenhum serviÃ§o de produÃ§Ã£o registrado no manifest para reiniciar.',
+        };
+      }
+      const logs: string[] = [];
+      for (const serviceName of serviceNames) {
+        await this.restartService(serviceName);
+        logs.push(`Reiniciado: ${serviceName}`);
+      }
+      manifest.restartPending = false;
+      manifest.restartedAt = new Date().toISOString();
+      await this.saveManifest(manifest);
+      this.audit.record({
+        actor,
+        action: 'rpo.restart',
+        target: environmentId,
+        result: 'success',
+        detail: { stamp, services: serviceNames },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.restart',
+        true,
+        `ReinÃ­cio pendente do deploy ${stamp} concluÃ­do (${serviceNames.join(', ')}).`,
+      );
+      return { ok: true, log: logs.join('\n'), stamp };
+    } catch (error) {
+      this.audit.record({
+        actor,
+        action: 'rpo.restart',
+        target: environmentId,
+        result: 'failure',
+        detail: { stamp, reason: String(error) },
+      });
+      await this.notify.notify(
+        environmentId,
+        'rpo.restart',
+        false,
+        `Falha ao concluir reinÃ­cio pendente: ${String(error)}`,
+      );
+      return { ok: false, error: String(error), stamp };
+    } finally {
+      this.releaseLock(environmentId);
+    }
+  }
+}
+
+function defaultAdvplsRunner(
+  command: string,
+  args: string[],
+  onOutput?: (chunk: string) => void,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    let killedByTimeout = false;
+    const timer = setTimeout(() => {
+      killedByTimeout = true;
+      child.kill();
+    }, 10 * 60 * 1000);
+    const child = spawn(command, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      stdout += text;
+      onOutput?.(text);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      stderr += text;
+      onOutput?.(text);
+    });
+    child.on('error', (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      const err = error as NodeJS.ErrnoException;
+      resolve({
+        exitCode: err && err.code === 'ENOENT' ? -2 : 1,
+        stdout,
+        stderr: stderr || String(error.message ?? ''),
+      });
+    });
+    child.on('close', (code) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        exitCode: killedByTimeout || typeof code !== 'number' ? 1 : code,
+        stdout,
+        stderr,
+      });
+    });
+  });
+}
+
+export function stampNow(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate(),
+  )}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+// Nome da pasta nova de RPO: herda o nome da pasta antiga (parte antes do
+// primeiro "_") antes do timestamp. Ex.: "...\apo\apo_exclusivo" vira
+// "apo_2026-08-19_0506"; "...\apo" vira "apo_2026-08-19_0506".
+export function rpoFolderNameFor(oldFolder: string, stamp: string): string {
+  const base = basename(oldFolder);
+  const prefix = base.includes('_') ? base.slice(0, base.indexOf('_')) : base;
+  return `${prefix}_${stamp}`;
+}
+
+const DEPLOY_FOLDER_RE = /_\d{4}-\d{2}-\d{2}_\d{4}$/;
+
+// Pasta onde a pasta nova deve nascer: se a pasta antiga (ou qualquer
+// ancestral imediato dela) JÃ Ã© uma pasta de deploy (nome com timestamp), a
+// nova entra ao lado, no primeiro ancestral que NÃO Ã© pasta de deploy â nunca
+// aninhada dentro de outra pasta de deploy.
+// Ex.: "...\apo\apo_exclusivo\apo_2026-08-19_1710\apo_2026-08-19_1810" â
+//      "...\apo\apo_exclusivo"; "...\apo\apo_exclusivo" â "...\apo\apo_exclusivo".
+export function rpoAnchorFolder(oldFolder: string): string {
+  let anchor = oldFolder;
+  while (DEPLOY_FOLDER_RE.test(basename(anchor))) {
+    const parent = dirname(anchor);
+    if (parent === anchor) {
+      break;
+    }
+    anchor = parent;
+  }
+  return anchor;
+}

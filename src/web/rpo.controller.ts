@@ -1,0 +1,214 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Post,
+  Query,
+  BadRequestException,
+} from '@nestjs/common';
+import {
+  RpoDeployService,
+  type RpoConfig,
+} from '../protheus/rpo-deploy.service';
+
+@Controller('api/rpo')
+export class RpoController {
+  private readonly logger = new Logger(RpoController.name);
+
+  constructor(private readonly rpo: RpoDeployService) {}
+
+  @Get('config')
+  config(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const config = this.rpo.getConfig(environmentId);
+    return { ok: true, environmentId, configured: Boolean(config), config };
+  }
+
+  @Post('config')
+  saveConfig(
+    @Body() body: { environmentId?: string; config?: Partial<RpoConfig> },
+  ) {
+    const environmentId = body.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const current = this.rpo.getConfig(environmentId);
+    const merged: RpoConfig = {
+      compilaService:
+        body.config?.compilaService?.trim() ?? current?.compilaService ?? '',
+      compilaIni: body.config?.compilaIni?.trim() ?? current?.compilaIni ?? '',
+      compilaServer:
+        body.config?.compilaServer?.trim() ??
+        current?.compilaServer ??
+        'localhost',
+      prodServices: Array.isArray(body.config?.prodServices)
+        ? body.config.prodServices.map(String)
+        : (current?.prodServices ?? []),
+      prodInis: Array.isArray(body.config?.prodInis)
+        ? body.config.prodInis.map(String)
+        : (current?.prodInis ?? []),
+      iniServices:
+        body.config?.iniServices && typeof body.config.iniServices === 'object'
+          ? body.config.iniServices
+          : (current?.iniServices ?? {}),
+      advplsPath: body.config?.advplsPath?.trim() ?? current?.advplsPath ?? '',
+      advplsArgs: body.config?.advplsArgs?.trim() ?? current?.advplsArgs ?? '',
+      validateAction:
+        body.config?.validateAction?.trim() ??
+        current?.validateAction ??
+        'compile',
+      applyAction:
+        body.config?.applyAction?.trim() ??
+        current?.applyAction ??
+        'compile',
+      tdsUser: body.config?.tdsUser?.trim() ?? current?.tdsUser ?? '',
+      tdsPsw: body.config?.tdsPsw ?? current?.tdsPsw ?? '',
+      includesDir:
+        body.config?.includesDir?.trim() ?? current?.includesDir ?? '',
+      applyOldProgram:
+        typeof body.config?.applyOldProgram === 'boolean'
+          ? body.config.applyOldProgram
+          : (current?.applyOldProgram ?? false),
+    };
+    this.rpo.saveConfig(environmentId, merged);
+    return { ok: true, environmentId, config: merged };
+  }
+
+  @Get('detect')
+  async detect() {
+    return { ok: true, candidates: await this.rpo.detectAdvpls() };
+  }
+
+  @Get('impact')
+  async impact(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      impact: await this.rpo.impact(environmentId),
+    };
+  }
+
+  @Get('check')
+  async check(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      check: await this.rpo.check(environmentId),
+    };
+  }
+
+  @Get('discover')
+  async discover(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      discovery: await this.rpo.discover(environmentId),
+    };
+  }
+
+  @Post('deploy')
+  async deploy(
+    @Body()
+    body: {
+      environmentId?: string;
+      patchPath?: string;
+      restart?: boolean;
+      tdsUser?: string;
+      tdsPsw?: string;
+      saveCredentials?: boolean;
+      confirmCloneCompila?: boolean;
+    },
+  ) {
+    const environmentId = body.environmentId?.trim();
+    const patchPath = body.patchPath?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    if (!patchPath) {
+      throw new BadRequestException('Informe "patchPath" (pasta com o patch).');
+    }
+    this.logger.log(
+      `Deploy de RPO solicitado: "${environmentId}" patch "${patchPath}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
+    );
+    return this.rpo.deploy(environmentId, patchPath, 'web-ui', {
+      restart: body.restart,
+      tdsUser: body.tdsUser,
+      tdsPsw: body.tdsPsw,
+      saveCredentials: body.saveCredentials,
+      confirmCloneCompila: body.confirmCloneCompila,
+    });
+  }
+
+  @Post('restart')
+  async restart(@Body() body: { environmentId?: string; stamp?: string }) {
+    const environmentId = body.environmentId?.trim();
+    const stamp = body.stamp?.trim();
+    if (!environmentId || !stamp) {
+      throw new BadRequestException('Informe "environmentId" e "stamp".');
+    }
+    this.logger.log(
+      `Reinício pendente solicitado: "${environmentId}" para "${stamp}".`,
+    );
+    return this.rpo.restartNow(environmentId, stamp, 'web-ui');
+  }
+
+  @Post('rollback')
+  async rollback(@Body() body: { environmentId?: string; stamp?: string }) {
+    const environmentId = body.environmentId?.trim();
+    const stamp = body.stamp?.trim();
+    if (!environmentId || !stamp) {
+      throw new BadRequestException('Informe "environmentId" e "stamp".');
+    }
+    this.logger.log(
+      `Rollback de RPO solicitado: "${environmentId}" para "${stamp}".`,
+    );
+    return this.rpo.rollback(environmentId, stamp, 'web-ui');
+  }
+
+  @Get('log')
+  async log(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return this.rpo.deployLog(environmentId);
+  }
+
+  @Get('history')
+  async history(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const entries = await this.rpo.listManifests(environmentId);
+    return {
+      ok: true,
+      environmentId,
+      history: entries.map((e) => ({
+        stamp: e.stamp,
+        createdAt: e.manifest.createdAt,
+        actor: e.manifest.actor,
+        patchPath: e.manifest.patchPath,
+        rpoFolder: e.manifest.rpoFolder,
+        distinctPaths: e.manifest.distinctPaths?.length ?? 0,
+        inis: e.manifest.inis.length,
+        restartPending: e.manifest.restartPending ?? false,
+        restartedAt: e.manifest.restartedAt,
+        buildKillUsers: e.manifest.buildKillUsers,
+        connectionsKilled: e.manifest.connectionsKilled,
+        validateExit: e.manifest.validateExit,
+        applyExit: e.manifest.applyExit,
+      })),
+    };
+  }
+}

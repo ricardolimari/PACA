@@ -1,0 +1,150 @@
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { AuditLogService, ScheduleRepository } from '../persistence';
+import { ScService } from '../protheus/sc.service';
+import { PatchService } from '../protheus/patch.service';
+import { RpoDeployService } from '../protheus/rpo-deploy.service';
+
+@Injectable()
+export class ResidentService implements OnApplicationShutdown {
+  private readonly logger = new Logger(ResidentService.name);
+  private timer: NodeJS.Timeout | undefined;
+  private readonly tickMs = 30_000;
+
+  constructor(
+    private readonly schedules: ScheduleRepository,
+    private readonly audit: AuditLogService,
+    private readonly sc: ScService,
+    private readonly patch: PatchService,
+    private readonly rpo: RpoDeployService,
+  ) {}
+
+  start(): void {
+    this.logger.log('Serviço residente iniciado.');
+    void this.tick();
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.tickMs);
+  }
+
+  private async tick(): Promise<void> {
+    try {
+      const now = new Date().toISOString();
+      const due = this.schedules.pendingDue(now);
+
+      for (const schedule of due) {
+        const id = Number(schedule.id);
+        const serviceName = String(schedule.environment_id);
+        const action = String(schedule.action);
+
+        this.schedules.markRunning(id);
+        this.logger.log(
+          `Executando agendamento #${id}: ${action} em "${serviceName}".`,
+        );
+
+        try {
+          let outcome: { ok: boolean; detail: Record<string, unknown> };
+
+          if (action === 'rpoDeploy') {
+            let payload: { environmentId?: string; patchPath?: string } = {};
+            try {
+              const raw =
+                typeof schedule.payload === 'string' ? schedule.payload : '{}';
+              payload = JSON.parse(raw) as {
+                environmentId?: string;
+                patchPath?: string;
+              };
+            } catch {
+              /* payload inválido: aplica com vazio, o serviço reporta erro */
+            }
+            const result = await this.rpo.deploy(
+              payload.environmentId ?? serviceName,
+              payload.patchPath ?? '',
+              'resident-service',
+              // Agendado é automático: sem tela para perguntar, então clona o
+              // compila se divergente (comportamento histórico).
+              { restart: true, confirmCloneCompila: true },
+            );
+            outcome = {
+              ok: result.ok,
+              detail: {
+                folder: result.folder,
+                stamp: result.stamp,
+                rolledBack: result.rolledBack ?? false,
+                error: result.error,
+              },
+            };
+          } else if (action === 'patch') {
+            let payload: { patchPath?: string; targetPath?: string } = {};
+            try {
+              const raw =
+                typeof schedule.payload === 'string' ? schedule.payload : '{}';
+              payload = JSON.parse(raw) as {
+                patchPath?: string;
+                targetPath?: string;
+              };
+            } catch {
+              /* payload inválido: aplica com vazio, o serviço reporta erro */
+            }
+            const result = await this.patch.apply(
+              payload.patchPath ?? '',
+              payload.targetPath ?? '',
+            );
+            outcome = {
+              ok: result.ok,
+              detail: {
+                backupPath: result.backupPath,
+                copied: result.copied?.length ?? 0,
+                replaced: result.replaced?.length ?? 0,
+                failed: result.failed,
+              },
+            };
+          } else {
+            const result =
+              action === 'start'
+                ? await this.sc.start(serviceName)
+                : action === 'stop'
+                  ? await this.sc.stop(serviceName)
+                  : await this.sc.restart(serviceName);
+            outcome = {
+              ok: result.found && result.state !== 'UNKNOWN',
+              detail: { state: result.state, found: result.found },
+            };
+          }
+
+          this.schedules.finish(
+            id,
+            outcome.ok ? 'done' : 'failed',
+            outcome.detail,
+          );
+          this.audit.record({
+            actor: 'resident-service',
+            action: 'schedule.execute',
+            target: serviceName,
+            result: outcome.ok ? 'success' : 'failure',
+            detail: { scheduleId: id, action, ...outcome.detail },
+          });
+        } catch (error) {
+          this.schedules.finish(id, 'failed', {
+            error: String(error),
+          });
+          this.audit.record({
+            actor: 'resident-service',
+            action: 'schedule.execute',
+            target: serviceName,
+            result: 'failure',
+            detail: { scheduleId: id, action, reason: String(error) },
+          });
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Erro no ciclo do serviço residente: ${String(error)}`);
+    }
+  }
+
+  onApplicationShutdown(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+    }
+    this.logger.log('Serviço residente parado.');
+  }
+}

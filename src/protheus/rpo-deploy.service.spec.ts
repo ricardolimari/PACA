@@ -1,0 +1,1141 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import * as iconv from 'iconv-lite';
+import { RpoDeployService, rpoFolderNameFor, stampNow, type RpoConfig } from './rpo-deploy.service';
+import { ScService } from './sc.service';
+import { AuditLogService, SettingsRepository } from '../persistence';
+import { NotifyService } from './notify.service';
+import { pacaConfig } from '../config/paca.config';
+
+function makeSettings(initial?: Record<string, string>) {
+  const map = new Map<string, string>(Object.entries(initial ?? {}));
+  return {
+    get: (key: string) => map.get(key) ?? null,
+    set: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    all: () => Object.fromEntries(map),
+  } as unknown as SettingsRepository;
+}
+
+const fakeSc = {
+  query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+  start: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+  stop: () => Promise.resolve({ found: true, state: 'STOPPED' as const }),
+  restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+} as unknown as ScService;
+
+function buildConfigObject(basePath: string) {
+  const prodIni = join(basePath, 'prod', 'BIN', 'appserver.ini');
+  return {
+    compilaService: 'compila',
+    compilaIni: join(basePath, 'compila', 'BIN', 'appserver.ini'),
+    compilaServer: 'localhost',
+    prodServices: ['prodsvc'],
+    prodInis: [prodIni],
+    iniServices: { [prodIni]: 'prodsvc' },
+    advplsPath: join(basePath, 'advpls', 'advpls.exe'),
+    advplsArgs: '{script}',
+    validateAction: 'patchValidate',
+    applyAction: 'patchApply',
+  };
+}
+
+function cfgJson(basePath: string): string {
+  return JSON.stringify(buildConfigObject(basePath));
+}
+
+describe('RpoDeployService', () => {
+  let base: string;
+  let service: RpoDeployService;
+  let audit: { record: jest.Mock };
+  let notify: { notify: jest.Mock };
+  let settings: ReturnType<typeof makeSettings>;
+  const advplsRuns: Array<{ command: string; args: string[] }> = [];
+  const scriptsSeen: Buffer[] = [];
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'paca-rpo-test-'));
+    const realBase = join(base, 'protheus-test');
+    const absCompilaIni = join(realBase, 'compila', 'BIN', 'appserver.ini');
+    const absCompilaRpo = join(realBase, 'compila', 'rpo');
+    const absProdIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    const absProdRpo = join(realBase, 'prod', 'rpo');
+
+    mkdirSync(join(realBase, 'compila', 'BIN'), { recursive: true });
+    mkdirSync(join(realBase, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(absCompilaRpo, { recursive: true });
+    mkdirSync(absProdRpo, { recursive: true });
+    mkdirSync(join(absProdRpo, 'sub'), { recursive: true });
+    writeFileSync(absProdRpo + '\\dominio.rpo', 'RPO-PROD');
+    writeFileSync(join(absProdRpo, 'sub', 'lib.dll'), 'LIB-PROD');
+    writeFileSync(absCompilaRpo + '\\dominio.rpo', 'RPO-COMPILA-DIVERGENTE');
+    writeFileSync(
+      absProdIni,
+      '; comentário preservado\r\n[General]\r\nBuildKillUsers=1\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        absProdRpo +
+        '\r\nRpoCustom=' +
+        join(absProdRpo, 'custom.rpo') +
+        '\r\n[ENV2]\r\nSourcePath=C:\\outro\\rpo\r\n',
+    );
+    writeFileSync(
+      absCompilaIni,
+      '[General]\r\nPort=9001\r\n[TDS]\r\nAllowApplyPatch=*\r\n[ENV1]\r\nSourcePath=' +
+        absCompilaRpo +
+        '\r\n',
+    );
+    mkdirSync(join(realBase, 'patch'));
+
+    mkdirSync(join(realBase, 'advpls'), { recursive: true });
+    writeFileSync(join(realBase, 'advpls', 'advpls.exe'), 'dummy');
+
+    settings = makeSettings({ 'rpo.ENV1': cfgJson(realBase) });
+    audit = { record: jest.fn() };
+    notify = { notify: jest.fn().mockResolvedValue([]) };
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+
+    advplsRuns.length = 0;
+    scriptsSeen.length = 0;
+    service.runner = (command, args) => {
+      advplsRuns.push({ command, args });
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('usa o advpls embarcado quando advplsPath não está configurado', async () => {
+    const embedded = service['embeddedAdvplsPath'];
+    const realBase = join(base, 'protheus-test');
+    mkdirSync(dirname(embedded), { recursive: true });
+    writeFileSync(embedded, 'dummy');
+    try {
+      const cfg: RpoConfig = {
+        ...buildConfigObject(realBase),
+        advplsPath: '',
+        tdsUser: 'admin',
+        tdsPsw: 'senha',
+        includesDir: '',
+      };
+      expect(service.resolveAdvplsPath(cfg)).toBe(embedded);
+
+      settings.set('rpo.ENV1', cfgJson(realBase).replace(/"advplsPath":"[^"]*"/, '"advplsPath":""'));
+      const check = await service.check('ENV1');
+      const block = check.items.filter(
+        (i) => i.level === 'block' && i.message.includes('advpls'),
+      );
+      expect(block).toHaveLength(0);
+      expect(
+        check.items.some((i) => i.message.includes('embarcado')),
+      ).toBe(true);
+
+      const result = await service.deploy('ENV1', join(realBase, 'patch'), 'web-ui', {
+      confirmCloneCompila: true,
+    });
+      expect(result.ok).toBe(true);
+      expect(advplsRuns[0].command).toBe(embedded);
+    } finally {
+      rmSync(embedded, { force: true });
+    }
+  });
+
+  it('gera script advpls em CP1252 (sem BOM) e aplica o deploy completo', async () => {
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.folder).toBeDefined();
+    expect(result.stamp).toBeDefined();
+
+    // script gravado em CP1252: sem BOM UTF-8 e bytes latinos
+    expect(advplsRuns.length).toBe(3);
+    expect(scriptsSeen.length).toBe(3);
+    for (const bytes of scriptsSeen) {
+      expect(bytes[0]).not.toBe(0xef);
+      expect(bytes[1]).not.toBe(0xbb);
+    }
+    // 1º: autenticação prévia (só a seção [authentication]); 2º: validate; 3º: apply
+    expect(scriptsSeen[0].toString('latin1')).toContain('action=authentication');
+    expect(scriptsSeen[0].toString('latin1')).not.toContain('patchValidate');
+    expect(scriptsSeen[1].toString('latin1')).toContain('patchValidate');
+    expect(scriptsSeen[2].toString('latin1')).toContain('patchApply');
+    // saída verbosa do TDS-CLI habilitada (mesmas mensagens da extensão VS Code)
+    for (const bytes of scriptsSeen) {
+      expect(bytes.toString('latin1')).toContain('showConsoleOutput=true');
+    }
+
+    // compila clonado da produção
+    const compilaRpo = join(base, 'protheus-test', 'compila', 'rpo');
+    expect(readFileSync(join(compilaRpo, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+
+    // pasta nova criada ao lado do RPO de produção com o conteúdo patchado
+    const prodIniPath = join(
+      base,
+      'protheus-test',
+      'prod',
+      'BIN',
+      'appserver.ini',
+    );
+    const content = readFileSync(prodIniPath, 'utf8');
+    const match = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content);
+    expect(match).not.toBeNull();
+    const newFolder = match![1];
+    expect(existsSync(newFolder)).toBe(true);
+    expect(readFileSync(join(newFolder, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+    expect(content).toContain('; comentário preservado');
+    expect(content).toContain('SourcePath=C:\\outro\\rpo');
+    // RpoCustom anda junto com o SourcePath: mesmo diretório, mesmo arquivo
+    expect(content).toContain(`RpoCustom=${join(newFolder, 'custom.rpo')}`);
+    expect(content).not.toContain(
+      join(base, 'protheus-test', 'prod', 'rpo', 'custom.rpo'),
+    );
+
+    // manifest gravado
+    const manifestPath = join(
+      base,
+      'data',
+      'rpo',
+      'ENV1',
+      `rpo_${result.stamp}.json`,
+    );
+    expect(existsSync(manifestPath)).toBe(true);
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      environmentId: string;
+      inis: unknown[];
+      buildKillUsers: boolean;
+      productionHash: string;
+      compilaHashAfter: string;
+    };
+    expect(manifest.environmentId).toBe('ENV1');
+    expect(manifest.inis).toHaveLength(1);
+    expect(manifest.buildKillUsers).toBe(true);
+    // o runner fake não aplica alteração real: compila fica idêntico à produção
+    expect(manifest.productionHash).toBe(manifest.compilaHashAfter);
+
+    // auditoria + notificação
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'rpo.deploy', result: 'success' }),
+    );
+    expect(notify.notify).toHaveBeenCalledWith(
+      'ENV1',
+      'rpo.deploy',
+      true,
+      expect.any(String),
+    );
+  });
+
+  it('rollback reaponta o SourcePath para a pasta do manifest e reinicia', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const rolled = await service.rollback('ENV1', deployed.stamp!);
+
+    expect(rolled.ok).toBe(true);
+    const prodIniPath = join(
+      base,
+      'protheus-test',
+      'prod',
+      'BIN',
+      'appserver.ini',
+    );
+    const content = readFileSync(prodIniPath, 'utf8');
+    expect(content).toContain(
+      `SourcePath=${join(base, 'protheus-test', 'prod', 'rpo')}`,
+    );
+    expect(rolled.log).toContain(prodIniPath);
+  });
+
+  it('aborta com patchValidate exit code != 0 sem promover nada', async () => {
+    // Falha apenas na validação: autenticação prévia passa (exit 0).
+    service.runner = (cmd, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const fail = readFileSync(scriptPath)
+        .toString('latin1')
+        .includes('patchValidate');
+      return Promise.resolve({
+        exitCode: fail ? 7 : 0,
+        stdout: fail ? '[LOG] problema no patch\n' : 'ok',
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('patchValidate');
+    const content = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content).not.toMatch(/rpo_\d/);
+  });
+
+  it('usa patchValidate/patchApply quando o patch é um arquivo .ptm (mesmo com ação compile configurada)', async () => {
+    // Cenário do usuário: config com validateAction/applyAction = 'compile',
+    // mas o patch é um PACOTE DE CORREÇÃO (.ptm). O TDS-CLI exige
+    // patchFile= (actions patchValidate/patchApply) — passar o .ptm na ação
+    // compile gera "You should use program or programList but not both."
+    const patchDir = join(base, 'protheus-test', 'patch-ptm');
+    mkdirSync(patchDir, { recursive: true });
+    const ptm = join(patchDir, 'PACOTE_DE_CORRECAO_000000_DSERTSS1.ptm');
+    writeFileSync(ptm, 'dummy-patch');
+
+    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+
+    expect(result.ok).toBe(true);
+    expect(scriptsSeen.length).toBe(3);
+    const validate = scriptsSeen[1].toString('latin1');
+    const apply = scriptsSeen[2].toString('latin1');
+    expect(validate).toContain('[patchValidate]');
+    expect(validate).toContain('action=patchValidate');
+    expect(validate).toContain(`patchFile=${ptm}`);
+    expect(validate).toContain('localPatch=True');
+    expect(validate).not.toContain('program=');
+    expect(validate).not.toContain('programList');
+    expect(apply).toContain('[patchApply]');
+    expect(apply).toContain('action=patchApply');
+    expect(apply).toContain(`patchFile=${ptm}`);
+    // continua promovendo: pasta nova + ini reescrito
+    const content = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content).toMatch(/rpo_\d{4}-\d{2}-\d{2}_\d{4}/);
+  });
+
+  it('detecta o .ptm dentro da PASTA do pacote de correção (como MATA103)', async () => {
+    // O usuário seleciona a pasta do pacote (ex.: "...\gse atualizações\MATA103")
+    // que contém o .ptm dentro. O deploy deve usar patchValidate/patchApply
+    // apontando para o arquivo de patch, não a ação compile.
+    const packageDir = join(base, 'protheus-test', 'MATA103');
+    mkdirSync(packageDir, { recursive: true });
+    const ptm = join(packageDir, '30152014_dmanmat02-57485_12_1_2510_tttm120_op.ptm');
+    writeFileSync(ptm, 'dummy-patch');
+    writeFileSync(join(packageDir, 'leiame.txt'), 'pacote');
+
+    const result = await service.deploy('ENV1', packageDir, 'web-ui', { confirmCloneCompila: true });
+
+    expect(result.ok).toBe(true);
+    expect(scriptsSeen.length).toBe(3);
+    const validate = scriptsSeen[1].toString('latin1');
+    const apply = scriptsSeen[2].toString('latin1');
+    expect(validate).toContain('action=patchValidate');
+    expect(validate).toContain(`patchFile=${ptm}`);
+    expect(validate).not.toContain('program=');
+    expect(apply).toContain('action=patchApply');
+    expect(apply).toContain(`patchFile=${ptm}`);
+// sem fontes e sem patch deve falhar com mensagem clara
+    // (config real do usuário: validateAction/applyAction = 'compile')
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'compile',
+      applyAction: 'compile',
+    });
+    const emptyDir = join(base, 'protheus-test', 'pasta-vazia');
+    mkdirSync(emptyDir, { recursive: true });
+    writeFileSync(join(emptyDir, 'nada.txt'), 'x');
+    const bad = await service.deploy('ENV1', emptyDir, 'web-ui', { confirmCloneCompila: true });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain('Nenhum fonte');
+  });
+
+  it('com applyOldProgram=true, validação com recursos antigos NÃO aborta e o apply usa applyOldProgram=True', async () => {
+    const ptm = join(base, 'protheus-test', 'patch', 'correcao.ptm');
+    writeFileSync(ptm, 'dummy-patch');
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'patchValidate',
+      applyAction: 'patchApply',
+      applyOldProgram: true,
+    });
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      const script = bytes.toString('latin1');
+      if (script.includes('action=patchValidate')) {
+        return Promise.resolve({
+          exitCode: 5,
+          stdout:
+            '[WARN] Patch validated with problems. There are resources in patch file older than RPO.\n[WARN] Outdated sources and/or resources detected.',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+
+    expect(result.ok).toBe(true);
+    const apply = scriptsSeen[2].toString('latin1');
+    expect(apply).toContain('action=patchApply');
+    expect(apply).toContain('applyOldProgram=True');
+  });
+
+  it('com applyOldProgram DESLIGADO (padrão do VS Code), recursos antigos NÃO abortam e o apply aplica SÓ os novos', async () => {
+    const ptm = join(base, 'protheus-test', 'patch', 'correcao.ptm');
+    writeFileSync(ptm, 'dummy-patch');
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'patchValidate',
+      applyAction: 'patchApply',
+      applyOldProgram: false,
+    });
+    // validação falha com recursos antigos → NÃO é bloqueante
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      const script = bytes.toString('latin1');
+      if (script.includes('action=patchValidate')) {
+        return Promise.resolve({
+          exitCode: 5,
+          stdout: '[WARN] There are resources in patch file older than RPO.',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+
+    expect(result.ok).toBe(true);
+    const apply = scriptsSeen[2].toString('latin1');
+    expect(apply).toContain('action=patchApply');
+    expect(apply).not.toContain('applyOldProgram');
+  });
+
+  it('sem applyOldProgram, validação com ERRO REAL (não recursos antigos) ABORTA o deploy', async () => {
+    const ptm = join(base, 'protheus-test', 'patch', 'correcao.ptm');
+    writeFileSync(ptm, 'dummy-patch');
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      const script = bytes.toString('latin1');
+      if (script.includes('action=patchValidate')) {
+        return Promise.resolve({
+          exitCode: 5,
+          stdout: '[WARN] Build failed: some program error.',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('patchValidate falhou');
+    expect(scriptsSeen.length).toBe(2); // auth + validate, sem apply
+  });
+
+  it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
+    const stops: string[] = [];
+    const starts: string[] = [];
+    const spySc = {
+      query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      start: (name: string) => {
+        starts.push(name);
+        return Promise.resolve({ found: true, state: 'RUNNING' as const });
+      },
+      stop: (name: string) => {
+        stops.push(name);
+        return Promise.resolve({ found: true, state: 'STOPPED' as const });
+      },
+      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    } as unknown as ScService;
+    service = new RpoDeployService(
+      spySc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({
+        exitCode: 13,
+        stdout: '[ERR] usuario ou senha invalidos',
+        stderr: '',
+      });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/autentica/i);
+    expect(stops).toHaveLength(0);
+    expect(starts).toHaveLength(0);
+    const content = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content).not.toMatch(/rpo_\d/);
+
+    // log de deploy gravado com o erro (base da tela de progresso)
+    const logDir = join(base, 'data', 'rpo-logs', 'ENV1');
+    expect(existsSync(logDir)).toBe(true);
+    const logName = readdirSync(logDir)[0];
+    const logText = readFileSync(join(logDir, logName), 'utf8');
+    expect(logText).toMatch(/ERRO: Autentica/);
+    expect(logText).toContain('usuario ou senha invalidos');
+  });
+
+  it('deployLog devolve o stamp e as linhas do deploy mais recente', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const log = await service.deployLog('ENV1');
+    expect(log.ok).toBe(true);
+    expect(log.stamp).toBe(deployed.stamp);
+    expect(log.lines).toContain('Deploy iniciado');
+    expect(log.lines).toContain('Deploy concluído');
+  });
+
+  it('cria a pasta nova AO LADO (mesmo nível) quando o RPO atual já é pasta de deploy', async () => {
+    // Cenário do usuário: RPO atual é "...\apo\apo_exclusivo\apo_<stamp1>\apo_<stamp2>"
+    // (aninhado por deploys antigos); o próximo deploy deve virar
+    // "...\apo\apo_exclusivo\apo_<stamp3>", NUNCA mais um nível de aninhamento.
+    const realBase4 = join(base, 'protheus-test4');
+    const oldDeploy = join(
+      realBase4,
+      'apo',
+      'apo_exclusivo',
+      'apo_2026-08-19_1710',
+      'apo_2026-08-19_1810',
+    );
+    const absProdIni4 = join(realBase4, 'apo', 'BIN', 'appserver.ini');
+    mkdirSync(join(realBase4, 'apo', 'BIN'), { recursive: true });
+    mkdirSync(oldDeploy, { recursive: true });
+    writeFileSync(join(oldDeploy, 'dominio.rpo'), 'RPO-PROD');
+    writeFileSync(
+      absProdIni4,
+      '[General]\r\nPort=9006\r\n[ENV1]\r\nSourcePath=' + oldDeploy + '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [absProdIni4];
+    cfgObj.prodServices = ['prodsvc'];
+    cfgObj.iniServices = { [absProdIni4]: 'prodsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+    // a pasta nova fica no primeiro ancestral que NÃO é pasta de deploy
+    expect(dirname(result.folder!)).toBe(
+      join(realBase4, 'apo', 'apo_exclusivo'),
+    );
+    expect(result.folder).not.toMatch(/rpo_\d.*rpo_\d/);
+    expect(existsSync(result.folder!)).toBe(true);
+
+    const content = readFileSync(absProdIni4, 'utf8');
+    expect(content).toContain(`SourcePath=${result.folder}`);
+    // o deploy anterior NÃO virou pai do novo
+    expect(content).not.toMatch(/apo_\d{4}-\d{2}-\d{2}_\d{4}.{0,80}apo_\d{4}-\d{2}-\d{2}_\d{4}/);
+  });
+
+  it('aborta quando os RPOs dos caminhos distintos já estão divergentes', async () => {
+    const realBase = join(base, 'protheus-test');
+    const absProdIni2 = join(realBase, 'prod2', 'BIN', 'appserver.ini');
+    const absProdRpo2 = join(realBase, 'prod2', 'rpo');
+    mkdirSync(join(realBase, 'prod2', 'BIN'), { recursive: true });
+    mkdirSync(absProdRpo2, { recursive: true });
+    writeFileSync(join(absProdRpo2, 'dominio.rpo'), 'RPO-DIVERGENTE');
+    writeFileSync(
+      absProdIni2,
+      '[General]\r\nPort=9004\r\n[ENV1]\r\nSourcePath=' + absProdRpo2 + '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(realBase);
+    cfgObj.prodInis = [cfgObj.prodInis[0], absProdIni2];
+    cfgObj.prodServices = ['prodsvc', 'prodsvc2'];
+    cfgObj.iniServices = {
+      ...cfgObj.iniServices,
+      [absProdIni2]: 'prodsvc2',
+    };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/diverg/i);
+    const content = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content).not.toMatch(/rpo_\d/);
+  });
+
+  it('deploy com restart adiado grava restartPending e restartNow reinicia', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { restart: false, confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+    expect(deployed.restartPending).toBe(true);
+
+    const manifest = await service.loadManifest('ENV1', deployed.stamp!);
+    expect(manifest?.restartPending).toBe(true);
+    expect(manifest?.restartedAt).toBeUndefined();
+
+    const restarted = await service.restartNow('ENV1', deployed.stamp!);
+    expect(restarted.ok).toBe(true);
+
+    const after = await service.loadManifest('ENV1', deployed.stamp!);
+    expect(after?.restartPending).toBe(false);
+    expect(after?.restartedAt).toBeDefined();
+  });
+
+  it('restartNow recusa um manifest sem reinício pendente', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const restarted = await service.restartNow('ENV1', deployed.stamp!);
+    expect(restarted.ok).toBe(false);
+    expect(restarted.error).toMatch(/pendente/i);
+  });
+
+  it('discover detecta caminhos distintos e sincronizados', async () => {
+    const discovery = await service.discover('ENV1');
+    expect(discovery.configured).toBe(true);
+    expect(discovery.distinct).toHaveLength(1);
+    expect(discovery.distinct[0].folder).toBe(
+      join(base, 'protheus-test', 'prod', 'rpo'),
+    );
+    expect(discovery.divergent).toBe(false);
+    expect(discovery.ok).toBe(true);
+  });
+
+  it('retorna check sem configuração com bloqueio', async () => {
+    const noConfig = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      makeSettings(),
+      notify as unknown as NotifyService,
+    );
+    noConfig.runner = service.runner;
+    pacaConfig.dataDir = join(base, 'data');
+
+    const check = await noConfig.check('ENV1');
+    expect(check.configured).toBe(false);
+    expect(check.ok).toBe(false);
+    expect(check.items[0].level).toBe('block');
+  });
+
+  it('stampNow gera rpo_AAAA-MM-DD_HHMM', () => {
+    const stamp = stampNow();
+    expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}_\d{4}$/);
+  });
+
+  it('rpoFolderNameFor herda o prefixo da pasta antiga antes do "_"', () => {
+    expect(rpoFolderNameFor('C:\\TOTVS\\Protheus\\apo\\apo_exclusivo', '2026-08-19_0506')).toBe(
+      'apo_2026-08-19_0506',
+    );
+    expect(rpoFolderNameFor('C:\\TOTVS\\Protheus\\apo', '2026-08-19_0506')).toBe(
+      'apo_2026-08-19_0506',
+    );
+    expect(rpoFolderNameFor('C:\\rpo', '2026-08-19_0506')).toBe(
+      'rpo_2026-08-19_0506',
+    );
+  });
+
+  it('preserva bytes CP1252 não-ASCII ao reescrever o ini de produção', async () => {
+    const prodIniPath = join(
+      base,
+      'protheus-test',
+      'prod',
+      'BIN',
+      'appserver.ini',
+    );
+    const prodRpo = join(base, 'protheus-test', 'prod', 'rpo');
+    // '—' (0x97) e 'ç'/'ã' só decodificam certo como CP1252; como UTF-8
+    // (bug antigo) o 0x97 sozinho é sequência inválida e vira U+FFFD.
+    const original =
+      '; Configuração de produção — não remover\r\n' +
+      '[General]\r\nBuildKillUsers=1\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+      prodRpo +
+      '\r\n[ENV2]\r\nSourcePath=C:\\outro\\rpo\r\n';
+    writeFileSync(prodIniPath, iconv.encode(original, 'cp1252'));
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(true);
+    const rewritten = iconv.decode(readFileSync(prodIniPath), 'cp1252');
+    expect(rewritten).toContain('; Configuração de produção — não remover');
+    expect(rewritten).not.toContain('\uFFFD');
+  });
+
+  it('cria uma pasta de RPO separada para cada prodIni com localização própria', async () => {
+    const realBase2 = join(base, 'protheus-test2');
+    const absProdIni2 = join(realBase2, 'prod', 'BIN', 'appserver.ini');
+    const absProdRpo2 = join(realBase2, 'prod', 'rpo');
+    mkdirSync(join(realBase2, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(absProdRpo2, { recursive: true });
+    // Mesmo conteúdo do RPO de prod (necessário: a checagem de divergência
+    // exige RPOs sincronizados entre os caminhos distintos).
+    writeFileSync(join(absProdRpo2, 'dominio.rpo'), 'RPO-PROD');
+    mkdirSync(join(absProdRpo2, 'sub'), { recursive: true });
+    writeFileSync(join(absProdRpo2, 'sub', 'lib.dll'), 'LIB-PROD');
+    writeFileSync(
+      absProdIni2,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' + absProdRpo2 + '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [cfgObj.prodInis[0], absProdIni2];
+    cfgObj.iniServices = {
+      ...cfgObj.iniServices,
+      [absProdIni2]: 'prodsvc2',
+    };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+
+    const content1 = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    const content2 = readFileSync(absProdIni2, 'utf8');
+    const m1 = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content1);
+    const m2 = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content2);
+    expect(m1).not.toBeNull();
+    expect(m2).not.toBeNull();
+    const folder1 = m1![1];
+    const folder2 = m2![1];
+
+    expect(folder1).not.toBe(folder2);
+    expect(dirname(folder1)).toBe(join(base, 'protheus-test', 'prod', 'rpo'));
+    expect(dirname(folder2)).toBe(join(realBase2, 'prod', 'rpo'));
+    // folder2 recebe uma cópia do compila (patchado), não do RPO original
+    // do 2º prodIni — o compila só é sincronizado a partir do prod[0].
+    expect(readFileSync(join(folder2, 'dominio.rpo'), 'utf8')).toBe('RPO-PROD');
+  });
+
+  it('cria a pasta nova DENTRO do RPO antigo herdando o nome dele', async () => {
+    // Cenário do usuário: RPO antigo em "...\apo\apo_exclusivo" vira
+    // "...\apo\apo_exclusivo\apo_<stamp>".
+    const realBase3 = join(base, 'protheus-test3');
+    const absProdIni3 = join(realBase3, 'apo', 'BIN', 'appserver.ini');
+    const absProdRpo3 = join(realBase3, 'apo', 'apo_exclusivo');
+    mkdirSync(join(realBase3, 'apo', 'BIN'), { recursive: true });
+    mkdirSync(absProdRpo3, { recursive: true });
+    writeFileSync(join(absProdRpo3, 'dominio.rpo'), 'RPO-PROD');
+    writeFileSync(
+      absProdIni3,
+      '[General]\r\nPort=9005\r\n[ENV1]\r\nSourcePath=' +
+        absProdRpo3 +
+        '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [absProdIni3];
+    cfgObj.prodServices = ['prodsvc'];
+    cfgObj.iniServices = { [absProdIni3]: 'prodsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+
+    const content = readFileSync(absProdIni3, 'utf8');
+    const match = /SourcePath=(.*apo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content);
+    expect(match).not.toBeNull();
+    const newFolder = match![1];
+    expect(newFolder).toBe(join(absProdRpo3, `apo_${result.stamp}`));
+    expect(dirname(newFolder)).toBe(absProdRpo3);
+    expect(existsSync(newFolder)).toBe(true);
+    expect(readFileSync(join(newFolder, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+  });
+
+  it('reverte o deploy quando um prodIni fica sem seção do ambiente entre o check() e a reescrita', async () => {
+    // check() e resolveProd() leem os inis em momentos diferentes (com o
+    // patchValidate/patchApply do advpls no meio, minutos de intervalo);
+    // simula esse race esvaziando o 2º ini e forçando check() a "passar"
+    // como se tivesse sido lido antes da edição externa.
+    const realBase2 = join(base, 'protheus-test2');
+    const absProdIni2 = join(realBase2, 'prod', 'BIN', 'appserver.ini');
+    mkdirSync(join(realBase2, 'prod', 'BIN'), { recursive: true });
+    writeFileSync(absProdIni2, '[General]\r\nPort=9003\r\n');
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [cfgObj.prodInis[0], absProdIni2];
+    cfgObj.iniServices = {
+      ...cfgObj.iniServices,
+      [absProdIni2]: 'prodsvc2',
+    };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+    service.check = () =>
+      Promise.resolve({ ok: true, configured: true, items: [] });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.rolledBack).toBe(true);
+    expect(result.error).toContain(absProdIni2);
+
+    const content1 = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content1).not.toMatch(/rpo_\d/);
+  });
+
+  it('rejeita um segundo deploy do mesmo ambiente enquanto o primeiro está em andamento', async () => {
+    let runnerEntered: () => void;
+    const entered = new Promise<void>((resolve) => {
+      runnerEntered = resolve;
+    });
+    let releaseFirstRun: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirstRun = resolve;
+    });
+    let calls = 0;
+    service.runner = async () => {
+      calls += 1;
+      if (calls === 1) {
+        runnerEntered();
+        await gate;
+      }
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+
+    const first = service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    await entered;
+
+    const second = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(second.ok).toBe(false);
+    expect(second.error).toContain('em andamento');
+    expect(second.rolledBack).toBeUndefined();
+
+    releaseFirstRun!();
+    const firstResult = await first;
+    expect(firstResult.ok).toBe(true);
+  });
+
+  it('libera o lock após o deploy terminar, permitindo o próximo', async () => {
+    const first = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(first.ok).toBe(true);
+
+    const second = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(second.ok).toBe(true);
+    expect(second.error).toBeUndefined();
+  });
+
+  it('compila divergente sem confirmação: pede confirmação e não toca em nada', async () => {
+    const patch = join(base, 'protheus-test', 'patch');
+    const compilaRpo = join(base, 'protheus-test', 'compila', 'rpo');
+    const prodRpo = join(base, 'protheus-test', 'prod', 'rpo');
+
+    // fakeSc local registra paradas/subidas
+    const calls: string[] = [];
+    const trackedSc = {
+      query: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      start: () => {
+        calls.push('start');
+        return Promise.resolve({ found: true, state: 'RUNNING' as const });
+      },
+      stop: () => {
+        calls.push('stop');
+        return Promise.resolve({ found: true, state: 'STOPPED' as const });
+      },
+      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    } as unknown as ScService;
+    const svc = new RpoDeployService(
+      trackedSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    svc.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await svc.deploy('ENV1', patch, 'web-ui', {});
+
+    expect(result.ok).toBe(false);
+    expect(result.requireConfirmation).toBeDefined();
+    expect(result.requireConfirmation!.type).toBe('cloneCompila');
+    expect(result.error).toMatch(/diferente do principal/i);
+    // nada foi tocado: compila continua divergente, produção intacta e
+    // nenhum serviço foi parado/subido
+    expect(readFileSync(join(compilaRpo, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-COMPILA-DIVERGENTE',
+    );
+    expect(readFileSync(join(prodRpo, 'dominio.rpo'), 'utf8')).toBe('RPO-PROD');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('compila sincronizado com a produção: pula a clonagem e segue direto', async () => {
+    const patch = join(base, 'protheus-test', 'patch');
+    const compilaRpo = join(base, 'protheus-test', 'compila', 'rpo');
+    // compila IDÊNTICO à produção
+    mkdirSync(join(compilaRpo, 'sub'), { recursive: true });
+    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-PROD');
+    writeFileSync(join(compilaRpo, 'sub', 'lib.dll'), 'LIB-PROD');
+
+    // fakeSc local registra paradas/subidas do compila
+    const calls: string[] = [];
+    const trackedSc = {
+      query: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      start: () => {
+        calls.push('start');
+        return Promise.resolve({ found: true, state: 'RUNNING' as const });
+      },
+      stop: () => {
+        calls.push('stop');
+        return Promise.resolve({ found: true, state: 'STOPPED' as const });
+      },
+      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    } as unknown as ScService;
+    const svc = new RpoDeployService(
+      trackedSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    svc.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      scriptsSeen.push(readFileSync(scriptPath));
+      return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+    };
+
+    const result = await svc.deploy('ENV1', patch, 'web-ui', {});
+
+    expect(result.ok).toBe(true);
+    // nenhum serviço foi parado/subido: clonagem dispensada
+    expect(calls).toHaveLength(0);
+    // patch aplicado no compila (que segue sincronizado + patch)
+    const applied = readFileSync(
+      join(base, 'protheus-test', 'compila', 'rpo', 'dominio.rpo'),
+      'utf8',
+    );
+    expect(applied).toContain('RPO-PROD');
+    // promoção normal acontece
+    expect(result.folder).toBeDefined();
+    expect(result.stamp).toBeDefined();
+  });
+
+  it('compila divergente com confirmação: clona a produção e aplica o patch', async () => {
+    const patch = join(base, 'protheus-test', 'patch');
+    const compilaRpo = join(base, 'protheus-test', 'compila', 'rpo');
+
+    // fakeSc local registra paradas/subidas do compila
+    const calls: string[] = [];
+    const trackedSc = {
+      query: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      start: () => {
+        calls.push('start');
+        return Promise.resolve({ found: true, state: 'RUNNING' as const });
+      },
+      stop: () => {
+        calls.push('stop');
+        return Promise.resolve({ found: true, state: 'STOPPED' as const });
+      },
+      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    } as unknown as ScService;
+    const svc = new RpoDeployService(
+      trackedSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    svc.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      scriptsSeen.push(readFileSync(scriptPath));
+      return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+    };
+
+    const result = await svc.deploy('ENV1', patch, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(true);
+    // compila clonado da produção antes de aplicar
+    expect(readFileSync(join(compilaRpo, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+    // serviços do compila foram parados e subidos
+    expect(calls).toEqual(['stop', 'start']);
+  });
+});

@@ -1,0 +1,98 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Logger,
+  Param,
+  Post,
+  BadRequestException,
+} from '@nestjs/common';
+import { ScheduleRepository } from '../persistence';
+
+const ALLOWED_ACTIONS = ['start', 'stop', 'restart', 'patch', 'rpoDeploy'];
+
+@Controller('api/schedules')
+export class SchedulesController {
+  private readonly logger = new Logger(SchedulesController.name);
+
+  constructor(private readonly schedules: ScheduleRepository) {}
+
+  @Get()
+  list() {
+    return this.schedules.list();
+  }
+
+  @Post()
+  create(
+    @Body()
+    body: {
+      name?: string;
+      environmentId?: string;
+      action?: string;
+      scheduledFor?: string;
+      payload?: {
+        patchPath?: string;
+        targetPath?: string;
+        environmentId?: string;
+      };
+    },
+  ) {
+    const environmentId = body.environmentId?.trim();
+    const action = body.action?.trim();
+    const scheduledFor = body.scheduledFor?.trim();
+
+    if (!environmentId || !action || !scheduledFor) {
+      throw new BadRequestException(
+        'Informe "environmentId", "action" e "scheduledFor".',
+      );
+    }
+    if (!ALLOWED_ACTIONS.includes(action)) {
+      throw new BadRequestException(
+        `Ação inválida: "${action}". Use: ${ALLOWED_ACTIONS.join(', ')}.`,
+      );
+    }
+    if (Number.isNaN(Date.parse(scheduledFor))) {
+      throw new BadRequestException('Data inválida em "scheduledFor".');
+    }
+    if (
+      action === 'patch' &&
+      (!body.payload?.patchPath?.trim() || !body.payload?.targetPath?.trim())
+    ) {
+      throw new BadRequestException(
+        'Para a ação "patch" informe payload.patchPath e payload.targetPath.',
+      );
+    }
+    if (
+      action === 'rpoDeploy' &&
+      (!body.payload?.patchPath?.trim() || !body.payload?.environmentId?.trim())
+    ) {
+      throw new BadRequestException(
+        'Para a ação "rpoDeploy" informe payload.environmentId e payload.patchPath.',
+      );
+    }
+
+    const id = this.schedules.create({
+      name: body.name?.trim() || `${action} ${environmentId}`,
+      environmentId,
+      action,
+      scheduledFor: new Date(scheduledFor).toISOString(),
+      payload:
+        action === 'patch' || action === 'rpoDeploy' ? body.payload : undefined,
+    });
+    this.logger.log(
+      `Agendamento #${id} criado: ${action} em ${environmentId} para ${scheduledFor}.`,
+    );
+    return { ok: true, id };
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string) {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId)) {
+      throw new BadRequestException('Identificador inválido.');
+    }
+    const removed = this.schedules.remove(numericId);
+    return { ok: removed, id: numericId };
+  }
+}

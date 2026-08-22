@@ -1,0 +1,155 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Injectable, Logger } from '@nestjs/common';
+import type { ServiceStateEnum } from './ini-file';
+import { pacaConfig } from '../config/paca.config';
+
+const execFileAsync = promisify(execFile);
+
+const STATE_MAP: Record<string, ServiceStateEnum> = {
+  '4': 'RUNNING',
+  '1': 'STOPPED',
+  '2': 'START_PENDING',
+  '3': 'STOP_PENDING',
+  '7': 'PAUSED',
+  '5': 'CONTINUE_PENDING',
+  '6': 'PAUSE_PENDING',
+};
+
+export interface ScQueryResult {
+  found: boolean;
+  state: ServiceStateEnum;
+}
+
+@Injectable()
+export class ScService {
+  private readonly logger = new Logger(ScService.name);
+
+  async query(serviceName: string): Promise<ScQueryResult> {
+    try {
+      const { stdout } = await execFileAsync(pacaConfig.scExecutable, [
+        'query',
+        serviceName,
+      ]);
+      return { found: true, state: this.parseState(stdout) };
+    } catch (error) {
+      const code = (error as { code?: string | number })?.code;
+      if (typeof code === 'number' && (code === 1060 || code === 1)) {
+        return { found: false, state: 'UNKNOWN' };
+      }
+      this.logger.debug(
+        `sc query falhou para "${serviceName}": ${String(error)}`,
+      );
+      return { found: false, state: 'UNKNOWN' };
+    }
+  }
+
+  parseState(output: string): ServiceStateEnum {
+    const statePattern =
+      /:\s*(\d+)\s+(RUNNING|STOPPED|START_PENDING|STOP_PENDING|PAUSED|CONTINUE_PENDING|PAUSE_PENDING)/;
+    const wordPattern =
+      /:\s*(RUNNING|STOPPED|START_PENDING|STOP_PENDING|PAUSED|CONTINUE_PENDING|PAUSE_PENDING)/;
+    for (const line of output.split(/\r?\n/)) {
+      const match = line.match(statePattern);
+      if (match && STATE_MAP[match[1]]) {
+        return STATE_MAP[match[1]];
+      }
+      const wordMatch = line.match(wordPattern);
+      if (wordMatch) {
+        return wordMatch[1] as ServiceStateEnum;
+      }
+    }
+    return 'UNKNOWN';
+  }
+
+  /**
+   * Encontra o nome real de um serviço Windows a partir da pasta onde o
+   * executável do componente está instalado (usado quando o nome do serviço
+   * no INI não casa com o serviço registrado no Windows).
+   */
+  async resolveServiceByPath(folderPath: string): Promise<string | null> {
+    const folder = folderPath.trim().replace(/\\+$/, '').toLowerCase();
+    if (!folder) {
+      return null;
+    }
+    try {
+      const { stdout } = await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-CimInstance Win32_Service | Select-Object Name,PathName | ConvertTo-Json -Compress',
+      ]);
+      const parsed = JSON.parse(stdout) as unknown;
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of arr as Array<{ Name?: string; PathName?: string }>) {
+        if (!item || !item.Name || !item.PathName) {
+          continue;
+        }
+        const path = String(item.PathName).replace(/"/g, '').toLowerCase();
+        if (path === folder || path.startsWith(folder + '\\')) {
+          return String(item.Name);
+        }
+      }
+    } catch (error) {
+      this.logger.debug(
+        `Falha ao enumerar serviços por caminho: ${String(error)}`,
+      );
+    }
+    return null;
+  }
+
+  async start(serviceName: string, timeoutMs = 45_000): Promise<ScQueryResult> {
+    try {
+      await execFileAsync(pacaConfig.scExecutable, ['start', serviceName]);
+    } catch (error) {
+      const code = (error as { code?: string | number })?.code;
+      if (typeof code !== 'number' || code !== 1056) {
+        throw error;
+      }
+      // 1056 = serviço já estava em execução: segue para aguardar RUNNING
+    }
+    return this.waitForState(serviceName, 'RUNNING', timeoutMs);
+  }
+
+  async stop(serviceName: string, timeoutMs = 45_000): Promise<ScQueryResult> {
+    try {
+      await execFileAsync(pacaConfig.scExecutable, ['stop', serviceName]);
+    } catch (error) {
+      const code = (error as { code?: string | number })?.code;
+      if (typeof code !== 'number' || code !== 1062) {
+        throw error;
+      }
+      // 1062 = serviço já estava parado: segue para aguardar STOPPED
+    }
+    return this.waitForState(serviceName, 'STOPPED', timeoutMs);
+  }
+
+  async restart(
+    serviceName: string,
+    timeoutMs = 90_000,
+  ): Promise<ScQueryResult> {
+    await this.stop(serviceName, timeoutMs / 2);
+    return this.start(serviceName, timeoutMs / 2);
+  }
+
+  private async waitForState(
+    serviceName: string,
+    target: ServiceStateEnum,
+    timeoutMs: number,
+  ): Promise<ScQueryResult> {
+    const startedAt = Date.now();
+    let last: ScQueryResult = { found: false, state: 'UNKNOWN' };
+    while (Date.now() - startedAt < timeoutMs) {
+      last = await this.query(serviceName);
+      if (!last.found || last.state === target) {
+        return last;
+      }
+      await sleep(2_000);
+    }
+    return last;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
