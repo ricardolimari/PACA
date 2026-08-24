@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PACA — Protheus Administration &amp; Control Assistant</title>
+    <title>PACA - Protheus Administration &amp; Control Assistant</title>
     <style>
       /* ============================================================
          PACA UI — dashboard com sidebar.
@@ -166,6 +166,11 @@
       }
       #theme-toggle:hover { color: var(--text); border-color: var(--border-2); }
       .side-foot .version { color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
+      /* ============================================================
+         Mobile menu defaults (hidden by default, shown in @media mobile)
+         ============================================================ */
+      .menu-toggle { display: none; }
+      .sidebar-backdrop { display: none; }
       /* ============================================================
          Conteúdo
          ============================================================ */
@@ -423,7 +428,7 @@
       .env-table tbody tr.row-warn { border-left-color: var(--warn); background: var(--warn-bg); }
       .env-table tbody tr:hover { background: var(--panel-2); }
       .env-name { font-weight: 600; font-size: 13px; }
-      .env-meta { color: var(--faint); font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
+      .env-meta { color: var(--muted); font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
       .type-tag {
         display: inline-block;
         padding: 2px 7px;
@@ -433,9 +438,29 @@
         color: var(--accent);
         background: var(--accent-dim);
       }
-      .cell-actions { white-space: nowrap; }
-      .cell-actions .btn-group { display: inline-flex; gap: 6px; }
-      table.sched {
+      /* Improved contrast for environment cards */
+      .env-table tbody tr { border-left: 3px solid transparent; }
+      .env-table tbody tr.row-critical { border-left-color: var(--critical); background: var(--critical-bg); }
+      .env-table tbody tr.row-warn { border-left-color: var(--warn); background: var(--warn-bg); }
+      .env-table tbody tr:hover { background: var(--panel-2); }
+      /* Mobile card improvements */
+      @media (max-width: 768px) {
+        .env-table tbody tr {
+          margin-bottom: 10px;
+          padding: 12px;
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          background: var(--panel);
+          box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+        .env-table td {
+          padding: 8px 0;
+          border-color: var(--border);
+        }
+        .env-name { color: var(--text); }
+        .env-meta { color: var(--muted); }
+        .type-tag { background: var(--accent-dim); color: var(--accent); }
+      }
         width: 100%;
         border-collapse: collapse;
         font-size: 12px;
@@ -549,12 +574,137 @@
         .quick-grid, .stat-grid { grid-template-columns: repeat(2, 1fr); }
         .dash-grid { grid-template-columns: 1fr; }
       }
+
+      @media (max-width: 768px) {
+        :root { font-size: 13px; }
+        main { padding: 16px 16px 32px; }
+        .sidebar {
+          position: fixed;
+          top: 0;
+          left: 0;
+          bottom: 0;
+          width: 280px;
+          max-width: 85vw;
+          z-index: 100;
+          transform: translateX(-100%);
+          transition: transform 0.3s ease;
+          height: 100vh;
+          overflow-y: auto;
+          border-right: 1px solid var(--border);
+          padding: 16px 12px;
+          gap: 4px;
+        }
+        .sidebar.open {
+          transform: translateX(0);
+        }
+        .sidebar-backdrop {
+          display: none;
+          position: fixed;
+          inset: 0;
+          background: rgba(2, 6, 23, 0.7);
+          z-index: 99;
+        }
+        .sidebar-backdrop.open {
+          display: block;
+        }
+        .sidebar nav { flex-direction: column; gap: 2px; }
+        .nav-item { padding: 14px 12px; font-size: 14px; min-height: 48px; }
+        .sidebar .brand { padding: 4px 8px 16px; }
+        .sidebar .brand .brand-logo { height: 64px; }
+        .sidebar .brand .tag { font-size: 11px; }
+        .side-foot { flex-direction: column; gap: 8px; }
+        #theme-toggle { width: 100%; text-align: center; }
+        .menu-toggle {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 44px;
+          height: 44px;
+          background: var(--panel);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          color: var(--text);
+        }
+        .menu-toggle:hover { background: var(--panel-2); }
+        .quick-grid, .stat-grid { grid-template-columns: 1fr; }
+        .hero { flex-direction: column; align-items: flex-start; gap: 8px; }
+        .hero .actions { width: 100%; justify-content: stretch; }
+        .hero .actions button { flex: 1; text-align: center; }
+        .page-head { flex-direction: column; align-items: flex-start; }
+        .page-head .actions { width: 100%; justify-content: stretch; }
+        .page-head .actions button { flex: 1; text-align: center; }
+        .bulk-actions { flex-direction: column; width: 100%; }
+        .bulk-actions button { width: 100%; text-align: center; }
+        .row, .path-row { flex-direction: column; align-items: stretch; }
+        .path-label { width: 100%; text-align: left; margin-bottom: 4px; }
+        .path-group { width: 100%; min-width: 0; }
+        .form-row { flex-direction: column; align-items: stretch; }
+        .form-row .path-group { min-width: 0; width: 100%; }
+        .modal-box { width: 96vw; max-height: 90vh; padding: 14px; }
+        .confirm-foot { flex-direction: column-reverse; }
+        .confirm-foot button { width: 100%; }
+        .cardActions button { width: 100%; margin-bottom: 6px; }
+        .cell-actions { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+        .cell-actions .btn-group { flex-direction: column; width: 100%; }
+        .cell-actions .btn-group button { width: 100%; text-align: center; }
+        .sched-form { flex-direction: column; align-items: stretch; }
+        .sched-form input, .sched-form select { width: 100%; min-width: 0; }
+        .sched-form button { width: 100%; }
+        .quick-card { padding: 14px; }
+      }
+
+      @media (max-width: 480px) {
+        :root { font-size: 12px; }
+        main { padding: 12px 10px 24px; }
+        .sidebar { padding: 8px 6px; }
+        .sidebar .brand h1 { font-size: 16px; }
+        .sidebar .brand .brand-logo { height: 56px; }
+        .nav-item { padding: 12px 10px; font-size: 13px; min-height: 44px; }
+        .stat-card { padding: 10px 12px; }
+        .stat-num { font-size: 22px; }
+        .panel { padding: 10px; }
+        .panel-head h3 { font-size: 13px; }
+        .env-table, .env-table thead { display: block; }
+        .env-table thead { display: none; }
+        .env-table tbody { display: block; }
+        .env-table tr { display: block; margin-bottom: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+        .env-table td { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); text-align: right; }
+        .env-table td:last-child { border-bottom: none; }
+        .env-table td::before { content: attr(data-label); font-weight: 600; color: var(--muted); text-align: left; }
+        .env-name { font-size: 13px; }
+        .env-meta { font-size: 11px; }
+        .type-tag { font-size: 10px; padding: 1px 5px; }
+        .pill { font-size: 10px; padding: 2px 6px; }
+        .page-head h2 { font-size: 18px; }
+        .page-desc { font-size: 12px; }
+        .btn-group { flex-direction: column; width: 100%; }
+        .btn-group button { width: 100%; text-align: center; min-height: 44px; }
+        button { min-height: 44px; padding: 10px 14px; }
+        button.small { min-height: 36px; padding: 6px 10px; }
+        input, select { min-height: 44px; padding: 10px; font-size: 16px; }
+        .modal-box { width: 100vw; max-width: 100vw; border-radius: 0; max-height: 100vh; height: 100vh; padding: 16px 12px; }
+        .confirm-detail { font-size: 11px; padding: 8px 10px; }
+        .quick-grid, .stat-grid { grid-template-columns: 1fr; }
+        .dash-grid { grid-template-columns: 1fr; }
+        .quick-card { padding: 12px; }
+        .feed-item { flex-wrap: wrap; gap: 6px; }
+        .feed-target { flex-basis: 100%; margin-top: 4px; }
+        .progress-wrap { flex-direction: column; align-items: stretch; }
+        .progress-text { text-align: center; }
+        .side-foot { flex-direction: column; gap: 8px; }
+        #theme-toggle { width: 100%; text-align: center; }
+      }
+
+      /* Table responsive data labels */
+      @media (max-width: 768px) {
+        .env-table td[data-label]::before { content: attr(data-label); }
+      }
     </style>
   </head>
   <body>
     <aside class="sidebar">
 <div class="brand">
-        <img src="/logo.png" alt="PACA" style="height:72px">
+        <img src="/logo.png" alt="PACA" style="height:80px;display:block;margin-bottom:6px;">
         <span class="tag">Protheus Administration & Control Assistant</span>
       </div>
       <nav aria-label="Navegação principal">
@@ -572,11 +722,11 @@
         </button>
         <button class="nav-item" data-page="patch">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4-8-4z"/><path d="M4 7v10l8 4 8-4V7M12 11v10"/></svg>
-          Patch
+          Binários
         </button>
         <button class="nav-item" data-page="rpo">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
-          Deploy RPO
+          Parch
         </button>
         <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
@@ -597,7 +747,12 @@
       </div>
     </aside>
 
-    <main>
+<main>
+      <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false" aria-controls="sidebar">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
       <div class="status-line" id="status">Nenhuma varredura ainda.</div>
       <div id="action-progress" class="progress-wrap hidden">
         <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
@@ -616,13 +771,13 @@
             <button id="dash-refresh" class="ghost">Atualizar estados</button>
             <button class="ghost" data-goto="config">Configurar pastas</button>
           </div>
-</div>
+        </div>
 
         <div class="stat-grid">
           <div class="stat-card"><div class="stat-num" id="stat-total">—“</div><div class="stat-label">Ambientes</div></div>
           <div class="stat-card ok"><div class="stat-num" id="stat-running">—“</div><div class="stat-label">Em execução</div></div>
           <div class="stat-card bad"><div class="stat-num" id="stat-stopped">—“</div><div class="stat-label">Parados</div></div>
-          <div class="stat-card warn"><div class="stat-num" id="stat-pending">—“</div><div class="stat-label">Com pendõÂªncia</div></div>
+          <div class="stat-card warn"><div class="stat-num" id="stat-pending">—“</div><div class="stat-label">Com pendência</div></div>
           <div class="stat-card"><div class="stat-num" id="stat-sched">—“</div><div class="stat-label">Agendamentos</div></div>
         </div>
 
@@ -691,11 +846,11 @@
         <div id="sched-body" class="empty">Nenhum agendamento.</div>
       </section>
 
-      <!-- ==================== Patch ==================== -->
+      <!-- ==================== Binários ==================== -->
       <section id="patch" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Patch</h2>
+            <h2>Binários</h2>
             <p class="page-desc">Aplicar atualizações de binários no AppServer de compilação. Backups automáticos antes de cada substituição.</p>
           </div>
         </div>
@@ -725,11 +880,11 @@
         </div>
       </section>
 
-      <!-- ==================== Deploy RPO ==================== -->
+      <!-- ==================== Parch ==================== -->
       <section id="rpo" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Deploy RPO</h2>
+            <h2>Parch</h2>
             <p class="page-desc">Aplica um patch no ambiente de compilação, valida, e só promove pra produção se tudo passar. Ordem das etapas: <strong>compila  →  validar  →  aplicar  →  clonar RPO patchado  →  reapontar produção  →  reiniciar</strong>. Se algo falhar depois da promoção, o rollback é automático.</p>
           </div>
         </div>
@@ -741,71 +896,7 @@
             <select id="rpo-env" disabled title="Escanee ambientes primeiro"></select>
             <button id="rpo-load-config" class="ghost small">Carregar configuração</button>
           </div>
-          <p class="field-hint">Escolha qual ambiente (já escaneado em Configurações) voc� quer configurar ou implantar. Cada ambiente guarda sua própria configuração de deploy.</p>
-        </div>
-
-        <div id="rpo-config-panel" class="hidden">
-          <div class="config-section">
-            <h3>2. Configuração <span class="h3-note">— defina uma vez por ambiente</span></h3>
-
-            <div class="form-row">
-              <span class="path-label">AppServer de compilação</span>
-              <select id="rpo-compila" class="rpo-select"></select>
-            </div>
-            <p class="field-hint">O appserver de teste/homologação onde o patch é aplicado e validado <strong>antes</strong> de ir para produção. Nunca deve ser o próprio appserver de produção.</p>
-
-            <div class="form-row">
-              <span class="path-label">Servidor (host:porta)</span>
-              <input type="text" id="rpo-server" value="localhost" style="flex:0 1 220px;" />
-            </div>
-            <p class="field-hint">Endereço que o TDS-CLI usa para se conectar ao AppServer de compilação. Deixe <code>localhost</code> se o PACA roda na mesma máquina do compila; senão, informe o host/IP dele.</p>
-
-            <div class="form-row">
-              <span class="path-label">Usuário TDS</span>
-              <input type="text" id="rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
-            </div>
-            <div class="form-row">
-              <span class="path-label">Senha TDS</span>
-              <input type="password" id="rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
-            </div>
-            <p class="field-hint">Credenciais usadas na autenticação <code>[authentication]</code> do TDS-CLI contra o AppServer de compilação. O usuário precisa ter permissão para aplicar patch (ex.: usuário cadastrado no ambiente).</p>
-
-            <div class="form-row" style="align-items:flex-start;">
-              <span class="path-label">Produção (appservers)</span>
-              <div id="rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
-            </div>
-            <p class="field-hint">Appserver(s) de produção que serão reapontados para o novo RPO depois que o patch for validado e aplicado com sucesso no compila. A descoberta dos caminhos de RPO é automática: o PACA lõÂª o SourcePath de todos estes appservers, deduplica os caminhos distintos e reaponta cada um.</p>
-
-            <div class="form-row">
-              <span class="path-label">RPOs detectados</span>
-              <div id="rpo-discovery" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
-              <button id="rpo-discover" class="ghost small">Descobrir RPOs</button>
-            </div>
-            <p class="field-hint">Antes de aplicar, o PACA lõÂª o SourcePath de todos os appservers de produção e mostra os caminhos distintos de RPO para voc� confirmar. Se os RPOs ativos já estiverem <strong>divergentes</strong> entre si, o deploy é recusado.</p>
-
-            <div class="form-row">
-              <span class="path-label">advpls (TDS-CLI)</span>
-              <input type="text" id="rpo-advpls" placeholder="(vazio = usar o advpls embarcado na instalação)" />
-              <button id="rpo-detect" class="ghost small">Detectar</button>
-            </div>
-            <p class="field-hint">Ferramenta de linha de comando da TOTVS que o PACA usa para validar e aplicar o patch no compila. <strong>Deixe vazio</strong> para usar o advpls já embarcado na instalação. "Detectar" procura também na extensão TDS do VS Code e na pasta TOTVS do usuário.</p>
-
-            <div class="form-row">
-              <span class="path-label">Includes (totvs.ch etc.)</span>
-              <input type="text" id="rpo-includes" placeholder="pasta com os includes do Protheus (ex.: C:\Users\...\INCLUDES)" />
-            </div>
-            <p class="field-hint">Diretório com os arquivos de include (<code>totvs.ch</code>, <code>protheus.ch</code>, etc.) usado na compilação dos fontes no compila. Necessário quando a ação é <code>compile</code>. Ex.: <code>C:/Users/Ricardo/OneDrive/VScode/INCLUDES/</code>.</p>
-
-            <div class="form-row" style="display:flex;gap:8px;align-items:center;">
-              <input type="checkbox" id="rpo-apply-old" style="width:auto;" />
-              <label for="rpo-apply-old" style="font-size:13px;color:var(--muted);">Aplicar fontes/recursos mais antigos que o RPO (applyOldProgram)</label>
-            </div>
-            <p class="field-hint">Necessário quando o patch de correção contém arquivos com data anterior õÂ  do RPO atual — o TDS-CLI recusa a validação com <code>older than RPO</code> e esta opção aplica mesmo assim (mesmo comportamento de "Apply old files" da extensão TDS do VS Code).</p>
-
-            <div class="form-row">
-              <button id="rpo-save-config">Salvar configuração</button>
-            </div>
-          </div>
+          <p class="field-hint">Escolha qual ambiente (já escaneado em Configurações) você quer configurar ou implantar. Cada ambiente guarda sua própria configuração de deploy.</p>
         </div>
 
         <div id="rpo-actions" class="hidden">
@@ -819,13 +910,17 @@
               <button id="rpo-check" class="ghost">Verificar pré-condições</button>
               <button id="rpo-deploy" class="danger-ghost">Aplicar patch (deploy)</button>
             </div>
-            <div class="form-row">
+            <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
-                <input type="checkbox" id="rpo-restart" checked />
-                Reiniciar os appservers de produção ao terminar
+                <input type="checkbox" id="rpo-apply-old-action" style="width:auto;" />
+                Aplicar fontes/recursos mais antigos que o RPO
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
+                <input type="checkbox" id="rpo-restart" style="width:auto;" />
+                Reiniciar todos os appservers ao aplicar
               </label>
             </div>
-            <p class="field-hint"><strong>Verificar pré-condições</strong> checa tudo (advpls, inis, espaço em disco, divergõÂªncia entre os RPOs ativos, sessões ativas) sem alterar nada — use antes de aplicar. <strong>Aplicar patch (deploy)</strong> executa o fluxo completo. Com o reinício <strong>marcado</strong>, os appservers são reiniciados na hora (sessões ativas são encerradas). Com o reinício <strong>desmarcado</strong>, o deploy termina com estado "reinício pendente" e voc� reinicia depois pelo botão "Reiniciar agora" no histórico. O deploy agendado sempre reinicia.</p>
+            <p class="field-hint"><strong>Verificar pré-condições</strong> checa tudo (advpls, inis, espaço em disco, divergência entre os RPOs ativos, sessões ativas) sem alterar nada — use antes de aplicar. <strong>Aplicar patch (deploy)</strong> executa o fluxo completo. Com o reinício <strong>marcado</strong>, os appservers são reiniciados na hora (sessões ativas são encerradas). Com o reinício <strong>desmarcado</strong> (padrão), o deploy termina com estado "reinício pendente" e você reinicia depois pelo botão "Reiniciar agora" no histórico. O deploy agendado sempre reinicia. O checkbox “Aplicar fontes mais antigas” corresponde ao flag <code>applyOldProgram</code> do advpls (reutiliza lógica existente).</p>
             <div class="form-row">
               <input type="datetime-local" id="rpo-when" title="Data/hora do deploy agendado" />
               <button id="rpo-schedule" class="ghost">Agendar deploy</button>
@@ -933,6 +1028,74 @@
             <span style="color:var(--muted);font-size:12px;">Usado como destino padrão na página de Patch.</span>
           </div>
         </div>
+
+        <div class="config-section">
+          <h3>Parch — Ambiente de compilação</h3>
+          <div class="sched-form">
+            <span class="path-label" style="width:auto;">Ambiente para configurar</span>
+            <select id="config-rpo-env" disabled title="Escanee ambientes primeiro"></select>
+            <button id="config-rpo-load" class="ghost small">Carregar</button>
+          </div>
+          <p class="field-hint">Escolha o ambiente que terá sua configuração de Parch editada. Cada ambiente guarda sua própria configuração.</p>
+          <div class="form-row">
+            <span class="path-label">AppServer de compilação</span>
+            <select id="config-rpo-compila" class="rpo-select"></select>
+          </div>
+          <p class="field-hint">Appserver de teste/homologação onde o patch é validado antes de ir para produção. Nunca deve ser o próprio appserver de produção.</p>
+          <div class="form-row" style="align-items:flex-start;">
+            <span class="path-label">Produção (appservers)</span>
+            <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
+          </div>
+          <p class="field-hint">Appserver(s) de produção que serão reapontados após validação no compila. Descoberta automática via SourcePath.</p>
+          <div class="form-row">
+            <span class="path-label">RPOs detectados</span>
+            <div id="config-rpo-discovery" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
+            <button id="config-rpo-discover" class="ghost small">Descobrir RPOs</button>
+          </div>
+          <p class="field-hint">Lê o SourcePath dos appservers de produção e mostra caminhos distintos de RPO para confirmar. Se divergentes, o deploy é recusado.</p>
+        </div>
+
+        <div class="config-section">
+          <h3>Parch — Conexão TDS</h3>
+          <div class="form-row">
+            <span class="path-label">Servidor (host:porta)</span>
+            <input type="text" id="config-rpo-server" value="localhost" style="flex:0 1 220px;" />
+          </div>
+          <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use localhost se PACA roda na mesma máquina.</p>
+          <div class="form-row">
+            <span class="path-label">Usuário TDS</span>
+            <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
+          </div>
+          <div class="form-row">
+            <span class="path-label">Senha TDS</span>
+            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
+          </div>
+          <p class="field-hint">Credenciais [authentication] do TDS-CLI. Precisa permissão para aplicar patch.</p>
+        </div>
+
+        <div class="config-section">
+          <h3>Parch — Ferramentas</h3>
+          <div class="form-row">
+            <span class="path-label">advpls (TDS-CLI)</span>
+            <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)" />
+            <button id="config-rpo-detect" class="ghost small">Detectar</button>
+          </div>
+          <p class="field-hint">Deixe vazio para usar o advpls embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
+          <div class="form-row">
+            <span class="path-label">Includes (totvs.ch etc.)</span>
+            <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
+          </div>
+          <p class="field-hint">Diretório com includes para compilação. Necessário quando ação é compile.</p>
+          <div class="form-row" style="display:flex;gap:8px;align-items:center;">
+            <input type="checkbox" id="config-rpo-apply-old" style="width:auto;" />
+            <label for="config-rpo-apply-old" style="font-size:13px;color:var(--muted);">Aplicar fontes/recursos mais antigos que o RPO (applyOldProgram)</label>
+          </div>
+          <p class="field-hint">Necessário quando o patch contém arquivos com data anterior ao RPO — equivale a “Apply old files” do TDS.</p>
+          <div class="form-row">
+            <button id="config-rpo-save">Salvar configuração Parch</button>
+          </div>
+          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página Parch lê essa configuração na hora de aplicar.</p>
+        </div>
       </section>
     </main>
 
@@ -976,7 +1139,7 @@
 
     <script>
       const $ = (id) => document.getElementById(id);
-      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Deploy RPO' };
+      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Parch' };
       const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
       const SPECIAL_INPUT = { dbaccess: 'dba-path', license: 'lic-path', tss: 'tss-path' };
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
@@ -1232,10 +1395,10 @@
           rows
             .map(
               (r) => `<tr>
-                <td>${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
-                <td>${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
-                <td>${escapeHtml(String(r.environment_id))}</td>
-                <td>${statusPill(String(r.status))}</td>
+                <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
+                <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
+                <td data-label="Ambiente">${escapeHtml(String(r.environment_id))}</td>
+                <td data-label="Status">${statusPill(String(r.status))}</td>
               </tr>`,
             )
             .join('') +
@@ -1270,11 +1433,11 @@
             '<table class="sched"><thead><tr><th>Hora</th><th>Ação</th><th>Alvo</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>' +
             rows
               .map((a) => `<tr>
-                <td>${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
-                <td style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(String(a.action))}</td>
-                <td>${escapeHtml(String(a.target ?? ''))}</td>
-                <td>${resultPill(String(a.result))}</td>
-                <td style="color:var(--muted);font-size:11px;">${escapeHtml(compactDetail(a.detail))}</td>
+                <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
+                <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(String(a.action))}</td>
+                <td data-label="Alvo">${escapeHtml(String(a.target ?? ''))}</td>
+                <td data-label="Resultado">${resultPill(String(a.result))}</td>
+                <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${escapeHtml(compactDetail(a.detail))}</td>
               </tr>`)
               .join('') +
             '</tbody></table>';
@@ -1308,7 +1471,7 @@
             '<div class="empty" id="environments-empty">Nenhum ambiente encontrado. Configure as pastas e escaneie.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
           return;
         }
-        el.innerHTML = `
+el.innerHTML = `
           <table class="env-table">
             <thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead>
             <tbody>
@@ -1318,20 +1481,19 @@
                   sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
                 return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
-                  <td>
+                  <td data-label="Serviço">
                     <div class="env-name">${escapeHtml(env.serviceDisplayName || env.serviceName)}</div>
                     <div class="env-meta">${escapeHtml(env.serviceName)} · ${escapeHtml(env.iniPath)}</div>
                   </td>
-                  <td><span class="type-tag">${escapeHtml(env.type)}</span></td>
-                  <td>${escapeHtml(env.sourceLabel || '')}</td>
-                  <td><span id="state-${encodeURIComponent(env.serviceName)}">${pillFor(env.state)}</span></td>
-                  <td class="cell-actions">${cardActions(env)}</td>
+                  <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
+                  <td data-label="Origem">${escapeHtml(env.sourceLabel || '')}</td>
+                  <td data-label="Estado"><span id="state-${encodeURIComponent(env.serviceName)}">${pillFor(env.state)}</span></td>
+                  <td class="cell-actions" data-label="Ações">${cardActions(env)}</td>
                 </tr>`;
               }).join('')}
             </tbody>
           </table>`;
-      }
-
+}
       function mergedEnvironments() {
         return ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
       }
@@ -1492,7 +1654,7 @@
             body: `Isso vai ${action === 'stop' ? 'parar' : 'reiniciar'} todos os ${list.length} serviço(s) Protheus encontrados.`,
             detail:
               action === 'stop'
-                ? 'Usuários conectados serão desconectados.\nTodos os ambientes ficam fora do ar até voc� iniciar novamente.'
+                ? 'Usuários conectados serão desconectados.\nTodos os ambientes ficam fora do ar até você iniciar novamente.'
                 : 'Sessões ativas serão encerradas durante o restart.\nOs serviços voltam sozinhos ao ar.',
             okLabel: `${label} tudo`,
           });
@@ -1551,7 +1713,7 @@
           let detail = '';
           if (action === 'stop') {
             body = `Isso vai parar o serviço ${name}${type}.`;
-            detail = `Usuários conectados ao ${name} serão desconectados.\nO ambiente fica fora do ar até voc� iniciar o serviço novamente.`;
+            detail = `Usuários conectados ao ${name} serão desconectados.\nO ambiente fica fora do ar até você iniciar o serviço novamente.`;
           } else {
             body = `Isso vai reiniciar o serviço ${name}${type}.`;
             detail = `Sessões ativas serão encerradas durante o restart.\nUsuários reconectam quando o serviço voltar ao ar.`;
@@ -1647,7 +1809,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ key: 'patchAppServer', value: patchAppServer }),
           });
-        } catch { /* persistõÂªncia best-effort */ }
+        } catch { /* persistência best-effort */ }
       }
 
       function fmtBytes(bytes) {
@@ -1898,14 +2060,14 @@
               .map(
                 (r) => `
             <tr>
-              <td>${r.id}</td>
-              <td>${escapeHtml(String(r.name ?? ''))}</td>
-              <td>${escapeHtml(byName.get(String(r.environment_id)) || String(r.environment_id))}</td>
-              <td>${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
-              <td>${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
-              <td>${statusPill(String(r.status))}</td>
-              <td style="color:var(--muted);font-size:11px;">${escapeHtml(String(r.result ?? ''))}</td>
-              <td><button class="small ghost" data-sched-del="${r.id}">Excluir</button></td>
+              <td data-label="#">${r.id}</td>
+              <td data-label="Nome">${escapeHtml(String(r.name ?? ''))}</td>
+              <td data-label="Ambiente">${escapeHtml(byName.get(String(r.environment_id)) || String(r.environment_id))}</td>
+              <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
+              <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
+              <td data-label="Status">${statusPill(String(r.status))}</td>
+              <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${escapeHtml(String(r.result ?? ''))}</td>
+              <td data-label=""><button class="small ghost" data-sched-del="${r.id}">Excluir</button></td>
             </tr>`,
               )
               .join('') +
@@ -2134,7 +2296,7 @@ if (!ok) {
           if ($('path').value.trim()) await scan();
           await scanSpecial('dbaccess');
           await scanSpecial('license');
-          await scanSpecial('tss');
+          if ($('tss-path').value.trim()) await scanSpecial('tss');
         } finally {
           hideProgress();
         }
@@ -2154,10 +2316,13 @@ if (!ok) {
             patchAppServer = settings.patchAppServer;
             fillPatchAppServer();
           }
+          if (settings.lastRpoEnv) {
+            rpoEnv = settings.lastRpoEnv;
+          }
         } catch { /* servidor indisponível */ }
       }
 
-      // ---------------------------------------------------- Deploy RPO
+      // ---------------------------------------------------- Parch
 
       let rpoEnv = '';
       const rpoConfig = {
@@ -2176,11 +2341,13 @@ if (!ok) {
         includesDir: '',
         applyOldProgram: false,
       };
+      // Helper para lidar com IDs movidos para Configurações (config-rpo-*) e legados (rpo-*)
+      function $rpo(id) { return $('config-rpo-' + id) || $('rpo-' + id); }
+      function $rpoEnvEl() { return $('config-rpo-env') || $('rpo-env'); }
 
       function fillRpoEnvSelect() {
-        const sel = $('rpo-env');
-        sel.disabled = envCache.length === 0;
-        sel.innerHTML = envCache.length
+        const sels = [$('rpo-env'), $('config-rpo-env')].filter(Boolean);
+        const html = envCache.length
           ? envCache
               .map(
                 (e) =>
@@ -2188,22 +2355,34 @@ if (!ok) {
               )
               .join('')
           : '<option value="">Nenhum ambiente escaneado</option>';
+        sels.forEach(sel => {
+          const prev = sel.value;
+          sel.disabled = envCache.length === 0;
+          sel.innerHTML = html;
+          if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+        });
       }
 
       async function loadRpoConfig() {
-        rpoEnv = $('rpo-env').value;
+        const envEl = $rpoEnvEl();
+        if (!envEl) { setStatus('Escanee ambientes primeiro.', 'error'); return; }
+        rpoEnv = envEl.value;
         if (!rpoEnv) {
           setStatus('Escanee ambientes primeiro.', 'error');
           return;
         }
+        // Persiste lastRpoEnv (Opção B) — verifica existência após envCache populado é feito no init
+        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
         try {
           const res = await fetch(
             '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
           );
           const data = await res.json();
           Object.assign(rpoConfig, data.config || {});
-          const compSel = $('rpo-compila');
-          compSel.innerHTML = envCache.length
+          // Popula tanto os IDs legados (rpo-*) quanto os novos (config-rpo-*) para compatibilidade após reorganização
+          const compSelLegacy = $('rpo-compila');
+          const compSelNew = $('config-rpo-compila');
+          const compOptions = envCache.length
             ? '<option value="">— Selecione o AppServer de compilação —</option>' +
                 envCache
                   .map(
@@ -2214,14 +2393,26 @@ if (!ok) {
                   )
                   .join('')
             : '<option value="">Nenhum ambiente escaneado</option>';
-          $('rpo-server').value = rpoConfig.compilaServer || 'localhost';
-          $('rpo-advpls').value = rpoConfig.advplsPath || '';
-          $('rpo-tds-user').value = rpoConfig.tdsUser || '';
-          $('rpo-tds-psw').value = rpoConfig.tdsPsw || '';
-          $('rpo-includes').value = rpoConfig.includesDir || '';
-          $('rpo-apply-old').checked = rpoConfig.applyOldProgram === true;
+          if (compSelLegacy) compSelLegacy.innerHTML = compOptions;
+          if (compSelNew) compSelNew.innerHTML = compOptions;
+          const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
+          const setChecked = (id, val) => { const el = $(id); if (el) el.checked = val; };
+          setVal('rpo-server', rpoConfig.compilaServer || 'localhost');
+          setVal('config-rpo-server', rpoConfig.compilaServer || 'localhost');
+          setVal('rpo-advpls', rpoConfig.advplsPath || '');
+          setVal('config-rpo-advpls', rpoConfig.advplsPath || '');
+          setVal('rpo-tds-user', rpoConfig.tdsUser || '');
+          setVal('config-rpo-tds-user', rpoConfig.tdsUser || '');
+          setVal('rpo-tds-psw', rpoConfig.tdsPsw || '');
+          setVal('config-rpo-tds-psw', rpoConfig.tdsPsw || '');
+          setVal('rpo-includes', rpoConfig.includesDir || '');
+          setVal('config-rpo-includes', rpoConfig.includesDir || '');
+          setChecked('rpo-apply-old', rpoConfig.applyOldProgram === true);
+          setChecked('config-rpo-apply-old', rpoConfig.applyOldProgram === true);
+          // Sincroniza também o checkbox de ação do Parch (per-deploy, reutiliza mesmo flag)
+          setChecked('rpo-apply-old-action', rpoConfig.applyOldProgram === true);
           const prodSet = new Set(rpoConfig.prodInis || []);
-          $('rpo-prod-list').innerHTML = envCache
+          const prodHtml = envCache
             .filter((e) => e.type === 'appserver')
             .map(
               (e) =>
@@ -2231,9 +2422,19 @@ if (!ok) {
                 </label>`,
             )
             .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
-          $('rpo-discovery').innerHTML = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
-          $('rpo-config-panel').classList.remove('hidden');
-          $('rpo-actions').classList.remove('hidden');
+          const prodListLegacy = $('rpo-prod-list');
+          const prodListNew = $('config-rpo-prod-list');
+          if (prodListLegacy) prodListLegacy.innerHTML = prodHtml;
+          if (prodListNew) prodListNew.innerHTML = prodHtml;
+          const discLegacy = $('rpo-discovery');
+          const discNew = $('config-rpo-discovery');
+          const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
+          if (discLegacy) discLegacy.innerHTML = discHtml;
+          if (discNew) discNew.innerHTML = discHtml;
+          const panelLegacy = $('rpo-config-panel');
+          if (panelLegacy) panelLegacy.classList.remove('hidden');
+          const actionsEl = $('rpo-actions');
+          if (actionsEl) actionsEl.classList.remove('hidden');
           setStatus(
             data.config
               ? 'Configuração de ' + rpoEnv + ' carregada.'
@@ -2267,19 +2468,28 @@ if (!ok) {
       }
 
       function collectRpoConfig() {
-        rpoConfig.compilaService = $('rpo-compila').value;
+        // Lê tanto dos IDs novos (config-rpo-*) quanto legados (rpo-*) — reutiliza mesma flag applyOldProgram
+        const compilaEl = $rpo('compila');
+        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
         if (compila) rpoConfig.compilaIni = compila.iniPath;
-        rpoConfig.compilaServer = $('rpo-server').value.trim() || 'localhost';
-        rpoConfig.advplsPath = $('rpo-advpls').value.trim();
-        rpoConfig.tdsUser = $('rpo-tds-user').value.trim();
-        rpoConfig.tdsPsw = $('rpo-tds-psw').value;
-        rpoConfig.includesDir = $('rpo-includes').value.trim();
-        rpoConfig.applyOldProgram = $('rpo-apply-old').checked;
+        const serverEl = $rpo('server');
+        rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
+        const advplsEl = $rpo('advpls');
+        rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
+        const tdsUserEl = $rpo('tds-user');
+        rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        const tdsPswEl = $rpo('tds-psw');
+        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        const includesEl = $rpo('includes');
+        rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
+        const applyOldEl = $rpo('apply-old');
+        rpoConfig.applyOldProgram = applyOldEl ? applyOldEl.checked : false;
         rpoConfig.prodServices = [];
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
-        document.querySelectorAll('#rpo-prod-list input[type=checkbox]').forEach((cb) => {
+        // Coleta de ambos os DOMs (config e legado) — deduplica
+        document.querySelectorAll('#rpo-prod-list input[type=checkbox], #config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
           if (!cb.checked) return;
           const ini = cb.dataset.prod;
           rpoConfig.prodInis.push(ini);
@@ -2324,7 +2534,8 @@ if (!ok) {
             );
             return;
           }
-          $('rpo-advpls').value = list[0];
+          const advEls = [$('rpo-advpls'), $('config-rpo-advpls')].filter(Boolean);
+          advEls.forEach(el => el.value = list[0]);
           setStatus(
             'advpls encontrado: ' + list[0] + (list.length > 1 ? ` (+${list.length - 1} outro(s))` : ''),
             'ok',
@@ -2336,8 +2547,8 @@ if (!ok) {
 
       async function rpoDiscover() {
         if (!rpoEnv) return;
-        const el = $('rpo-discovery');
-        el.innerHTML = '<span style="color:var(--muted);">Descobrindo RPOs...</span>';
+        const els = [$('rpo-discovery'), $('config-rpo-discovery')].filter(Boolean);
+        els.forEach(e => e.innerHTML = '<span style="color:var(--muted);">Descobrindo RPOs...</span>');
         try {
           const res = await fetch(
             '/api/rpo/discover?environmentId=' + encodeURIComponent(rpoEnv),
@@ -2345,7 +2556,7 @@ if (!ok) {
           const data = await res.json();
           const d = data.discovery || { distinct: [], divergent: false, items: [] };
           if (!d.distinct.length) {
-            el.innerHTML = '<span style="color:var(--bad, #e33);">Nenhum caminho de RPO detectado. Configure os appservers de produção e salve.</span>';
+            els.forEach(elm => elm.innerHTML = '<span style="color:var(--bad, #e33);">Nenhum caminho de RPO detectado. Configure os appservers de produção e salve.</span>');
             setStatus('Nenhum RPO detectado.', 'error');
             return;
           }
@@ -2358,13 +2569,13 @@ if (!ok) {
                 </div>`,
             )
             .join('');
-          el.innerHTML =
-            rows +
+          const html = rows +
             `<div style="padding:6px 0;font-size:12px;color:var(--muted);">
               ${d.divergent
                 ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos NÃO estão sincronizados — o deploy será recusado até corrigir.'
                 : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
             </div>`;
+          els.forEach(elm => elm.innerHTML = html);
           setStatus(
             d.divergent
               ? 'RPOs detectados, mas DIVERGENTES — corrija antes de aplicar.'
@@ -2372,7 +2583,7 @@ if (!ok) {
             d.divergent ? 'error' : 'ok',
           );
         } catch (e) {
-          el.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`;
+          els.forEach(elm => elm.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`);
         }
       }
 
@@ -2440,12 +2651,19 @@ if (!ok) {
           setStatus('Selecione o ambiente e informe a pasta do patch.', 'error');
           return;
         }
-        const restart = $('rpo-restart').checked;
+        const restart = $('rpo-restart') ? $('rpo-restart').checked : false;
+        // Sincroniza flag reutilizada applyOldProgram com checkbox de ação (desmarcado por padrão) — persiste para Config refletir
+        const applyOldActionEl = $('rpo-apply-old-action');
+        if (applyOldActionEl && rpoConfig.applyOldProgram !== applyOldActionEl.checked) {
+          rpoConfig.applyOldProgram = applyOldActionEl.checked;
+          try { await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) }); } catch {}
+          const cfgEl = $('config-rpo-apply-old'); if (cfgEl) cfgEl.checked = rpoConfig.applyOldProgram;
+        }
         const impactText = await rpoImpactText();
         const ok = await confirmAction({
           title: `Aplicar patch (deploy) em ${rpoEnv}`,
           body: 'Isso vai aplicar o patch no ambiente de compilação e PROMOVER o RPO para a produção.',
-          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'O restart está ADIADO — a produção passa a apontar para o novo RPO e fica com "reinício pendente" até voc� reiniciar pelo histórico.\n') +
+          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'O restart está ADIADO — a produção passa a apontar para o novo RPO e fica com "reinício pendente" até você reiniciar pelo histórico.\n') +
             (impactText || '(sem impacto detectado)') +
             '\n\nFalha após a promoção dispara rollback automático.',
           okLabel: 'Aplicar patch (deploy)',
@@ -2584,7 +2802,7 @@ if (!ok) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: 'deploy rpo ' + rpoEnv,
+              name: 'parch ' + rpoEnv,
               environmentId: rpoEnv,
               action: 'rpoDeploy',
               scheduledFor: when,
@@ -2727,9 +2945,53 @@ if (!ok) {
           await scan();
           await scanSpecial('dbaccess');
           await scanSpecial('license');
-          await scanSpecial('tss');
+          if ($('tss-path').value.trim()) await scanSpecial('tss');
         }
+        // Opção B: após auto-scan, restaura lastRpoEnv se ainda existir
+        try {
+          fillRpoEnvSelect();
+          if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
+            const sel1 = $('rpo-env');
+            const sel2 = $('config-rpo-env');
+            if (sel1) sel1.value = rpoEnv;
+            if (sel2) sel2.value = rpoEnv;
+            await loadRpoConfig();
+          } else if (rpoEnv) {
+            // Ambiente salvo não existe mais — limpa lastRpoEnv, mantém "Nenhum ambiente escaneado"
+            rpoEnv = '';
+            try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
+          }
+        } catch {}
       }
+
+      initTheme();
+
+      /* ---------- Menu mobile (sidebar off-canvas) ---------- */
+      const menuToggle = $('menu-toggle');
+      const sidebar = document.querySelector('.sidebar');
+      const sidebarBackdrop = $('sidebar-backdrop');
+      function toggleSidebar() {
+        const isOpen = sidebar.classList.toggle('open');
+        sidebarBackdrop.classList.toggle('open', isOpen);
+        menuToggle.setAttribute('aria-expanded', isOpen);
+        menuToggle.setAttribute('aria-label', isOpen ? 'Fechar menu' : 'Abrir menu');
+      }
+      function closeSidebar() {
+        sidebar.classList.remove('open');
+        sidebarBackdrop.classList.remove('open');
+        menuToggle.setAttribute('aria-expanded', 'false');
+        menuToggle.setAttribute('aria-label', 'Abrir menu');
+      }
+      menuToggle.addEventListener('click', toggleSidebar);
+      sidebarBackdrop.addEventListener('click', closeSidebar);
+      // Fechar sidebar ao navegar
+      document.querySelectorAll('.nav-item').forEach((item) => {
+        item.addEventListener('click', closeSidebar);
+      });
+      // Fechar sidebar com Escape
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeSidebar();
+      });
 
       initTheme();
 
@@ -2768,6 +3030,10 @@ if (!ok) {
       });
       $('dash-scan').addEventListener('click', () => void scanAll());
       
+      document.querySelectorAll('.bulk-svc').forEach((btn) => {
+        btn.addEventListener('click', () => void bulkAction(btn.dataset.bulk));
+      });
+      
       $('env-body').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-service-action]');
         if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
@@ -2794,7 +3060,10 @@ if (!ok) {
       $('patch-appserver-config').addEventListener('change', () => {
         setPatchAppServer($('patch-appserver-config').value);
       });
-      $('browse-patch-btn').addEventListener('click', () => void nativeBrowse('patch-path', 'file'));
+      $('browse-patch-btn').addEventListener('click', () => {
+        if (!$('patch-appserver').value) { setStatus('Selecione o AppServer de compilação primeiro', 'error'); return; }
+        void nativeBrowse('patch-path', 'file');
+      });
       $('patch-inspect').addEventListener('click', () => void inspectPatch());
       $('patch-apply').addEventListener('click', () => void applyPatch());
       $('patch-schedule').addEventListener('click', () => void schedulePatch());
@@ -2803,7 +3072,7 @@ if (!ok) {
         if (e.key === 'Enter') void inspectPatch();
       });
 
-      /* ---------- Deploy RPO ---------- */
+      /* ---------- Parch ---------- */
       $('rpo-env').addEventListener('change', () => void loadRpoConfig());
       $('rpo-load-config').addEventListener('click', () => void loadRpoConfig());
       $('rpo-save-config').addEventListener('click', () => void saveRpoConfig());
@@ -2813,6 +3082,23 @@ if (!ok) {
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
       $('browse-rpo-patch-btn').addEventListener('click', () => void nativeBrowse('rpo-patch-path', 'folder'));
+      // Sincroniza checkbox de ação Parch (per-deploy) com config persistida — ambos desmarcados por padrão
+      const actionApplyOld = $('rpo-apply-old-action');
+      if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
+      /* ---------- Parch Config (Configurações) ---------- */
+      const cfgEnv = $('config-rpo-env');
+      if (cfgEnv) cfgEnv.addEventListener('change', () => { const legacy = $('rpo-env'); if (legacy) legacy.value = cfgEnv.value; rpoEnv = cfgEnv.value; void loadRpoConfig(); });
+      const cfgLoad = $('config-rpo-load');
+      if (cfgLoad) cfgLoad.addEventListener('click', () => { const legacy = $('rpo-env'); const cfg = $('config-rpo-env'); if (legacy && cfg) legacy.value = cfg.value; void loadRpoConfig(); });
+      const cfgSave = $('config-rpo-save');
+      if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
+      const cfgDiscover = $('config-rpo-discover');
+      if (cfgDiscover) cfgDiscover.addEventListener('click', () => void rpoDiscover());
+      const cfgDetect = $('config-rpo-detect');
+      if (cfgDetect) cfgDetect.addEventListener('click', () => void detectAdvpls());
+      // Sincroniza config checkbox com ação
+      const cfgApplyOld = $('config-rpo-apply-old');
+      if (cfgApplyOld) cfgApplyOld.addEventListener('change', () => { const act = $('rpo-apply-old-action'); if (act) act.checked = cfgApplyOld.checked; });
       $('rpo-history').addEventListener('click', (e) => {
         const restartBtn = e.target.closest('[data-rpo-restart]');
         if (restartBtn) void rpoRestart(restartBtn.dataset.rpoRestart);
