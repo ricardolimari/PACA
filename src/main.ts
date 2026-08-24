@@ -14,8 +14,8 @@ async function bootstrap() {
   const staticPath = existsSync(distStatic) ? distStatic : srcStatic;
   app.useStaticAssets(staticPath);
 
-  await app.listen(pacaConfig.port, '127.0.0.1');
-  console.log(`PACA ouvindo em http://127.0.0.1:${pacaConfig.port}`);
+  await app.listen(pacaConfig.port, pacaConfig.host);
+  console.log(`PACA ouvindo em http://${pacaConfig.host}:${pacaConfig.port}`);
 }
 
 void bootstrap();

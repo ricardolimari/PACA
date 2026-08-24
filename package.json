@@ -1,12 +1,13 @@
 {
   "name": "paca",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && npm run copy-assets",
+    "copy-assets": "xcopy /E /I /Y dist content\\app\\dist 2>nul || robocopy dist content\\app\\dist /E /NFL /NDL /NJH /NP && xcopy /E /I /Y scripts content\\app\\scripts 2>nul || robocopy scripts content\\app\\scripts /E /NFL /NDL /NJH /NP",
     "fix-encoding": "node fix-encoding.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

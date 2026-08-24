@@ -10,7 +10,7 @@ Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "out\PACA-Setup.exe"
+OutFile "out\PACA-Setup-0.4.3.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -52,7 +52,7 @@ Function PortPage
   ${NSD_CreateText} 0 34u 120u 12u "1010"
   Pop $PortField
 
-  ${NSD_CreateLabel} 0 54u 100% 24u "O PACA será acessado em http://127.0.0.1:<porta> após a instalação."
+  ${NSD_CreateLabel} 0 54u 100% 24u "O PACA será acessado em http://<IP-da-máquina>:$PortValue (rede) ou http://127.0.0.1:$PortValue (local)."
   Pop $0
 
   nsDialogs::Show
@@ -114,22 +114,37 @@ FunctionEnd
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PACA"
 
 Section "Instalar PACA" SEC_MAIN
-  ; --- Upgrade sobre instalação existente: para o serviço antes de sobrescrever,
-  ; --- evitando arquivos bloqueados (não é preciso desinstalar primeiro) ---
-  IfFileExists "$INSTDIR\nssm.exe" upgradeStop 0
-  Goto upgradeCopy
-  upgradeStop:
-    DetailPrint "Atualizando instalação existente: parando o serviço PACA..."
-    nsExec::ExecToLog '"$INSTDIR\nssm.exe" stop PACA'
+  ; --- Detecta instalação existente (upgrade) ---
+  IfFileExists "$INSTDIR\PACAService.exe" isUpgrade 0
+  Goto freshInstall
+  isUpgrade:
+    MessageBox MB_OK|MB_ICONINFORMATION "O PACA já está instalado nesta máquina.$\n$\nEsta instalação será uma ATUALIZAÇÃO.$\nO instalador irá parar o serviço automaticamente antes de copiar os novos arquivos." IDOK upgradeDetected
+    Abort
+  upgradeDetected:
+    DetailPrint "Atualização detectada: parando o serviço PACA..."
+    nsExec::ExecToLog 'sc.exe stop PACA'
     Pop $0
+    Sleep 3000
+    ; Verifica se parou
+    nsExec::ExecToLog 'sc.exe query PACA | findstr "STOPPED"'
+    Pop $1
+    StrCmp $1 0 0 serviceStopped
     Sleep 2000
-  upgradeCopy:
+  serviceStopped:
+  freshInstall:
+  ; --- App compilado ---
+  ; Remover pastas antigas para garantir arquivos atualizados
   RMDir /r "$INSTDIR\app\dist"
   RMDir /r "$INSTDIR\app\scripts"
+  RMDir /r "$INSTDIR\app\bin"
 
-  ; --- App compilado ---
+  ; Copiar pasta dist completa (inclui web/static com logo.png e tudo mais)
   SetOutPath "$INSTDIR\app\dist"
   File /r "content\app\dist\*"
+
+  ; Copiar pasta scripts completa (pick.native.ps1 e futuros scripts)
+  SetOutPath "$INSTDIR\app\scripts"
+  File /r "content\app\scripts\*"
 
   SetOutPath "$INSTDIR\app\node_modules"
   File /r "content\app\node_modules\*"
@@ -137,21 +152,18 @@ Section "Instalar PACA" SEC_MAIN
   SetOutPath "$INSTDIR\app"
   File "content\app\package.json"
 
-  SetOutPath "$INSTDIR\app\scripts"
-  File "content\scripts\pick.native.ps1"
-
   ; --- advpls (TDS-CLI) embarcado ---
   SetOutPath "$INSTDIR\app\bin\advpls"
-  File "content\app\bin\advpls\advpls.exe"
+  File /r "content\app\bin\advpls\*"
 
-  ; --- Runtime Node e NSSM ---
+  ; --- Runtime Node e Service Wrapper ---
   SetOutPath "$INSTDIR\runtime"
   File "content\runtime\node.exe"
 
   SetOutPath "$INSTDIR"
-  File "content\nssm.exe"
+  File "content\PACAService.exe"
 
-  ; --- Scripts de serviço ---
+  ; --- Scripts de serviço (install/remove) ---
   SetOutPath "$INSTDIR\scripts"
   File "content\scripts\install-service.cmd"
   File "content\scripts\remove-service.cmd"
@@ -161,7 +173,7 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Assistant"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.3.4"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.0"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\runtime\node.exe"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -180,6 +192,11 @@ Section "Instalar PACA" SEC_MAIN
     DetailPrint "ATENÇÃO: falha ao instalar o serviço. Veja o log em $INSTDIR\logs."
   ${EndIf}
 
+  ; --- Regra de firewall (fallback caso o script não rode) ---
+  DetailPrint "Configurando regra de firewall para a porta $PortValue..."
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="PACA Web Panel" dir=in action=allow protocol=TCP localport=$PortValue'
+  Pop $0
+
   ; --- Abre o navegador após instalar ---
   ExecShell "open" "http://127.0.0.1:$PortValue"
 SectionEnd
@@ -188,6 +205,11 @@ Section "Uninstall"
   ; Para e remove o serviço primeiro
   DetailPrint "Removendo serviço Windows 'PACA'..."
   nsExec::ExecToLog '"$INSTDIR\scripts\remove-service.cmd" "$INSTDIR"'
+
+  ; --- Remove regra de firewall (fallback) ---
+  DetailPrint "Removendo regra de firewall..."
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PACA Web Panel"'
+  Pop $0
 
   ; Remove registros
   DeleteRegKey HKLM "${UNINST_KEY}"
