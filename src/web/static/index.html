@@ -346,6 +346,11 @@
         font-weight: 600;
       }
       button.danger-ghost:hover { background: var(--danger-bg); }
+      /* Input file estilizado: esconde nativo sem display:none, label aciona via for */
+      .sr-file-input { opacity: 0; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+      label.ghost { display: inline-flex; align-items: center; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
+      label.ghost:hover { border-color: var(--border-2); background: var(--panel-2); }
+      .file-name { color: var(--muted); font-size: 12px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
       /* ============================================================
          Severidade
          ============================================================ */
@@ -898,11 +903,12 @@
           <div class="config-section">
             <h3>Aplicar patch / fonte</h3>
             <div class="form-row">
-              <div class="path-group">
-                <input type="file" id="rpo-patch-files" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+              <div class="path-group" style="align-items:center;">
+                <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+                <label for="rpo-patch-files" class="ghost">Escolher arquivos</label>
+                <span id="rpo-patch-files-name" class="file-name">Nenhum arquivo selecionado</span>
                 <input type="text" id="rpo-patch-path" placeholder="Ou informe pasta do patch (seleção nativa)" style="display:none;" />
               </div>
-              <button id="rpo-check" class="ghost">Verificar pré-condições</button>
               <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
@@ -3228,11 +3234,10 @@ if (!ok) {
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
       { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
-      $('rpo-check').addEventListener('click', () => void rpoCheck());
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
-      // File input for patch/sources (multi-select)
-      { const el = $('rpo-patch-files'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; }); }
+      // File input for patch/sources (multi-select) — atualiza nome exibido ao lado do label
+      { const el = $('rpo-patch-files'); const nameEl = $('rpo-patch-files-name'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; if (nameEl) nameEl.textContent = files.length ? files.join(', ') : 'Nenhum arquivo selecionado'; }); }
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
