@@ -910,6 +910,7 @@
                 <input type="text" id="rpo-patch-path" placeholder="Ou informe pasta do patch (seleção nativa)" style="display:none;" />
               </div>
               <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
+              <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
@@ -920,10 +921,6 @@
                 <input type="checkbox" id="rpo-restart" style="width:auto;" />
                 Reiniciar todos os appservers ao aplicar
               </label>
-            </div>
-            <div class="form-row">
-              <input type="datetime-local" id="rpo-when" title="Data/hora do deploy agendado" />
-              <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
             </div>
           </div>
         </div>
@@ -1127,6 +1124,22 @@
       </div>
     </div>
 
+    <div id="rpo-schedule-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rpo-schedule-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="rpo-schedule-title"><span class="severity" aria-hidden="true"></span><span id="rpo-schedule-title-text">Agendar aplicação</span></h2>
+        <div class="confirm-body" id="rpo-schedule-body">Escolha a data e hora para o deploy agendado.</div>
+        <div class="form-row">
+          <span class="path-label">Data/hora</span>
+          <input type="datetime-local" id="rpo-schedule-when" style="flex:1;" />
+        </div>
+        <div class="confirm-detail hidden" id="rpo-schedule-detail"></div>
+        <div class="confirm-foot">
+          <button id="rpo-schedule-cancel" class="ghost">Cancelar</button>
+          <button id="rpo-schedule-confirm" class="danger">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
     <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fs-title">
       <div class="modal-box" style="width:min(720px,95vw);max-height:85vh;">
         <h2 class="confirm-title" id="fs-title"><span id="fs-title-text">Navegar no servidor</span><span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--faint)" id="fs-mode-badge"></span></h2>
@@ -1302,6 +1315,46 @@
           $('creds-cancel').addEventListener('click', onCancel);
           document.addEventListener('keydown', onKey);
           userEl.focus();
+        });
+      }
+
+      /* ---------- Modal de agendamento RPO (data/hora via popup) ---------- */
+      function openRpoScheduleModal() {
+        return new Promise((resolve) => {
+          const modal = $('rpo-schedule-modal');
+          const input = $('rpo-schedule-when');
+          const okBtn = $('rpo-schedule-confirm');
+          const cancelBtn = $('rpo-schedule-cancel');
+          input.value = '';
+          modal.classList.remove('hidden');
+          input.focus();
+          const finish = (result) => {
+            modal.classList.add('hidden');
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            modal.removeEventListener('click', onOverlay);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+          };
+          const onOk = () => {
+            const val = input.value;
+            if (!val) {
+              setStatus('Escolha a data/hora para o agendamento.', 'error');
+              input.focus();
+              return;
+            }
+            finish(val);
+          };
+          const onCancel = () => finish(null);
+          const onOverlay = (e) => { if (e.target === modal) finish(null); };
+          const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            else if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+          };
+          okBtn.addEventListener('click', onOk);
+          cancelBtn.addEventListener('click', onCancel);
+          modal.addEventListener('click', onOverlay);
+          document.addEventListener('keydown', onKey);
         });
       }
 
@@ -2943,10 +2996,12 @@ if (!ok) {
           setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
           return;
         }
-        if (!rpoEnv || patchPaths.length === 0 || !$('rpo-when').value) {
-          setStatus('Selecione o ambiente, o(s) arquivo(s) de patch/fonte e a data/hora.', 'error');
+        if (!rpoEnv || patchPaths.length === 0) {
+          setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
+        const when = await openRpoScheduleModal();
+        if (!when) return;
         const impactText = await rpoImpactText();
         const ok = await confirmAction({
           title: 'Agendar deploy de RPO',
@@ -2978,7 +3033,6 @@ if (!ok) {
             return;
           }
           setStatus('Deploy agendado (id ' + data.id + '). O daemon executa e, em falha, reverte e religa.', 'ok');
-          $('rpo-when').value = '';
         } catch (e) {
           setStatus('Erro ao agendar: ' + e.message, 'error');
         }

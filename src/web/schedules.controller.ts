@@ -33,6 +33,7 @@ export class SchedulesController {
       scheduledFor?: string;
       payload?: {
         patchPath?: string;
+        patchPaths?: string[];
         targetPath?: string;
         environmentId?: string;
       };
@@ -65,7 +66,13 @@ export class SchedulesController {
     }
     if (
       action === 'rpoDeploy' &&
-      (!body.payload?.patchPath?.trim() || !body.payload?.environmentId?.trim())
+      (!body.payload?.environmentId?.trim() ||
+        (!body.payload?.patchPath?.trim() &&
+          !(
+            Array.isArray(body.payload?.patchPaths) &&
+            body.payload.patchPaths.length > 0 &&
+            body.payload.patchPaths.some((p) => p?.trim())
+          )))
     ) {
       throw new BadRequestException(
         'Para a ação "rpoDeploy" informe payload.environmentId e payload.patchPath.',
