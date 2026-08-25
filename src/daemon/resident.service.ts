@@ -45,20 +45,24 @@ export class ResidentService implements OnApplicationShutdown {
           let outcome: { ok: boolean; detail: Record<string, unknown> };
 
           if (action === 'rpoDeploy') {
-            let payload: { environmentId?: string; patchPath?: string } = {};
+            let payload: { environmentId?: string; patchPath?: string; patchPaths?: string[] } = {};
             try {
               const raw =
                 typeof schedule.payload === 'string' ? schedule.payload : '{}';
               payload = JSON.parse(raw) as {
                 environmentId?: string;
                 patchPath?: string;
+                patchPaths?: string[];
               };
             } catch {
               /* payload inválido: aplica com vazio, o serviço reporta erro */
             }
+            const patchPaths: string[] = Array.isArray(payload.patchPaths) && payload.patchPaths.length > 0
+              ? payload.patchPaths
+              : (payload.patchPath ? [payload.patchPath] : []);
             const result = await this.rpo.deploy(
               payload.environmentId ?? serviceName,
-              payload.patchPath ?? '',
+              patchPaths,
               'resident-service',
               // Agendado é automático: sem tela para perguntar, então clona o
               // compila se divergente (comportamento histórico).

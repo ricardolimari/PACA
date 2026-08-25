@@ -124,6 +124,7 @@ export class RpoController {
     body: {
       environmentId?: string;
       patchPath?: string;
+      patchPaths?: string[];
       restart?: boolean;
       tdsUser?: string;
       tdsPsw?: string;
@@ -132,17 +133,20 @@ export class RpoController {
     },
   ) {
     const environmentId = body.environmentId?.trim();
-    const patchPath = body.patchPath?.trim();
+    // Support both patchPath (single string) and patchPaths (array) for backward compatibility
+    const patchPaths: string[] = Array.isArray(body.patchPaths) && body.patchPaths.length > 0
+      ? body.patchPaths
+      : (body.patchPath?.trim() ? [body.patchPath.trim()] : []);
     if (!environmentId) {
       throw new BadRequestException('Informe "environmentId".');
     }
-    if (!patchPath) {
-      throw new BadRequestException('Informe "patchPath" (pasta com o patch).');
+    if (patchPaths.length === 0) {
+      throw new BadRequestException('Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).');
     }
     this.logger.log(
-      `Deploy de RPO solicitado: "${environmentId}" patch "${patchPath}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
+      `Deploy de RPO solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
     );
-    return this.rpo.deploy(environmentId, patchPath, 'web-ui', {
+    return this.rpo.deploy(environmentId, patchPaths, 'web-ui', {
       restart: body.restart,
       tdsUser: body.tdsUser,
       tdsPsw: body.tdsPsw,

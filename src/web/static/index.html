@@ -1,9 +1,11 @@
 <!doctype html>
 <html lang="pt-BR">
-  <head>
+<head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PACA - Protheus Administration &amp; Control Assistant</title>
+    <title>PACA - Protheus Administration & Control Assistant</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/logo.png" />
     <style>
       /* ============================================================
          PACA UI — dashboard com sidebar.
@@ -726,7 +728,7 @@
         </button>
         <button class="nav-item" data-page="rpo">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
-          Parch
+          Patch
         </button>
         <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
@@ -774,11 +776,11 @@
         </div>
 
         <div class="stat-grid">
-          <div class="stat-card"><div class="stat-num" id="stat-total">—“</div><div class="stat-label">Ambientes</div></div>
-          <div class="stat-card ok"><div class="stat-num" id="stat-running">—“</div><div class="stat-label">Em execução</div></div>
-          <div class="stat-card bad"><div class="stat-num" id="stat-stopped">—“</div><div class="stat-label">Parados</div></div>
-          <div class="stat-card warn"><div class="stat-num" id="stat-pending">—“</div><div class="stat-label">Com pendência</div></div>
-          <div class="stat-card"><div class="stat-num" id="stat-sched">—“</div><div class="stat-label">Agendamentos</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-total">—</div><div class="stat-label">Ambientes</div></div>
+          <div class="stat-card ok"><div class="stat-num" id="stat-running">—</div><div class="stat-label">Em execução</div></div>
+          <div class="stat-card bad"><div class="stat-num" id="stat-stopped">—</div><div class="stat-label">Parados</div></div>
+          <div class="stat-card warn"><div class="stat-num" id="stat-pending">—</div><div class="stat-label">Com pendência</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-sched">—</div><div class="stat-label">Agendamentos</div></div>
         </div>
 
         <div class="dash-grid">
@@ -855,7 +857,7 @@
           </div>
         </div>
         <div class="form-row">
-          <span class="path-label" style="width:auto;">AppServer de compilação</span>
+          <span class="path-label" style="width:auto;">AppServer de compilação (Binários)</span>
           <select id="patch-appserver" disabled title="Escolha o AppServer onde o patch será aplicado"></select>
         </div>
         <div class="form-row">
@@ -880,11 +882,11 @@
         </div>
       </section>
 
-      <!-- ==================== Parch ==================== -->
+      <!-- ==================== Patch ==================== -->
       <section id="rpo" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Parch</h2>
+            <h2>Patch</h2>
             <p class="page-desc">Aplica um patch no ambiente de compilação, valida, e só promove pra produção se tudo passar. Ordem das etapas: <strong>compila  →  validar  →  aplicar  →  clonar RPO patchado  →  reapontar produção  →  reiniciar</strong>. Se algo falhar depois da promoção, o rollback é automático.</p>
           </div>
         </div>
@@ -901,14 +903,15 @@
 
         <div id="rpo-actions" class="hidden">
           <div class="config-section">
-            <h3>3. Aplicar patch</h3>
+            <h3>3. Aplicar patch / fonte</h3>
             <div class="form-row">
               <div class="path-group">
-                <input type="text" id="rpo-patch-path" placeholder="Pasta com o patch de atualização (aplicado no compila)" />
-                <button id="browse-rpo-patch-btn" class="browse" title="Selecionar pasta">…</button>
+                <input type="file" id="rpo-patch-files" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+                <input type="text" id="rpo-patch-path" placeholder="Ou informe pasta do patch (seleção nativa)" style="display:none;" />
+                <button id="browse-rpo-patch-btn" class="browse" title="Selecionar pasta (apenas para patch .ptm/.upd/.pak)">…</button>
               </div>
               <button id="rpo-check" class="ghost">Verificar pré-condições</button>
-              <button id="rpo-deploy" class="danger-ghost">Aplicar patch (deploy)</button>
+              <button id="rpo-deploy" class="danger-ghost">Aplicar patch/fonte (deploy)</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
@@ -1021,24 +1024,15 @@
         </div>
 
         <div class="config-section">
-          <h3>Compilação</h3>
-          <div class="form-row">
-            <span class="path-label">AppServer de compilação (patch)</span>
-            <select id="patch-appserver-config" disabled title="AppServer onde os patches serão aplicados"></select>
-            <span style="color:var(--muted);font-size:12px;">Usado como destino padrão na página de Patch.</span>
-          </div>
-        </div>
-
-        <div class="config-section">
-          <h3>Parch — Ambiente de compilação</h3>
+          <h3>Patch — Ambiente de compilação</h3>
           <div class="sched-form">
             <span class="path-label" style="width:auto;">Ambiente para configurar</span>
             <select id="config-rpo-env" disabled title="Escanee ambientes primeiro"></select>
             <button id="config-rpo-load" class="ghost small">Carregar</button>
           </div>
-          <p class="field-hint">Escolha o ambiente que terá sua configuração de Parch editada. Cada ambiente guarda sua própria configuração.</p>
+          <p class="field-hint">Escolha o ambiente que terá sua configuração de Patch editada. Cada ambiente guarda sua própria configuração.</p>
           <div class="form-row">
-            <span class="path-label">AppServer de compilação</span>
+            <span class="path-label">AppServer de compilação (Patch)</span>
             <select id="config-rpo-compila" class="rpo-select"></select>
           </div>
           <p class="field-hint">Appserver de teste/homologação onde o patch é validado antes de ir para produção. Nunca deve ser o próprio appserver de produção.</p>
@@ -1056,7 +1050,7 @@
         </div>
 
         <div class="config-section">
-          <h3>Parch — Conexão TDS</h3>
+          <h3>Patch — Conexão TDS</h3>
           <div class="form-row">
             <span class="path-label">Servidor (host:porta)</span>
             <input type="text" id="config-rpo-server" value="localhost" style="flex:0 1 220px;" />
@@ -1074,7 +1068,7 @@
         </div>
 
         <div class="config-section">
-          <h3>Parch — Ferramentas</h3>
+          <h3>Patch — Ferramentas</h3>
           <div class="form-row">
             <span class="path-label">advpls (TDS-CLI)</span>
             <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)" />
@@ -1092,9 +1086,9 @@
           </div>
           <p class="field-hint">Necessário quando o patch contém arquivos com data anterior ao RPO — equivale a “Apply old files” do TDS.</p>
           <div class="form-row">
-            <button id="config-rpo-save">Salvar configuração Parch</button>
+            <button id="config-rpo-save">Salvar configuração Patch</button>
           </div>
-          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página Parch lê essa configuração na hora de aplicar.</p>
+          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página Patch lê essa configuração na hora de aplicar.</p>
         </div>
       </section>
     </main>
@@ -1342,7 +1336,7 @@
           $('stat-sched').textContent = upcoming.length;
           renderDashSchedules(upcoming.slice(0, 5));
         } catch {
-          $('stat-sched').textContent = '—“';
+          $('stat-sched').textContent = '—';
           $('dash-sched').innerHTML = '<div class="empty">Não foi possível carregar.</div>';
         }
 
@@ -1772,7 +1766,7 @@ el.innerHTML = `
 
       function fillPatchAppServer() {
         const appservers = envCache.filter((e) => e.type === 'appserver');
-        [ $('patch-appserver'), $('patch-appserver-config') ].forEach((sel) => {
+        [ $('patch-appserver') ].forEach((sel) => {
           if (!sel) return;
           sel.disabled = appservers.length === 0;
           sel.innerHTML = appservers.length
@@ -2646,9 +2640,28 @@ if (!ok) {
       }
 
       async function rpoDeploy() {
-        const patchPath = $('rpo-patch-path').value.trim();
-        if (!rpoEnv || !patchPath) {
-          setStatus('Selecione o ambiente e informe a pasta do patch.', 'error');
+        // Get files from file input (multi-select) or text input (folder path for legacy)
+        const fileInput = $('rpo-patch-files');
+        const patchPaths = fileInput && fileInput.files.length > 0
+          ? Array.from(fileInput.files).map(f => f.name)
+          : ($('rpo-patch-path').value.trim() ? [$('rpo-patch-path').value.trim()] : []);
+        
+        // Validate: block mixing patch (.ptm/.upd/.pak) with source (.prw/.tlpp/.prx/.ch/.apo)
+        const patchExts = ['.ptm', '.upd', '.pak'];
+        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+        let hasPatch = false;
+        let hasSource = false;
+        for (const name of patchPaths) {
+          const lower = name.toLowerCase();
+          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
+          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
+        }
+        if (hasPatch && hasSource) {
+          setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
+          return;
+        }
+        if (!rpoEnv || patchPaths.length === 0) {
+          setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
         const restart = $('rpo-restart') ? $('rpo-restart').checked : false;
@@ -2717,7 +2730,7 @@ if (!ok) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 environmentId: rpoEnv,
-                patchPath,
+                patchPaths,
                 restart,
                 confirmCloneCompila,
                 ...creds,
@@ -2778,10 +2791,27 @@ if (!ok) {
       }
 
       async function rpoSchedule() {
-        const patchPath = $('rpo-patch-path').value.trim();
-        const when = $('rpo-when').value;
-        if (!rpoEnv || !patchPath || !when) {
-          setStatus('Selecione o ambiente, a pasta do patch e a data/hora.', 'error');
+        const fileInput = $('rpo-patch-files');
+        const patchPaths = fileInput && fileInput.files.length > 0
+          ? Array.from(fileInput.files).map(f => f.name)
+          : ($('rpo-patch-path').value.trim() ? [$('rpo-patch-path').value.trim()] : []);
+        
+        // Validate: block mixing patch with source
+        const patchExts = ['.ptm', '.upd', '.pak'];
+        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+        let hasPatch = false;
+        let hasSource = false;
+        for (const name of patchPaths) {
+          const lower = name.toLowerCase();
+          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
+          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
+        }
+        if (hasPatch && hasSource) {
+          setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
+          return;
+        }
+        if (!rpoEnv || patchPaths.length === 0 || !$('rpo-when').value) {
+          setStatus('Selecione o ambiente, o(s) arquivo(s) de patch/fonte e a data/hora.', 'error');
           return;
         }
         const impactText = await rpoImpactText();
@@ -2806,7 +2836,7 @@ if (!ok) {
               environmentId: rpoEnv,
               action: 'rpoDeploy',
               scheduledFor: when,
-              payload: { environmentId: rpoEnv, patchPath },
+              payload: { environmentId: rpoEnv, patchPaths },
             }),
           });
           const data = await res.json();
@@ -3057,9 +3087,6 @@ if (!ok) {
       $('patch-appserver').addEventListener('change', () => {
         setPatchAppServer($('patch-appserver').value);
       });
-      $('patch-appserver-config').addEventListener('change', () => {
-        setPatchAppServer($('patch-appserver-config').value);
-      });
       $('browse-patch-btn').addEventListener('click', () => {
         if (!$('patch-appserver').value) { setStatus('Selecione o AppServer de compilação primeiro', 'error'); return; }
         void nativeBrowse('patch-path', 'file');
@@ -3075,14 +3102,17 @@ if (!ok) {
       /* ---------- Parch ---------- */
       $('rpo-env').addEventListener('change', () => void loadRpoConfig());
       $('rpo-load-config').addEventListener('click', () => void loadRpoConfig());
-      $('rpo-save-config').addEventListener('click', () => void saveRpoConfig());
-      $('rpo-detect').addEventListener('click', () => void detectAdvpls());
-      $('rpo-discover').addEventListener('click', () => void rpoDiscover());
+      { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
+      { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
+{ const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-check').addEventListener('click', () => void rpoCheck());
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
-      $('browse-rpo-patch-btn').addEventListener('click', () => void nativeBrowse('rpo-patch-path', 'folder'));
-      // Sincroniza checkbox de ação Parch (per-deploy) com config persistida — ambos desmarcados por padrão
+      // File input for patch/sources (multi-select)
+      { const el = $('rpo-patch-files'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; }); }
+      // Native folder browse for patch folders (legacy)
+      { const el = $('browse-rpo-patch-btn'); if (el) el.addEventListener('click', () => void nativeBrowse('rpo-patch-path', 'folder')); }
+      // Sincroniza checkbox de ação Parch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
       /* ---------- Parch Config (Configurações) ---------- */

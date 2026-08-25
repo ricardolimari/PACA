@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+﻿import { Injectable, Logger } from '@nestjs/common';
 import { execFile, spawn } from 'node:child_process';
 import {
   appendFile,
@@ -973,7 +973,7 @@ export class RpoDeployService {
     action: string,
     server: string,
     environmentName: string,
-    patchPath: string,
+    patchPaths: string[],
   ): string {
     const [host, rawPort] = server.split(':');
     const port = rawPort || '1234';
@@ -998,11 +998,13 @@ export class RpoDeployService {
       // Apenas a seÃ§Ã£o [authentication] jÃ¡ montada acima: valida credenciais
       // sem tocar em nenhum serviÃ§o (usado antes de parar/subir o compila).
     } else if (action === 'compile') {
-      const sources = this.listPatchSources(patchPath);
+      const normalized = this.normalizePatchFiles(patchPaths);
+      if (normalized.type !== 'source') {
+        throw new Error('Ação compile espera arquivos de fonte, não patch pronto.');
+      }
+      const sources = normalized.files;
       if (sources.length === 0) {
-        throw new Error(
-          `Nenhum fonte (.prw/.prx/.ch/.apo) e nenhum patch (.ptm/.upd/.pak) encontrado em "${patchPath}".`,
-        );
+        throw new Error('Nenhum arquivo de fonte válido informado.');
       }
       const linesForCompile = [
         '[compile]',
@@ -1017,7 +1019,11 @@ export class RpoDeployService {
       }
       lines.push(...linesForCompile);
     } else {
-      const patchFile = this.resolvePatchTarget(patchPath) ?? patchPath;
+      const normalized = this.normalizePatchFiles(patchPaths);
+      if (normalized.type !== 'patch') {
+        throw new Error('Ação de patch espera arquivo .ptm/.upd/.pak, não fontes avulsas.');
+      }
+      const patchFile = normalized.files[0];
       const applyOld = cfg.applyOldProgram ? ['applyOldProgram=True'] : [];
       lines.push(
         `[${action}]`,
@@ -1031,7 +1037,7 @@ export class RpoDeployService {
   }
 
   private listPatchSources(patchPath: string): string[] {
-    const extensions = ['.prw', '.prx', '.ch', '.apo'];
+    const extensions = ['.prw', '.prx', '.ch', '.apo', '.tlpp'];
     try {
       const entries = readdirSync(patchPath, { withFileTypes: true });
       const files = entries
@@ -1045,6 +1051,53 @@ export class RpoDeployService {
     } catch {
       return [patchPath];
     }
+  }
+
+  /**
+   * Valida e normaliza uma lista de arquivos de patch/fonte.
+   * Retorna { type: 'patch' | 'source', files: string[] }
+   * Lança erro se misturar patch pronto (.ptm/.upd/.pak) com fontes (.prw/.tlpp/etc).
+   */
+  private normalizePatchFiles(patchPaths: string[]): { type: 'patch' | 'source'; files: string[] } {
+    if (!patchPaths || patchPaths.length === 0) {
+      throw new Error('Nenhum arquivo informado.');
+    }
+
+    const sourceExts = ['.prw', '.prx', '.ch', '.apo', '.tlpp'];
+    const patchExts = ['.ptm', '.upd', '.pak'];
+
+    let hasSource = false;
+    let hasPatch = false;
+    const validFiles: string[] = [];
+
+    for (const p of patchPaths) {
+      if (!existsSync(p)) {
+        throw new Error(`Arquivo não encontrado: "${p}"`);
+      }
+      const lower = p.toLowerCase();
+      const isSource = sourceExts.some(ext => lower.endsWith(ext));
+      const isPatch = patchExts.some(ext => lower.endsWith(ext));
+
+      if (isSource) hasSource = true;
+      if (isPatch) hasPatch = true;
+
+      if (!isSource && !isPatch) {
+        // Se não é fonte nem patch conhecido, trata como source (fallback)
+        hasSource = true;
+      }
+      validFiles.push(p);
+    }
+
+    if (hasSource && hasPatch) {
+      throw new Error(
+        'Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.',
+      );
+    }
+
+    return {
+      type: hasPatch ? 'patch' : 'source',
+      files: validFiles,
+    };
   }
 
   // Patch da TOTVS Ã© um arquivo .ptm/.upd/.pak: a validaÃ§Ã£o/aplicaÃ§Ã£o usam as
@@ -1076,9 +1129,10 @@ export class RpoDeployService {
 
   private resolvePatchActions(
     cfg: RpoConfig,
-    patchPath: string,
+    patchPaths: string[],
   ): { validate: string; apply: string } {
-    if (this.resolvePatchTarget(patchPath)) {
+    const normalized = this.normalizePatchFiles(patchPaths);
+    if (normalized.type === 'patch') {
       return { validate: 'patchValidate', apply: 'patchApply' };
     }
     return {
@@ -1224,7 +1278,7 @@ export class RpoDeployService {
 
   async deploy(
     environmentId: string,
-    patchPath: string,
+    patchPaths: string[],
     actor = 'web-ui',
     options: RpoDeployOptions = {},
   ): Promise<RpoDeployResult> {
@@ -1235,10 +1289,10 @@ export class RpoDeployService {
       };
     }
     try {
-      return await this.deployLocked(environmentId, patchPath, actor, options);
+      return await this.deployLocked(environmentId, patchPaths, actor, options);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(`Deploy de "${patchPath}" rejeitado: ${message}`);
+      this.logger.warn(`Deploy de "${patchPaths.join(', ')}" rejeitado: ${message}`);
       return {
         ok: false,
         error: message,
@@ -1251,7 +1305,7 @@ export class RpoDeployService {
 
   private async deployLocked(
     environmentId: string,
-    patchPath: string,
+    patchPaths: string[],
     actor: string,
     options: RpoDeployOptions = {},
   ): Promise<RpoDeployResult> {
@@ -1263,11 +1317,19 @@ export class RpoDeployService {
           'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o e RPO alvo) antes de aplicar.',
       };
     }
-    if (!patchPath || !existsSync(patchPath)) {
+    if (!patchPaths || patchPaths.length === 0) {
       return {
         ok: false,
-        error: `A pasta do patch "${patchPath}" nÃ£o existe.`,
+        error: `Nenhum arquivo informado.`,
       };
+    }
+    for (const p of patchPaths) {
+      if (!existsSync(p)) {
+        return {
+          ok: false,
+          error: `Arquivo não encontrado: "${p}"`,
+        };
+      }
     }
 
     if (options.tdsUser !== undefined) {
@@ -1312,7 +1374,7 @@ export class RpoDeployService {
 
     try {
       await progress(
-        `Deploy iniciado: patch "${patchPath}", ambiente "${environmentId}".`,
+        `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
       );
       const compila = await this.resolveCompila(cfg);
       const prod = await this.resolveProd(cfg);
@@ -1355,7 +1417,7 @@ export class RpoDeployService {
       const prodPrimary = prod[0].sections[0];
       const productionHash = await this.hashFolder(prodPrimary.folder);
       const server = cfg.compilaServer || 'localhost';
-      const actions = this.resolvePatchActions(cfg, patchPath);
+      const actions = this.resolvePatchActions(cfg, patchPaths);
 
       // AutenticaÃ§Ã£o ANTES de qualquer parada/subida de serviÃ§o: credenciais
       // erradas abortam o deploy sem tocar nos serviÃ§os.
@@ -1367,7 +1429,7 @@ export class RpoDeployService {
           'auth',
           server,
           compilaSection.sectionName,
-          patchPath,
+          patchPaths,
         ),
         live,
       );
@@ -1471,7 +1533,7 @@ export class RpoDeployService {
           actions.validate,
           server,
           compilaSection.sectionName,
-          patchPath,
+          patchPaths,
         ),
         live,
       );
@@ -1512,7 +1574,7 @@ export class RpoDeployService {
           actions.apply,
           server,
           compilaSection.sectionName,
-          patchPath,
+          patchPaths,
         ),
         live,
       );
@@ -1666,7 +1728,7 @@ export class RpoDeployService {
         stamp,
         createdAt: new Date().toISOString(),
         actor,
-        patchPath,
+        patchPath: patchPaths.join(', '),
         compilaService: cfg.compilaService,
         compilaServer: server,
         validateExit: validate.exitCode,
@@ -2093,3 +2155,5 @@ export function rpoAnchorFolder(oldFolder: string): string {
   }
   return anchor;
 }
+
+

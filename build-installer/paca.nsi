@@ -114,6 +114,7 @@ FunctionEnd
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PACA"
 
 Section "Instalar PACA" SEC_MAIN
+  SetRegView 64
   ; --- Detecta instalação existente (upgrade) ---
   IfFileExists "$INSTDIR\PACAService.exe" isUpgrade 0
   Goto freshInstall
@@ -140,7 +141,10 @@ Section "Instalar PACA" SEC_MAIN
 
   ; Copiar pasta dist completa (inclui web/static com logo.png e tudo mais)
   SetOutPath "$INSTDIR\app\dist"
-  File /r "content\app\dist\*"
+  File /r "content\app\dist\*.*"
+  ; Forçar inclusão do favicon.ico via File /r explícito na subpasta
+  SetOutPath "$INSTDIR\app\dist\web\static"
+  File /r "content\app\dist\web\static\*.*"
 
   ; Copiar pasta scripts completa (pick.native.ps1 e futuros scripts)
   SetOutPath "$INSTDIR\app\scripts"
@@ -168,6 +172,10 @@ Section "Instalar PACA" SEC_MAIN
   File "content\scripts\install-service.cmd"
   File "content\scripts\remove-service.cmd"
 
+  ; --- Ícone do PACA para DisplayIcon ---
+  SetOutPath "$INSTDIR"
+  File "content\paca.ico"
+
   ; --- Pasta de logs ---
   CreateDirectory "$INSTDIR\logs"
 
@@ -175,7 +183,7 @@ Section "Instalar PACA" SEC_MAIN
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Assistant"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.0"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\runtime\node.exe"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
@@ -220,11 +228,12 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\runtime"
   RMDir /r "$INSTDIR\scripts"
   Delete "$INSTDIR\nssm.exe"
+  Delete "$INSTDIR\PACAService.exe"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\logs\paca.out.log"
   Delete "$INSTDIR\logs\paca.err.log"
   RMDir "$INSTDIR\logs"
-  RMDir "$INSTDIR"
+  RMDir /r "$INSTDIR"
 
   ; Observação: os dados (banco de auditoria) ficam em %PROGRAMDATA%\PACA
   ; e são preservados propositalmente durante a desinstalação.
