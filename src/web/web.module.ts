@@ -7,6 +7,7 @@ import { SettingsController } from './settings.controller';
 import { SystemController } from './system.controller';
 import { PatchController } from './patch.controller';
 import { BrowseController } from './browse.controller';
+import { FsController } from './fs.controller';
 import { RpoController } from './rpo.controller';
 import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
@@ -22,6 +23,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     SystemController,
     PatchController,
     BrowseController,
+    FsController,
     RpoController,
   ],
 })

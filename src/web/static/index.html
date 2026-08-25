@@ -569,6 +569,11 @@
         word-break: break-word;
       }
       .confirm-foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+      .fs-entry { display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px; }
+      .fs-entry:last-child { border-bottom:none; }
+      .fs-entry:hover { background: var(--panel-2); }
+      .fs-entry .fs-icon { width:18px;text-align:center;flex:0 0 auto; }
+      .fs-entry .fs-name { flex:1;word-break:break-all;font-family:var(--font-mono);font-size:12px; }
       @media (max-width: 900px) {
         body { grid-template-columns: 1fr; }
         .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -1118,6 +1123,21 @@
       </div>
     </div>
 
+    <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fs-title">
+      <div class="modal-box" style="width:min(720px,95vw);max-height:85vh;">
+        <h2 class="confirm-title" id="fs-title"><span id="fs-title-text">Navegar no servidor</span><span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--faint)" id="fs-mode-badge"></span></h2>
+        <div id="fs-current-path" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);background:var(--panel-2);padding:6px 8px;border-radius:6px;border:1px solid var(--border);word-break:break-all;"></div>
+        <div id="fs-breadcrumb" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);margin:6px 0;"></div>
+        <div id="fs-list" style="border:1px solid var(--border);border-radius:8px;max-height:50vh;overflow:auto;background:var(--panel);"></div>
+        <div class="confirm-foot" style="margin-top:8px;">
+          <button id="fs-up" class="ghost small" title="Voltar ao diretório pai">⬆ Voltar</button>
+          <div style="flex:1"></div>
+          <button id="fs-cancel" class="ghost">Cancelar</button>
+          <button id="fs-select" class="danger" title="Selecionar a pasta atual">Selecionar esta pasta</button>
+        </div>
+      </div>
+    </div>
+
     <script>
       const $ = (id) => document.getElementById(id);
       const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch' };
@@ -1529,6 +1549,128 @@ el.innerHTML = `
         }
         return false;
       }
+
+      // --- Navegador embutido (para acesso remoto) ---
+      let fsState = { inputId: null, mode: 'folder', currentPath: '', parent: null };
+      async function isLocalAccess() {
+        try {
+          const res = await fetch('/api/fs/detect');
+          const data = await res.json();
+          return !!data.isLocal;
+        } catch {
+          // fallback: hostname localhost/127.0.0.1 => local
+          const h = window.location.hostname;
+          return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+        }
+      }
+      async function browseAuto(inputId, mode) {
+        const isLocal = await isLocalAccess();
+        if (isLocal) return nativeBrowse(inputId, mode);
+        return openFsModal(inputId, mode);
+      }
+      function openFsModal(inputId, mode) {
+        fsState.inputId = inputId;
+        fsState.mode = mode === 'file' ? 'file' : 'folder';
+        const input = $(inputId);
+        const start = (input && input.value.trim()) || '';
+        $('fs-mode-badge').textContent = fsState.mode === 'file' ? 'arquivo' : 'pasta';
+        $('fs-select').textContent = fsState.mode === 'file' ? 'Selecionar arquivo' : 'Selecionar esta pasta';
+        $('fs-select').style.display = fsState.mode === 'folder' ? '' : 'none';
+        $('fs-modal').classList.remove('hidden');
+        fsLoad(start);
+      }
+      function closeFsModal() {
+        $('fs-modal').classList.add('hidden');
+        fsState.inputId = null;
+      }
+      async function fsLoad(targetPath) {
+        $('fs-list').innerHTML = '<div class="empty">Carregando...</div>';
+        $('fs-current-path').textContent = targetPath || 'Unidades';
+        try {
+          const qs = 'path=' + encodeURIComponent(targetPath || '') + '&mode=' + encodeURIComponent(fsState.mode);
+          const res = await fetch('/api/fs/list?' + qs);
+          const data = await res.json();
+          if (!data.ok) {
+            $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(data.error || 'falha') + '</div>';
+            fsState.currentPath = targetPath || '';
+            fsState.parent = data.parent || null;
+            return;
+          }
+          fsState.currentPath = data.path || targetPath || '';
+          fsState.parent = data.parent || null;
+          $('fs-current-path').textContent = fsState.currentPath || 'Unidades';
+          // breadcrumb
+          const bc = $('fs-breadcrumb');
+          if (fsState.currentPath) {
+            const parts = fsState.currentPath.split('\\').filter(Boolean);
+            let accum = '';
+            // handle drive prefix like C:
+            const isDrive = /^[A-Z]:\\?$/i.test(fsState.currentPath);
+            if (parts.length) {
+              bc.innerHTML = parts.map((p, i) => {
+                // reconstruct path up to i
+                if (i === 0 && /^[A-Z]:$/i.test(p)) accum = p + '\\';
+                else accum = accum ? accum + '\\' + p : p;
+                // keep trailing \ for drive
+                const disp = p || fsState.currentPath;
+                return '<a href="#" data-fs-bc="' + escapeHtml(accum) + '" style="color:var(--accent);text-decoration:none;">' + escapeHtml(disp) + '</a>';
+              }).join(' <span style="color:var(--faint)">›</span> ');
+            } else bc.textContent = fsState.currentPath;
+          } else bc.textContent = 'Unidades disponíveis';
+          $('fs-up').disabled = !fsState.parent;
+          if (!data.entries || !data.entries.length) {
+            $('fs-list').innerHTML = '<div class="empty">' + (fsState.mode === 'file' ? 'Nenhum arquivo/pasta aqui.' : 'Nenhuma pasta aqui.') + '</div>';
+            return;
+          }
+          $('fs-list').innerHTML = data.entries.map((e) => {
+            const icon = e.isDirectory ? '📁' : '📄';
+            const cls = e.isDirectory ? '' : ' style="color:var(--muted)"';
+            return '<div class="fs-entry" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + (e.isDirectory ? '1' : '0') + '"><span class="fs-icon">' + icon + '</span><span class="fs-name"' + cls + '>' + escapeHtml(e.name) + '</span></div>';
+          }).join('');
+        } catch (e) {
+          $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(e.message || String(e)) + '</div>';
+        }
+      }
+      // --- Fs modal interactions ---
+      (() => {
+        const fsModal = $('fs-modal');
+        if (!fsModal) return;
+        fsModal.addEventListener('click', (e) => { if (e.target === fsModal) closeFsModal(); });
+        $('fs-cancel')?.addEventListener('click', closeFsModal);
+        $('fs-up')?.addEventListener('click', () => { if (fsState.parent) fsLoad(fsState.parent); else fsLoad(''); });
+        $('fs-select')?.addEventListener('click', () => {
+          if (fsState.mode !== 'folder') return;
+          const input = $(fsState.inputId);
+          if (input && fsState.currentPath) {
+            input.value = fsState.currentPath;
+            setStatus('Selecionado: ' + fsState.currentPath, 'ok');
+          }
+          closeFsModal();
+        });
+        $('fs-list')?.addEventListener('click', (e) => {
+          let el = e.target as HTMLElement;
+          while (el && el !== $('fs-list') && !el.dataset.fsPath) el = el.parentElement as HTMLElement;
+          if (!el || !el.dataset.fsPath) return;
+          const p = el.dataset.fsPath;
+          const isDir = el.dataset.fsDir === '1';
+          if (isDir) {
+            fsLoad(p);
+          } else {
+            if (fsState.mode === 'file') {
+              const input = $(fsState.inputId);
+              if (input) { input.value = p; setStatus('Selecionado: ' + p, 'ok'); }
+              closeFsModal();
+            }
+          }
+        });
+        $('fs-breadcrumb')?.addEventListener('click', (e) => {
+          const a = (e.target as HTMLElement).closest?.('[data-fs-bc]') as HTMLElement;
+          if (a && a.dataset.fsBc) { e.preventDefault(); fsLoad(a.dataset.fsBc); }
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && fsModal && !fsModal.classList.contains('hidden')) closeFsModal();
+        });
+      })();
 
       function escapeHtml(value) {
         return String(value)
@@ -3026,11 +3168,11 @@ if (!ok) {
 
       /* ---------- Configurações ---------- */
       $('scan-btn').addEventListener('click', scan);
-      $('browse-btn').addEventListener('click', () => void nativeBrowse('path', 'folder'));
-      $('browse-dba-btn').addEventListener('click', () => void nativeBrowse('dba-path', 'folder'));
-      $('browse-lic-btn').addEventListener('click', () => void nativeBrowse('lic-path', 'folder'));
-      $('browse-tss-btn').addEventListener('click', () => void nativeBrowse('tss-path', 'folder'));
-      $('browse-rpo-btn').addEventListener('click', () => void nativeBrowse('rpo-path', 'folder'));
+      $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
+      $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
+      $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
+      $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
+      $('browse-rpo-btn').addEventListener('click', () => void browseAuto('rpo-path', 'folder'));
       $('scan-dba-btn').addEventListener('click', () => void scanSpecial('dbaccess'));
       $('scan-lic-btn').addEventListener('click', () => void scanSpecial('license'));
       $('scan-tss-btn').addEventListener('click', () => void scanSpecial('tss'));
@@ -3076,7 +3218,7 @@ if (!ok) {
       });
       $('browse-patch-btn').addEventListener('click', () => {
         if (!$('patch-appserver').value) { setStatus('Selecione o AppServer de compilação primeiro', 'error'); return; }
-        void nativeBrowse('patch-path', 'file');
+        void browseAuto('patch-path', 'file');
       });
       $('patch-inspect').addEventListener('click', () => void inspectPatch());
       $('patch-apply').addEventListener('click', () => void applyPatch());
@@ -3098,7 +3240,7 @@ if (!ok) {
       // File input for patch/sources (multi-select)
       { const el = $('rpo-patch-files'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; }); }
       // Native folder browse for patch folders (legacy)
-      { const el = $('browse-rpo-patch-btn'); if (el) el.addEventListener('click', () => void nativeBrowse('rpo-patch-path', 'folder')); }
+      { const el = $('browse-rpo-patch-btn'); if (el) el.addEventListener('click', () => void browseAuto('rpo-patch-path', 'folder')); }
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
