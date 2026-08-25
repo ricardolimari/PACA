@@ -1648,8 +1648,8 @@ el.innerHTML = `
           closeFsModal();
         });
         $('fs-list')?.addEventListener('click', (e) => {
-          let el = e.target as HTMLElement;
-          while (el && el !== $('fs-list') && !el.dataset.fsPath) el = el.parentElement as HTMLElement;
+          let el = e.target;
+          while (el && el !== $('fs-list') && !el.dataset.fsPath) el = el.parentElement;
           if (!el || !el.dataset.fsPath) return;
           const p = el.dataset.fsPath;
           const isDir = el.dataset.fsDir === '1';
@@ -1664,7 +1664,7 @@ el.innerHTML = `
           }
         });
         $('fs-breadcrumb')?.addEventListener('click', (e) => {
-          const a = (e.target as HTMLElement).closest?.('[data-fs-bc]') as HTMLElement;
+          const a = e.target.closest?.('[data-fs-bc]');
           if (a && a.dataset.fsBc) { e.preventDefault(); fsLoad(a.dataset.fsBc); }
         });
         document.addEventListener('keydown', (e) => {
@@ -3229,8 +3229,8 @@ if (!ok) {
       });
 
       /* ---------- Patch ---------- */
-      $('rpo-env').addEventListener('change', () => void loadRpoConfig());
-      $('rpo-load-config').addEventListener('click', () => void loadRpoConfig());
+      $('rpo-env')?.addEventListener('change', () => void loadRpoConfig());
+      $('rpo-load-config')?.addEventListener('click', () => void loadRpoConfig());
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
       { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
