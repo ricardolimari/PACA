@@ -887,7 +887,6 @@
         <div class="page-head">
           <div>
             <h2>Patch</h2>
-            <p class="page-desc">Aplica um patch no ambiente de compilação, valida, e só promove pra produção se tudo passar. Ordem das etapas: <strong>compila  →  validar  →  aplicar  →  clonar RPO patchado  →  reapontar produção  →  reiniciar</strong>. Se algo falhar depois da promoção, o rollback é automático.</p>
           </div>
         </div>
 
@@ -911,7 +910,7 @@
                 <button id="browse-rpo-patch-btn" class="browse" title="Selecionar pasta (apenas para patch .ptm/.upd/.pak)">…</button>
               </div>
               <button id="rpo-check" class="ghost">Verificar pré-condições</button>
-              <button id="rpo-deploy" class="danger-ghost">Aplicar patch/fonte (deploy)</button>
+              <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
@@ -923,12 +922,10 @@
                 Reiniciar todos os appservers ao aplicar
               </label>
             </div>
-            <p class="field-hint"><strong>Verificar pré-condições</strong> checa tudo (advpls, inis, espaço em disco, divergência entre os RPOs ativos, sessões ativas) sem alterar nada — use antes de aplicar. <strong>Aplicar patch (deploy)</strong> executa o fluxo completo. Com o reinício <strong>marcado</strong>, os appservers são reiniciados na hora (sessões ativas são encerradas). Com o reinício <strong>desmarcado</strong> (padrão), o deploy termina com estado "reinício pendente" e você reinicia depois pelo botão "Reiniciar agora" no histórico. O deploy agendado sempre reinicia. O checkbox “Aplicar fontes mais antigas” corresponde ao flag <code>applyOldProgram</code> do advpls (reutiliza lógica existente).</p>
             <div class="form-row">
               <input type="datetime-local" id="rpo-when" title="Data/hora do deploy agendado" />
-              <button id="rpo-schedule" class="ghost">Agendar deploy</button>
+              <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
             </div>
-            <p class="field-hint">Executa esse mesmo deploy automaticamente na data/hora escolhida (ex.: fora do horário de pico). O agendado <strong>sempre reinicia</strong> os appservers ao final. Falha também dispara rollback automático.</p>
           </div>
         </div>
 
@@ -1133,7 +1130,7 @@
 
     <script>
       const $ = (id) => document.getElementById(id);
-      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Parch' };
+      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch' };
       const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
       const SPECIAL_INPUT = { dbaccess: 'dba-path', license: 'lic-path', tss: 'tss-path' };
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
@@ -2316,7 +2313,7 @@ if (!ok) {
         } catch { /* servidor indisponível */ }
       }
 
-      // ---------------------------------------------------- Parch
+      // ---------------------------------------------------- Patch
 
       let rpoEnv = '';
       const rpoConfig = {
@@ -2403,7 +2400,7 @@ if (!ok) {
           setVal('config-rpo-includes', rpoConfig.includesDir || '');
           setChecked('rpo-apply-old', rpoConfig.applyOldProgram === true);
           setChecked('config-rpo-apply-old', rpoConfig.applyOldProgram === true);
-          // Sincroniza também o checkbox de ação do Parch (per-deploy, reutiliza mesmo flag)
+          // Sincroniza também o checkbox de ação do Patch (per-deploy, reutiliza mesmo flag)
           setChecked('rpo-apply-old-action', rpoConfig.applyOldProgram === true);
           const prodSet = new Set(rpoConfig.prodInis || []);
           const prodHtml = envCache
@@ -2832,7 +2829,7 @@ if (!ok) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: 'parch ' + rpoEnv,
+              name: 'patch ' + rpoEnv,
               environmentId: rpoEnv,
               action: 'rpoDeploy',
               scheduledFor: when,
@@ -3099,7 +3096,7 @@ if (!ok) {
         if (e.key === 'Enter') void inspectPatch();
       });
 
-      /* ---------- Parch ---------- */
+      /* ---------- Patch ---------- */
       $('rpo-env').addEventListener('change', () => void loadRpoConfig());
       $('rpo-load-config').addEventListener('click', () => void loadRpoConfig());
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
@@ -3112,10 +3109,10 @@ if (!ok) {
       { const el = $('rpo-patch-files'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; }); }
       // Native folder browse for patch folders (legacy)
       { const el = $('browse-rpo-patch-btn'); if (el) el.addEventListener('click', () => void nativeBrowse('rpo-patch-path', 'folder')); }
-      // Sincroniza checkbox de ação Parch (per-deploy) com config persistida - ambos desmarcados por padrão
+      // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
-      /* ---------- Parch Config (Configurações) ---------- */
+      /* ---------- Patch Config (Configurações) ---------- */
       const cfgEnv = $('config-rpo-env');
       if (cfgEnv) cfgEnv.addEventListener('change', () => { const legacy = $('rpo-env'); if (legacy) legacy.value = cfgEnv.value; rpoEnv = cfgEnv.value; void loadRpoConfig(); });
       const cfgLoad = $('config-rpo-load');
