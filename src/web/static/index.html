@@ -872,7 +872,6 @@
               id="patch-path"
               placeholder="Arquivo do patch (ex.: C:\Downloads\appserver.exe) ou pasta de atualização"
             />
-            <button id="browse-patch-btn" class="browse" title="Selecionar arquivo do patch">…</button>
           </div>
           <select id="patch-env" disabled title="Destino do patch (ajustado pelo AppServer de compilação)"></select>
           <button id="patch-inspect" class="ghost">Inspecionar</button>
@@ -902,7 +901,6 @@
               <div class="path-group">
                 <input type="file" id="rpo-patch-files" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
                 <input type="text" id="rpo-patch-path" placeholder="Ou informe pasta do patch (seleção nativa)" style="display:none;" />
-                <button id="browse-rpo-patch-btn" class="browse" title="Selecionar pasta (apenas para patch .ptm/.upd/.pak)">…</button>
               </div>
               <button id="rpo-check" class="ghost">Verificar pré-condições</button>
               <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
@@ -3216,10 +3214,6 @@ if (!ok) {
       $('patch-appserver').addEventListener('change', () => {
         setPatchAppServer($('patch-appserver').value);
       });
-      $('browse-patch-btn').addEventListener('click', () => {
-        if (!$('patch-appserver').value) { setStatus('Selecione o AppServer de compilação primeiro', 'error'); return; }
-        void browseAuto('patch-path', 'file');
-      });
       $('patch-inspect').addEventListener('click', () => void inspectPatch());
       $('patch-apply').addEventListener('click', () => void applyPatch());
       $('patch-schedule').addEventListener('click', () => void schedulePatch());
@@ -3239,8 +3233,6 @@ if (!ok) {
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
       // File input for patch/sources (multi-select)
       { const el = $('rpo-patch-files'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; }); }
-      // Native folder browse for patch folders (legacy)
-      { const el = $('browse-rpo-patch-btn'); if (el) el.addEventListener('click', () => void browseAuto('rpo-patch-path', 'folder')); }
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
