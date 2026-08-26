@@ -40,10 +40,30 @@
         --danger-hover: #f87171;
         --danger-bg: rgba(239, 68, 68, 0.16);
 
-        --font-ui: 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
-        --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
-      }
-      html[data-theme='light'] {
+         --font-ui: 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+         --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+
+         --radius-sm: 6px;
+         --radius-md: 10px;
+         --radius-lg: 14px;
+         --radius-xl: 20px;
+
+         --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.2);
+         --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
+         --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.45);
+
+         --space-1: 4px;
+         --space-2: 8px;
+         --space-3: 12px;
+         --space-4: 16px;
+         --space-5: 20px;
+         --space-6: 24px;
+         --space-7: 32px;
+         --space-8: 40px;
+
+         --panel-hover: #162340;
+       }
+       html[data-theme='light'] {
         --bg: #f1f5f9;
         --bg-raised: #e2e8f0;
         --panel: #ffffff;
@@ -66,10 +86,16 @@
         --critical-bg: rgba(220, 38, 38, 0.12);
         --ok: #059669;
         --ok-bg: rgba(5, 150, 105, 0.12);
-        --danger: #dc2626;
-        --danger-hover: #b91c1c;
-        --danger-bg: rgba(220, 38, 38, 0.14);
-      }
+         --danger: #dc2626;
+         --danger-hover: #b91c1c;
+         --danger-bg: rgba(220, 38, 38, 0.14);
+
+         --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+         --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+         --shadow-lg: 0 18px 48px rgba(15, 23, 42, 0.16);
+
+         --panel-hover: #f1f5f9;
+       }
       * { box-sizing: border-box; }
       html, body { margin: 0; }
       body {
@@ -92,20 +118,20 @@
       /* ============================================================
          Sidebar
          ============================================================ */
-      .sidebar {
-        grid-column: 1;
-        position: sticky;
-        top: 0;
-        height: 100vh;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding: 16px 12px;
-        background: var(--bg-raised);
-        border-right: 1px solid var(--border);
-      }
-      .sidebar .brand { padding: 2px 8px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; }
-      .sidebar .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; }
+       .sidebar {
+         grid-column: 1;
+         position: sticky;
+         top: 0;
+         height: 100vh;
+         display: flex;
+         flex-direction: column;
+         gap: 4px;
+         padding: 16px 12px;
+         background: linear-gradient(180deg, var(--bg-raised) 0%, var(--panel) 100%);
+         border-right: 1px solid var(--border);
+       }
+       .sidebar .brand { padding: 2px 8px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; background: radial-gradient(ellipse at 50% 0%, var(--accent-dim) 0%, transparent 70%); border-radius: var(--radius-sm); }
+       .sidebar .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
       .sidebar .brand h1 .dot { color: var(--accent); }
       .sidebar .brand .brand-logo {
         height: 72px;
@@ -129,24 +155,27 @@
         overflow-y: auto;
         margin-top: 12px;
       }
-      .nav-item {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        background: transparent;
-        color: var(--muted);
-        border: none;
-        border-radius: 8px;
-        padding: 9px 10px;
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        font-family: var(--font-ui);
-      }
-      .nav-item:hover { color: var(--text); background: var(--panel); }
-      .nav-item.active { color: var(--accent); background: var(--accent-dim); }
-      .nav-item .ico { width: 16px; height: 16px; flex: 0 0 auto; }
+       .nav-item {
+         display: flex;
+         align-items: center;
+         gap: 10px;
+         background: transparent;
+         color: var(--muted);
+         border: none;
+         border-left: 2px solid transparent;
+         border-radius: 8px;
+         padding: 9px 10px 9px 8px;
+         font-size: 13px;
+         font-weight: 500;
+         text-align: left;
+         cursor: pointer;
+         font-family: var(--font-ui);
+         transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+       }
+       .nav-item:hover { color: var(--text); background: var(--panel); }
+       .nav-item.active { color: var(--accent); background: var(--accent-dim); border-left-color: var(--accent); }
+       .nav-sep { height: 1px; background: var(--border); opacity: 0.5; margin: 6px 8px; border-radius: 999px; }
+       .nav-item .ico { width: 16px; height: 16px; flex: 0 0 auto; }
       .nav-item .sep { flex: 1; }
       .side-foot {
         border-top: 1px solid var(--border);
@@ -182,50 +211,59 @@
       .status-line.ok { color: var(--ok); }
       .status-line.warn { color: var(--warn); }
       .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
-      .page-head h2 { margin: 0; font-size: 20px; }
-      .page-head .page-desc { color: var(--muted); font-size: 13px; margin: 4px 0 0; max-width: 640px; }
+       .page-head h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+       .page-head .page-desc { color: var(--muted); font-size: 13px; margin: 4px 0 0; max-width: 680px; line-height: 1.5; }
       .page-head .actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .hidden { display: none !important; }
       /* ============================================================
          Dashboard
          ============================================================ */
       .hero { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-      .hero h2 { margin: 0; font-size: 22px; }
-      .hero p { color: var(--muted); margin: 4px 0 0; font-size: 13px; }
+       .hero h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+       .hero p { color: var(--muted); margin: 4px 0 0; font-size: 13px; line-height: 1.5; max-width: 680px; }
       .hero .actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .bulk-actions { display: flex; gap: 8px; margin-bottom: 16px; }
       .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
-      .quick-card {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 14px;
-        text-align: left;
-        cursor: pointer;
-        color: var(--text);
-        font-family: var(--font-ui);
-        transition: border-color 0.15s, transform 0.15s;
-      }
-      .quick-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+       .quick-card {
+         background: var(--panel);
+         border: 1px solid var(--border);
+         border-radius: var(--radius-md);
+         padding: 14px;
+         text-align: left;
+         cursor: pointer;
+         color: var(--text);
+         font-family: var(--font-ui);
+         box-shadow: var(--shadow-sm);
+         transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+       }
+       .quick-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow-md); }
       .quick-card strong { display: block; font-size: 14px; margin-bottom: 4px; }
       .quick-card span { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; }
       .stat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
-      .stat-card {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 13px 16px;
-        border-top: 3px solid var(--neutral);
-      }
-      .stat-card.ok { border-top-color: var(--ok); }
-      .stat-card.bad { border-top-color: var(--critical); }
-      .stat-card.warn { border-top-color: var(--warn); }
-      .stat-num { font-size: 26px; font-weight: 700; font-family: var(--font-mono); line-height: 1.1; }
+       .stat-card {
+         background: var(--panel);
+         border: 1px solid var(--border);
+         border-radius: var(--radius-md);
+         padding: 13px 16px;
+         box-shadow: var(--shadow-sm);
+         transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+         position: relative;
+         overflow: hidden;
+       }
+       .stat-card.ok { background: var(--ok-bg); border-color: rgba(52, 211, 153, 0.22); }
+       .stat-card.bad { background: var(--critical-bg); border-color: rgba(248, 113, 113, 0.22); }
+       .stat-card.warn { background: var(--warn-bg); border-color: rgba(251, 191, 36, 0.22); }
+       html[data-theme='light'] .stat-card.ok { border-color: rgba(5, 150, 105, 0.18); }
+       html[data-theme='light'] .stat-card.bad { border-color: rgba(220, 38, 38, 0.18); }
+       html[data-theme='light'] .stat-card.warn { border-color: rgba(217, 119, 6, 0.18); }
+       .stat-card:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
+       .stat-num { font-size: 30px; font-weight: 700; font-family: var(--font-mono); line-height: 1.1; font-variant-numeric: tabular-nums; }
       .stat-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
-      .dash-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-bottom: 14px; }
-      .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+       .dash-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-bottom: 14px; }
+       .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; box-shadow: var(--shadow-sm); transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; }
+       .panel:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); border-color: var(--border-2); }
       .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-      .panel-head h3 { margin: 0; font-size: 14px; }
+       .panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
       .feed-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
       .feed-item:last-child { border-bottom: none; }
       .feed-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
@@ -268,9 +306,38 @@
         color: var(--faint);
         font-size: 12px;
         line-height: 1.5;
-        margin: -4px 0 14px;
+        margin: 0 0 8px;
         max-width: 680px;
       }
+      .config-section {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 16px;
+        box-shadow: var(--shadow-sm);
+      }
+      .config-tabs {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+        position: sticky;
+        top: 0;
+        background: var(--bg);
+        padding: 8px 0;
+        z-index: 2;
+        border-bottom: 1px solid var(--border);
+      }
+      .config-tabs a {
+        text-decoration: none;
+        padding: 6px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .config-tabs a:hover { color: var(--text); border-color: var(--border-2); background: var(--panel); }
       .field-hint code {
         font-family: var(--font-mono);
         background: var(--panel-2);
@@ -309,19 +376,21 @@
       /* ============================================================
          Botões
          ============================================================ */
-      button {
-        background: var(--accent);
-        color: var(--accent-contrast);
-        border: none;
-        border-radius: 6px;
-        padding: 8px 14px;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        font-family: var(--font-ui);
-      }
-      button:hover { filter: brightness(1.08); }
-      button:disabled { opacity: 0.45; cursor: default; }
+       button {
+         background: var(--accent);
+         color: var(--accent-contrast);
+         border: none;
+         border-radius: var(--radius-sm);
+         padding: 8px 14px;
+         font-size: 13px;
+         font-weight: 600;
+         cursor: pointer;
+         font-family: var(--font-ui);
+         transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+       }
+       button:hover { filter: brightness(1.08); box-shadow: 0 2px 10px var(--accent-dim); }
+       button:active { transform: translateY(1px); }
+       button:disabled { opacity: 0.45; cursor: default; }
       button.ghost {
         background: transparent;
         color: var(--text);
@@ -337,8 +406,9 @@
         font-size: 15px;
       }
       button.small { padding: 5px 10px; font-size: 12px; }
-      button.danger { background: var(--danger); color: #fff; }
-      button.danger:hover { background: var(--danger-hover); }
+       button.danger { background: var(--danger); color: #fff; }
+       button.danger:hover { background: var(--danger-hover); box-shadow: 0 2px 10px var(--danger-bg); }
+       button.danger:active { transform: translateY(1px); }
       button.danger-ghost {
         background: transparent;
         color: var(--critical);
@@ -445,34 +515,30 @@
         color: var(--accent);
         background: var(--accent-dim);
       }
-      /* Improved contrast for environment cards */
-      .env-table tbody tr { border-left: 3px solid transparent; }
-      .env-table tbody tr.row-critical { border-left-color: var(--critical); background: var(--critical-bg); }
-      .env-table tbody tr.row-warn { border-left-color: var(--warn); background: var(--warn-bg); }
-      .env-table tbody tr:hover { background: var(--panel-2); }
-      /* Mobile card improvements */
-      @media (max-width: 768px) {
-        .env-table tbody tr {
-          margin-bottom: 10px;
-          padding: 12px;
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          background: var(--panel);
-          box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-        }
-        .env-table td {
-          padding: 8px 0;
-          border-color: var(--border);
-        }
-        .env-name { color: var(--text); }
-        .env-meta { color: var(--muted); }
-        .type-tag { background: var(--accent-dim); color: var(--accent); }
-      }
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-        border: 1px solid var(--border);
-      }
+       /* Mobile card improvements */
+       @media (max-width: 768px) {
+         .env-table tbody tr {
+           margin-bottom: 10px;
+           padding: 12px;
+           border: 1px solid var(--border);
+           border-radius: 10px;
+           background: var(--panel);
+           box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+         }
+         .env-table td {
+           padding: 8px 0;
+           border-color: var(--border);
+         }
+         .env-name { color: var(--text); }
+         .env-meta { color: var(--muted); }
+         .type-tag { background: var(--accent-dim); color: var(--accent); }
+       }
+       table.sched {
+         width: 100%;
+         border-collapse: collapse;
+         font-size: 12px;
+         border: 1px solid var(--border);
+       }
       table.sched th, table.sched td {
         text-align: left;
         padding: 6px 10px;
@@ -483,18 +549,19 @@
       /* ============================================================
          Painéis de formulário / logs / vazio
          ============================================================ */
-      .sched-form,
-      .form-row {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 12px;
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        align-items: center;
-        margin-bottom: 12px;
-      }
+       .sched-form,
+       .form-row {
+         background: var(--panel);
+         border: 1px solid var(--border);
+         border-radius: var(--radius-md);
+         padding: 12px;
+         display: flex;
+         gap: 10px;
+         flex-wrap: wrap;
+         align-items: center;
+         margin-bottom: 12px;
+         box-shadow: var(--shadow-sm);
+       }
       .sched-form input[type='text'] { flex: 1; min-width: 150px; }
       .sched-form input[type='datetime-local'] { min-width: 210px; }
       .form-row .path-group { min-width: 300px; }
@@ -505,17 +572,18 @@
         font-size: 13px;
       }
       .empty .cta { margin-top: 12px; }
-      pre.log {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 12px;
-        overflow-x: auto;
-        font-size: 12px;
-        font-family: var(--font-mono);
-        color: var(--muted);
-        margin-top: 0;
-      }
+       pre.log {
+         background: var(--panel);
+         border: 1px solid var(--border);
+         border-radius: var(--radius-md);
+         padding: 12px;
+         overflow-x: auto;
+         font-size: 12px;
+         font-family: var(--font-mono);
+         color: var(--muted);
+         margin-top: 0;
+         box-shadow: var(--shadow-sm);
+       }
       pre.deploy-log {
         max-height: 260px;
         overflow-y: auto;
@@ -540,18 +608,18 @@
         z-index: 50;
       }
       html[data-theme='light'] .modal { background: rgba(15, 23, 42, 0.4); }
-      .modal-box {
-        background: var(--panel);
-        border: 1px solid var(--border-2);
-        border-radius: 10px;
-        width: min(640px, 92vw);
-        max-height: 80vh;
-        display: flex;
-        flex-direction: column;
-        padding: 16px;
-        gap: 12px;
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
-      }
+       .modal-box {
+         background: var(--panel);
+         border: 1px solid var(--border-2);
+         border-radius: var(--radius-lg);
+         width: min(640px, 92vw);
+         max-height: 80vh;
+         display: flex;
+         flex-direction: column;
+         padding: 16px;
+         gap: 12px;
+         box-shadow: var(--shadow-lg);
+       }
       .modal-box h2 { margin: 0; font-size: 15px; }
       .modal-foot { display: flex; gap: 10px; justify-content: flex-end; }
       #confirm-modal .modal-box { width: min(480px, 92vw); }
@@ -728,27 +796,30 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
           Ambientes
         </button>
-        <button class="nav-item" data-page="schedules">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-          Agendamentos
-        </button>
-        <button class="nav-item" data-page="patch">
+         <button class="nav-item" data-page="schedules">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+           Agendamentos
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="patch">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4-8-4z"/><path d="M4 7v10l8 4 8-4V7M12 11v10"/></svg>
           Binários
         </button>
-        <button class="nav-item" data-page="rpo">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
-          Patch
-        </button>
-        <button class="nav-item" data-page="audit">
+         <button class="nav-item" data-page="rpo">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
+           Patch
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
           Auditoria
         </button>
-        <button class="nav-item" data-page="system">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M9 20h6M12 16v4"/></svg>
-          Sistema
-        </button>
-        <button class="nav-item" data-page="config">
+         <button class="nav-item" data-page="system">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M9 20h6M12 16v4"/></svg>
+           Sistema
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="config">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>
           Configurações
         </button>
@@ -971,9 +1042,15 @@
             <p class="page-desc">Pastas dos componentes do Protheus. Configure uma vez — o PACA lembra para as próximas sessões.</p>
           </div>
         </div>
+        <div class="config-tabs">
+          <a href="#cfg-pastas">Pastas</a>
+          <a href="#cfg-pipeline">Pipeline</a>
+          <a href="#cfg-conexao">Conexão TDS</a>
+          <a href="#cfg-ferramentas">Ferramentas</a>
+        </div>
 
-        <div class="config-section">
-          <h3>Pastas dos componentes</h3>
+        <div class="config-section" id="cfg-pastas">
+          <h3>1. Pastas dos componentes</h3>
           <div class="form-row">
             <span class="path-label">Pasta bin do Protheus</span>
             <div class="path-group">
@@ -1016,39 +1093,34 @@
           </div>
         </div>
 
-        <div class="config-section">
-          <h3>Patch — Ambiente de compilação</h3>
-          <div class="sched-form">
-            <span class="path-label" style="width:auto;">Ambiente para configurar</span>
-            <select id="config-rpo-env" disabled title="Escanee ambientes primeiro"></select>
-            <button id="config-rpo-load" class="ghost small">Carregar</button>
-          </div>
-          <p class="field-hint">Escolha o ambiente que terá sua configuração de Patch editada. Cada ambiente guarda sua própria configuração.</p>
+        <div class="config-section" id="cfg-pipeline">
+          <h3>2. Pipeline de Patch</h3>
+          <p class="field-hint">Definido uma única vez para esta instalação. Ao trocar o AppServer de compilação, a configuração salva é carregada automaticamente.</p>
           <div class="form-row">
-            <span class="path-label">AppServer de compilação (Patch)</span>
+            <span class="path-label">AppServer de compilação</span>
             <select id="config-rpo-compila" class="rpo-select"></select>
           </div>
-          <p class="field-hint">Appserver de teste/homologação onde o patch é validado antes de ir para produção. Nunca deve ser o próprio appserver de produção.</p>
+          <p class="field-hint">Destino — os arquivos <code>appserver.ini</code> destes AppServers serão alterados para apontar para o novo RPO.</p>
           <div class="form-row" style="align-items:flex-start;">
             <span class="path-label">Produção (appservers)</span>
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
           </div>
-          <p class="field-hint">Appserver(s) de produção que serão reapontados após validação no compila. Descoberta automática via SourcePath.</p>
+          <p class="field-hint">Mostra os RPOs distintos encontrados nos SourcePaths da produção. Se divergentes, o deploy é recusado até sincronizar.</p>
           <div class="form-row">
             <span class="path-label">RPOs detectados</span>
             <div id="config-rpo-discovery" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
             <button id="config-rpo-discover" class="ghost small">Descobrir RPOs</button>
           </div>
-          <p class="field-hint">Lê o SourcePath dos appservers de produção e mostra caminhos distintos de RPO para confirmar. Se divergentes, o deploy é recusado.</p>
         </div>
 
-        <div class="config-section">
-          <h3>Patch — Conexão TDS</h3>
+        <div class="config-section" id="cfg-conexao">
+          <h3>3. Conexão TDS</h3>
+          <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use <code>localhost</code> se o PACA roda na mesma máquina.</p>
           <div class="form-row">
             <span class="path-label">Servidor (host:porta)</span>
             <input type="text" id="config-rpo-server" value="localhost" style="flex:0 1 220px;" />
           </div>
-          <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use localhost se PACA roda na mesma máquina.</p>
+          <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
           <div class="form-row">
             <span class="path-label">Usuário TDS</span>
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
@@ -1057,31 +1129,28 @@
             <span class="path-label">Senha TDS</span>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
           </div>
-          <p class="field-hint">Credenciais [authentication] do TDS-CLI. Precisa permissão para aplicar patch.</p>
         </div>
 
-        <div class="config-section">
-          <h3>Patch — Ferramentas</h3>
+        <div class="config-section" id="cfg-ferramentas">
+          <h3>4. Ferramentas</h3>
+          <p class="field-hint">Deixe vazio para usar o <code>advpls</code> embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
           <div class="form-row">
             <span class="path-label">advpls (TDS-CLI)</span>
             <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)" />
             <button id="config-rpo-detect" class="ghost small">Detectar</button>
           </div>
-          <p class="field-hint">Deixe vazio para usar o advpls embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
+          <p class="field-hint">Diretório com <code>includes</code> para compilação. Necessário quando ação é <code>compile</code>.</p>
           <div class="form-row">
             <span class="path-label">Includes (totvs.ch etc.)</span>
-            <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
+            <div class="path-group">
+              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
+              <button id="browse-includes-btn" class="browse" title="Selecionar pasta">…</button>
+            </div>
           </div>
-          <p class="field-hint">Diretório com includes para compilação. Necessário quando ação é compile.</p>
-          <div class="form-row" style="display:flex;gap:8px;align-items:center;">
-            <input type="checkbox" id="config-rpo-apply-old" style="width:auto;" />
-            <label for="config-rpo-apply-old" style="font-size:13px;color:var(--muted);">Aplicar fontes/recursos mais antigos que o RPO (applyOldProgram)</label>
-          </div>
-          <p class="field-hint">Necessário quando o patch contém arquivos com data anterior ao RPO — equivale a “Apply old files” do TDS.</p>
+          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
           <div class="form-row">
             <button id="config-rpo-save">Salvar configuração Patch</button>
           </div>
-          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página Patch lê essa configuração na hora de aplicar.</p>
         </div>
       </section>
     </main>
@@ -1164,6 +1233,8 @@
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
       let patchAppServer = '';
+      function serviceDisplay(env) { return env.serviceDisplayName || env.serviceName; }
+      function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
       /* ---------- Tema escuro/claro ---------- */
       const THEME_KEY = 'paca-theme';
@@ -1198,10 +1269,20 @@
         if (page === 'environments') renderEnvironments();
         if (page === 'rpo') {
           fillRpoEnvSelect();
-          if (envCache.length) void loadRpoConfig();
+          if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv);
         }
         if (page === 'dashboard') renderDashboard();
-        if (page === 'config') loadSettingsPaths();
+        if (page === 'config') {
+          loadSettingsPaths();
+          // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN
+          const compEl = $('config-rpo-compila');
+          if (compEl && envCache.length && !compEl.options.length) {
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            compEl.innerHTML = opts;
+            if (rpoEnv) compEl.value = rpoEnv;
+          }
+        }
       }
 
       /* ---------- Severidade de estado ---------- */
@@ -1383,7 +1464,7 @@
                 const rowCls =
                   sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
                 return `<tr class="${rowCls}">
-                  <td><div class="env-name">${escapeHtml(env.serviceDisplayName || env.serviceName)}</div><div class="env-meta">${escapeHtml(env.serviceName)}</div></td>
+                  <td><div class="env-name">${escapeHtml(serviceDisplay(env))}</div><div class="env-meta">${escapeHtml(serviceTechnical(env))}</div></td>
                   <td><span class="type-tag">${escapeHtml(env.type)}</span></td>
                   <td>${pillFor(env.state)}</td>
                   <td class="cell-actions">${dashActions(env)}</td>
@@ -1540,8 +1621,8 @@ el.innerHTML = `
                 return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
-                    <div class="env-name">${escapeHtml(env.serviceDisplayName || env.serviceName)}</div>
-                    <div class="env-meta">${escapeHtml(env.serviceName)} · ${escapeHtml(env.iniPath)}</div>
+                    <div class="env-name">${escapeHtml(serviceDisplay(env))}</div>
+                    <div class="env-meta">${escapeHtml(serviceTechnical(env))} · ${escapeHtml(env.iniPath)}</div>
                   </td>
                   <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
                   <td data-label="Origem">${escapeHtml(env.sourceLabel || '')}</td>
@@ -2521,98 +2602,67 @@ if (!ok) {
         includesDir: '',
         applyOldProgram: false,
       };
-      // Helper para lidar com IDs movidos para Configurações (config-rpo-*) e legados (rpo-*)
-      function $rpo(id) { return $('config-rpo-' + id) || $('rpo-' + id); }
-      function $rpoEnvEl() { return $('config-rpo-env') || $('rpo-env'); }
+      function fillRpoEnvSelect() { return; }
 
-      function fillRpoEnvSelect() {
-        const sels = [$('rpo-env'), $('config-rpo-env')].filter(Boolean);
-        const html = envCache.length
-          ? envCache
-              .map(
-                (e) =>
-                  `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)} — ${escapeHtml(e.binPath)}</option>`,
-              )
-              .join('')
-          : '<option value="">Nenhum ambiente escaneado</option>';
-        sels.forEach(sel => {
-          const prev = sel.value;
-          sel.disabled = envCache.length === 0;
-          sel.innerHTML = html;
-          if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
-        });
-      }
-
-      async function loadRpoConfig() {
-        const envEl = $rpoEnvEl();
-        if (!envEl) { setStatus('Escanee ambientes primeiro.', 'error'); return; }
-        rpoEnv = envEl.value;
-        if (!rpoEnv) {
-          setStatus('Escanee ambientes primeiro.', 'error');
-          return;
-        }
-        // Persiste lastRpoEnv (Opção B) — verifica existência após envCache populado é feito no init
+      async function loadRpoConfig(serviceName) {
+        const compEl = $('config-rpo-compila');
+        const chosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
+        if (!chosen) { setStatus('Escanee ambientes primeiro.', 'error'); return; }
+        rpoEnv = chosen;
+        if (compEl && compEl.value !== rpoEnv) compEl.value = rpoEnv;
+        // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
         try {
           const res = await fetch(
             '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
           );
           const data = await res.json();
-          Object.assign(rpoConfig, data.config || {});
-          // Popula tanto os IDs legados (rpo-*) quanto os novos (config-rpo-*) para compatibilidade após reorganização
-          const compSelLegacy = $('rpo-compila');
-          const compSelNew = $('config-rpo-compila');
-          const compOptions = envCache.length
-            ? '<option value="">— Selecione o AppServer de compilação —</option>' +
-                envCache
-                  .map(
-                    (e) =>
-                      `<option value="${escapeHtml(e.serviceName)}" ${
-                        e.serviceName === rpoConfig.compilaService ? 'selected' : ''
-                      }>${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`,
-                  )
-                  .join('')
-            : '<option value="">Nenhum ambiente escaneado</option>';
-          if (compSelLegacy) compSelLegacy.innerHTML = compOptions;
-          if (compSelNew) compSelNew.innerHTML = compOptions;
-          const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
-          const setChecked = (id, val) => { const el = $(id); if (el) el.checked = val; };
-          setVal('rpo-server', rpoConfig.compilaServer || 'localhost');
-          setVal('config-rpo-server', rpoConfig.compilaServer || 'localhost');
-          setVal('rpo-advpls', rpoConfig.advplsPath || '');
-          setVal('config-rpo-advpls', rpoConfig.advplsPath || '');
-          setVal('rpo-tds-user', rpoConfig.tdsUser || '');
-          setVal('config-rpo-tds-user', rpoConfig.tdsUser || '');
-          setVal('rpo-tds-psw', rpoConfig.tdsPsw || '');
-          setVal('config-rpo-tds-psw', rpoConfig.tdsPsw || '');
-          setVal('rpo-includes', rpoConfig.includesDir || '');
-          setVal('config-rpo-includes', rpoConfig.includesDir || '');
-          setChecked('rpo-apply-old', rpoConfig.applyOldProgram === true);
-          setChecked('config-rpo-apply-old', rpoConfig.applyOldProgram === true);
-          // Sincroniza também o checkbox de ação do Patch (per-deploy, reutiliza mesmo flag)
-          setChecked('rpo-apply-old-action', rpoConfig.applyOldProgram === true);
+           Object.assign(rpoConfig, data.config || {});
+           rpoConfig.compilaService = rpoEnv;
+           {
+             const comp = envCache.find(e => e.serviceName === rpoEnv);
+             if (comp) rpoConfig.compilaIni = comp.iniPath;
+           }
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const compSel = $('config-rpo-compila');
+             const compOptions = binAppServers.length
+              ? '<option value="">— Selecione o AppServer de compilação —</option>' +
+                  binAppServers
+                    .map(
+                      (e) =>
+                        `<option value="${escapeHtml(e.serviceName)}" ${
+                          e.serviceName === rpoEnv ? 'selected' : ''
+                        }>${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`,
+                    )
+                    .join('')
+              : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            if (compSel) compSel.innerHTML = compOptions;
+            const serverEl = $('config-rpo-server'); if (serverEl) serverEl.value = rpoConfig.compilaServer || 'localhost';
+            const advplsEl = $('config-rpo-advpls'); if (advplsEl) advplsEl.value = rpoConfig.advplsPath || '';
+            const tdsUserEl = $('config-rpo-tds-user'); if (tdsUserEl) tdsUserEl.value = rpoConfig.tdsUser || '';
+            const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = rpoConfig.tdsPsw || '';
+            const includesEl = $('config-rpo-includes'); if (includesEl) includesEl.value = rpoConfig.includesDir || '';
+            const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
-          const prodHtml = envCache
-            .filter((e) => e.type === 'appserver')
-            .map(
-              (e) =>
-                `<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);">
-                  <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
-                  <span style="font-family:var(--font-mono);">${escapeHtml(e.serviceName)}</span>  →  ${escapeHtml(e.iniPath)}
-                </label>`,
-            )
-            .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
-          const prodListLegacy = $('rpo-prod-list');
-          const prodListNew = $('config-rpo-prod-list');
-          if (prodListLegacy) prodListLegacy.innerHTML = prodHtml;
-          if (prodListNew) prodListNew.innerHTML = prodHtml;
-          const discLegacy = $('rpo-discovery');
-          const discNew = $('config-rpo-discovery');
-          const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
-          if (discLegacy) discLegacy.innerHTML = discHtml;
-          if (discNew) discNew.innerHTML = discHtml;
-          const panelLegacy = $('rpo-config-panel');
-          if (panelLegacy) panelLegacy.classList.remove('hidden');
+            const compilaForFilter = rpoConfig.compilaService || rpoEnv;
+            const prodHtml = envCache
+              .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
+             .map(
+                (e) =>
+                  `<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);">
+                    <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
+                     <span style="display:flex;flex-direction:column;">
+                      <span style="font-weight:600;color:var(--text);">${escapeHtml(serviceDisplay(e))}</span>
+                      <span style="font-family:var(--font-mono);font-size:11px;">${escapeHtml(serviceTechnical(e))}</span>
+                    </span>
+                  </label>`,
+             )
+             .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
+           const prodList = $('config-rpo-prod-list');
+           if (prodList) prodList.innerHTML = prodHtml;
+           const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
+           const discEl = $('config-rpo-discovery');
+           if (discEl) discEl.innerHTML = discHtml;
           const actionsEl = $('rpo-actions');
           if (actionsEl) actionsEl.classList.remove('hidden');
           setStatus(
@@ -2648,28 +2698,26 @@ if (!ok) {
       }
 
       function collectRpoConfig() {
-        // Lê tanto dos IDs novos (config-rpo-*) quanto legados (rpo-*) — reutiliza mesma flag applyOldProgram
-        const compilaEl = $rpo('compila');
+        const compilaEl = $('config-rpo-compila');
         rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
         if (compila) rpoConfig.compilaIni = compila.iniPath;
-        const serverEl = $rpo('server');
+        const serverEl = $('config-rpo-server');
         rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
-        const advplsEl = $rpo('advpls');
+        const advplsEl = $('config-rpo-advpls');
         rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
-        const tdsUserEl = $rpo('tds-user');
+        const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
-        const tdsPswEl = $rpo('tds-psw');
+        const tdsPswEl = $('config-rpo-tds-psw');
         rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
-        const includesEl = $rpo('includes');
+        const includesEl = $('config-rpo-includes');
         rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
-        const applyOldEl = $rpo('apply-old');
+        const applyOldEl = $('config-rpo-apply-old') || $('rpo-apply-old-action');
         rpoConfig.applyOldProgram = applyOldEl ? applyOldEl.checked : false;
         rpoConfig.prodServices = [];
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
-        // Coleta de ambos os DOMs (config e legado) — deduplica
-        document.querySelectorAll('#rpo-prod-list input[type=checkbox], #config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
           if (!cb.checked) return;
           const ini = cb.dataset.prod;
           rpoConfig.prodInis.push(ini);
@@ -2714,8 +2762,8 @@ if (!ok) {
             );
             return;
           }
-          const advEls = [$('rpo-advpls'), $('config-rpo-advpls')].filter(Boolean);
-          advEls.forEach(el => el.value = list[0]);
+          const advEl = $('config-rpo-advpls');
+          if (advEl) advEl.value = list[0];
           setStatus(
             'advpls encontrado: ' + list[0] + (list.length > 1 ? ` (+${list.length - 1} outro(s))` : ''),
             'ok',
@@ -2727,8 +2775,8 @@ if (!ok) {
 
       async function rpoDiscover() {
         if (!rpoEnv) return;
-        const els = [$('rpo-discovery'), $('config-rpo-discovery')].filter(Boolean);
-        els.forEach(e => e.innerHTML = '<span style="color:var(--muted);">Descobrindo RPOs...</span>');
+        const el = $('config-rpo-discovery');
+        if (el) el.innerHTML = '<span style="color:var(--muted);">Descobrindo RPOs...</span>';
         try {
           const res = await fetch(
             '/api/rpo/discover?environmentId=' + encodeURIComponent(rpoEnv),
@@ -2736,7 +2784,7 @@ if (!ok) {
           const data = await res.json();
           const d = data.discovery || { distinct: [], divergent: false, items: [] };
           if (!d.distinct.length) {
-            els.forEach(elm => elm.innerHTML = '<span style="color:var(--bad, #e33);">Nenhum caminho de RPO detectado. Configure os appservers de produção e salve.</span>');
+            if (el) el.innerHTML = '<span style="color:var(--bad, #e33);">Nenhum caminho de RPO detectado. Configure os appservers de produção e salve.</span>';
             setStatus('Nenhum RPO detectado.', 'error');
             return;
           }
@@ -2755,7 +2803,7 @@ if (!ok) {
                 ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos NÃO estão sincronizados — o deploy será recusado até corrigir.'
                 : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
             </div>`;
-          els.forEach(elm => elm.innerHTML = html);
+          if (el) el.innerHTML = html;
           setStatus(
             d.divergent
               ? 'RPOs detectados, mas DIVERGENTES — corrija antes de aplicar.'
@@ -2763,7 +2811,7 @@ if (!ok) {
             d.divergent ? 'error' : 'ok',
           );
         } catch (e) {
-          els.forEach(elm => elm.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`);
+          if (el) el.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`;
         }
       }
 
@@ -3164,17 +3212,20 @@ if (!ok) {
           await scanSpecial('license');
           if ($('tss-path').value.trim()) await scanSpecial('tss');
         }
-        // Opção B: após auto-scan, restaura lastRpoEnv se ainda existir
+        // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
         try {
           fillRpoEnvSelect();
+          const compEl = $('config-rpo-compila');
+          if (compEl && envCache.length && !compEl.options.length) {
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            compEl.innerHTML = opts;
+          }
           if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
-            const sel1 = $('rpo-env');
-            const sel2 = $('config-rpo-env');
-            if (sel1) sel1.value = rpoEnv;
-            if (sel2) sel2.value = rpoEnv;
-            await loadRpoConfig();
+            if (compEl) compEl.value = rpoEnv;
+            await loadRpoConfig(rpoEnv);
           } else if (rpoEnv) {
-            // Ambiente salvo não existe mais — limpa lastRpoEnv, mantém "Nenhum ambiente escaneado"
+            // Ambiente salvo não existe mais — limpa lastRpoEnv
             rpoEnv = '';
             try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
           }
@@ -3231,6 +3282,7 @@ if (!ok) {
       $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
       $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
       $('browse-rpo-btn').addEventListener('click', () => void browseAuto('rpo-path', 'folder'));
+      $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
       $('scan-dba-btn').addEventListener('click', () => void scanSpecial('dbaccess'));
       $('scan-lic-btn').addEventListener('click', () => void scanSpecial('license'));
       $('scan-tss-btn').addEventListener('click', () => void scanSpecial('tss'));
@@ -3283,8 +3335,6 @@ if (!ok) {
       });
 
       /* ---------- Patch ---------- */
-      $('rpo-env')?.addEventListener('change', () => void loadRpoConfig());
-      $('rpo-load-config')?.addEventListener('click', () => void loadRpoConfig());
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
       { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
@@ -3296,10 +3346,13 @@ if (!ok) {
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
       /* ---------- Patch Config (Configurações) ---------- */
-      const cfgEnv = $('config-rpo-env');
-      if (cfgEnv) cfgEnv.addEventListener('change', () => { const legacy = $('rpo-env'); if (legacy) legacy.value = cfgEnv.value; rpoEnv = cfgEnv.value; void loadRpoConfig(); });
-      const cfgLoad = $('config-rpo-load');
-      if (cfgLoad) cfgLoad.addEventListener('click', () => { const legacy = $('rpo-env'); const cfg = $('config-rpo-env'); if (legacy && cfg) legacy.value = cfg.value; void loadRpoConfig(); });
+      const cfgComp = $('config-rpo-compila');
+      if (cfgComp) cfgComp.addEventListener('change', async () => {
+        const chosen = cfgComp.value;
+        rpoEnv = chosen;
+        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+        await loadRpoConfig(rpoEnv);
+      });
       const cfgSave = $('config-rpo-save');
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
       const cfgDiscover = $('config-rpo-discover');

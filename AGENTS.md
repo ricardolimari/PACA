@@ -136,3 +136,14 @@ Responsivo não é prioridade (app desktop, janela fixa é aceitável), mas **ac
 - `fix-encoding.js` — corrige mojibake no `dist/` após build (roda automaticamente no `npm run build`)
 - `fix-paca-installed.ps1` — corrige mojibake no instalado (`C:\Program Files\PACA\app\dist\...`) — **rodar como Administrador**
 - `fix-paca-installed.bat` — wrapper para clicar e rodar como Admin
+
+## Definition of Done (reforçada)
+
+- Nenhuma tarefa está concluída sem rodar `deploy-local.ps1` até o fim com sucesso — implantar no código-fonte não é suficiente, a instalação real em `C:\Program Files\PACA` precisa refletir a mudança.
+- Nunca testar contra uma porta/instância temporária de desenvolvimento e considerar isso prova de que funciona na instalação real — sempre testar contra `http://127.0.0.1:1010` depois do deploy completo.
+- Toda alteração de UI/funcionalidade só é considerada válida com evidência bruta: print de tela, saída de comando, ou trecho real do arquivo servido — nunca apenas a afirmação de que "funciona".
+- O instalador (NSIS ou equivalente) deve empacotar pastas inteiras (`dist/`, `scripts/`, etc.), nunca uma lista manual de arquivos individuais — isso já causou bugs de arquivo faltante antes (logo, seletor nativo).
+- Toda tarefa concluída e testada termina com um commit Git (`git add -A && git commit -m "..."`) antes de seguir para a próxima — nunca acumular várias tarefas sem commit entre elas.
+- Antes de qualquer mudança que toque em mais de um arquivo, criar um commit de checkpoint primeiro, para permitir reverter isolado se o resultado não for aprovado.
+- Correção cirúrgica é a prioridade: para um bug pontual, o `git diff --stat` da correção deve ser proporcional ao problema — uma mudança pequena não deve gerar centenas/milhares de linhas de diff. Se gerar, parar e explicar antes de prosseguir.
+- Ao terminar, adicionar uma linha em `CHANGELOG.md` (criar o arquivo se não existir) descrevendo a mudança em uma frase, para que apareça automaticamente documentada na próxima versão do instalador.
