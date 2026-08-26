@@ -1273,13 +1273,20 @@
       });
 
       /* ---------- Navegação por páginas ---------- */
+      const PAGE_KEY = 'paca-page';
+      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','audit','system','config']);
       function goTo(page) {
+        if (!VALID_PAGES.has(page)) page = 'dashboard';
         document.querySelectorAll('.nav-item').forEach((n) =>
           n.classList.toggle('active', n.dataset.page === page),
         );
         document.querySelectorAll('.page').forEach((p) =>
           p.classList.toggle('hidden', p.id !== page),
         );
+        try { localStorage.setItem(PAGE_KEY, page); } catch {}
+        if (location.hash !== '#' + page) {
+          try { history.replaceState(null, '', '#' + page); } catch { location.hash = page; }
+        }
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
         if (page === 'system') loadSystem();
@@ -1302,6 +1309,10 @@
           }
         }
       }
+      window.addEventListener('hashchange', () => {
+        const h = location.hash.slice(1);
+        if (VALID_PAGES.has(h)) goTo(h);
+      });
 
       /* ---------- Severidade de estado ---------- */
       const STATE_LABEL = {
@@ -3423,6 +3434,18 @@ if (!ok) {
             // Ambiente salvo não existe mais — limpa lastRpoEnv
             rpoEnv = '';
             try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
+          }
+        } catch {}
+        // manter página após F5 (hash + localStorage)
+        try {
+          let initial = location.hash.slice(1);
+          if (!initial) {
+            try { initial = localStorage.getItem(PAGE_KEY) || ''; } catch {}
+          }
+          if (VALID_PAGES.has(initial) && initial !== 'dashboard') {
+            goTo(initial);
+          } else if (!location.hash) {
+            try { history.replaceState(null, '', '#dashboard'); } catch {}
           }
         } catch {}
       }

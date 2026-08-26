@@ -8,6 +8,7 @@
 - fix: Ambientes não atualizava status após parar/iniciar — adiciona re-render garantido em executeAction e corrige cores (Em Execução agora verde/ok com linha ok, Parado vermelho)
 - style: remove barra (form-row) do botão Salvar em Configurações > Definição de Pastas do Ambiente
 - style: remove bloco "RPOs detectados / Descobrir RPOs" da página Configurações
+- feat: mantém página atual após F5 (hash + localStorage) em vez de voltar sempre ao Início
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
