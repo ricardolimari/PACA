@@ -17,6 +17,7 @@
 - fix: popup de Pastas com cores por status (ok/warn/error) e textos claros; demais Salvamentos agora exibem popup de sucesso/erro
 - fix: Agendamentos atualiza status do serviço automaticamente após execução (polling a cada 10s + refresh silencioso)
 - fix: "Com pendência" atualiza em tempo real durante reinício agendado (polling de serviços a cada 5s enquanto houver warn/pending)
+- fix: Atividade recente exibe mais ações (scan/discover/rpo.config) e até 12 itens, sem espaço vazio
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

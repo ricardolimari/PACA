@@ -1604,15 +1604,13 @@
           const res = await fetch('/api/audit');
           const rows = await res.json();
           const feed = $('dash-audit');
-          const hiddenActions = new Set(['environments.rpo','rpo.config','rpo.detect','rpo.discover','rpo.check','rpo.impact','browse.native','browse','settings']);
+          const hiddenActions = new Set(['browse','settings']);
           const isHidden = (a) => {
             const act = String(a.action || '');
-            if (hiddenActions.has(act)) return true;
-            if (act.startsWith('environments.scan') || act.startsWith('environments.discover')) return true;
-            return false;
+            return hiddenActions.has(act);
           };
           const filtered = rows.filter(a => !isHidden(a));
-          const slice = filtered.slice(0, 8);
+          const slice = filtered.slice(0, 12);
           if (!slice.length) {
             feed.innerHTML = '<div class="empty">Nenhuma atividade ainda.</div>';
             return;
