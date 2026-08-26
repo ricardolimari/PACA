@@ -1061,22 +1061,14 @@
             <p class="page-desc">Pastas dos componentes do Protheus. Configure uma vez — o PACA lembra para as próximas sessões.</p>
           </div>
         </div>
-        <div class="config-tabs">
-          <a href="#cfg-pastas">Pastas</a>
-          <a href="#cfg-pipeline">Pipeline</a>
-          <a href="#cfg-conexao">Conexão TDS</a>
-          <a href="#cfg-ferramentas">Ferramentas</a>
-        </div>
-
         <div class="config-section" id="cfg-pastas">
-          <h3>1. Pastas dos componentes</h3>
+          <h3>Definição de Pastas do Ambiente</h3>
           <div class="form-row">
             <span class="path-label">Pasta bin do Protheus</span>
             <div class="path-group">
               <input type="text" id="path" placeholder="Ex.: C:\Totvs\Protheus\bin" />
               <button id="browse-btn" class="browse" title="Selecionar pasta">…</button>
             </div>
-            <button id="scan-btn">Escanear ambientes</button>
           </div>
           <div class="form-row">
             <span class="path-label">Pasta do DBAccess</span>
@@ -1084,7 +1076,6 @@
               <input type="text" id="dba-path" placeholder="Pasta do DBAccess (contém dbaccess.ini)" />
               <button id="browse-dba-btn" class="browse" title="Selecionar pasta">…</button>
             </div>
-            <button id="scan-dba-btn" class="ghost small">Adicionar DBAccess</button>
           </div>
           <div class="form-row">
             <span class="path-label">Pasta do License Server</span>
@@ -1092,7 +1083,6 @@
               <input type="text" id="lic-path" placeholder="Pasta do License Server (contém BIN\appserver.ini)" />
               <button id="browse-lic-btn" class="browse" title="Selecionar pasta">…</button>
             </div>
-            <button id="scan-lic-btn" class="ghost small">Adicionar License</button>
           </div>
           <div class="form-row">
             <span class="path-label">Pasta do TSS</span>
@@ -1100,7 +1090,6 @@
               <input type="text" id="tss-path" placeholder="Pasta do TSS (contém BIN\appserver.ini)" />
               <button id="browse-tss-btn" class="browse" title="Selecionar pasta">…</button>
             </div>
-            <button id="scan-tss-btn" class="ghost small">Adicionar TSS</button>
           </div>
           <div class="form-row">
             <span class="path-label">Pasta apo (repositórios do Protheus)</span>
@@ -1108,7 +1097,17 @@
               <input type="text" id="rpo-path" placeholder="Pasta de repositórios RPO (ex.: C:\Totvs\apo)" />
               <button id="browse-rpo-btn" class="browse" title="Selecionar pasta">…</button>
             </div>
-            <button id="save-rpo-btn" class="ghost small">Salvar</button>
+          </div>
+          <p class="field-hint">Diretório com <code>includes</code> para compilação. Necessário quando ação é <code>compile</code>.</p>
+          <div class="form-row">
+            <span class="path-label">Includes (totvs.ch etc.)</span>
+            <div class="path-group">
+              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
+              <button id="browse-includes-btn" class="browse" title="Selecionar pasta">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <button id="save-pastas-btn">Salvar</button>
           </div>
         </div>
 
@@ -1157,14 +1156,6 @@
             <span class="path-label">advpls (TDS-CLI)</span>
             <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)" />
             <button id="config-rpo-detect" class="ghost small">Detectar</button>
-          </div>
-          <p class="field-hint">Diretório com <code>includes</code> para compilação. Necessário quando ação é <code>compile</code>.</p>
-          <div class="form-row">
-            <span class="path-label">Includes (totvs.ch etc.)</span>
-            <div class="path-group">
-              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
-              <button id="browse-includes-btn" class="browse" title="Selecionar pasta">…</button>
-            </div>
           </div>
           <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
           <div class="form-row">
@@ -2587,6 +2578,142 @@ if (!ok) {
         }
       }
 
+      async function savePastasUnificado() {
+        const btn = $('save-pastas-btn');
+        if (btn) btn.disabled = true;
+        const details = [];
+        let attempted = 0;
+        let succeeded = 0;
+        let skipped = 0;
+        showProgress('Salvando pastas...', 0);
+        const totalSteps = 6;
+        let step = 0;
+        function progress(msg) {
+          step++;
+          showProgress(msg, (step / totalSteps) * 100);
+          setStatus(msg, '');
+        }
+        // 1. Bin
+        const binPath = $('path').value.trim();
+        if (binPath) {
+          attempted++;
+          progress('Escaneando bin: ' + binPath + '...');
+          try {
+            const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(binPath));
+            const data = await res.json().catch(() => ({}));
+            if (data && Array.isArray(data.environments)) {
+              envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+              renderEnvironments();
+              fillScheduleSelect();
+              fillPatchSelect();
+              if (data.ok === false) {
+                details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
+              } else {
+                succeeded++;
+                details.push('Bin: ' + data.environments.length + ' ambiente(s) escaneado(s)');
+              }
+            } else {
+              details.push('Bin: resposta inesperada');
+            }
+          } catch (e) {
+            details.push('Bin: erro — ' + (e.message || String(e)));
+          }
+        } else { skipped++; details.push('Bin: pulado (vazio)'); step++; }
+
+        // 2. DBAccess
+        const dbaPath = $('dba-path').value.trim();
+        if (dbaPath) {
+          attempted++;
+          progress('Adicionando DBAccess: ' + dbaPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
+            const data = await res.json();
+            envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
+            else { succeeded++; details.push('DBAccess: ' + envGroups.dbaccess[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('DBAccess: pulado (vazio)'); step++; }
+
+        // 3. License
+        const licPath = $('lic-path').value.trim();
+        if (licPath) {
+          attempted++;
+          progress('Adicionando License: ' + licPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath));
+            const data = await res.json();
+            envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.license.length) details.push('License: não encontrado (espera BIN\\appserver.ini)');
+            else { succeeded++; details.push('License: ' + envGroups.license[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('License: pulado (vazio)'); step++; }
+
+        // 4. TSS
+        const tssPath = $('tss-path').value.trim();
+        if (tssPath) {
+          attempted++;
+          progress('Adicionando TSS: ' + tssPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath));
+            const data = await res.json();
+            envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
+            else { succeeded++; details.push('TSS: ' + envGroups.tss[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('TSS: pulado (vazio)'); step++; }
+
+        // 5. Pasta apo
+        const apoPath = $('rpo-path').value.trim();
+        if (apoPath) {
+          attempted++;
+          progress('Salvando pasta apo: ' + apoPath + '...');
+          try {
+            const res = await fetch('/api/environments/rpo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: apoPath }) });
+            const data = await res.json();
+            if (!data.ok) details.push('Apo: falha — ' + (data.message || 'falha'));
+            else { succeeded++; details.push('Apo: salva — ' + apoPath); }
+          } catch (e) { details.push('Apo: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('Apo: pulado (vazio)'); step++; }
+
+        // 6. Includes
+        const incPath = $('config-rpo-includes').value.trim();
+        if (incPath) {
+          attempted++;
+          progress('Salvando Includes: ' + incPath + '...');
+          try {
+            // mantém mesma lógica de salvar/carregar: via rpo config por environmentId
+            let targetEnv = rpoEnv;
+            if (!targetEnv) {
+              const compEl = $('config-rpo-compila');
+              if (compEl && compEl.value) targetEnv = compEl.value;
+              else {
+                const first = envCache.find(e => e.type === 'appserver');
+                if (first) targetEnv = first.serviceName;
+              }
+            }
+            if (!targetEnv) {
+              details.push('Includes: pulado — nenhum AppServer de compilação selecionado (selecione o compila em Pipeline e tente novamente)');
+            } else {
+              collectRpoConfig();
+              rpoConfig.includesDir = incPath;
+              const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
+              const data = await res.json();
+              if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
+              else { succeeded++; details.push('Includes: salvo em ' + targetEnv + ' — ' + incPath); Object.assign(rpoConfig, data.config || {}); }
+            }
+          } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('Includes: pulado (vazio)'); step++; }
+
+        hideProgress();
+        refreshDash();
+        const summary = attempted === 0 ? 'Nenhum campo preenchido — nada a salvar.' : succeeded + ' de ' + attempted + ' pasta(s) processada(s) com sucesso' + (skipped ? ' (' + skipped + ' pulada(s))' : '') + '.';
+        setStatus(summary + ' ' + details.join(' | '), succeeded === attempted && attempted > 0 ? 'ok' : attempted === 0 ? '' : succeeded > 0 ? 'warn' : 'error');
+        if (btn) btn.disabled = false;
+      }
+
       async function scanAll() {
         setStatus('Escaneando tudo...', '');
         showProgress('Escaneando tudo...', 0);
@@ -3310,17 +3437,21 @@ if (!ok) {
       });
 
       /* ---------- Configurações ---------- */
-      $('scan-btn').addEventListener('click', scan);
       $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
       $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
       $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
       $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
       $('browse-rpo-btn').addEventListener('click', () => void browseAuto('rpo-path', 'folder'));
       $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
-      $('scan-dba-btn').addEventListener('click', () => void scanSpecial('dbaccess'));
-      $('scan-lic-btn').addEventListener('click', () => void scanSpecial('license'));
-      $('scan-tss-btn').addEventListener('click', () => void scanSpecial('tss'));
-      $('save-rpo-btn').addEventListener('click', () => void saveRpo());
+      // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
+      const savePastasBtn = $('save-pastas-btn');
+      if (savePastasBtn) savePastasBtn.addEventListener('click', () => void savePastasUnificado());
+      // Compat: elementos antigos podem não existir mais
+      const legacyScan = $('scan-btn'); if (legacyScan) legacyScan.addEventListener('click', scan);
+      const legacyDba = $('scan-dba-btn'); if (legacyDba) legacyDba.addEventListener('click', () => void scanSpecial('dbaccess'));
+      const legacyLic = $('scan-lic-btn'); if (legacyLic) legacyLic.addEventListener('click', () => void scanSpecial('license'));
+      const legacyTss = $('scan-tss-btn'); if (legacyTss) legacyTss.addEventListener('click', () => void scanSpecial('tss'));
+      const legacyRpo = $('save-rpo-btn'); if (legacyRpo) legacyRpo.addEventListener('click', () => void saveRpo());
       $('path').addEventListener('keydown', (e) => e.key === 'Enter' && scan());
 
       /* ---------- Ambientes ---------- */
