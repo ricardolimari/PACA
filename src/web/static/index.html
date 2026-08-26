@@ -380,6 +380,7 @@
       details.adv[open] > summary::before { content: '▾ '; }
       details.adv > .form-row { margin-top: 8px; }
       input[type='text'],
+      input[type='password'],
       input[type='datetime-local'],
       select {
         background: var(--panel);
@@ -391,9 +392,11 @@
         font-family: var(--font-ui);
       }
       input[type='text']:focus,
+      input[type='password']:focus,
       input[type='datetime-local']:focus,
       select:focus { border-color: var(--accent); }
-      input[type='text'] { flex: 1; min-width: 240px; }
+      input[type='text'],
+      input[type='password'] { flex: 1; min-width: 240px; }
       .path-group { display: flex; gap: 8px; flex: 1; min-width: 300px; }
       .path-group input[type='text'] { min-width: 0; }
       .path-row .path-group { min-width: 260px; }
@@ -1134,12 +1137,10 @@
             <input type="text" id="config-rpo-server" value="localhost" style="flex:0 1 220px;" />
           </div>
           <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
-          <div class="form-row">
+          <div class="form-row" style="gap:12px; flex-wrap:wrap; align-items:center;">
             <span class="path-label">Usuário Protheus</span>
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
-          </div>
-          <div class="form-row">
-            <span class="path-label">Senha Protheus</span>
+            <span class="path-label" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</span>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
