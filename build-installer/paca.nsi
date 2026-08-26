@@ -1,4 +1,4 @@
-﻿; PACA - Protheus Administration & Control Assistant
+﻿; PACA - Protheus Administration & Control Agent
 ; Instalador NSIS (GUI, sem console, requer admin)
 
 Unicode true
@@ -180,7 +180,7 @@ Section "Instalar PACA" SEC_MAIN
   CreateDirectory "$INSTDIR\logs"
 
   ; --- Registra no Adicionar/Remover Programas ---
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Assistant"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.20"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"

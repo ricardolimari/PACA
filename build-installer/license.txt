@@ -1,4 +1,4 @@
-﻿PACA - Protheus Administration & Control Assistant
+﻿PACA - Protheus Administration & Control Agent
 
 Este software é licenciado por assinatura por servidor/ambiente.
 

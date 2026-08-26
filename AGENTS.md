@@ -1,6 +1,6 @@
 # AGENTS.md
 
-PACA — Protheus Administration & Control Assistant. NestJS (v11) app that runs on a Windows server as an NSSM service, discovers Protheus environments from INI files, controls Windows services via `sc.exe`, deploys RPOs, applies patches, schedules operations, and audits everything into SQLite. Web panel bound to `127.0.0.1:<port>` (default 1010).
+PACA — Protheus Administration & Control Agent. NestJS (v11) app that runs on a Windows server as an NSSM service, discovers Protheus environments from INI files, controls Windows services via `sc.exe`, deploys RPOs, applies patches, schedules operations, and audits everything into SQLite. Web panel bound to `127.0.0.1:<port>` (default 1010).
 
 ## Commands
 
