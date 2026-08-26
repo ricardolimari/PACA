@@ -1882,13 +1882,14 @@ el.innerHTML = `
           .replaceAll('"', '&quot;');
       }
 
-      async function scan() {
+       async function scan() {
         const path = $('path').value.trim();
         if (!path) {
           setStatus('Configure a pasta bin do Protheus nas Configurações.', 'error');
           return;
         }
-        $('scan-btn').disabled = true;
+        const _scanBtn = $('scan-btn');
+        if (_scanBtn) _scanBtn.disabled = true;
         setStatus('Escaneando...', '');
         showProgress('Escaneando pasta bin...');
         try {
@@ -1922,7 +1923,9 @@ el.innerHTML = `
         } catch (e) {
           setStatus('Erro na varredura: ' + e.message, 'error');
         } finally {
-          $('scan-btn').disabled = false;
+          if (_scanBtn) _scanBtn.disabled = false;
+          const _sb2 = $('scan-btn');
+          if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
           hideProgress();
           refreshDash();
         }
@@ -2546,12 +2549,12 @@ if (!ok) {
       async function scanSpecial(kind) {
         const input = $(SPECIAL_INPUT[kind]);
         const btn = $(SPECIAL_BTN[kind]);
-        const path = input.value.trim();
+        const path = input ? input.value.trim() : '';
         if (!path) {
           setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error');
           return;
         }
-        btn.disabled = true;
+        if (btn) btn.disabled = true;
         setStatus('Descobrindo ' + GROUP_LABEL[kind] + ' em ' + path + '...', '');
         showProgress('Descobrindo ' + GROUP_LABEL[kind] + '...');
         try {
@@ -2585,7 +2588,7 @@ if (!ok) {
         } catch (e) {
           setStatus('Erro ao descobrir: ' + e.message, 'error');
         } finally {
-          btn.disabled = false;
+          if (btn) btn.disabled = false;
           hideProgress();
           refreshDash();
         }
@@ -2731,40 +2734,42 @@ if (!ok) {
 
        /* ---------- Configurações ---------- */
         async function loadSettingsPaths() {
+          let _settings = null;
           try {
             const res = await fetch('/api/settings');
-            const settings = await res.json();
-            if (settings.lastDbaPath) $('dba-path').value = settings.lastDbaPath;
-            if (settings.lastLicensePath) $('lic-path').value = settings.lastLicensePath;
-            if (settings.lastTssPath) $('tss-path').value = settings.lastTssPath;
-            if (settings.lastBinPath) $('path').value = settings.lastBinPath;
-            if (settings.patchAppServer) {
-              patchAppServer = settings.patchAppServer;
+            _settings = await res.json();
+            // (a) preenchimento dos campos SEMPRE primeiro — antes de qualquer coisa que possa falhar
+            if (_settings.lastDbaPath) $('dba-path').value = _settings.lastDbaPath;
+            if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
+            if (_settings.lastTssPath) $('tss-path').value = _settings.lastTssPath;
+            if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
+            if (_settings.patchAppServer) {
+              patchAppServer = _settings.patchAppServer;
               fillPatchAppServer();
             }
-            if (settings.lastRpoEnv) {
-              rpoEnv = settings.lastRpoEnv;
+            if (_settings.lastRpoEnv) {
+              rpoEnv = _settings.lastRpoEnv;
             }
-            // Includes fica em rpo.<env> (não em settings simples) — carregar automaticamente
-            // evita que o campo apareça vazio após F5 mesmo quando o valor existe no backend
-            try {
-              let envToLoad = rpoEnv || settings.lastRpoEnv || '';
-              if (!envToLoad) {
-                const rpoKey = Object.keys(settings).find(k => k.startsWith('rpo.') && !k.startsWith('rpoPath'));
-                if (rpoKey) envToLoad = rpoKey.slice(4);
+          } catch { /* servidor indisponível — campos permanecem como estavam */ }
+          // (b) extensão /api/rpo/config isolada em try/catch PRÓPRIO, separado do bloco acima
+          // falha aqui NUNCA impede o preenchimento acima nem aborta init()
+          try {
+            let envToLoad = rpoEnv || (_settings && _settings.lastRpoEnv) || '';
+            if (!envToLoad && _settings) {
+              const rpoKey = Object.keys(_settings).find(k => k.startsWith('rpo.') && !k.startsWith('rpoPath'));
+              if (rpoKey) envToLoad = rpoKey.slice(4);
+            }
+            if (envToLoad) {
+              const rcRes = await fetch('/api/rpo/config?environmentId=' + encodeURIComponent(envToLoad));
+              const rcData = await rcRes.json();
+              if (rcData && rcData.config && rcData.config.includesDir) {
+                const incEl = $('config-rpo-includes');
+                if (incEl) incEl.value = rcData.config.includesDir;
+                try { rpoConfig.includesDir = rcData.config.includesDir; } catch {}
+                if (!rpoEnv) rpoEnv = envToLoad;
               }
-              if (envToLoad) {
-                const rcRes = await fetch('/api/rpo/config?environmentId=' + encodeURIComponent(envToLoad));
-                const rcData = await rcRes.json();
-                if (rcData && rcData.config && rcData.config.includesDir) {
-                  const incEl = $('config-rpo-includes');
-                  if (incEl) incEl.value = rcData.config.includesDir;
-                  try { rpoConfig.includesDir = rcData.config.includesDir; } catch {}
-                  if (!rpoEnv) rpoEnv = envToLoad;
-                }
-              }
-            } catch { /* includes opcional */ }
-          } catch { /* servidor indisponível */ }
+            }
+          } catch { /* includes opcional — falha isolada, não bloqueia varredura */ }
         }
 
       // ---------------------------------------------------- Patch
