@@ -8,8 +8,8 @@
     <link rel="apple-touch-icon" href="/logo.png" />
     <style>
       /* ============================================================
-         PACA UI — dashboard com sidebar.
-         Tema escuro por padrão, claro como alternativa.
+          PACA UI — dashboard com sidebar.
+         Tema claro por padrão, escuro como alternativa.
          Paleta: slate (fundo) + teal (marca).
          Severidade: neutro / atenção (âmbar) / crítico (vermelho) / ok.
          ============================================================ */
@@ -1259,7 +1259,7 @@
       }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
-      /* ---------- Tema escuro/claro ---------- */
+      /* ---------- Tema claro/escuro ---------- */
       const THEME_KEY = 'paca-theme';
       function applyTheme(theme) {
         document.documentElement.dataset.theme = theme;
@@ -1269,7 +1269,7 @@
       function initTheme() {
         let saved = null;
         try { saved = localStorage.getItem(THEME_KEY); } catch { /* storage indisponível */ }
-        applyTheme(saved === 'light' ? 'light' : 'dark');
+        applyTheme(saved === 'dark' ? 'dark' : 'light');
       }
       $('theme-toggle').addEventListener('click', () => {
         const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
