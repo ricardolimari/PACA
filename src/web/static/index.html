@@ -525,6 +525,7 @@
       }
       .env-table tbody tr:last-child td { border-bottom: none; }
       .env-table tbody tr { border-left: 3px solid transparent; }
+      .env-table tbody tr.row-ok { border-left-color: var(--ok); background: var(--ok-bg); }
       .env-table tbody tr.row-critical { border-left-color: var(--critical); background: var(--critical-bg); }
       .env-table tbody tr.row-warn { border-left-color: var(--warn); background: var(--warn-bg); }
       .env-table tbody tr:hover { background: var(--panel-2); }
@@ -1324,7 +1325,7 @@
       }
       function stateSeverity(state) {
         switch (state) {
-          case 'RUNNING': return 'neutral';
+          case 'RUNNING': return 'ok';
           case 'STOPPED': return 'bad';
           case 'START_PENDING':
           case 'STOP_PENDING':
@@ -1513,7 +1514,7 @@
               .map((env) => {
                 const sev = stateSeverity(env.state);
                 const rowCls =
-                  sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+                  sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
                 return `<tr class="${rowCls}">
                   <td><div class="env-name">${escapeHtml(serviceDisplay(env))}</div><div class="env-meta">${escapeHtml(serviceTechnical(env))}</div></td>
                   <td><span class="type-tag">${escapeHtml(env.type)}</span></td>
@@ -1676,7 +1677,7 @@ el.innerHTML = `
               ${list.map((env) => {
                 const sev = stateSeverity(env.state);
                 const rowCls =
-                  sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+                  sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
                 return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
@@ -1949,14 +1950,22 @@ el.innerHTML = `
             const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
             if (env) {
               env.state = data.state;
+              // atualização incremental (compat) + re-render garantido se Ambientes visível
               const pill = $('#state-' + serviceName);
               if (pill) pill.innerHTML = pillFor(data.state);
               const actions = card ? card.querySelector('.cell-actions') : null;
               if (actions) actions.innerHTML = cardActions(env);
               if (card) {
                 const sev = stateSeverity(data.state);
-                card.className = (sev === 'bad' ? 'row-critical' : sev === 'warn' ? 'row-warn' : '');
+                card.className = (sev === 'ok' ? 'row-ok' : sev === 'bad' ? 'row-critical' : sev === 'warn' ? 'row-warn' : '');
               }
+              // garante que Ambientes reflita imediatamente sem precisar navegar
+              if (!document.getElementById('environments').classList.contains('hidden')) {
+                renderEnvironments();
+              }
+            } else {
+              // env não estava em cache (ex.: navegação direta) — força re-scan leve via re-render
+              try { renderEnvironments(); } catch {}
             }
           } else {
             setStatus('Erro: ' + (data.error || 'falha desconhecida'), 'error');
@@ -1966,6 +1975,12 @@ el.innerHTML = `
         }
         hideProgress();
         refreshDash();
+        // se Ambientes visível, ensure re-render também após refreshDash
+        try {
+          if (!document.getElementById('environments').classList.contains('hidden')) {
+            renderEnvironments();
+          }
+        } catch {}
       }
 
       /* ---------- Ações em massa (todos os serviços) ---------- */

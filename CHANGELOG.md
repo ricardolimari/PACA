@@ -5,6 +5,7 @@
 - fix: ajustes de UI e bug de persistência em Configurações — remove textos/includes hint, remove campo Pasta apo, popup para resultado de Salvar, corrige carregamento de Includes no F5, ajusta espaçamentos e fundo das seções
 - fix: corrige tela inicial e Ambientes vazios no F5 — isola fetch /api/rpo/config em try/catch próprio após preenchimento dos campos e corrige crash em scan()/scanSpecial() por elementos inexistentes (scan-btn etc.) que abortava a varredura automática do init()
 - feat: tema Claro como padrão no primeiro acesso (antes Escuro)
+- fix: Ambientes não atualizava status após parar/iniciar — adiciona re-render garantido em executeAction e corrige cores (Em Execução agora verde/ok com linha ok, Parado vermelho)
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
