@@ -1110,7 +1110,7 @@
         </div>
 
         <div class="config-section" id="cfg-pipeline">
-          <h3>2. Pipeline de Patch</h3>
+          <h3>Definições de Compilação</h3>
           <p class="field-hint">Definido uma única vez para esta instalação. Ao trocar o AppServer de compilação, a configuração salva é carregada automaticamente.</p>
           <div class="form-row">
             <span class="path-label">AppServer de compilação</span>
@@ -1127,7 +1127,7 @@
         </div>
 
         <div class="config-section" id="cfg-conexao">
-          <h3>3. Conexão TDS</h3>
+          <h3>Conexão Protheus</h3>
           <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use <code>localhost</code> se o PACA roda na mesma máquina.</p>
           <div class="form-row">
             <span class="path-label">Servidor (host:porta)</span>
@@ -1135,11 +1135,11 @@
           </div>
           <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
           <div class="form-row">
-            <span class="path-label">Usuário TDS</span>
+            <span class="path-label">Usuário Protheus</span>
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
           </div>
           <div class="form-row">
-            <span class="path-label">Senha TDS</span>
+            <span class="path-label">Senha Protheus</span>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
@@ -3022,10 +3022,10 @@ if (!ok) {
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
-          if (!data.ok) { setStatus('Erro ao salvar Pipeline: ' + (data.message || 'falha'), 'error'); return; }
+          if (!data.ok) { setStatus('Erro ao salvar Definições de Compilação: ' + (data.message || 'falha'), 'error'); return; }
           Object.assign(rpoConfig, data.config);
-          setStatus('Pipeline de ' + rpoEnv + ' salvo.', 'ok');
-        } catch (e) { setStatus('Erro ao salvar Pipeline: ' + e.message, 'error'); }
+          setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
+        } catch (e) { setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error'); }
       }
 
       async function saveConexao() {
@@ -3041,7 +3041,7 @@ if (!ok) {
           const data = await res.json();
           if (!data.ok) { setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error'); return; }
           Object.assign(rpoConfig, data.config);
-          setStatus('Conexão TDS de ' + rpoEnv + ' salva.', 'ok');
+          setStatus('Conexão Protheus de ' + rpoEnv + ' salva.', 'ok');
         } catch (e) { setStatus('Erro ao salvar Conexão: ' + e.message, 'error'); }
       }
 
