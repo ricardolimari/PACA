@@ -2651,6 +2651,17 @@ if (!ok) {
         _pollSchedTimer = setInterval(pollSchedulesBackground, 10000);
         void pollSchedulesBackground();
       }
+      let _pollServiceTimer = null;
+      function startServicePolling() {
+        if (_pollServiceTimer) clearInterval(_pollServiceTimer);
+        _pollServiceTimer = setInterval(async () => {
+          const hasPending = mergedEnvironments().some(e => stateSeverity(e.state) === 'warn');
+          const hasPendingSched = _lastSchedJson.includes('"status":"pending"') || _lastSchedJson.includes('"status":"running"');
+          if (hasPending || hasPendingSched) {
+            await silentRefreshServices();
+          }
+        }, 5000);
+      }
 
       function fmtGb(value) {
         return typeof value === 'number'
@@ -3837,8 +3848,8 @@ if (!ok) {
         if (btn) void rpoRollback(btn.dataset.rpoRollback);
       });
 
-      void init().then(()=> startSchedulePolling()).catch(()=> startSchedulePolling());
-      setTimeout(startSchedulePolling, 5000);
+      void init().then(()=> { startSchedulePolling(); startServicePolling(); }).catch(()=> { startSchedulePolling(); startServicePolling(); });
+      setTimeout(()=> { startSchedulePolling(); startServicePolling(); }, 5000);
     </script>
   </body>
 </html>
