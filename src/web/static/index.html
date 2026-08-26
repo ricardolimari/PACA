@@ -1121,6 +1121,9 @@
             <span class="path-label">Produção (appservers)</span>
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
           </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-pipeline-save">Salvar</button>
+          </div>
         </div>
 
         <div class="config-section" id="cfg-conexao">
@@ -1139,6 +1142,9 @@
             <span class="path-label">Senha TDS</span>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
           </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-conexao-save">Salvar</button>
+          </div>
         </div>
 
         <div class="config-section" id="cfg-ferramentas">
@@ -1150,8 +1156,8 @@
             <button id="config-rpo-detect" class="ghost small">Detectar</button>
           </div>
           <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
-          <div class="form-row">
-            <button id="config-rpo-save">Salvar configuração Patch</button>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-ferramentas-save">Salvar</button>
           </div>
         </div>
       </section>
@@ -2997,6 +3003,61 @@ if (!ok) {
         }
       }
 
+      async function savePipeline() {
+        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        const compilaEl = $('config-rpo-compila');
+        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
+        const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
+        if (compila) rpoConfig.compilaIni = compila.iniPath;
+        rpoConfig.prodServices = [];
+        rpoConfig.prodInis = [];
+        rpoConfig.iniServices = {};
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+          if (!cb.checked) return;
+          const ini = cb.dataset.prod;
+          rpoConfig.prodInis.push(ini);
+          const env = envCache.find((e) => e.iniPath === ini);
+          if (env) { rpoConfig.prodServices.push(env.serviceName); rpoConfig.iniServices[ini] = env.serviceName; }
+        });
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) { setStatus('Erro ao salvar Pipeline: ' + (data.message || 'falha'), 'error'); return; }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Pipeline de ' + rpoEnv + ' salvo.', 'ok');
+        } catch (e) { setStatus('Erro ao salvar Pipeline: ' + e.message, 'error'); }
+      }
+
+      async function saveConexao() {
+        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        const serverEl = $('config-rpo-server');
+        rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
+        const tdsUserEl = $('config-rpo-tds-user');
+        rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        const tdsPswEl = $('config-rpo-tds-psw');
+        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) { setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error'); return; }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Conexão TDS de ' + rpoEnv + ' salva.', 'ok');
+        } catch (e) { setStatus('Erro ao salvar Conexão: ' + e.message, 'error'); }
+      }
+
+      async function saveFerramentas() {
+        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        const advplsEl = $('config-rpo-advpls');
+        rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) { setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error'); return; }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Ferramentas de ' + rpoEnv + ' salvas.', 'ok');
+        } catch (e) { setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error'); }
+      }
+
       async function detectAdvpls() {
         try {
           const res = await fetch('/api/rpo/detect');
@@ -3614,6 +3675,13 @@ if (!ok) {
         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
         await loadRpoConfig(rpoEnv);
       });
+      const cfgPipelineSave = $('config-pipeline-save');
+      if (cfgPipelineSave) cfgPipelineSave.addEventListener('click', () => void savePipeline());
+      const cfgConexaoSave = $('config-conexao-save');
+      if (cfgConexaoSave) cfgConexaoSave.addEventListener('click', () => void saveConexao());
+      const cfgFerramentasSave = $('config-ferramentas-save');
+      if (cfgFerramentasSave) cfgFerramentasSave.addEventListener('click', () => void saveFerramentas());
+      // compat: botão geral antigo removido
       const cfgSave = $('config-rpo-save');
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
       const cfgDiscover = $('config-rpo-discover');
