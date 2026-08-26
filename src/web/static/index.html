@@ -669,6 +669,10 @@
         white-space: pre-wrap;
         word-break: break-word;
       }
+      .confirm-detail.ok { background: var(--ok-bg); border-color: var(--ok); color: var(--text); }
+      .confirm-detail.warn { background: var(--warn-bg); border-color: var(--warn); color: var(--text); }
+      .confirm-detail.neutral { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
+      .confirm-detail.error { background: var(--danger-bg); border-color: var(--danger); color: var(--critical); }
       .confirm-foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
       .fs-entry { display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px; }
       .fs-entry:last-child { border-bottom:none; }
@@ -1233,16 +1237,16 @@
        </div>
      </div>
 
-     <div id="pastas-result-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pastas-result-title">
-       <div class="modal-box">
-         <h2 class="confirm-title" id="pastas-result-title"><span class="severity" aria-hidden="true" style="background: var(--ok);"></span><span id="pastas-result-title-text">Pastas salvas</span></h2>
-         <div class="confirm-body" id="pastas-result-body"></div>
-         <div class="confirm-detail" id="pastas-result-detail"></div>
-         <div class="confirm-foot">
-           <button id="pastas-result-ok" style="background: var(--accent); color: var(--accent-contrast); border: none; border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;">OK</button>
-         </div>
-       </div>
-     </div>
+      <div id="pastas-result-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pastas-result-title">
+        <div class="modal-box">
+          <h2 class="confirm-title" id="pastas-result-title"><span id="pastas-result-severity" class="severity" aria-hidden="true" style="background: var(--ok);"></span><span id="pastas-result-title-text">Pastas salvas</span></h2>
+          <div class="confirm-body" id="pastas-result-body"></div>
+          <div class="confirm-detail" id="pastas-result-detail"></div>
+          <div class="confirm-foot">
+            <button id="pastas-result-ok" style="background: var(--accent); color: var(--accent-contrast); border: none; border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;">OK</button>
+          </div>
+        </div>
+      </div>
 
      <script>
       const $ = (id) => document.getElementById(id);
@@ -1392,16 +1396,22 @@
         });
       }
 
-       /* ---------- Popup informativo: resultado do Salvar Pastas ---------- */
-       function showPastasResult({ title, body, detail = '' }) {
+       /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
+       function showPastasResult({ title, body, detail = '', variant = 'neutral' }) {
          return new Promise((resolve) => {
            const modal = $('pastas-result-modal');
            $('pastas-result-title-text').textContent = title;
            $('pastas-result-body').textContent = body;
+           const severity = $('pastas-result-severity');
            const detailEl = $('pastas-result-detail');
            detailEl.textContent = detail;
            detailEl.classList.toggle('hidden', !detail);
-           modal.classList.remove('hidden');
+           const variantMap = { success:'ok', ok:'ok', error:'error', warn:'warn', warning:'warn', neutral:'neutral', info:'neutral' };
+           const cls = variantMap[variant] || 'neutral';
+           detailEl.className = 'confirm-detail ' + cls;
+           if (!detail) detailEl.classList.add('hidden');
+           const sevColor = cls === 'ok' ? 'var(--ok)' : cls === 'warn' ? 'var(--warn)' : cls === 'error' ? 'var(--danger)' : 'var(--muted)';
+           if (severity) severity.style.background = sevColor;
            const okBtn = $('pastas-result-ok');
            const finish = () => {
              modal.classList.add('hidden');
@@ -2780,10 +2790,31 @@ if (!ok) {
 
          hideProgress();
          refreshDash();
-         const summary = attempted === 0 ? 'Nenhum campo preenchido — nada a salvar.' : succeeded + ' de ' + attempted + ' pasta(s) processada(s) com sucesso' + (skipped ? ' (' + skipped + ' pulada(s))' : '') + '.';
-         const detailText = details.join('\n');
-         const title = succeeded === attempted && attempted > 0 ? 'Pastas salvas' : attempted === 0 ? 'Nada a salvar' : succeeded > 0 ? 'Pastas salvas (parcial)' : 'Falha ao salvar';
-         await showPastasResult({ title, body: summary, detail: detailText });
+         let title, body, variant;
+         if (attempted === 0) {
+           title = 'Nada a salvar';
+           body = 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.';
+           variant = 'neutral';
+         } else if (succeeded === attempted) {
+           title = 'Pastas salvas com sucesso';
+           body = `Tudo certo! ${succeeded} pasta(s) validadas e salvas. Os ambientes já aparecem em Início e Ambientes, sem precisar recarregar a página.` + (skipped ? ` ${skipped} campo(s) vazios foram ignorados.` : '');
+           variant = 'ok';
+         } else if (succeeded > 0) {
+           title = 'Salvo com ressalvas';
+           body = `Algumas pastas foram salvas (${succeeded} de ${attempted}), mas outras precisam de atenção. Veja os detalhes abaixo e corrija os caminhos indicados.`;
+           variant = 'warn';
+         } else {
+           title = 'Não foi possível salvar';
+           body = 'Nenhuma pasta foi salva. Verifique os caminhos informados — eles podem não existir ou estar sem permissão — e tente novamente.';
+           variant = 'error';
+         }
+         const detailText = details.map(d => {
+           if (d.includes('escaneado') || d.includes('adicionado') || d.includes('salvo em') || d.includes('salvo —')) return '✓ ' + d;
+           if (d.includes('falha') || d.includes('erro') || d.includes('não encontrado')) return '✗ ' + d;
+           if (d.includes('pulado')) return '– ' + d;
+           return '• ' + d;
+         }).join('\n');
+         await showPastasResult({ title, body, detail: detailText, variant });
          if (btn) btn.disabled = false;
        }
 
@@ -3005,7 +3036,11 @@ if (!ok) {
       }
 
       async function savePipeline() {
-        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação no campo acima antes de salvar as Definições de Compilação.', detail: '', variant: 'warn' });
+          return;
+        }
         const compilaEl = $('config-rpo-compila');
         rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
@@ -3023,14 +3058,27 @@ if (!ok) {
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
-          if (!data.ok) { setStatus('Erro ao salvar Definições de Compilação: ' + (data.message || 'falha'), 'error'); return; }
+          if (!data.ok) {
+            setStatus('Erro ao salvar Definições de Compilação: ' + (data.message || 'falha'), 'error');
+            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Definições de Compilação: ' + (data.message || 'erro desconhecido') + '. Verifique os campos e tente novamente.', detail: '', variant: 'error' });
+            return;
+          }
           Object.assign(rpoConfig, data.config);
           setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
-        } catch (e) { setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error'); }
+          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
+          await showPastasResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');
+          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + e.message, detail: '', variant: 'error' });
+        }
       }
 
       async function saveConexao() {
-        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
+          return;
+        }
         const serverEl = $('config-rpo-server');
         rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
         const tdsUserEl = $('config-rpo-tds-user');
@@ -3040,23 +3088,45 @@ if (!ok) {
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
-          if (!data.ok) { setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error'); return; }
+          if (!data.ok) {
+            setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error');
+            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar a Conexão Protheus: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            return;
+          }
           Object.assign(rpoConfig, data.config);
           setStatus('Conexão Protheus de ' + rpoEnv + ' salva.', 'ok');
-        } catch (e) { setStatus('Erro ao salvar Conexão: ' + e.message, 'error'); }
+          const detail = `Servidor: ${rpoConfig.compilaServer || 'localhost'}\nUsuário: ${rpoConfig.tdsUser || '(não informado)'}\nSenha: ${rpoConfig.tdsPsw ? '••••••••' : '(vazia)'}`;
+          await showPastasResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Conexão: ' + e.message, 'error');
+          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + e.message, detail: '', variant: 'error' });
+        }
       }
 
       async function saveFerramentas() {
-        if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
+          return;
+        }
         const advplsEl = $('config-rpo-advpls');
         rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
-          if (!data.ok) { setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error'); return; }
+          if (!data.ok) {
+            setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error');
+            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            return;
+          }
           Object.assign(rpoConfig, data.config);
           setStatus('Ferramentas de ' + rpoEnv + ' salvas.', 'ok');
-        } catch (e) { setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error'); }
+          const detailF = `advpls: ${rpoConfig.advplsPath || '(vazio — usará o embarcado)'}`;
+          await showPastasResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error');
+          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + e.message, detail: '', variant: 'error' });
+        }
       }
 
       async function detectAdvpls() {

@@ -14,6 +14,7 @@
 - refactor: Configurações com Salvar por seção (Pipeline/Conexão/Ferramentas) e remoção do botão geral "Salvar configuração Patch"
 - style: Configurações renomeia "2. Pipeline de Patch"→"Definições de Compilação", "3. Conexão TDS"→"Conexão Protheus", "Usuário/Senha TDS"→"Usuário/Senha Protheus"
 - style: Conexão Protheus junta Usuário/Senha no mesmo bloco e iguala estilo do campo senha ao de usuário
+- fix: popup de Pastas com cores por status (ok/warn/error) e textos claros; demais Salvamentos agora exibem popup de sucesso/erro
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
