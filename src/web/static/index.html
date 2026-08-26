@@ -2584,6 +2584,74 @@ if (!ok) {
         }
       }
 
+      /* ---------- Polling automático de agendamentos e atualização de status ---------- */
+      let _pollSchedTimer = null;
+      let _lastSchedJson = '';
+      async function silentRefreshServices() {
+        const tasks = [];
+        const binPath = $('path').value.trim();
+        if (binPath) {
+          tasks.push(fetch('/api/environments/scan?path=' + encodeURIComponent(binPath)).then(r=>r.json()).then(data=>{
+            if (data && Array.isArray(data.environments)) {
+              envGroups.bin = data.environments.map(e=>({...e, sourceLabel: GROUP_LABEL.bin}));
+            }
+          }).catch(()=>{}));
+        }
+        const dbaPath = $('dba-path').value.trim();
+        if (dbaPath) {
+          tasks.push(fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
+            envGroups.dbaccess = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.dbaccess}));
+          }).catch(()=>{}));
+        }
+        const licPath = $('lic-path').value.trim();
+        if (licPath) {
+          tasks.push(fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath)).then(r=>r.json()).then(data=>{
+            envGroups.license = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.license}));
+          }).catch(()=>{}));
+        }
+        const tssPath = $('tss-path').value.trim();
+        if (tssPath) {
+          tasks.push(fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
+            envGroups.tss = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.tss}));
+          }).catch(()=>{}));
+        }
+        if (tasks.length) {
+          await Promise.all(tasks);
+          try { renderEnvironments(); } catch {}
+          try { fillScheduleSelect(); } catch {}
+          try { fillPatchSelect(); } catch {}
+          try { refreshDash(); } catch {}
+        }
+      }
+      async function pollSchedulesBackground() {
+        try {
+          const res = await fetch('/api/schedules');
+          const rows = await res.json();
+          const json = JSON.stringify(rows);
+          if (json === _lastSchedJson) return;
+          const prev = _lastSchedJson;
+          _lastSchedJson = json;
+          if (!document.getElementById('schedules').classList.contains('hidden')) {
+            await loadSchedules();
+          } else {
+            try { if (!document.getElementById('dashboard').classList.contains('hidden')) renderDashboard(); } catch {}
+          }
+          const hadPending = prev && prev.includes('"status":"pending"');
+          const hasFinished = json.includes('"status":"done"') || json.includes('"status":"failed"');
+          if (prev !== '' && hadPending && hasFinished) {
+            await silentRefreshServices();
+          } else if (prev === '' && hasFinished) {
+            // primeira carga após agendamento já executado
+            await silentRefreshServices();
+          }
+        } catch {}
+      }
+      function startSchedulePolling() {
+        if (_pollSchedTimer) clearInterval(_pollSchedTimer);
+        _pollSchedTimer = setInterval(pollSchedulesBackground, 10000);
+        void pollSchedulesBackground();
+      }
+
       function fmtGb(value) {
         return typeof value === 'number'
           ? value.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' GB'
@@ -3769,7 +3837,8 @@ if (!ok) {
         if (btn) void rpoRollback(btn.dataset.rpoRollback);
       });
 
-      void init();
+      void init().then(()=> startSchedulePolling()).catch(()=> startSchedulePolling());
+      setTimeout(startSchedulePolling, 5000);
     </script>
   </body>
 </html>
