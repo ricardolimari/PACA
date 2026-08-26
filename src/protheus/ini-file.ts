@@ -57,14 +57,22 @@ export class IniFile {
   }
 
   section(name: string): IniSection {
-    const value = this.document[name];
-    if (value && typeof value === 'object') {
-      return value;
+    const lower = name.toLowerCase();
+    for (const k of Object.keys(this.document)) {
+      if (k.toLowerCase() === lower) {
+        const value = this.document[k];
+        if (value && typeof value === 'object') return value as IniSection;
+      }
     }
     return {};
   }
 
   get(section: string, key: string): string | undefined {
-    return this.section(section)[key];
+    const sec = this.section(section);
+    const lowerKey = key.toLowerCase();
+    for (const k of Object.keys(sec)) {
+      if (k.toLowerCase() === lowerKey) return sec[k];
+    }
+    return undefined;
   }
 }

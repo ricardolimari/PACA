@@ -223,6 +223,25 @@
        .hero p { color: var(--muted); margin: 4px 0 0; font-size: 13px; line-height: 1.5; max-width: 680px; }
       .hero .actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .bulk-actions { display: flex; gap: 8px; margin-bottom: 16px; }
+      .bulk-actions .bulk-svc {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-sm);
+        font-weight: 600;
+        transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+      }
+      .bulk-actions .bulk-svc:hover {
+        background: var(--panel-hover);
+        border-color: var(--border-2);
+        box-shadow: var(--shadow-md);
+        transform: translateY(-1px);
+      }
+      .bulk-actions .bulk-svc[data-bulk="start"] { border-color: var(--ok); color: var(--ok); }
+      .bulk-actions .bulk-svc[data-bulk="start"]:hover { background: var(--ok-bg); border-color: var(--ok); }
+      .bulk-actions .bulk-svc[data-bulk="stop"] { border-color: var(--critical); color: var(--critical); }
+      .bulk-actions .bulk-svc[data-bulk="stop"]:hover { background: var(--critical-bg); border-color: var(--critical); }
+      .bulk-actions .bulk-svc[data-bulk="restart"] { border-color: var(--warn); color: var(--warn); }
+      .bulk-actions .bulk-svc[data-bulk="restart"]:hover { background: var(--warn-bg); border-color: var(--warn); }
       .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
        .quick-card {
          background: var(--panel);
@@ -1233,7 +1252,12 @@
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
       let patchAppServer = '';
-      function serviceDisplay(env) { return env.serviceDisplayName || env.serviceName; }
+      function serviceDisplay(env) {
+        if (env.serviceDisplayName) return env.serviceDisplayName;
+        let name = String(env.serviceName || '');
+        name = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+        return name.split(' ').filter(Boolean).map(function(w){ return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ') || name;
+      }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
       /* ---------- Tema escuro/claro ---------- */
@@ -1278,7 +1302,7 @@
           const compEl = $('config-rpo-compila');
           if (compEl && envCache.length && !compEl.options.length) {
             const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
             compEl.innerHTML = opts;
             if (rpoEnv) compEl.value = rpoEnv;
           }
@@ -1489,7 +1513,15 @@
           const res = await fetch('/api/audit');
           const rows = await res.json();
           const feed = $('dash-audit');
-          const slice = rows.slice(0, 8);
+          const hiddenActions = new Set(['environments.rpo','rpo.config','rpo.detect','rpo.discover','rpo.check','rpo.impact','browse.native','browse','settings']);
+          const isHidden = (a) => {
+            const act = String(a.action || '');
+            if (hiddenActions.has(act)) return true;
+            if (act.startsWith('environments.scan') || act.startsWith('environments.discover')) return true;
+            return false;
+          };
+          const filtered = rows.filter(a => !isHidden(a));
+          const slice = filtered.slice(0, 8);
           if (!slice.length) {
             feed.innerHTML = '<div class="empty">Nenhuma atividade ainda.</div>';
             return;
@@ -1634,7 +1666,12 @@ el.innerHTML = `
           </table>`;
 }
       function mergedEnvironments() {
-        return ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
+        const list = ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
+        return list.slice().sort(function(a,b){
+          const an = (serviceDisplay(a) || '').toLowerCase();
+          const bn = (serviceDisplay(b) || '').toLowerCase();
+          return an.localeCompare(bn, 'pt-BR');
+        });
       }
 
       function setStatus(msg, cls) {
@@ -1931,7 +1968,7 @@ el.innerHTML = `
         showProgress(`Preparando ${label} de ${total} serviço(s)...`, 0);
         for (const env of list) {
           const svc = encodeURIComponent(env.serviceName);
-          const name = env.serviceDisplayName || env.serviceName;
+          const name = serviceDisplay(env);
           showProgress(`${label} ${name} (${done + 1}/${total})...`, (done / total) * 100);
           setStatus(`${label} ${name} (${done + 1}/${total})...`);
           try {
@@ -1968,7 +2005,7 @@ el.innerHTML = `
       async function runAction(serviceName, action) {
         if (action !== 'start') {
           const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
-          const name = env ? (env.serviceDisplayName || env.serviceName) : decodeURIComponent(serviceName);
+          const name = env ? (serviceDisplay(env)) : decodeURIComponent(serviceName);
           const type = env ? ` (${env.type})` : '';
           let body;
           let detail = '';
@@ -2010,7 +2047,7 @@ el.innerHTML = `
           ? envCache
               .map(
                 (e) =>
-                  `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}</option>`,
+                  `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}</option>`,
               )
               .join('')
           : '<option value="">Nenhum ambiente escaneado</option>';
@@ -2024,7 +2061,7 @@ el.innerHTML = `
               envCache
                 .map(
                   (e) =>
-                    `<option value="${escapeHtml(e.binPath)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`,
+                    `<option value="${escapeHtml(e.binPath)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
                 )
                 .join('')
           : '<option value="">Nenhum ambiente escaneado</option>';
@@ -2041,7 +2078,7 @@ el.innerHTML = `
                 appservers
                   .map(
                     (e) =>
-                      `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)} — ${escapeHtml(e.binPath)}</option>`,
+                      `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))} — ${escapeHtml(e.binPath)}</option>`,
                   )
                   .join('')
             : '<option value="">Nenhum AppServer escaneado</option>';
@@ -2314,7 +2351,7 @@ el.innerHTML = `
             body.innerHTML = '<div class="empty">Nenhum agendamento.</div>';
             return;
           }
-          const byName = new Map(envCache.map((e) => [e.serviceName, e.serviceDisplayName || e.serviceName]));
+          const byName = new Map(envCache.map((e) => [e.serviceName, serviceDisplay(e)]));
           body.innerHTML =
             '<table class="sched"><thead><tr><th>#</th><th>Nome</th><th>Ambiente</th><th>Ação</th><th>Quando</th><th>Status</th><th>Resultado</th><th></th></tr></thead><tbody>' +
             rows
@@ -2352,7 +2389,7 @@ el.innerHTML = `
         let needConfirm = payload.action !== 'start';
         if (needConfirm) {
           const env = envCache.find((e) => e.serviceName === payload.environmentId);
-          const name = env ? (env.serviceDisplayName || env.serviceName) : payload.environmentId;
+          const name = env ? (serviceDisplay(env)) : payload.environmentId;
           const actionLabel = ACTION_LABEL[payload.action] || payload.action;
           const when = new Date(payload.scheduledFor).toLocaleString('pt-BR');
           const ok = await confirmAction({
@@ -2632,7 +2669,7 @@ if (!ok) {
                       (e) =>
                         `<option value="${escapeHtml(e.serviceName)}" ${
                           e.serviceName === rpoEnv ? 'selected' : ''
-                        }>${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`,
+                        }>${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
                     )
                     .join('')
               : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
@@ -2649,12 +2686,9 @@ if (!ok) {
               .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
              .map(
                 (e) =>
-                  `<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);">
+                  `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
                     <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
-                     <span style="display:flex;flex-direction:column;">
-                      <span style="font-weight:600;color:var(--text);">${escapeHtml(serviceDisplay(e))}</span>
-                      <span style="font-family:var(--font-mono);font-size:11px;">${escapeHtml(serviceTechnical(e))}</span>
-                    </span>
+                    <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(serviceDisplay(e))}</span>
                   </label>`,
              )
              .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
@@ -3218,7 +3252,7 @@ if (!ok) {
           const compEl = $('config-rpo-compila');
           if (compEl && envCache.length && !compEl.options.length) {
             const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(e.serviceDisplayName || e.serviceName)}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
             compEl.innerHTML = opts;
           }
           if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
