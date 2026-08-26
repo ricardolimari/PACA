@@ -6,6 +6,7 @@
 - fix: corrige tela inicial e Ambientes vazios no F5 — isola fetch /api/rpo/config em try/catch próprio após preenchimento dos campos e corrige crash em scan()/scanSpecial() por elementos inexistentes (scan-btn etc.) que abortava a varredura automática do init()
 - feat: tema Claro como padrão no primeiro acesso (antes Escuro)
 - fix: Ambientes não atualizava status após parar/iniciar — adiciona re-render garantido em executeAction e corrige cores (Em Execução agora verde/ok com linha ok, Parado vermelho)
+- style: remove barra (form-row) do botão Salvar em Configurações > Definição de Pastas do Ambiente
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
