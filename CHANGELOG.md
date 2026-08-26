@@ -10,6 +10,7 @@
 - style: remove bloco "RPOs detectados / Descobrir RPOs" da página Configurações
 - feat: mantém página atual após F5 (hash + localStorage) em vez de voltar sempre ao Início
 - feat: "Atividade recente" exibe nome em português (ex.: "Parou o serviço" em vez de "environments.stop")
+- feat: Auditoria também exibe nomes em português
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

@@ -1503,6 +1503,8 @@
           'environments.restart': 'Reiniciou o serviço',
           'environments.scan': 'Escaneou ambientes',
           'environments.discover': 'Descobriu ambiente',
+          'environments.rpo': 'Configurou RPO',
+          'environments.refresh': 'Atualizou ambientes',
           'patch.apply': 'Aplicou patch',
           'patch.restore': 'Restaurou backup',
           'patch': 'Patch',
@@ -1510,15 +1512,27 @@
           'rpo.rollback': 'Reverteu RPO',
           'rpo.restart': 'Reiniciou produção',
           'rpo.config': 'Salvou configuração',
+          'rpo.detect': 'Detectou advpls',
+          'rpo.discover': 'Descobriu RPOs',
+          'rpo.check': 'Verificou RPO',
+          'rpo.impact': 'Verificou impacto',
           'rpoDeploy': 'Deploy de RPO',
           'schedule.execute': 'Executou agendamento',
           'schedule.create': 'Criou agendamento',
+          'browse.native': 'Navegou (seletor)',
+          'browse': 'Navegou',
+          'settings': 'Alterou configuração',
         };
         if (map[action]) return map[action];
         if (action.startsWith('environments.')) {
           const v = action.split('.')[1];
-          const m = { start: 'Iniciou o serviço', stop: 'Parou o serviço', restart: 'Reiniciou o serviço' };
+          const m = { start: 'Iniciou o serviço', stop: 'Parou o serviço', restart: 'Reiniciou o serviço', scan: 'Escaneou ambientes', discover: 'Descobriu ambiente', rpo: 'Configurou RPO' };
           if (m[v]) return m[v];
+        }
+        if (action.startsWith('rpo.')) {
+          const v = action.split('.')[1];
+          const m2 = { deploy: 'Aplicou RPO', rollback: 'Reverteu RPO', restart: 'Reiniciou produção', config: 'Salvou configuração', detect: 'Detectou advpls', discover: 'Descobriu RPOs', check: 'Verificou RPO', impact: 'Verificou impacto' };
+          if (m2[v]) return m2[v];
         }
         return action;
       }
@@ -1665,7 +1679,7 @@
             rows
               .map((a) => `<tr>
                 <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
-                <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(String(a.action))}</td>
+                <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(auditLabel(String(a.action)))}</td>
                 <td data-label="Alvo">${escapeHtml(String(a.target ?? ''))}</td>
                 <td data-label="Resultado">${resultPill(String(a.result))}</td>
                 <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${escapeHtml(compactDetail(a.detail))}</td>
