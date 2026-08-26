@@ -1496,6 +1496,33 @@
         });
       }
 
+      function auditLabel(action) {
+        const map = {
+          'environments.start': 'Iniciou o serviço',
+          'environments.stop': 'Parou o serviço',
+          'environments.restart': 'Reiniciou o serviço',
+          'environments.scan': 'Escaneou ambientes',
+          'environments.discover': 'Descobriu ambiente',
+          'patch.apply': 'Aplicou patch',
+          'patch.restore': 'Restaurou backup',
+          'patch': 'Patch',
+          'rpo.deploy': 'Aplicou RPO',
+          'rpo.rollback': 'Reverteu RPO',
+          'rpo.restart': 'Reiniciou produção',
+          'rpo.config': 'Salvou configuração',
+          'rpoDeploy': 'Deploy de RPO',
+          'schedule.execute': 'Executou agendamento',
+          'schedule.create': 'Criou agendamento',
+        };
+        if (map[action]) return map[action];
+        if (action.startsWith('environments.')) {
+          const v = action.split('.')[1];
+          const m = { start: 'Iniciou o serviço', stop: 'Parou o serviço', restart: 'Reiniciou o serviço' };
+          if (m[v]) return m[v];
+        }
+        return action;
+      }
+
       /* ---------- Dashboard ---------- */
       async function renderDashboard() {
         const list = mergedEnvironments();
@@ -1568,7 +1595,7 @@
                 const time = a.timestamp
                   ? new Date(String(a.timestamp)).toLocaleTimeString('pt-BR')
                   : '';
-                return `<div class="feed-item"><span class="feed-dot ${cls}"></span><span class="feed-act">${escapeHtml(String(a.action))}</span><span class="feed-target">${escapeHtml(String(a.target ?? ''))}</span><span class="feed-time">${escapeHtml(time)}</span></div>`;
+                return `<div class="feed-item"><span class="feed-dot ${cls}"></span><span class="feed-act">${escapeHtml(auditLabel(String(a.action)))}</span><span class="feed-target">${escapeHtml(String(a.target ?? ''))}</span><span class="feed-time">${escapeHtml(time)}</span></div>`;
               })
               .join('') +
             '</div>';
