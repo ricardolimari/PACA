@@ -950,6 +950,33 @@ export class RpoDeployService {
         `Nenhuma seção com SourcePath no ini do compila "${cfg.compilaIni}".`,
       );
     }
+    if (sections.length === 1) {
+      return {
+        ini: cfg.compilaIni,
+        folder: sections[0].folder,
+        sectionName: sections[0].name,
+      };
+    }
+    const appEnv = file.get('General', 'App_Environment')?.trim();
+    if (appEnv) {
+      const matched = sections.find(
+        (s) => s.name.toLowerCase() === appEnv.toLowerCase(),
+      );
+      if (matched) {
+        return {
+          ini: cfg.compilaIni,
+          folder: matched.folder,
+          sectionName: matched.name,
+        };
+      }
+      this.logger.warn(
+        `Ini do compila "${cfg.compilaIni}" tem ${sections.length} seções com SourcePath, mas [GENERAL] App_Environment="${appEnv}" não corresponde a nenhuma delas (${sections.map((s) => s.name).join(', ')}); usando "${sections[0].name}".`,
+      );
+    } else {
+      this.logger.warn(
+        `Ini do compila "${cfg.compilaIni}" tem ${sections.length} seções com SourcePath e nenhum [GENERAL] App_Environment definido; usando "${sections[0].name}" (${sections.map((s) => s.name).join(', ')}).`,
+      );
+    }
     const first = sections[0];
     return {
       ini: cfg.compilaIni,
