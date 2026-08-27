@@ -25,12 +25,15 @@
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
+    "@types/multer": "^2.2.0",
+    "@types/uuid": "^10.0.0",
     "better-sqlite3": "^13.0.3",
     "iconv-lite": "^0.7.3",
     "ini": "^7.0.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "systeminformation": "^5.33.1"
+    "systeminformation": "^5.33.1",
+    "uuid": "^14.0.2"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -77,10 +80,3 @@
     "testEnvironment": "node"
   }
 }
-
-
-
-
-
-
-

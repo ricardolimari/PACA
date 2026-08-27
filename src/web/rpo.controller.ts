@@ -6,7 +6,17 @@ import {
   Post,
   Query,
   BadRequestException,
+  UploadedFiles,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { v4 as uuidv4 } from 'uuid';
+import { join } from 'path';
+import { existsSync, mkdirSync } from 'node:fs';
+import { pacaConfig } from '../config/paca.config';
+
+type MulterFile = Express.Multer.File;
 import {
   RpoDeployService,
   type RpoConfig,
@@ -214,5 +224,32 @@ export class RpoController {
         applyExit: e.manifest.applyExit,
       })),
     };
+  }
+
+  @Post('upload')
+  @UseInterceptors(FileFieldsInterceptor([
+    { name: 'files', maxCount: 50 },
+  ], {
+    storage: diskStorage({
+      destination: (req: any, file, cb) => {
+        if (!req.uploadUuid) req.uploadUuid = uuidv4();
+        const uploadDir = join(pacaConfig.dataDir, 'uploads', req.uploadUuid);
+        try {
+          if (!existsSync(uploadDir)) mkdirSync(uploadDir, { recursive: true });
+        } catch {}
+        cb(null, uploadDir);
+      },
+      filename: (req, file, cb) => {
+        cb(null, file.originalname);
+      },
+    }),
+  }))
+  async upload(@UploadedFiles() files: { files?: MulterFile[] }) {
+    const uploadedFiles = files?.files ?? [];
+    if (uploadedFiles.length === 0) {
+      throw new BadRequestException('Nenhum arquivo enviado.');
+    }
+    const paths = uploadedFiles.map(f => f.path);
+    return { ok: true, paths };
   }
 }

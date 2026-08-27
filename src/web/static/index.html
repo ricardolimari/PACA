@@ -1007,10 +1007,12 @@
             <h3>Aplicar patch / fonte</h3>
             <div class="form-row">
               <div class="path-group" style="align-items:center;">
-                <input type="text" id="rpo-patch-path" placeholder="Caminho do patch/fonte (seletor nativo ou digite o caminho)" style="flex:1;min-width:240px;" />
-                <button id="rpo-patch-browse" class="browse" title="Selecionar arquivo(s) via seletor nativo">…</button>
+                <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+                <label for="rpo-patch-files" class="ghost">Escolher arquivos</label>
                 <span id="rpo-patch-files-name" class="file-name">Nenhum arquivo selecionado</span>
               </div>
+            </div>
+            <div class="form-row">
               <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
               <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
             </div>
@@ -3258,7 +3260,7 @@ if (!ok) {
           const html = rows +
             `<div style="padding:6px 0;font-size:12px;color:var(--muted);">
               ${d.divergent
-                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos NÃO estão sincronizados — o deploy será recusado até corrigir.'
+                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos N�O estão sincronizados — o deploy será recusado até corrigir.'
                 : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
             </div>`;
           if (el) el.innerHTML = html;
@@ -3294,7 +3296,7 @@ if (!ok) {
           const blocks = check.items.filter((i) => i.level === 'block').length;
           el.className = '';
           el.innerHTML =
-            `<div class="patch-summary">Pré-condições: ${check.configured ? '' : 'SEM CONFIGURAÃÃO — '}${blocks} bloqueio(s).</div>` +
+            `<div class="patch-summary">Pré-condições: ${check.configured ? '' : 'SEM CONFIGURAÇ�O — '}${blocks} bloqueio(s).</div>` +
             `<pre class="log" style="padding:0;border:none;margin-top:0;">${check.items.map(rpoCheckItem).join('')}</pre>`;
           setStatus(
             blocks ? 'Pré-condições com bloqueios — corrija antes de aplicar.' : 'Pré-condições OK.',
@@ -3332,12 +3334,10 @@ if (!ok) {
       }
 
       async function rpoDeploy() {
-        const patchPathInput = $('rpo-patch-path').value.trim();
-        const patchPaths = patchPathInput
-          ? patchPathInput.split('|').map(p => p.trim()).filter(Boolean)
-          : [];
+        const fileInput = $('rpo-patch-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
         
-        if (patchPaths.length === 0) {
+        if (files.length === 0) {
           setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
@@ -3347,8 +3347,8 @@ if (!ok) {
         const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
         let hasPatch = false;
         let hasSource = false;
-        for (const name of patchPaths) {
-          const lower = name.toLowerCase();
+        for (const file of files) {
+          const lower = file.name.toLowerCase();
           if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
           if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
         }
@@ -3356,7 +3356,7 @@ if (!ok) {
           setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
           return;
         }
-        if (!rpoEnv || patchPaths.length === 0) {
+        if (!rpoEnv || files.length === 0) {
           setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
@@ -3391,6 +3391,27 @@ if (!ok) {
         });
         if (!creds) {
           setStatus('Deploy cancelado (sem credenciais).');
+          return;
+        }
+        // Upload files
+        setStatus('Enviando arquivos para o servidor...', '');
+        $('rpo-deploy').disabled = true;
+        let patchPaths = [];
+        try {
+          const formData = new FormData();
+          for (const file of files) {
+            formData.append('files', file);
+          }
+          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (!data.ok || !data.paths) {
+            throw new Error(data.error || 'Falha no upload');
+          }
+          patchPaths = data.paths;
+          setStatus('Arquivos enviados. Iniciando deploy...', '');
+        } catch (e) {
+          setStatus('Erro no upload: ' + e.message, 'error');
+          $('rpo-deploy').disabled = false;
           return;
         }
         $('rpo-deploy').disabled = true;
@@ -3487,12 +3508,10 @@ if (!ok) {
       }
 
       async function rpoSchedule() {
-        const patchPathInput = $('rpo-patch-path').value.trim();
-        const patchPaths = patchPathInput
-          ? patchPathInput.split('|').map(p => p.trim()).filter(Boolean)
-          : [];
+        const fileInput = $('rpo-patch-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
         
-        if (patchPaths.length === 0) {
+        if (files.length === 0) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
@@ -3502,8 +3521,8 @@ if (!ok) {
         const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
         let hasPatch = false;
         let hasSource = false;
-        for (const name of patchPaths) {
-          const lower = name.toLowerCase();
+        for (const file of files) {
+          const lower = file.name.toLowerCase();
           if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
           if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
         }
@@ -3511,7 +3530,7 @@ if (!ok) {
           setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
           return;
         }
-        if (!rpoEnv || patchPaths.length === 0) {
+        if (!rpoEnv || files.length === 0) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
@@ -3528,6 +3547,25 @@ if (!ok) {
         });
         if (!ok) {
           setStatus('Agendamento cancelado.');
+          return;
+        }
+        // Upload files for scheduled deploy
+        setStatus('Enviando arquivos para o servidor...', '');
+        let patchPaths = [];
+        try {
+          const formData = new FormData();
+          for (const file of files) {
+            formData.append('files', file);
+          }
+          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (!data.ok || !data.paths) {
+            throw new Error(data.error || 'Falha no upload');
+          }
+          patchPaths = data.paths;
+          setStatus('Arquivos enviados. Agendando deploy...', '');
+        } catch (e) {
+          setStatus('Erro no upload: ' + e.message, 'error');
           return;
         }
         try {
@@ -3760,8 +3798,15 @@ if (!ok) {
         $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
         $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
         $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
-        // Seletor nativo para arquivos de patch/fonte (multi-seleção)
-        $('rpo-patch-browse')?.addEventListener('click', () => void browseAuto('rpo-patch-path', 'file', true));
+        // Atualiza nome dos arquivos selecionados (patch/fonte via upload real)
+        $('rpo-patch-files')?.addEventListener('change', () => {
+          const fileInput = $('rpo-patch-files');
+          const nameEl = $('rpo-patch-files-name');
+          if (fileInput && nameEl) {
+            const files = Array.from(fileInput.files).map(f => f.name);
+            nameEl.textContent = files.length ? files.join(', ') : 'Nenhum arquivo selecionado';
+          }
+        });
         // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
       const savePastasBtn = $('save-pastas-btn');
       if (savePastasBtn) savePastasBtn.addEventListener('click', () => void savePastasUnificado());
@@ -3823,8 +3868,6 @@ if (!ok) {
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
-      // File input for patch/sources (multi-select) — atualiza nome exibido ao lado do label
-      { const el = $('rpo-patch-files'); const nameEl = $('rpo-patch-files-name'); if (el) el.addEventListener('change', () => { const files = Array.from(el.files).map(f => f.name); const txt = files.join('; '); $('rpo-patch-path').value = txt; if (nameEl) nameEl.textContent = files.length ? files.join(', ') : 'Nenhum arquivo selecionado'; }); }
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });

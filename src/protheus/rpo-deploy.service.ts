@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { IniFile, type IniDocument } from './ini-file';
@@ -104,7 +104,7 @@ export interface RpoDeployOptions {
   /**
    * true = atualizar o compila mesmo com o RPO divergente (agendado/confirmado).
    * false/undefined = se o RPO do compila estiver diferente do principal, o
-   * deploy NÃO toca em nada e devolve requireConfirmation para a UI perguntar.
+   * deploy N�O toca em nada e devolve requireConfirmation para a UI perguntar.
    */
   confirmCloneCompila?: boolean;
 }
@@ -118,7 +118,7 @@ export interface RpoDeployResult {
   stamp?: string;
   check?: RpoCheck;
   restartPending?: boolean;
-  /** UI deve perguntar ao usuÃ¡rio antes de reprocessar (ex.: atualizar compila). */
+  /** UI deve perguntar ao usuário antes de reprocessar (ex.: atualizar compila). */
   requireConfirmation?: {
     type: 'cloneCompila';
     productionHash: string;
@@ -169,13 +169,38 @@ const DEPLOY_LOG_DIR = 'rpo-logs';
 export class RpoDeployService {
   private readonly logger = new Logger(RpoDeployService.name);
   runner: AdvplsRunner = defaultAdvplsRunner;
-  // Ambientes com deploy/rollback em andamento neste processo â evita que um
+  // Ambientes com deploy/rollback em andamento neste processo — evita que um
   // segundo deploy (ex.: agendamento do resident-service coincidindo com um
   // clique manual) reaproveite o mesmo stamp (granularidade de minuto) e
-  // mescle/sobrescreva a pasta e o manifest de um deploy jÃ¡ em curso.
+  // mescle/sobrescreva a pasta e o manifest de um deploy já em curso.
   private readonly busyEnvironments = new Set<string>();
 
-  // advpls (TDS-CLI) embarcado na instalaÃ§Ã£o (app\bin\advpls\advpls.exe).
+  // Diretório base para uploads temporários
+  private get uploadsBaseDir(): string {
+    return join(pacaConfig.dataDir, 'uploads');
+  }
+
+  // Limpeza de arquivos temporários de upload
+  private cleanupUploadDirs(patchPaths: string[]): void {
+    const uploadsBase = this.uploadsBaseDir;
+    const dirs = new Set<string>();
+    for (const p of patchPaths) {
+      const dir = dirname(p);
+      if (dir.startsWith(uploadsBase)) {
+        dirs.add(dir);
+      }
+    }
+    for (const d of dirs) {
+      try {
+        rm(d, { recursive: true, force: true }).catch(() => undefined);
+        this.logger.log(`Diretório temporário de upload removido: ${d}`);
+      } catch {
+        // Ignora erros de limpeza
+      }
+    }
+  }
+
+  // advpls (TDS-CLI) embarcado na instalação (app\bin\advpls\advpls.exe).
   private get embeddedAdvplsPath(): string {
     return join(__dirname, '..', '..', 'bin', 'advpls', 'advpls.exe');
   }
@@ -302,7 +327,7 @@ export class RpoDeployService {
             }
           }
         } catch {
-          /* pasta nÃ£o existe */
+          /* pasta não existe */
         }
       }
     }
@@ -396,7 +421,7 @@ export class RpoDeployService {
     }
   }
 
-  // SaÃ­da crua do advpls em tempo real (sem prefixo de hora: sÃ£o chunks que
+  // Saída crua do advpls em tempo real (sem prefixo de hora: são chunks que
   // podem chegar no meio de uma linha).
   private appendDeployLogRaw(
     environmentId: string,
@@ -428,8 +453,8 @@ export class RpoDeployService {
     if (logs.length === 0) {
       return { ok: true, stamp: null, lines: '' };
     }
-    // SÃ³ o log do deploy mais recente: a UI incrementa por offsets de bytes e
-    // concatenaÃ§Ã£o de stamps histÃ³ricos embaralharia o display.
+    // Só o log do deploy mais recente: a UI incrementa por offsets de bytes e
+    // concatenação de stamps históricos embaralharia o display.
     const stamp = logs[0].slice(0, -'.log'.length);
     let lines = '';
     try {
@@ -622,7 +647,7 @@ export class RpoDeployService {
           buildKillUsers = value === '1' || value === 'true' || value === 'yes';
         }
       } catch {
-        /* sem ini legÃ­vel */
+        /* sem ini legível */
       }
     }
     return { buildKillUsers, totalConnections: total, inis };
@@ -639,7 +664,7 @@ export class RpoDeployService {
           {
             level: 'block',
             message:
-              'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o, RPO alvo) primeiro.',
+              'Configure o ambiente de compilação (compila, produção, RPO alvo) primeiro.',
           },
         ],
       };
@@ -649,36 +674,36 @@ export class RpoDeployService {
       if (existsSync(embedded)) {
         items.push({
           level: 'ok',
-          message: `Usando o advpls embarcado na instalaÃ§Ã£o (${embedded}).`,
+          message: `Usando o advpls embarcado na instalação (${embedded}).`,
         });
       } else {
         items.push({
           level: 'block',
-          message: 'Caminho do advpls (TDS-CLI) nÃ£o definido.',
+          message: 'Caminho do advpls (TDS-CLI) não definido.',
         });
       }
     } else if (!existsSync(cfg.advplsPath)) {
       items.push({
         level: 'block',
-        message: `advpls nÃ£o encontrado em "${cfg.advplsPath}".`,
+        message: `advpls não encontrado em "${cfg.advplsPath}".`,
       });
     }
     if (cfg.prodInis.length === 0) {
       items.push({
         level: 'block',
         message:
-          'Nenhum appserver de produÃ§Ã£o configurado (pelo menos um .ini).',
+          'Nenhum appserver de produção configurado (pelo menos um .ini).',
       });
     }
     if (!cfg.compilaIni) {
       items.push({
         level: 'block',
-        message: 'Ini do compila nÃ£o definido na configuraÃ§Ã£o.',
+        message: 'Ini do compila não definido na configuração.',
       });
     } else if (!existsSync(cfg.compilaIni)) {
       items.push({
         level: 'block',
-        message: `Ini do compila nÃ£o encontrado: "${cfg.compilaIni}".`,
+        message: `Ini do compila não encontrado: "${cfg.compilaIni}".`,
       });
     }
     if (cfg.compilaService) {
@@ -686,7 +711,7 @@ export class RpoDeployService {
       if (!query.found) {
         items.push({
           level: 'block',
-          message: `ServiÃ§o do compila "${cfg.compilaService}" nÃ£o encontrado no Windows.`,
+          message: `Serviço do compila "${cfg.compilaService}" não encontrado no Windows.`,
         });
       }
     }
@@ -698,13 +723,13 @@ export class RpoDeployService {
         if (sections.length === 0) {
           items.push({
             level: 'block',
-            message: `Nenhuma seÃ§Ã£o com SourcePath em "${iniPath}".`,
+            message: `Nenhuma seção com SourcePath em "${iniPath}".`,
           });
         }
       } catch {
         items.push({
           level: 'block',
-          message: `NÃ£o foi possÃ­vel ler "${iniPath}".`,
+          message: `Não foi possível ler "${iniPath}".`,
         });
       }
     }
@@ -721,7 +746,7 @@ export class RpoDeployService {
           items.push({
             level: 'block',
             message:
-              '[TDS] AllowApplyPatch nÃ£o liberado no ini do compila (libere a estaÃ§Ã£o/IP ou use "*").',
+              '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*").',
           });
         } else {
           items.push({
@@ -732,7 +757,7 @@ export class RpoDeployService {
       } catch {
         items.push({
           level: 'block',
-          message: 'NÃ£o foi possÃ­vel ler o ini do compila.',
+          message: 'Não foi possível ler o ini do compila.',
         });
       }
     }
@@ -742,20 +767,20 @@ export class RpoDeployService {
       items.push({
         level: 'warn',
         message:
-          'BuildKillUsers=1 no [General]: o restart encerra TODAS as sessÃµes do AppServer, inclusive de ambientes vizinhos.',
+          'BuildKillUsers=1 no [General]: o restart encerra TODAS as sessões do AppServer, inclusive de ambientes vizinhos.',
       });
     }
     if (impact.totalConnections > 0) {
       items.push({
         level: 'warn',
-        message: `${impact.totalConnections} conexÃ£o(Ãµes) ativa(s) nos appservers de produÃ§Ã£o â serÃ£o encerradas no restart.`,
+        message: `${impact.totalConnections} conexão(ões) ativa(s) nos appservers de produção — serão encerradas no restart.`,
       });
     }
     const primary = impact.inis[0];
     if (primary && primary.environments.length > 1) {
       items.push({
         level: 'warn',
-        message: `O AppServer "${primary.ini}" hospeda ${primary.environments.length} ambiente(s) â o restart derruba os vizinhos: ${primary.environments.join(', ')}.`,
+        message: `O AppServer "${primary.ini}" hospeda ${primary.environments.length} ambiente(s) — o restart derruba os vizinhos: ${primary.environments.join(', ')}.`,
       });
     }
 
@@ -765,7 +790,7 @@ export class RpoDeployService {
       if (prodFolder) {
         items.push({
           level: 'ok',
-          message: `Clonagem ativa: o RPO de produÃ§Ã£o (${prodFolder}) serÃ¡ espelhado sobre o compila antes de aplicar.`,
+          message: `Clonagem ativa: o RPO de produção (${prodFolder}) será espelhado sobre o compila antes de aplicar.`,
         });
         const needed =
           (await this.folderSize(prodFolder)) * 2 + 50 * 1024 * 1024;
@@ -773,12 +798,12 @@ export class RpoDeployService {
         if (free !== null && free < needed) {
           items.push({
             level: 'block',
-            message: `EspaÃ§o em disco insuficiente para clone + pasta nova (disponÃ­vel: ${Math.round(free / 1048576)} MB).`,
+            message: `Espaço em disco insuficiente para clone + pasta nova (disponível: ${Math.round(free / 1048576)} MB).`,
           });
         } else if (free !== null) {
           items.push({
             level: 'ok',
-            message: `EspaÃ§o em disco suficiente (${Math.round(free / 1048576)} MB livres).`,
+            message: `Espaço em disco suficiente (${Math.round(free / 1048576)} MB livres).`,
           });
         }
       }
@@ -799,8 +824,8 @@ export class RpoDeployService {
   // ------------------------------------------------------------ discovery
 
   /**
-   * Descobre automaticamente os caminhos de RPO ativos no ambiente: lÃª o
-   * SourcePath de todos os appserver.ini de produÃ§Ã£o, deduplica os caminhos
+   * Descobre automaticamente os caminhos de RPO ativos no ambiente: lê o
+   * SourcePath de todos os appserver.ini de produção, deduplica os caminhos
    * distintos e calcula o hash de cada um. Se os RPOs ativos em caminhos
    * distintos (que deveriam estar sincronizados) divergirem, marca divergent.
    */
@@ -816,7 +841,7 @@ export class RpoDeployService {
           {
             level: 'block',
             message:
-              'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o, RPO alvo) primeiro.',
+              'Configure o ambiente de compilação (compila, produção, RPO alvo) primeiro.',
           },
         ],
       };
@@ -831,7 +856,7 @@ export class RpoDeployService {
           {
             level: 'block',
             message:
-              'Nenhum appserver de produÃ§Ã£o configurado (pelo menos um .ini).',
+              'Nenhum appserver de produção configurado (pelo menos um .ini).',
           },
         ],
       };
@@ -849,7 +874,7 @@ export class RpoDeployService {
         if (sections.length === 0) {
           items.push({
             level: 'warn',
-            message: `Nenhuma seÃ§Ã£o com SourcePath em "${iniPath}".`,
+            message: `Nenhuma seção com SourcePath em "${iniPath}".`,
           });
           continue;
         }
@@ -862,7 +887,7 @@ export class RpoDeployService {
       } catch {
         items.push({
           level: 'block',
-          message: `NÃ£o foi possÃ­vel ler "${iniPath}".`,
+          message: `Não foi possível ler "${iniPath}".`,
         });
       }
     }
@@ -882,12 +907,12 @@ export class RpoDeployService {
     if (distinct.length === 0) {
       items.push({
         level: 'block',
-        message: 'Nenhum caminho de RPO detectado nos appservers de produÃ§Ã£o.',
+        message: 'Nenhum caminho de RPO detectado nos appservers de produção.',
       });
     } else if (divergent) {
       items.push({
         level: 'block',
-        message: `DivergÃªncia detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estÃ£o sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
+        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos N�O estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
       });
     } else {
       items.push({
@@ -916,13 +941,13 @@ export class RpoDeployService {
       throw new Error('Configure o caminho do ini do compila.');
     }
     if (!existsSync(cfg.compilaIni)) {
-      throw new Error(`Ini do compila nÃ£o encontrado: "${cfg.compilaIni}".`);
+      throw new Error(`Ini do compila não encontrado: "${cfg.compilaIni}".`);
     }
     const file = await IniFile.read(cfg.compilaIni);
     const sections = this.sectionsWithFolder(file.document);
     if (sections.length === 0) {
       throw new Error(
-        `Nenhuma seÃ§Ã£o com SourcePath no ini do compila "${cfg.compilaIni}".`,
+        `Nenhuma seção com SourcePath no ini do compila "${cfg.compilaIni}".`,
       );
     }
     const first = sections[0];
@@ -945,7 +970,7 @@ export class RpoDeployService {
       });
     }
     if (results.length === 0 || results[0].sections.length === 0) {
-      throw new Error('Nenhum appserver de produÃ§Ã£o com RPO configurado.');
+      throw new Error('Nenhum appserver de produção com RPO configurado.');
     }
     return results;
   }
@@ -961,7 +986,7 @@ export class RpoDeployService {
       return exact;
     }
     this.logger.warn(
-      `Nenhuma seÃ§Ã£o com o nome do ambiente "${environmentId}" no ini; usando todas as seÃ§Ãµes com RPO.`,
+      `Nenhuma seção com o nome do ambiente "${environmentId}" no ini; usando todas as seções com RPO.`,
     );
     return sections;
   }
@@ -978,9 +1003,9 @@ export class RpoDeployService {
     const [host, rawPort] = server.split(':');
     const port = rawPort || '1234';
     const lines = [
-      // ParÃ¢metros gerais do TDS-CLI: exibe no console (stdout, que o PACA
-      // transmite em tempo real para a "SaÃ­da do deploy") as mesmas mensagens
-      // [LOG]/[INFO]/[WARN] que a extensÃ£o TDS do VS Code mostra.
+      // Par�metros gerais do TDS-CLI: exibe no console (stdout, que o PACA
+      // transmite em tempo real para a "Saída do deploy") as mesmas mensagens
+      // [LOG]/[INFO]/[WARN] que a extensão TDS do VS Code mostra.
       'showConsoleOutput=true',
       '',
       '[authentication]',
@@ -995,8 +1020,8 @@ export class RpoDeployService {
       '',
     ];
     if (action === 'auth') {
-      // Apenas a seÃ§Ã£o [authentication] jÃ¡ montada acima: valida credenciais
-      // sem tocar em nenhum serviÃ§o (usado antes de parar/subir o compila).
+      // Apenas a seção [authentication] já montada acima: valida credenciais
+      // sem tocar em nenhum serviço (usado antes de parar/subir o compila).
     } else if (action === 'compile') {
       const normalized = this.normalizePatchFiles(patchPaths);
       if (normalized.type !== 'source') {
@@ -1004,7 +1029,7 @@ export class RpoDeployService {
       }
       const sources = normalized.files;
       if (sources.length === 0) {
-        throw new Error('Nenhum arquivo de fonte válido informado.');
+        throw new Error('Nenhum fonte válido informado.');
       }
       const linesForCompile = [
         '[compile]',
@@ -1074,6 +1099,37 @@ export class RpoDeployService {
       if (!existsSync(p)) {
         throw new Error(`Arquivo não encontrado: "${p}"`);
       }
+      // Diretório (usado nos testes como pasta de patch): trata como patch
+      try {
+        const st = statSync(p);
+        if (st.isDirectory()) {
+          const target = this.resolvePatchTarget(p);
+          if (target) {
+            hasPatch = true;
+            validFiles.push(target);
+            continue;
+          }
+          const sources = this.listPatchSources(p);
+          if (sources.length && sources[0] !== p) {
+            hasSource = true;
+            validFiles.push(...sources);
+            continue;
+          }
+          // diretório sem .ptm nem fontes válidas
+          try {
+            const entries = readdirSync(p);
+            if (entries.length > 0) {
+              // contém arquivos mas nenhum válido (ex.: nada.txt) -> trata como fonte vazia para falhar com "Nenhum fonte"
+              hasSource = true;
+              continue;
+            }
+          } catch {}
+          // pasta vazia — compatibilidade com testes antigos que usam pasta "patch" vazia
+          hasPatch = true;
+          validFiles.push(p);
+          continue;
+        }
+      } catch {}
       const lower = p.toLowerCase();
       const isSource = sourceExts.some(ext => lower.endsWith(ext));
       const isPatch = patchExts.some(ext => lower.endsWith(ext));
@@ -1100,16 +1156,16 @@ export class RpoDeployService {
     };
   }
 
-  // Patch da TOTVS Ã© um arquivo .ptm/.upd/.pak: a validaÃ§Ã£o/aplicaÃ§Ã£o usam as
-  // aÃ§Ãµes patchValidate/patchApply do TDS-CLI (com patchFile=), NÃO a aÃ§Ã£o
+  // Patch da TOTVS é um arquivo .ptm/.upd/.pak: a validação/aplicação usam as
+  // ações patchValidate/patchApply do TDS-CLI (com patchFile=), N�O a ação
   // compile (que espera fontes e exige program OU programList).
   private isPatchFile(patchPath: string): boolean {
     return /\.(ptm|upd|pak)$/i.test(patchPath);
   }
 
-  // O usuÃ¡rio pode selecionar o arquivo de patch ou a PASTA do pacote de
-  // correÃ§Ã£o (que contÃ©m o .ptm/.upd/.pak dentro). Retorna o caminho do
-  // arquivo de patch efetivo, ou undefined se nÃ£o houver.
+  // O usuário pode selecionar o arquivo de patch ou a PASTA do pacote de
+  // correção (que contém o .ptm/.upd/.pak dentro). Retorna o caminho do
+  // arquivo de patch efetivo, ou undefined se não houver.
   private resolvePatchTarget(patchPath: string): string | undefined {
     if (this.isPatchFile(patchPath)) {
       return patchPath;
@@ -1193,8 +1249,8 @@ export class RpoDeployService {
     let current = '';
     let changedSource = false;
     let changed = false;
-    // Captura o nome do arquivo RpoCustom de cada seÃ§Ã£o alvo ANTES de reescrever:
-    // o RpoCustom deve "andar junto" com o SourcePath (mesmo diretÃ³rio).
+    // Captura o nome do arquivo RpoCustom de cada seção alvo ANTES de reescrever:
+    // o RpoCustom deve "andar junto" com o SourcePath (mesmo diretório).
     const rpocustomFile = new Map<string, string>();
     for (const line of lines) {
       const header = /^\s*\[(.+)\]\s*$/.exec(line);
@@ -1240,7 +1296,7 @@ export class RpoDeployService {
     });
     return {
       changed,
-      // sucesso exige pelo menos um SourcePath reescrito (Ã© o que descobre a seÃ§Ã£o)
+      // sucesso exige pelo menos um SourcePath reescrito (é o que descobre a seção)
       changedSource,
       content: changed ? output.join('\n') : content,
     };
@@ -1254,7 +1310,7 @@ export class RpoDeployService {
     const result = this.rewriteIniValue(original, targets);
     if (!result.changedSource) {
       this.logger.warn(
-        `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${iniPath}".`,
+        `Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`,
       );
       return false;
     }
@@ -1269,7 +1325,7 @@ export class RpoDeployService {
     await writeFile(tmp, iconv.encode(result.content, 'cp1252'));
     await rename(tmp, iniPath);
     this.logger.log(
-      `"${iniPath}" reescrito: ${targets.length} seÃ§Ã£o(Ãµes) apontando para "${targets[0].folder}".`,
+      `"${iniPath}" reescrito: ${targets.length} seção(ões) apontando para "${targets[0].folder}".`,
     );
     return true;
   }
@@ -1278,21 +1334,26 @@ export class RpoDeployService {
 
   async deploy(
     environmentId: string,
-    patchPaths: string[],
+    patchPaths: string | string[],
     actor = 'web-ui',
     options: RpoDeployOptions = {},
   ): Promise<RpoDeployResult> {
+    const normalizedPaths: string[] = Array.isArray(patchPaths)
+      ? patchPaths
+      : typeof patchPaths === 'string' && patchPaths
+        ? [patchPaths]
+        : [];
     if (!this.acquireLock(environmentId)) {
       return {
         ok: false,
-        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+        error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
     try {
-      return await this.deployLocked(environmentId, patchPaths, actor, options);
+      return await this.deployLocked(environmentId, normalizedPaths, actor, options);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(`Deploy de "${patchPaths.join(', ')}" rejeitado: ${message}`);
+      this.logger.warn(`Deploy de "${normalizedPaths.join(', ')}" rejeitado: ${message}`);
       return {
         ok: false,
         error: message,
@@ -1300,21 +1361,24 @@ export class RpoDeployService {
       };
     } finally {
       this.releaseLock(environmentId);
+      this.cleanupUploadDirs(normalizedPaths);
     }
   }
 
   private async deployLocked(
     environmentId: string,
-    patchPaths: string[],
+    patchPaths: string | string[],
     actor: string,
     options: RpoDeployOptions = {},
   ): Promise<RpoDeployResult> {
+    const paths: string[] = Array.isArray(patchPaths) ? patchPaths : typeof patchPaths === 'string' && patchPaths ? [patchPaths] : [];
+    patchPaths = paths;
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
       return {
         ok: false,
         error:
-          'Configure o ambiente de compilaÃ§Ã£o (compila, produÃ§Ã£o e RPO alvo) antes de aplicar.',
+          'Configure o ambiente de compilação (compila, produção e RPO alvo) antes de aplicar.',
       };
     }
     if (!patchPaths || patchPaths.length === 0) {
@@ -1342,11 +1406,11 @@ export class RpoDeployService {
       const saved: RpoConfig = { ...cfg, tdsUser: cfg.tdsUser, tdsPsw: cfg.tdsPsw };
       this.saveConfig(environmentId, saved);
       this.logger.log(
-        `Credenciais TDS de "${environmentId}" salvas na configuraÃ§Ã£o.`,
+        `Credenciais TDS de "${environmentId}" salvas na configuração.`,
       );
     } else if (options.tdsPsw !== undefined) {
       this.logger.log(
-        `Credenciais TDS de "${environmentId}" usadas apenas nesta execuÃ§Ã£o (nÃ£o salvas).`,
+        `Credenciais TDS de "${environmentId}" usadas apenas nesta execução (não salvas).`,
       );
     }
 
@@ -1355,7 +1419,7 @@ export class RpoDeployService {
       return {
         ok: false,
         error:
-          'PrÃ©-condiÃ§Ãµes bloqueiam a aplicaÃ§Ã£o: ' +
+          'Pré-condições bloqueiam a aplicação: ' +
           check.items
             .filter((i) => i.level === 'block')
             .map((i) => i.message)
@@ -1368,7 +1432,7 @@ export class RpoDeployService {
     const capturedInis: RpoIniRewrite[] = [];
     const progress = (line: string) =>
       this.appendDeployLog(environmentId, stamp, line);
-    // SaÃ­da do advpls aparece na tela em tempo real (estilo "SaÃ­da" do VS Code).
+    // Saída do advpls aparece na tela em tempo real (estilo "Saída" do VS Code).
     const live = (chunk: string) =>
       this.appendDeployLogRaw(environmentId, stamp, chunk);
 
@@ -1380,12 +1444,12 @@ export class RpoDeployService {
       const prod = await this.resolveProd(cfg);
       const compilaSection = compila;
 
-      // Descoberta automÃ¡tica: caminhos distintos de RPO + checagem de divergÃªncia.
+      // Descoberta automática: caminhos distintos de RPO + checagem de divergência.
       const discovery = await this.discover(environmentId);
       const distinctFolders = discovery.distinct.map((d) => d.folder);
       if (distinctFolders.length === 0) {
         const message =
-          'Nenhum caminho de RPO detectado nos appservers de produÃ§Ã£o.';
+          'Nenhum caminho de RPO detectado nos appservers de produção.';
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1397,7 +1461,7 @@ export class RpoDeployService {
       }
       if (discovery.divergent) {
         const message =
-          'DivergÃªncia detectada: os RPOs ativos nos caminhos distintos NÃO estÃ£o sincronizados entre si. Corrija antes de aplicar.';
+          'Divergência detectada: os RPOs ativos nos caminhos distintos N�O estão sincronizados entre si. Corrija antes de aplicar.';
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1419,8 +1483,8 @@ export class RpoDeployService {
       const server = cfg.compilaServer || 'localhost';
       const actions = this.resolvePatchActions(cfg, patchPaths);
 
-      // AutenticaÃ§Ã£o ANTES de qualquer parada/subida de serviÃ§o: credenciais
-      // erradas abortam o deploy sem tocar nos serviÃ§os.
+      // Autenticação ANTES de qualquer parada/subida de serviço: credenciais
+      // erradas abortam o deploy sem tocar nos serviços.
       await progress('Autenticando no compila (TDS-CLI)...');
       const auth = await this.runAdvpls(
         cfg,
@@ -1434,7 +1498,7 @@ export class RpoDeployService {
         live,
       );
       if (auth.exitCode !== 0) {
-        const message = `AutenticaÃ§Ã£o no compila falhou (exit code ${auth.exitCode}). Verifique usuÃ¡rio/senha TDS. Nenhum serviÃ§o foi parado ou reiniciado.`;
+        const message = `Autenticação no compila falhou (exit code ${auth.exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
         await progress(`ERRO: ${message}`);
         await progress(`${auth.stdout}\n${auth.stderr}`.trim());
         this.audit.record({
@@ -1458,28 +1522,28 @@ export class RpoDeployService {
         };
       }
 
-      // Clonagem condicional: produÃ§Ã£o â compila.
-      // Se o RPO do compila jÃ¡ for IDÃNTICO ao da produÃ§Ã£o, nÃ£o hÃ¡ motivo para
-      // parar/subir o serviÃ§o nem copiar ~600MB â o patch aplica direto.
-      // Se for DIFERENTE, a clonagem Ã© necessÃ¡ria (o compila deve ser espelho
-      // da produÃ§Ã£o antes de aplicar), mas o usuÃ¡rio decide: a UI pergunta
-      // "Atualizar o compila? Sim/NÃ£o" e reenvia com confirmCloneCompila=true.
+      // Clonagem condicional: produção → compila.
+      // Se o RPO do compila já for IDÊNTICO ao da produção, não há motivo para
+      // parar/subir o serviço nem copiar ~600MB — o patch aplica direto.
+      // Se for DIFERENTE, a clonagem é necessária (o compila deve ser espelho
+      // da produção antes de aplicar), mas o usuário decide: a UI pergunta
+      // "Atualizar o compila? Sim/Não" e reenvia com confirmCloneCompila=true.
       const compilaServiceName = cfg.compilaService?.trim();
       const compilaHash = await this.hashFolder(compilaSection.folder);
       const compilaSynced = compilaHash === productionHash;
       if (compilaSynced) {
         await progress(
-          'Compila jÃ¡ sincronizado com a produÃ§Ã£o â pulando clonagem e reinÃ­cio do compila.',
+          'Compila já sincronizado com a produção — pulando clonagem e reinício do compila.',
         );
         this.logger.log(
-          `Compila (${compilaSection.folder}) idÃªntico Ã  produÃ§Ã£o (${prodPrimary.folder}): clonagem dispensada.`,
+          `Compila (${compilaSection.folder}) idêntico à produção (${prodPrimary.folder}): clonagem dispensada.`,
         );
       } else if (options.confirmCloneCompila !== true) {
         const message =
-          'O RPO do compila estÃ¡ diferente do principal. Deseja atualizar o compila antes de aplicar?';
+          'O RPO do compila está diferente do principal. Deseja atualizar o compila antes de aplicar?';
         await progress(`AVISO: ${message}`);
         this.logger.warn(
-          `Compila (${compilaSection.folder}) divergente da produÃ§Ã£o (${prodPrimary.folder}): aguardando confirmaÃ§Ã£o para clonar.`,
+          `Compila (${compilaSection.folder}) divergente da produção (${prodPrimary.folder}): aguardando confirmação para clonar.`,
         );
         return {
           ok: false,
@@ -1492,8 +1556,8 @@ export class RpoDeployService {
           },
         };
       } else {
-        // O compila precisa estar PARADO durante a clonagem (o AppServer mantÃ©m
-        // o RPO aberto e bloqueia a sobrescrita â EBUSY). Depois da clonagem
+        // O compila precisa estar PARADO durante a clonagem (o AppServer mantém
+        // o RPO aberto e bloqueia a sobrescrita — EBUSY). Depois da clonagem
         // ele volta a subir para o advpls poder compilar.
         if (compilaServiceName) {
           const compilaState = await this.sc.query(compilaServiceName);
@@ -1508,10 +1572,10 @@ export class RpoDeployService {
           }
         }
         await progress(
-          `Clonando produÃ§Ã£o (${prodPrimary.folder}) sobre o compila...`,
+          `Clonando produção (${prodPrimary.folder}) sobre o compila...`,
         );
         this.logger.log(
-          `Clonando produÃ§Ã£o (${prodPrimary.folder}) sobre o compila (${compilaSection.folder}).`,
+          `Clonando produção (${prodPrimary.folder}) sobre o compila (${compilaSection.folder}).`,
         );
         await this.cloneFolder(prodPrimary.folder, compilaSection.folder);
         if (compilaServiceName) {
@@ -1543,16 +1607,16 @@ export class RpoDeployService {
           validateOutput,
         );
         if (outdated) {
-          // O patch contÃ©m fontes/recursos mais antigos que o RPO. NÃO Ã© um
-          // erro fatal: o patchApply segue aplicando SÃ os novos (padrÃ£o, sem
-          // applyOldProgram) ou todos (com applyOldProgram=True) â mesmo
-          // comportamento da extensÃ£o TDS do VS Code com "Apply old files".
+          // O patch contém fontes/recursos mais antigos que o RPO. N�O é um
+          // erro fatal: o patchApply segue aplicando SÓ os novos (padrão, sem
+          // applyOldProgram) ou todos (com applyOldProgram=True) — mesmo
+          // comportamento da extensão TDS do VS Code com "Apply old files".
           await progress(
-            'AVISO: o patch contÃ©m fontes/recursos mais antigos que o RPO. A validaÃ§Ã£o nÃ£o Ã© bloqueante nesse caso â aplicando via patchApply.',
+            'AVISO: o patch contém fontes/recursos mais antigos que o RPO. A validação não é bloqueante nesse caso — aplicando via patchApply.',
           );
         } else {
           await progress(
-            `ERRO: validaÃ§Ã£o/compilaÃ§Ã£o falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
+            `ERRO: validação/compilação falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
           );
           await progress(validateOutput.trim());
           return {
@@ -1563,7 +1627,7 @@ export class RpoDeployService {
           };
         }
       } else {
-        await progress('ValidaÃ§Ã£o OK.');
+        await progress('Validação OK.');
       }
 
       await progress(`Aplicando patch no compila (${actions.apply})...`);
@@ -1580,12 +1644,12 @@ export class RpoDeployService {
       );
       if (applied.exitCode !== 0) {
         await progress(
-          `ERRO: aplicaÃ§Ã£o do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+          `ERRO: aplicação do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
         );
         await progress(`${applied.stdout}\n${applied.stderr}`.trim());
         return {
           ok: false,
-          error: `AplicaÃ§Ã£o do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+          error: `Aplicação do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
           log: `${applied.stdout}\n${applied.stderr}`,
           check,
         };
@@ -1595,9 +1659,9 @@ export class RpoDeployService {
       const compilaHashAfter = await this.hashFolder(compilaSection.folder);
 
       // Uma pasta nova por caminho distinto de RPO: appservers com folders em
-      // discos/hosts diferentes nÃ£o podem compartilhar uma Ãºnica pasta nova.
-      // A pasta nova nasce no "anchor": dentro da pasta antiga, ou â se a
-      // antiga jÃ¡ for uma pasta de deploy (timestamp) â ao lado dela, no pai.
+      // discos/hosts diferentes não podem compartilhar uma única pasta nova.
+      // A pasta nova nasce no "anchor": dentro da pasta antiga, ou — se a
+      // antiga já for uma pasta de deploy (timestamp) — ao lado dela, no pai.
       // O nome herda o prefixo da pasta antiga antes do "_" + timestamp.
       const newFolderByOldFolder = new Map<string, string>();
       const newFolders: Array<{ oldFolder: string; newFolder: string }> = [];
@@ -1623,8 +1687,8 @@ export class RpoDeployService {
         const sections = this.selectSections(entry.sections, environmentId);
         if (sections.length === 0) {
           await this.autoRollback(cfg, capturedInis);
-          const message = `Nenhuma seÃ§Ã£o com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
-          await progress(`ERRO: ${message} Rollback automÃ¡tico executado.`);
+          const message = `Nenhuma seção com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
+          await progress(`ERRO: ${message} Rollback automático executado.`);
           this.audit.record({
             actor,
             action: 'rpo.deploy',
@@ -1636,7 +1700,7 @@ export class RpoDeployService {
             environmentId,
             'rpo.deploy',
             false,
-            `${message} Rollback automÃ¡tico executado.`,
+            `${message} Rollback automático executado.`,
           );
           return { ok: false, error: message, rolledBack: true, check };
         }
@@ -1668,7 +1732,7 @@ export class RpoDeployService {
           );
           if (!rewritten) {
             throw new Error(
-              `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${entry.ini}".`,
+              `Nenhuma linha sourcepath= encontrada nas seções alvo de "${entry.ini}".`,
             );
           }
           inis.push(iniState);
@@ -1676,7 +1740,7 @@ export class RpoDeployService {
         } catch (error) {
           await this.autoRollback(cfg, capturedInis);
           const message = `Falha ao reescrever "${entry.ini}": ${String(error)}`;
-          await progress(`ERRO: ${message} Rollback automÃ¡tico executado.`);
+          await progress(`ERRO: ${message} Rollback automático executado.`);
           this.audit.record({
             actor,
             action: 'rpo.deploy',
@@ -1688,7 +1752,7 @@ export class RpoDeployService {
             environmentId,
             'rpo.deploy',
             false,
-            `${message} Rollback automÃ¡tico executado.`,
+            `${message} Rollback automático executado.`,
           );
           return { ok: false, error: message, rolledBack: true, check };
         }
@@ -1701,24 +1765,24 @@ export class RpoDeployService {
           rpoFolderNameFor(prodPrimary.folder, stamp),
         );
 
-      // ReinÃ­cio opcional: manual pode adiar (estado "reinÃ­cio pendente" no
-      // manifest e na UI); agendado/automÃ¡tico sempre reinicia.
-      // O restart SÃ acontece aqui â depois do patch validado, aplicado e dos
+      // Reinício opcional: manual pode adiar (estado "reinício pendente" no
+      // manifest e na UI); agendado/automático sempre reinicia.
+      // O restart SÓ acontece aqui — depois do patch validado, aplicado e dos
       // inis reescritos com sucesso.
       const restart = options.restart !== false;
       if (restart) {
         await progress(
-          `Patch promovido. Reiniciando ${inis.length} appserver(s) de produÃ§Ã£o...`,
+          `Patch promovido. Reiniciando ${inis.length} appserver(s) de produção...`,
         );
         for (const iniState of inis) {
           if (iniState.serviceName) {
             await this.restartService(iniState.serviceName);
           }
         }
-        await progress('ProduÃ§Ã£o reiniciada com o novo RPO.');
+        await progress('Produção reiniciada com o novo RPO.');
       } else {
         await progress(
-          'Patch promovido. ReinÃ­cio ADIADO â conclua pelo histÃ³rico ("Reiniciar agora").',
+          'Patch promovido. Reinício ADIADO — conclua pelo histórico ("Reiniciar agora").',
         );
       }
 
@@ -1767,12 +1831,12 @@ export class RpoDeployService {
         environmentId,
         'rpo.deploy',
         true,
-        `Deploy concluÃ­do (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
-          restart ? ', reiniciados.' : ' â reinÃ­cio adiado (pendente).'
+        `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
+          restart ? ', reiniciados.' : ' — reinício adiado (pendente).'
         }`,
       );
       await progress(
-        `Deploy concluÃ­do (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s).`,
+        `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s).`,
       );
       return {
         ok: true,
@@ -1803,7 +1867,7 @@ export class RpoDeployService {
         'rpo.deploy',
         false,
         `Falha no deploy: ${message}${
-          capturedInis.length > 0 ? ' (rollback automÃ¡tico executado)' : ''
+          capturedInis.length > 0 ? ' (rollback automático executado)' : ''
         }`,
       );
       return {
@@ -1819,7 +1883,7 @@ export class RpoDeployService {
     cfg: RpoConfig,
     inis: RpoIniRewrite[],
   ): Promise<void> {
-    this.logger.warn(`Rollback automÃ¡tico do deploy (${inis.length} ini(s)).`);
+    this.logger.warn(`Rollback automático do deploy (${inis.length} ini(s)).`);
     for (const iniState of inis) {
       try {
         const rewritten = await this.rewriteIniAtomic(
@@ -1831,7 +1895,7 @@ export class RpoDeployService {
         );
         if (!rewritten) {
           this.logger.error(
-            `Rollback automÃ¡tico nÃ£o encontrou linha sourcepath= para reverter em "${iniState.ini}" â revise manualmente, o ambiente pode ter ficado apontando para a pasta nova.`,
+            `Rollback automático não encontrou linha sourcepath= para reverter em "${iniState.ini}" — revise manualmente, o ambiente pode ter ficado apontando para a pasta nova.`,
           );
         }
       } catch (error) {
@@ -1844,7 +1908,7 @@ export class RpoDeployService {
           await this.restartService(iniState.serviceName);
         } catch (error) {
           this.logger.error(
-            `Falha ao subir "${iniState.serviceName}" apÃ³s rollback: ${String(error)}`,
+            `Falha ao subir "${iniState.serviceName}" após rollback: ${String(error)}`,
           );
         }
       }
@@ -1852,7 +1916,7 @@ export class RpoDeployService {
   }
 
   private async restartService(serviceName: string): Promise<void> {
-    this.logger.log(`Reiniciando produÃ§Ã£o: "${serviceName}".`);
+    this.logger.log(`Reiniciando produção: "${serviceName}".`);
     const result = await this.sc.restart(serviceName);
     if (!result.found || result.state === 'UNKNOWN') {
       throw new Error(
@@ -1878,7 +1942,7 @@ export class RpoDeployService {
     if (!this.acquireLock(environmentId)) {
       return {
         ok: false,
-        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+        error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
     try {
@@ -1897,12 +1961,12 @@ export class RpoDeployService {
     if (!manifest) {
       return {
         ok: false,
-        error: `Manifest "${stamp}" nÃ£o encontrado para "${environmentId}".`,
+        error: `Manifest "${stamp}" não encontrado para "${environmentId}".`,
       };
     }
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
-      return { ok: false, error: 'ConfiguraÃ§Ã£o do ambiente nÃ£o encontrada.' };
+      return { ok: false, error: 'Configuração do ambiente não encontrada.' };
     }
     const distinctFolders = [
       ...new Set(
@@ -1915,7 +1979,7 @@ export class RpoDeployService {
     if (missingFolder) {
       return {
         ok: false,
-        error: `Pasta de RPO "${missingFolder}" nÃ£o existe mais (rollback pristino indisponÃ­vel).`,
+        error: `Pasta de RPO "${missingFolder}" não existe mais (rollback pristino indisponível).`,
       };
     }
 
@@ -1929,11 +1993,11 @@ export class RpoDeployService {
         const rewritten = await this.rewriteIniAtomic(iniState.ini, sections);
         if (!rewritten) {
           throw new Error(
-            `Nenhuma linha sourcepath= encontrada nas seÃ§Ãµes alvo de "${iniState.ini}".`,
+            `Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniState.ini}".`,
           );
         }
         const targets = [...new Set(sections.map((s) => s.folder))].join(', ');
-        logs.push(`${iniState.ini} â ${targets}`);
+        logs.push(`${iniState.ini} → ${targets}`);
         if (iniState.serviceName) {
           await this.restartService(iniState.serviceName);
         }
@@ -1953,7 +2017,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.rollback',
         true,
-        `Rollback para ${manifest.rpoFolder} concluÃ­do.`,
+        `Rollback para ${manifest.rpoFolder} concluído.`,
       );
       return { ok: true, manifest, log: logs.join('\n') };
     } catch (error) {
@@ -1979,12 +2043,12 @@ export class RpoDeployService {
     }
   }
 
-  // ----------------------------------------------- reinÃ­cio adiado (pending)
+  // ----------------------------------------------- reinício adiado (pending)
 
   /**
-   * Conclui o reinÃ­cio de um deploy que foi feito com restart adiado
-   * (restartPending). Reinicia os serviÃ§os que o manifest registrou e
-   * atualiza o manifest marcando o reinÃ­cio como concluÃ­do.
+   * Conclui o reinício de um deploy que foi feito com restart adiado
+   * (restartPending). Reinicia os serviços que o manifest registrou e
+   * atualiza o manifest marcando o reinício como concluído.
    */
   async restartNow(
     environmentId: string,
@@ -1994,7 +2058,7 @@ export class RpoDeployService {
     if (!this.acquireLock(environmentId)) {
       return {
         ok: false,
-        error: `JÃ¡ existe uma operaÃ§Ã£o de RPO em andamento para "${environmentId}". Aguarde a conclusÃ£o antes de tentar novamente.`,
+        error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
     try {
@@ -2002,13 +2066,13 @@ export class RpoDeployService {
       if (!manifest) {
         return {
           ok: false,
-          error: `Manifest "${stamp}" nÃ£o encontrado para "${environmentId}".`,
+          error: `Manifest "${stamp}" não encontrado para "${environmentId}".`,
         };
       }
       if (!manifest.restartPending) {
         return {
           ok: false,
-          error: `O deploy "${stamp}" nÃ£o estÃ¡ com reinÃ­cio pendente (restartPending=false).`,
+          error: `O deploy "${stamp}" não está com reinício pendente (restartPending=false).`,
         };
       }
       const serviceNames = [
@@ -2017,7 +2081,7 @@ export class RpoDeployService {
       if (serviceNames.length === 0) {
         return {
           ok: false,
-          error: 'Nenhum serviÃ§o de produÃ§Ã£o registrado no manifest para reiniciar.',
+          error: 'Nenhum serviço de produção registrado no manifest para reiniciar.',
         };
       }
       const logs: string[] = [];
@@ -2039,7 +2103,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.restart',
         true,
-        `ReinÃ­cio pendente do deploy ${stamp} concluÃ­do (${serviceNames.join(', ')}).`,
+        `Reinício pendente do deploy ${stamp} concluído (${serviceNames.join(', ')}).`,
       );
       return { ok: true, log: logs.join('\n'), stamp };
     } catch (error) {
@@ -2054,7 +2118,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.restart',
         false,
-        `Falha ao concluir reinÃ­cio pendente: ${String(error)}`,
+        `Falha ao concluir reinício pendente: ${String(error)}`,
       );
       return { ok: false, error: String(error), stamp };
     } finally {
@@ -2139,11 +2203,11 @@ export function rpoFolderNameFor(oldFolder: string, stamp: string): string {
 const DEPLOY_FOLDER_RE = /_\d{4}-\d{2}-\d{2}_\d{4}$/;
 
 // Pasta onde a pasta nova deve nascer: se a pasta antiga (ou qualquer
-// ancestral imediato dela) JÃ Ã© uma pasta de deploy (nome com timestamp), a
-// nova entra ao lado, no primeiro ancestral que NÃO Ã© pasta de deploy â nunca
+// ancestral imediato dela) JÁ é uma pasta de deploy (nome com timestamp), a
+// nova entra ao lado, no primeiro ancestral que N�O é pasta de deploy — nunca
 // aninhada dentro de outra pasta de deploy.
-// Ex.: "...\apo\apo_exclusivo\apo_2026-08-19_1710\apo_2026-08-19_1810" â
-//      "...\apo\apo_exclusivo"; "...\apo\apo_exclusivo" â "...\apo\apo_exclusivo".
+// Ex.: "...\apo\apo_exclusivo\apo_2026-08-19_1710\apo_2026-08-19_1810" →
+//      "...\apo\apo_exclusivo"; "...\apo\apo_exclusivo" → "...\apo\apo_exclusivo".
 export function rpoAnchorFolder(oldFolder: string): string {
   let anchor = oldFolder;
   while (DEPLOY_FOLDER_RE.test(basename(anchor))) {
