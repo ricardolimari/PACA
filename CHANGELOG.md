@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: corrige limpeza prematura do upload no deploy de RPO quando há divergência compila/produção — mantém diretório temporário enquanto aguarda confirmação (cloneCompila) e só limpa após sucesso/falha/cancelamento explícito (via /api/rpo/upload/cleanup)
 - feat: simplifica seção Pastas em Configurações, remove abas, unifica botão Salvar e move Includes para Definição de Pastas do Ambiente
 - fix: ajustes de UI e bug de persistência em Configurações — remove textos/includes hint, remove campo Pasta apo, popup para resultado de Salvar, corrige carregamento de Includes no F5, ajusta espaçamentos e fundo das seções
 - fix: corrige tela inicial e Ambientes vazios no F5 — isola fetch /api/rpo/config em try/catch próprio após preenchimento dos campos e corrige crash em scan()/scanSpecial() por elementos inexistentes (scan-btn etc.) que abortava a varredura automática do init()

@@ -252,4 +252,19 @@ export class RpoController {
     const paths = uploadedFiles.map(f => f.path);
     return { ok: true, paths };
   }
+
+  @Post('upload/cleanup')
+  async cleanupUpload(
+    @Body() body: { patchPath?: string; patchPaths?: string[] },
+  ) {
+    const patchPaths: string[] = Array.isArray(body.patchPaths) && body.patchPaths.length > 0
+      ? body.patchPaths
+      : (body.patchPath?.trim() ? [body.patchPath.trim()] : []);
+    if (patchPaths.length === 0) {
+      throw new BadRequestException('Informe "patchPath" ou "patchPaths".');
+    }
+    this.logger.log(`Limpeza explícita de upload solicitada: "${patchPaths.join(', ')}".`);
+    this.rpo.cleanupPendingUpload(patchPaths);
+    return { ok: true };
+  }
 }

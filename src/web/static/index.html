@@ -3467,6 +3467,14 @@ if (!ok) {
               });
               if (!yes) {
                 setStatus('Deploy cancelado: compila não atualizado.', 'warn');
+                // Cancelamento explícito: limpar diretório temporário do upload
+                try {
+                  await fetch('/api/rpo/upload/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ patchPaths }),
+                  });
+                } catch {}
                 clearInterval(pollTimer);
                 return;
               }

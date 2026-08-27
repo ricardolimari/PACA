@@ -1349,20 +1349,52 @@ export class RpoDeployService {
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
+    let result: RpoDeployResult | undefined;
+    let caughtError: unknown = null;
     try {
-      return await this.deployLocked(environmentId, normalizedPaths, actor, options);
+      result = await this.deployLocked(environmentId, normalizedPaths, actor, options);
+      return result;
     } catch (e) {
+      caughtError = e;
       const message = e instanceof Error ? e.message : String(e);
       this.logger.warn(`Deploy de "${normalizedPaths.join(', ')}" rejeitado: ${message}`);
-      return {
+      result = {
         ok: false,
         error: message,
         log: '',
       };
+      return result;
     } finally {
       this.releaseLock(environmentId);
-      this.cleanupUploadDirs(normalizedPaths);
+      // Não limpar quando o deploy pausou apenas para pedir confirmação
+      // de clonagem do compila (requireConfirmation). O arquivo precisa
+      // continuar existindo até a segunda chamada com confirmCloneCompila=true.
+      const needsConfirmation = Boolean(result?.requireConfirmation);
+      if (needsConfirmation) {
+        this.logger.log(
+          `Confirmação pendente (cloneCompila) — mantendo diretório temporário de upload para "${normalizedPaths.join(', ')}".`,
+        );
+      } else {
+        this.cleanupUploadDirs(normalizedPaths);
+      }
     }
+  }
+
+  /**
+   * Limpeza explícita do diretório temporário de upload — usada quando o
+   * usuário cancela a confirmação de clonagem (Não) ou quando é necessário
+   * descartar o upload pendente sem concluir o deploy.
+   */
+  cleanupPendingUpload(patchPaths: string | string[]): void {
+    const normalizedPaths: string[] = Array.isArray(patchPaths)
+      ? patchPaths
+      : typeof patchPaths === 'string' && patchPaths
+        ? [patchPaths]
+        : [];
+    this.cleanupUploadDirs(normalizedPaths);
+    this.logger.log(
+      `Limpeza explícita de upload pendente: "${normalizedPaths.join(', ')}".`,
+    );
   }
 
   private async deployLocked(
