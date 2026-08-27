@@ -1806,11 +1806,14 @@ el.innerHTML = `
             setStatus('Selecionado: ' + data.path, 'ok');
             return true;
           }
-          setStatus(data.error || 'Falha ao abrir o seletor do Windows.', 'error');
+          // Seletor nativo falhou (ex.: sem sessão interativa no servidor) — usa navegador do painel
+          const msg = data.error || 'Seletor nativo indisponível (sem sessão interativa no servidor). Usando navegador do painel...';
+          setStatus(msg, 'warn');
+          return openFsModal(inputId, mode, multi);
         } catch {
-          setStatus('Servidor indisponível. Não foi possível abrir o seletor do Windows.', 'error');
+          setStatus('Servidor indisponível. Usando navegador do painel...', 'warn');
+          return openFsModal(inputId, mode, multi);
         }
-        return false;
       }
 
       // --- Navegador embutido (para acesso remoto) ---
