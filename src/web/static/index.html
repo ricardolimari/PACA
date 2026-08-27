@@ -1007,10 +1007,9 @@
             <h3>Aplicar patch / fonte</h3>
             <div class="form-row">
               <div class="path-group" style="align-items:center;">
-                <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
-                <label for="rpo-patch-files" class="ghost">Escolher arquivos</label>
+                <input type="text" id="rpo-patch-path" placeholder="Caminho do patch/fonte (seletor nativo ou digite o caminho)" style="flex:1;min-width:240px;" />
+                <button id="rpo-patch-browse" class="browse" title="Selecionar arquivo(s) via seletor nativo">…</button>
                 <span id="rpo-patch-files-name" class="file-name">Nenhum arquivo selecionado</span>
-                <input type="text" id="rpo-patch-path" placeholder="Ou informe pasta do patch (seleção nativa)" style="display:none;" />
               </div>
               <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
               <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
@@ -1791,7 +1790,7 @@ el.innerHTML = `
         $('progress-text').textContent = '';
       }
 
-      async function nativeBrowse(inputId, mode) {
+      async function nativeBrowse(inputId, mode, multi = false) {
         const input = $(inputId);
         const startPath = input.value.trim() || '';
         setStatus('Abrindo seletor do Windows...', '');
@@ -1799,7 +1798,7 @@ el.innerHTML = `
           const res = await fetch('/api/browse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode, startPath }),
+            body: JSON.stringify({ mode, startPath, multi }),
           });
           const data = await res.json();
           if (data.ok && data.native && !data.cancelled && data.path) {
@@ -1827,12 +1826,12 @@ el.innerHTML = `
           return h === 'localhost' || h === '127.0.0.1' || h === '::1';
         }
       }
-      async function browseAuto(inputId, mode) {
+      async function browseAuto(inputId, mode, multi = false) {
         const isLocal = await isLocalAccess();
-        if (isLocal) return nativeBrowse(inputId, mode);
-        return openFsModal(inputId, mode);
+        if (isLocal) return nativeBrowse(inputId, mode, multi);
+        return openFsModal(inputId, mode, multi);
       }
-      function openFsModal(inputId, mode) {
+      function openFsModal(inputId, mode, multi = false) {
         fsState.inputId = inputId;
         fsState.mode = mode === 'file' ? 'file' : 'folder';
         const input = $(inputId);
@@ -3330,11 +3329,15 @@ if (!ok) {
       }
 
       async function rpoDeploy() {
-        // Get files from file input (multi-select) or text input (folder path for legacy)
-        const fileInput = $('rpo-patch-files');
-        const patchPaths = fileInput && fileInput.files.length > 0
-          ? Array.from(fileInput.files).map(f => f.name)
-          : ($('rpo-patch-path').value.trim() ? [$('rpo-patch-path').value.trim()] : []);
+        const patchPathInput = $('rpo-patch-path').value.trim();
+        const patchPaths = patchPathInput
+          ? patchPathInput.split('|').map(p => p.trim()).filter(Boolean)
+          : [];
+        
+        if (patchPaths.length === 0) {
+          setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
         
         // Validate: block mixing patch (.ptm/.upd/.pak) with source (.prw/.tlpp/.prx/.ch/.apo)
         const patchExts = ['.ptm', '.upd', '.pak'];
@@ -3481,10 +3484,15 @@ if (!ok) {
       }
 
       async function rpoSchedule() {
-        const fileInput = $('rpo-patch-files');
-        const patchPaths = fileInput && fileInput.files.length > 0
-          ? Array.from(fileInput.files).map(f => f.name)
-          : ($('rpo-patch-path').value.trim() ? [$('rpo-patch-path').value.trim()] : []);
+        const patchPathInput = $('rpo-patch-path').value.trim();
+        const patchPaths = patchPathInput
+          ? patchPathInput.split('|').map(p => p.trim()).filter(Boolean)
+          : [];
+        
+        if (patchPaths.length === 0) {
+          setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
         
         // Validate: block mixing patch with source
         const patchExts = ['.ptm', '.upd', '.pak'];
@@ -3743,13 +3751,15 @@ if (!ok) {
         }
       });
 
-      /* ---------- Configurações ---------- */
-       $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
-       $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
-       $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
-       $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
-       $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
-      // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
+/* ---------- Configurações ---------- */
+        $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
+        $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
+        $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
+        $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
+        $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
+        // Seletor nativo para arquivos de patch/fonte (multi-seleção)
+        $('rpo-patch-browse')?.addEventListener('click', () => void browseAuto('rpo-patch-path', 'file', true));
+        // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
       const savePastasBtn = $('save-pastas-btn');
       if (savePastasBtn) savePastasBtn.addEventListener('click', () => void savePastasUnificado());
       // Compat: elementos antigos podem não existir mais

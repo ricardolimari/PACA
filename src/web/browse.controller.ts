@@ -12,10 +12,10 @@ export class BrowseController {
   ) {}
 
   @Post()
-  async browse(@Body() body: { mode?: string; startPath?: string }) {
+  async browse(@Body() body: { mode?: string; startPath?: string; multi?: boolean }) {
     const mode = body.mode === 'file' ? 'file' : 'folder';
-    this.logger.log(`Seletor nativo solicitado (modo: ${mode}).`);
-    const result = await this.picker.pick(mode, body.startPath);
+    this.logger.log(`Seletor nativo solicitado (modo: ${mode}${body.multi ? ', multi' : ''}).`);
+    const result = await this.picker.pick(mode, body.startPath, body.multi === true);
     this.audit.record({
       actor: 'web-ui',
       action: 'browse.native',
@@ -23,6 +23,7 @@ export class BrowseController {
       result: result.ok && !result.cancelled ? 'success' : 'aborted',
       detail: {
         mode,
+        multi: body.multi === true,
         native: result.native,
         cancelled: result.cancelled,
         error: result.error,

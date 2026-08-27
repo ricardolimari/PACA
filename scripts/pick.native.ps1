@@ -4,7 +4,8 @@ param(
   [string]$Mode,
   [string]$StartPath = '',
   [string]$OutFile = '',
-  [switch]$Child
+  [switch]$Child,
+  [switch]$Multi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,13 +99,20 @@ function Show-Dialog {
   $script:result = ''
   if ($Mode -eq 'file') {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = 'PACA - Selecionar arquivo'
+    $dlg.Title = 'PACA - Selecionar arquivo(s)'
     $dlg.Filter = 'Todos os arquivos (*.*)|*.*'
+    if ($Multi) {
+      $dlg.Multiselect = $true
+    }
     if ($StartPath -and (Test-Path -LiteralPath $StartPath -PathType Container)) {
       $dlg.InitialDirectory = $StartPath
     }
     if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-      $script:result = $dlg.FileName
+      if ($Multi) {
+        $script:result = $dlg.FileNames -join '|'
+      } else {
+        $script:result = $dlg.FileName
+      }
     }
   } else {
     try {
