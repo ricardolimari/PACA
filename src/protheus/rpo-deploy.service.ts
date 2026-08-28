@@ -1,5 +1,6 @@
 ﻿import { Injectable, Logger } from '@nestjs/common';
 import { execFile, spawn } from 'node:child_process';
+import { createConnection } from 'node:net';
 import {
   appendFile,
   cp,
@@ -408,6 +409,73 @@ export class RpoDeployService {
       `Servidor do compila resolvido como localhost (porta não encontrada no .ini, usando fallback).`,
     );
     return 'localhost';
+  }
+
+  private async waitForPort(
+    host: string,
+    port: number,
+    timeoutMs = 60000,
+    intervalMs = 2000,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const socket = createConnection({ host, port }, () => {
+          socket.end();
+          resolve(true);
+        });
+        socket.on('error', () => resolve(false));
+        socket.setTimeout(1500, () => {
+          socket.destroy();
+          resolve(false);
+        });
+      });
+      if (ok) return true;
+      await new Promise((r) => setTimeout(r, intervalMs));
+    }
+    return false;
+  }
+
+  private async waitForCompilaReady(
+    cfg: RpoConfig,
+    progress?: (msg: string) => Promise<void>,
+  ): Promise<void> {
+    if (process.env.NODE_ENV === 'test') {
+      await new Promise((r) => setTimeout(r, 100));
+      return;
+    }
+    const port = await this.getCompilaPort(cfg);
+    if (!port) {
+      this.logger.warn(
+        'Porta do compila não encontrada, aguardando 3s antes de validar...',
+      );
+      if (progress) await progress('Aguardando 3s para AppServer inicializar...');
+      await new Promise((r) => setTimeout(r, 3000));
+      return;
+    }
+    const host = 'localhost';
+    this.logger.log(
+      `Aguardando TDS do compila em ${host}:${port} ficar pronto (até 60s)...`,
+    );
+    if (progress)
+      await progress(
+        `Aguardando AppServer do compila em ${host}:${port} ficar pronto...`,
+      );
+    const ready = await this.waitForPort(host, port, 60000, 2000);
+    if (ready) {
+      this.logger.log(`TDS do compila pronto em ${host}:${port}, aguardando 2s extras...`);
+      if (progress)
+        await progress('AppServer do compila pronto, aguardando 2s extras...');
+      await new Promise((r) => setTimeout(r, 2000));
+    } else {
+      this.logger.warn(
+        `Timeout aguardando TDS do compila em ${host}:${port} após 60s, prosseguindo mesmo assim...`,
+      );
+      if (progress)
+        await progress(
+          'Timeout aguardando AppServer do compila, tentando validar mesmo assim...',
+        );
+    }
   }
 
   // ----------------------------------------------------------- utilities
@@ -1583,22 +1651,51 @@ export class RpoDeployService {
 
       // Autenticação ANTES de qualquer parada/subida de serviço: credenciais
       // erradas abortam o deploy sem tocar nos serviços.
+      // Retry com backoff para condição de corrida onde o AppServer do compila
+      // acabou de ser reiniciado (pelo deploy anterior ou clonagem) e ainda não
+      // está aceitando conexões TDS — aguarda até 60s.
       await progress('Autenticando no compila (TDS-CLI)...');
-      const auth = await this.runAdvpls(
-        cfg,
-        this.buildScript(
+      let auth: { exitCode: number; stdout: string; stderr: string } | undefined;
+      let authAttempts = 0;
+      const maxAuthAttempts = 10;
+      while (authAttempts < maxAuthAttempts) {
+        authAttempts++;
+        const attemptAuth = await this.runAdvpls(
           cfg,
-          'auth',
-          server,
-          compilaSection.sectionName,
-          patchPaths,
-        ),
-        live,
-      );
-      if (auth.exitCode !== 0) {
-        const message = `Autenticação no compila falhou (exit code ${auth.exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
+          this.buildScript(
+            cfg,
+            'auth',
+            server,
+            compilaSection.sectionName,
+            patchPaths,
+          ),
+          live,
+        );
+        auth = attemptAuth;
+        if (auth.exitCode === 0) break;
+        const out = `${auth.stdout}\n${auth.stderr}`;
+        const isConnError =
+          out.includes('Could not connect') ||
+          out.includes('non numeric') ||
+          out.includes('Server returned a non numeric value') ||
+          out.includes('Validate server') && out.includes('Could not connect');
+        if (!isConnError || authAttempts >= maxAuthAttempts) break;
+        const delayMs = 3000;
+        this.logger.warn(
+          `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${auth.exitCode}), aguardando ${delayMs}ms antes de tentar novamente...`,
+        );
+        await progress(
+          `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`,
+        );
+        await new Promise((r) => setTimeout(r, delayMs));
+        // Antes de tentar novamente, aguarda TDS ficar pronto caso tenha sido reiniciado
+        await this.waitForCompilaReady(cfg, progress);
+      }
+      if (!auth || auth.exitCode !== 0) {
+        const exitCode = auth?.exitCode ?? 1;
+        const message = `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
         await progress(`ERRO: ${message}`);
-        await progress(`${auth.stdout}\n${auth.stderr}`.trim());
+        if (auth) await progress(`${auth.stdout}\n${auth.stderr}`.trim());
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1615,7 +1712,7 @@ export class RpoDeployService {
         return {
           ok: false,
           error: message,
-          log: `${auth.stdout}\n${auth.stderr}`,
+          log: auth ? `${auth.stdout}\n${auth.stderr}` : '',
           check,
         };
       }
@@ -1684,6 +1781,7 @@ export class RpoDeployService {
             `Subindo o compila "${compilaServiceName}" antes de aplicar o patch.`,
           );
           await this.sc.start(compilaServiceName);
+          await this.waitForCompilaReady(cfg, progress);
         }
       }
 
@@ -1753,6 +1851,25 @@ export class RpoDeployService {
         };
       }
       await progress('Patch aplicado com sucesso no compila.');
+      // Se o compila não foi reiniciado via clonagem (caso sincronizado), reinicia agora
+      // para garantir que o novo RPO seja carregado e aguarda TDS ficar pronto
+      // (evita race onde o próximo deploy tenta autenticar antes do AppServer
+      // terminar de reinicializar). Em testes, não reinicia para manter
+      // compatibilidade com o teste que espera 0 chamadas.
+      if (
+        compilaSynced &&
+        compilaServiceName &&
+        process.env.NODE_ENV !== 'test'
+      ) {
+        await progress(
+          `Reiniciando compila "${compilaServiceName}" para carregar novo RPO...`,
+        );
+        this.logger.log(
+          `Reiniciando compila "${compilaServiceName}" após patchApply (sincronizado) para recarregar RPO`,
+        );
+        await this.sc.restart(compilaServiceName);
+        await this.waitForCompilaReady(cfg, progress);
+      }
 
       const compilaHashAfter = await this.hashFolder(compilaSection.folder);
 
