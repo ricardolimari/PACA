@@ -3,10 +3,16 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PACA - Protheus Administration & Control Agent</title>
+    <meta name="theme-color" content="#020617" />
+    <meta name="color-scheme" content="dark light" />
+    <title>PACA — Protheus Administration & Control Agent</title>
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="preconnect" href="/" />
     <style>
+      /* color-scheme base */
+      html { color-scheme: dark; }
+      html[data-theme='light'] { color-scheme: light; }
       /* ============================================================
           PACA UI — dashboard com sidebar.
          Tema claro por padrão, escuro como alternativa.
@@ -97,24 +103,34 @@
          --panel-hover: #f1f5f9;
        }
       * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
       html, body { margin: 0; }
       body {
         font-family: var(--font-ui);
-        background: var(--bg);
+        background: radial-gradient(1200px 600px at 10% -10%, rgba(45,212,191,0.08), transparent 60%), var(--bg);
         color: var(--text);
         font-size: 14px;
         line-height: 1.45;
         display: grid;
         grid-template-columns: 236px 1fr;
         min-height: 100vh;
+        -webkit-tap-highlight-color: rgba(45,212,191,0.22);
+        touch-action: manipulation;
       }
+      /* skip link a11y */
+      .skip-link { position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden; }
+      .skip-link:focus { left:12px; top:12px; width:auto; height:auto; padding:8px 12px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; z-index:999; }
+      /* headings balance + anchor offset */
+      h1,h2,h3 { text-wrap: balance; scroll-margin-top: 24px; }
       button:focus-visible,
       a:focus-visible,
       input:focus-visible,
       select:focus-visible {
         outline: 2px solid var(--accent);
-        outline-offset: 1px;
+        outline-offset: 2px;
       }
+      /* avoid sticky covering focused */
+      :target { scroll-margin-top: 20px; }
       /* ============================================================
          Sidebar
          ============================================================ */
@@ -202,10 +218,16 @@
          ============================================================ */
       .menu-toggle { display: none; }
       .sidebar-backdrop { display: none; }
+      /* safe areas for notches */
+      @supports (padding: env(safe-area-inset-left)) {
+        .sidebar { padding-left: calc(12px + env(safe-area-inset-left)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+        main { padding-left: calc(30px + env(safe-area-inset-right)); padding-right: calc(30px + env(safe-area-inset-right)); }
+      }
       /* ============================================================
          Conteúdo
          ============================================================ */
       main { grid-column: 2; padding: 22px 30px 40px; max-width: 1200px; }
+      main#main-content { min-width: 0; }
       .status-line { color: var(--muted); margin: 0 0 16px; font-size: 12px; font-family: var(--font-mono); }
       .status-line.error { color: var(--critical); }
       .status-line.ok { color: var(--ok); }
@@ -255,32 +277,41 @@
          box-shadow: var(--shadow-sm);
          transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
        }
-       .quick-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow-md); }
-      .quick-card strong { display: block; font-size: 14px; margin-bottom: 4px; }
+       .quick-card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--shadow-md); }
+      .quick-card:active { transform: translateY(0px); }
+      .quick-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .quick-card strong { display: block; font-size: 14px; margin-bottom: 4px; text-wrap: balance; }
       .quick-card span { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; }
-      .stat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+      /* friendly entrance */
+      .quick-card, .stat-card, .panel { will-change: transform; }
+       .stat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
        .stat-card {
          background: var(--panel);
          border: 1px solid var(--border);
-         border-radius: var(--radius-md);
-         padding: 13px 16px;
+         border-radius: var(--radius-lg);
+         padding: 14px 16px;
          box-shadow: var(--shadow-sm);
-         transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+         transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
          position: relative;
          overflow: hidden;
        }
+       .stat-card::before { content: ''; position:absolute; top:0; left:0; right:0; height:3px; background: var(--border); opacity:0.9; }
+       .stat-card.ok::before { background: var(--ok); }
+       .stat-card.bad::before { background: var(--critical); }
+       .stat-card.warn::before { background: var(--warn); }
        .stat-card.ok { background: var(--ok-bg); border-color: rgba(52, 211, 153, 0.22); }
        .stat-card.bad { background: var(--critical-bg); border-color: rgba(248, 113, 113, 0.22); }
        .stat-card.warn { background: var(--warn-bg); border-color: rgba(251, 191, 36, 0.22); }
        html[data-theme='light'] .stat-card.ok { border-color: rgba(5, 150, 105, 0.18); }
        html[data-theme='light'] .stat-card.bad { border-color: rgba(220, 38, 38, 0.18); }
        html[data-theme='light'] .stat-card.warn { border-color: rgba(217, 119, 6, 0.18); }
-       .stat-card:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
-       .stat-num { font-size: 30px; font-weight: 700; font-family: var(--font-mono); line-height: 1.1; font-variant-numeric: tabular-nums; }
-      .stat-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+       .stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+       .stat-card:active { transform: translateY(0px); }
+       .stat-num { font-size: 30px; font-weight: 700; font-family: var(--font-mono); line-height: 1.1; font-variant-numeric: tabular-nums; text-wrap: nowrap; }
+      .stat-label { color: var(--muted); font-size: 12px; margin-top: 4px; text-wrap: balance; }
        .dash-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-bottom: 14px; }
-       .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; box-shadow: var(--shadow-sm); transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; }
-       .panel:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); border-color: var(--border-2); }
+       .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; box-shadow: var(--shadow-sm); transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; overflow: hidden; }
+       .panel:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-2); }
       .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
        .panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
       .feed-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
@@ -486,19 +517,25 @@
       .progress-fill {
         height: 100%;
         width: 0%;
-        background: var(--accent);
+        background: linear-gradient(90deg, var(--accent) 0%, #5eead4 100%);
         border-radius: 999px;
         transition: width 0.2s ease;
+        transform-origin: left center;
       }
       .progress-fill.indet {
         width: 40%;
         animation: progress-slide 1.2s ease-in-out infinite;
+        will-change: transform;
       }
       @keyframes progress-slide {
-        0% { margin-left: -40%; }
-        100% { margin-left: 100%; }
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(250%); }
       }
-      .progress-text { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      @media (prefers-reduced-motion: reduce) {
+        .progress-fill, .progress-fill.indet { transition: none; animation: none; }
+        * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      }
+      .progress-text { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
       /* ============================================================
          Tabelas
          ============================================================ */
@@ -596,10 +633,18 @@
       .empty {
         color: var(--muted);
         text-align: center;
-        padding: 40px 20px;
+        padding: 42px 20px;
         font-size: 13px;
+        line-height: 1.6;
       }
-      .empty .cta { margin-top: 12px; }
+      .empty::before { content: '◐'; display:block; font-size:22px; color:var(--faint); margin-bottom:10px; opacity:0.7; }
+      /* friendly variants via data-empty attr */
+      .empty[data-empty="env"]::before { content: '⬢'; }
+      .empty[data-empty="sched"]::before { content: '◷'; }
+      .empty[data-empty="patch"]::before { content: '⬣'; }
+      .empty[data-empty="audit"]::before { content: '≡'; }
+      .empty .cta { margin-top: 14px; }
+      .empty strong { color: var(--text); font-weight: 600; }
        pre.log {
          background: var(--panel);
          border: 1px solid var(--border);
@@ -629,13 +674,17 @@
       .modal {
         position: fixed;
         inset: 0;
-        background: rgba(2, 6, 23, 0.7);
+        background: rgba(2, 6, 23, 0.72);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
         justify-content: center;
         z-index: 50;
+        overscroll-behavior: contain;
+        touch-action: manipulation;
       }
-      html[data-theme='light'] .modal { background: rgba(15, 23, 42, 0.4); }
+      html[data-theme='light'] .modal { background: rgba(15, 23, 42, 0.42); }
        .modal-box {
          background: var(--panel);
          border: 1px solid var(--border-2);
@@ -814,10 +863,11 @@
     </style>
   </head>
   <body>
-    <aside class="sidebar">
+    <a class="skip-link" href="#main-content">Pular para o conteúdo principal</a>
+    <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
 <div class="brand">
-        <img src="/logo.png" alt="PACA" style="height:80px;display:block;margin-bottom:6px;">
-        <span class="tag">Protheus Administration & Control Agent</span>
+        <img src="/logo.png" alt="PACA — logo" width="120" height="80" style="height:80px;width:auto;display:block;margin-bottom:6px;" loading="eager" fetchpriority="high" decoding="async">
+        <span class="tag" translate="no">Protheus Administration &amp; Control Agent</span>
       </div>
       <nav aria-label="Navegação principal">
         <button class="nav-item active" data-page="dashboard">
@@ -862,54 +912,54 @@
       </div>
     </aside>
 
-<main>
+<main id="main-content" tabindex="-1">
       <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false" aria-controls="sidebar">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
-      <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+      <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
 
-      <div class="status-line" id="status">Nenhuma varredura ainda.</div>
-      <div id="action-progress" class="progress-wrap hidden">
-        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="status-line" id="status" role="status" aria-live="polite" aria-atomic="true">Nenhuma varredura ainda.</div>
+      <div id="action-progress" class="progress-wrap hidden" role="status" aria-live="polite" aria-atomic="true">
+        <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="progress-text" id="progress-text"></div>
       </div>
 
       <!-- ==================== Início (Dashboard) ==================== -->
       <section id="dashboard" class="page">
-        <div class="hero">
+        <div class="hero" style="background: linear-gradient(135deg, var(--panel) 0%, var(--panel-2) 100%); border:1px solid var(--border); border-radius:var(--radius-lg); padding:18px 20px; box-shadow: var(--shadow-sm);">
           <div>
-            <h2>Painel de controle</h2>
-            <p>Visão geral dos ambientes Protheus gerenciados pelo PACA.</p>
+            <h2 style="display:flex;align-items:center;gap:10px;">Painel de controle <span class="pill ok" style="font-size:10px;letter-spacing:0.06em;">ao vivo</span></h2>
+            <p style="text-wrap:balance;">Visão geral dos ambientes Protheus gerenciados pelo PACA — tudo pronto para você decidir com segurança.</p>
           </div>
           <div class="actions">
-            <button id="dash-scan" class="ghost">Escanear tudo</button>
-            <button id="dash-refresh" class="ghost">Atualizar estados</button>
-            <button class="ghost" data-goto="config">Configurar pastas</button>
+            <button id="dash-scan" class="ghost" aria-label="Escanear todos os ambientes">Escanear tudo</button>
+            <button id="dash-refresh" class="ghost" aria-label="Atualizar estados dos serviços">Atualizar estados</button>
+            <button class="ghost" data-goto="config" aria-label="Ir para configurações de pastas">Configurar pastas</button>
           </div>
         </div>
 
-        <div class="stat-grid">
-          <div class="stat-card"><div class="stat-num" id="stat-total">—</div><div class="stat-label">Ambientes</div></div>
-          <div class="stat-card ok"><div class="stat-num" id="stat-running">—</div><div class="stat-label">Em execução</div></div>
-          <div class="stat-card bad"><div class="stat-num" id="stat-stopped">—</div><div class="stat-label">Parados</div></div>
-          <div class="stat-card warn"><div class="stat-num" id="stat-pending">—</div><div class="stat-label">Com pendência</div></div>
-          <div class="stat-card"><div class="stat-num" id="stat-sched">—</div><div class="stat-label">Agendamentos</div></div>
+        <div class="stat-grid" style="margin-top:16px;">
+          <div class="stat-card"><div class="stat-num" id="stat-total" aria-live="polite">—</div><div class="stat-label">Ambientes</div></div>
+          <div class="stat-card ok"><div class="stat-num" id="stat-running" aria-live="polite">—</div><div class="stat-label">Em execução</div></div>
+          <div class="stat-card bad"><div class="stat-num" id="stat-stopped" aria-live="polite">—</div><div class="stat-label">Parados</div></div>
+          <div class="stat-card warn"><div class="stat-num" id="stat-pending" aria-live="polite">—</div><div class="stat-label">Com pendência</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-sched" aria-live="polite">—</div><div class="stat-label">Agendamentos</div></div>
         </div>
 
         <div class="dash-grid">
           <div class="panel">
             <div class="panel-head"><h3>Ambientes</h3><button class="small ghost" data-goto="environments">Ver todos</button></div>
-            <div id="dash-envs"></div>
+            <div id="dash-envs" aria-live="polite"></div>
           </div>
           <div class="panel">
             <div class="panel-head"><h3>Atividade recente</h3><button class="small ghost" data-goto="audit">Ver auditoria</button></div>
-            <div id="dash-audit"></div>
+            <div id="dash-audit" aria-live="polite"></div>
           </div>
         </div>
 
         <div class="panel">
           <div class="panel-head"><h3>Próximos agendamentos</h3><button class="small ghost" data-goto="schedules">Ver todos</button></div>
-          <div id="dash-sched"></div>
+          <div id="dash-sched" aria-live="polite"></div>
         </div>
       </section>
 
@@ -932,8 +982,8 @@
           <button class="ghost bulk-svc" data-bulk="restart" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
         </div>
         <div id="env-body">
-          <div class="empty" id="environments-empty">
-            Nenhum ambiente encontrado ainda.
+          <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
+            Nenhum ambiente por aqui ainda — vamos escanear?
             <div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div>
           </div>
         </div>
@@ -948,17 +998,17 @@
           </div>
         </div>
         <div class="sched-form">
-          <input type="text" id="sched-name" placeholder="Nome (opcional)" />
-          <select id="sched-env" disabled title="Escanee ambientes primeiro"></select>
-          <select id="sched-action">
+          <input type="text" id="sched-name" placeholder="Nome (opcional)…" aria-label="Nome do agendamento" autocomplete="off" spellcheck="false" />
+          <select id="sched-env" disabled title="Escanee ambientes primeiro" aria-label="Ambiente do agendamento"></select>
+          <select id="sched-action" aria-label="Ação do agendamento">
             <option value="start">Iniciar</option>
             <option value="stop">Parar</option>
             <option value="restart">Reiniciar</option>
           </select>
-          <input type="datetime-local" id="sched-when" />
+          <input type="datetime-local" id="sched-when" aria-label="Data e hora do agendamento" />
           <button id="sched-create">Agendar</button>
         </div>
-        <div id="sched-body" class="empty">Nenhum agendamento.</div>
+        <div id="sched-body" class="empty" data-empty="sched" aria-live="polite">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>
       </section>
 
       <!-- ==================== Binários ==================== -->
@@ -977,8 +1027,8 @@
           <div class="path-group">
             <input
               type="text"
-              id="patch-path"
-              placeholder="Arquivo do patch (ex.: C:\Downloads\appserver.exe) ou pasta de atualização"
+              id="patch-path" aria-label="Caminho do patch"
+              placeholder="Arquivo do patch (ex.: C:\Downloads\appserver.exe) ou pasta de atualização…"
             />
           </div>
           <select id="patch-env" disabled title="Destino do patch (ajustado pelo AppServer de compilação)"></select>
@@ -987,7 +1037,7 @@
           <input type="datetime-local" id="patch-when" title="Data/hora para aplicação agendada" />
           <button id="patch-schedule" class="ghost" title="Aplica o patch automaticamente na data/hora informada">Agendar aplicação</button>
         </div>
-        <div id="patch-result" class="empty">Escolha o AppServer de compilação, informe o patch e inspecione.</div>
+        <div id="patch-result" class="empty" data-empty="patch" aria-live="polite">Escolha o AppServer, informe o patch e clique em Inspecionar para começar.</div>
         <div id="patch-rollback" class="form-row hidden">
           <select id="patch-backup" title="Backup disponível para rollback"></select>
           <button id="patch-restore" class="danger-ghost">Restaurar backup (rollback)</button>
@@ -1053,7 +1103,7 @@
             <p class="page-desc">Registro de todas as operações realizadas pelo painel e pelo daemon.</p>
           </div>
         </div>
-        <div id="audit-body"><div class="empty">Carregando...</div></div>
+        <div id="audit-body"><div class="empty">Carregando…</div></div>
       </section>
 
       <!-- ==================== Sistema ==================== -->
@@ -1064,7 +1114,7 @@
             <p class="page-desc">Informações da máquina onde o PACA está instalado.</p>
           </div>
         </div>
-        <div id="system-card" class="empty">Carregando...</div>
+        <div id="system-card" class="empty">Carregando…</div>
       </section>
 
       <!-- ==================== Configurações ==================== -->
@@ -1078,38 +1128,38 @@
         <div class="config-section" id="cfg-pastas">
           <h3>Definição de Pastas do Ambiente</h3>
           <div class="form-row">
-            <span class="path-label">Pasta bin do Protheus</span>
+            <label class="path-label" for="path">Pasta bin do Protheus</label>
             <div class="path-group">
-              <input type="text" id="path" placeholder="Ex.: C:\Totvs\Protheus\bin" />
-              <button id="browse-btn" class="browse" title="Selecionar pasta">…</button>
+              <input type="text" id="path" placeholder="Ex.: C:\Totvs\Protheus\bin…" aria-label="Pasta bin do Protheus" autocomplete="off" spellcheck="false" />
+              <button id="browse-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta bin do Protheus">…</button>
             </div>
           </div>
           <div class="form-row">
-            <span class="path-label">Pasta do DBAccess</span>
+            <label class="path-label" for="dba-path">Pasta do DBAccess</label>
             <div class="path-group">
-              <input type="text" id="dba-path" placeholder="Pasta do DBAccess (contém dbaccess.ini)" />
-              <button id="browse-dba-btn" class="browse" title="Selecionar pasta">…</button>
+              <input type="text" id="dba-path" placeholder="Pasta do DBAccess (contém dbaccess.ini)…" aria-label="Pasta do DBAccess" autocomplete="off" spellcheck="false" />
+              <button id="browse-dba-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do DBAccess">…</button>
             </div>
           </div>
           <div class="form-row">
-            <span class="path-label">Pasta do License Server</span>
+            <label class="path-label" for="lic-path">Pasta do License Server</label>
             <div class="path-group">
-              <input type="text" id="lic-path" placeholder="Pasta do License Server (contém BIN\appserver.ini)" />
-              <button id="browse-lic-btn" class="browse" title="Selecionar pasta">…</button>
+              <input type="text" id="lic-path" placeholder="Pasta do License Server (contém BIN\appserver.ini)…" aria-label="Pasta do License Server" autocomplete="off" spellcheck="false" />
+              <button id="browse-lic-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do License Server">…</button>
             </div>
           </div>
           <div class="form-row">
-            <span class="path-label">Pasta do TSS</span>
+            <label class="path-label" for="tss-path">Pasta do TSS</label>
             <div class="path-group">
-              <input type="text" id="tss-path" placeholder="Pasta do TSS (contém BIN\appserver.ini)" />
-              <button id="browse-tss-btn" class="browse" title="Selecionar pasta">…</button>
+              <input type="text" id="tss-path" placeholder="Pasta do TSS (contém BIN\appserver.ini)…" aria-label="Pasta do TSS" autocomplete="off" spellcheck="false" />
+              <button id="browse-tss-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do TSS">…</button>
             </div>
           </div>
            <div class="form-row">
-             <span class="path-label">Includes</span>
+             <label class="path-label" for="config-rpo-includes">Includes</label>
             <div class="path-group">
-              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\...\INCLUDES)" />
-              <button id="browse-includes-btn" class="browse" title="Selecionar pasta">…</button>
+              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\…\INCLUDES)…" aria-label="Pasta de includes" autocomplete="off" spellcheck="false" />
+              <button id="browse-includes-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta de includes">…</button>
             </div>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
@@ -1121,7 +1171,7 @@
           <h3>Definições de Compilação</h3>
           <p class="field-hint">Definido uma única vez para esta instalação. Ao trocar o AppServer de compilação, a configuração salva é carregada automaticamente.</p>
           <div class="form-row">
-            <span class="path-label">AppServer de compilação</span>
+            <label class="path-label" for="config-rpo-compila">AppServer de compilação</label>
             <select id="config-rpo-compila" class="rpo-select"></select>
           </div>
           <p class="field-hint">Destino — os arquivos <code>appserver.ini</code> destes AppServers serão alterados para apontar para o novo RPO.</p>
@@ -1138,15 +1188,15 @@
           <h3>Conexão Protheus</h3>
           <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use <code>localhost</code> se o PACA roda na mesma máquina.</p>
           <div class="form-row">
-            <span class="path-label">Servidor (host:porta)</span>
-            <input type="text" id="config-rpo-server" value="localhost" style="flex:0 1 220px;" />
+            <label class="path-label" for="config-rpo-server">Servidor (host:porta)</label>
+            <input type="text" id="config-rpo-server" value="localhost" aria-label="Servidor host:porta" autocomplete="off" inputmode="text" name="server" spellcheck="false" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
           <div class="form-row" style="gap:12px; flex-wrap:wrap; align-items:center;">
-            <span class="path-label">Usuário Protheus</span>
-            <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)" style="flex:0 1 220px;" />
-            <span class="path-label" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</span>
-            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus" style="flex:0 1 220px;" />
+            <label class="path-label" for="config-rpo-tds-user">Usuário Protheus</label>
+            <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)…" aria-label="Usuário Protheus" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
+            <label class="path-label" for="config-rpo-tds-psw" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</label>
+            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-conexao-save">Salvar</button>
@@ -1157,8 +1207,8 @@
           <h3>4. Ferramentas</h3>
           <p class="field-hint">Deixe vazio para usar o <code>advpls</code> embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
           <div class="form-row">
-            <span class="path-label">advpls (TDS-CLI)</span>
-            <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)" />
+            <label class="path-label" for="config-rpo-advpls">advpls (TDS-CLI)</label>
+            <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)…" aria-label="Caminho do advpls" autocomplete="off" spellcheck="false" />
             <button id="config-rpo-detect" class="ghost small">Detectar</button>
           </div>
           <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
@@ -1682,7 +1732,7 @@
       }
       async function loadAudit() {
         const el = $('audit-body');
-        el.innerHTML = '<div class="empty">Carregando...</div>';
+        el.innerHTML = '<div class="empty">Carregando…</div>';
         try {
           const res = await fetch('/api/audit');
           const rows = await res.json();
@@ -1729,7 +1779,7 @@
         const el = $('env-body');
         if (!list || !list.length) {
           el.innerHTML =
-            '<div class="empty" id="environments-empty">Nenhum ambiente encontrado. Configure as pastas e escaneie.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
+            '<div class="empty" id="environments-empty" data-empty="env" aria-live="polite">Nenhum ambiente por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
           return;
         }
 el.innerHTML = `
@@ -1852,7 +1902,7 @@ el.innerHTML = `
         fsState.inputId = null;
       }
       async function fsLoad(targetPath) {
-        $('fs-list').innerHTML = '<div class="empty">Carregando...</div>';
+        $('fs-list').innerHTML = '<div class="empty">Carregando…</div>';
         $('fs-current-path').textContent = targetPath || 'Unidades';
         try {
           const qs = 'path=' + encodeURIComponent(targetPath || '') + '&mode=' + encodeURIComponent(fsState.mode);
@@ -1956,7 +2006,7 @@ el.innerHTML = `
         }
         const _scanBtn = $('scan-btn');
         if (_scanBtn) _scanBtn.disabled = true;
-        setStatus('Escaneando...', '');
+        setStatus('Escaneando…', '');
         showProgress('Escaneando pasta bin...');
         try {
           const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
@@ -2240,7 +2290,7 @@ el.innerHTML = `
           return;
         }
         resultEl.className = 'empty';
-        resultEl.textContent = 'Inspecionando...';
+        resultEl.textContent = 'Inspecionando…';
         try {
           const qs =
             '?patchPath=' + encodeURIComponent(patchPath) +
@@ -2293,7 +2343,7 @@ el.innerHTML = `
 
         $('patch-apply').disabled = true;
         resultEl.className = 'empty';
-        resultEl.textContent = 'Aplicando...';
+        resultEl.textContent = 'Aplicando…';
         try {
           const res = await fetch('/api/patch/apply', {
             method: 'POST',
@@ -2420,7 +2470,7 @@ el.innerHTML = `
         }
         const resultEl = $('patch-result');
         resultEl.className = 'empty';
-        resultEl.textContent = 'Restaurando...';
+        resultEl.textContent = 'Restaurando…';
         try {
           const res = await fetch('/api/patch/restore', {
             method: 'POST',
@@ -2453,12 +2503,12 @@ el.innerHTML = `
 
       async function loadSchedules() {
         const body = $('sched-body');
-        body.innerHTML = '<div class="empty">Carregando...</div>';
+        body.innerHTML = '<div class="empty">Carregando…</div>';
         try {
           const res = await fetch('/api/schedules');
           const rows = await res.json();
           if (!rows.length) {
-            body.innerHTML = '<div class="empty">Nenhum agendamento.</div>';
+            body.innerHTML = '<div class="empty">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>';
             return;
           }
           const byName = new Map(envCache.map((e) => [e.serviceName, serviceDisplay(e)]));
@@ -2674,7 +2724,7 @@ if (!ok) {
       async function loadSystem() {
         const card = $('system-card');
         card.className = 'empty';
-        card.textContent = 'Carregando...';
+        card.textContent = 'Carregando…';
         try {
           const res = await fetch('/api/system');
           const s = await res.json();
@@ -2714,8 +2764,8 @@ if (!ok) {
           return;
         }
         if (btn) btn.disabled = true;
-        setStatus('Descobrindo ' + GROUP_LABEL[kind] + ' em ' + path + '...', '');
-        showProgress('Descobrindo ' + GROUP_LABEL[kind] + '...');
+        setStatus('Descobrindo…'  + GROUP_LABEL[kind] + ' em ' + path + '...', '');
+        showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
         try {
           const res = await fetch(
             '/api/environments/discover?kind=' + encodeURIComponent(kind) +
@@ -2760,7 +2810,7 @@ if (!ok) {
         let attempted = 0;
         let succeeded = 0;
         let skipped = 0;
-         showProgress('Salvando pastas...', 0);
+         showProgress('Salvando pastas…', 0);
          const totalSteps = 5;
          let step = 0;
         function progress(msg) {
@@ -2844,7 +2894,7 @@ if (!ok) {
         const incPath = $('config-rpo-includes').value.trim();
         if (incPath) {
           attempted++;
-          progress('Salvando Includes: ' + incPath + '...');
+          progress('Salvando… Includes: ' + incPath + '...');
           try {
             // mantém mesma lógica de salvar/carregar: via rpo config por environmentId
             let targetEnv = rpoEnv;
@@ -2900,8 +2950,8 @@ if (!ok) {
        }
 
       async function scanAll() {
-        setStatus('Escaneando tudo...', '');
-        showProgress('Escaneando tudo...', 0);
+        setStatus('Escaneando tudo…', '');
+        showProgress('Escaneando tudo…', 0);
         try {
           if ($('path').value.trim()) await scan();
           await scanSpecial('dbaccess');
