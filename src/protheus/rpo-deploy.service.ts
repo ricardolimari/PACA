@@ -223,7 +223,7 @@ export class RpoDeployService {
   ) {}
 
   private acquireLock(environmentId: string): boolean {
-    if (this.busyEnvironments.has(environmentId)) {
+    if (this.busyEnvironments.size > 0) {
       return false;
     }
     this.busyEnvironments.add(environmentId);
@@ -232,6 +232,73 @@ export class RpoDeployService {
 
   private releaseLock(environmentId: string): void {
     this.busyEnvironments.delete(environmentId);
+  }
+
+  isBusy(environmentId?: string): boolean {
+    if (environmentId) {
+      return (
+        this.busyEnvironments.has(environmentId) ||
+        this.busyEnvironments.size > 0
+      );
+    }
+    return this.busyEnvironments.size > 0;
+  }
+
+  isAnyBusy(): boolean {
+    return this.busyEnvironments.size > 0;
+  }
+
+  getBusyEnvironments(): string[] {
+    return [...this.busyEnvironments];
+  }
+
+  getDeployStatus(environmentId: string): {
+    busy: boolean;
+    anyBusy: boolean;
+    busyEnvironments: string[];
+  } {
+    return {
+      busy: this.busyEnvironments.has(environmentId),
+      anyBusy: this.busyEnvironments.size > 0,
+      busyEnvironments: [...this.busyEnvironments],
+    };
+  }
+
+  async getClonePreview(environmentId: string): Promise<
+    | {
+        needsConfirmation: boolean;
+        productionHash: string;
+        compilaHash: string;
+        compilaFolder: string;
+        prodFolder: string;
+      }
+    | { needsConfirmation: false }
+  > {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return { needsConfirmation: false };
+    }
+    try {
+      const compila = await this.resolveCompila(cfg);
+      const prod = await this.resolveProd(cfg);
+      const prodPrimary = prod[0]?.sections[0];
+      if (!prodPrimary) return { needsConfirmation: false };
+      const productionHash = await this.hashFolder(prodPrimary.folder);
+      const compilaHash = await this.hashFolder(compila.folder);
+      const needsConfirmation = compilaHash !== productionHash;
+      if (needsConfirmation) {
+        return {
+          needsConfirmation: true,
+          productionHash,
+          compilaHash,
+          compilaFolder: compila.folder,
+          prodFolder: prodPrimary.folder,
+        };
+      }
+      return { needsConfirmation: false };
+    } catch {
+      return { needsConfirmation: false };
+    }
   }
 
   // ------------------------------------------------------------------ config
@@ -449,7 +516,8 @@ export class RpoDeployService {
       this.logger.warn(
         'Porta do compila não encontrada, aguardando 3s antes de validar...',
       );
-      if (progress) await progress('Aguardando 3s para AppServer inicializar...');
+      if (progress)
+        await progress('Aguardando 3s para AppServer inicializar...');
       await new Promise((r) => setTimeout(r, 3000));
       return;
     }
@@ -463,7 +531,9 @@ export class RpoDeployService {
       );
     const ready = await this.waitForPort(host, port, 60000, 2000);
     if (ready) {
-      this.logger.log(`TDS do compila pronto em ${host}:${port}, aguardando 2s extras...`);
+      this.logger.log(
+        `TDS do compila pronto em ${host}:${port}, aguardando 2s extras...`,
+      );
       if (progress)
         await progress('AppServer do compila pronto, aguardando 2s extras...');
       await new Promise((r) => setTimeout(r, 2000));
@@ -701,7 +771,10 @@ export class RpoDeployService {
         compilaHashAfter: '',
         rpoFolder: info.folders[0] || '',
         distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
-        newFolders: info.folders.map((f) => ({ oldFolder: rpoAnchorFolder(f), newFolder: f })),
+        newFolders: info.folders.map((f) => ({
+          oldFolder: rpoAnchorFolder(f),
+          newFolder: f,
+        })),
         inis: [],
         buildKillUsers: false,
         connectionsKilled: 0,
@@ -1114,8 +1187,7 @@ export class RpoDeployService {
     }
 
     const divergent =
-      distinct.length > 1 &&
-      new Set(distinct.map((d) => d.hash)).size > 1;
+      distinct.length > 1 && new Set(distinct.map((d) => d.hash)).size > 1;
     if (distinct.length === 0) {
       items.push({
         level: 'block',
@@ -1264,7 +1336,9 @@ export class RpoDeployService {
     } else if (action === 'compile') {
       const normalized = this.normalizePatchFiles(patchPaths);
       if (normalized.type !== 'source') {
-        throw new Error('Ação compile espera arquivos de fonte, não patch pronto.');
+        throw new Error(
+          'Ação compile espera arquivos de fonte, não patch pronto.',
+        );
       }
       const sources = normalized.files;
       if (sources.length === 0) {
@@ -1285,7 +1359,9 @@ export class RpoDeployService {
     } else {
       const normalized = this.normalizePatchFiles(patchPaths);
       if (normalized.type !== 'patch') {
-        throw new Error('Ação de patch espera arquivo .ptm/.upd/.pak, não fontes avulsas.');
+        throw new Error(
+          'Ação de patch espera arquivo .ptm/.upd/.pak, não fontes avulsas.',
+        );
       }
       const patchFile = normalized.files[0];
       const applyOld = cfg.applyOldProgram ? ['applyOldProgram=True'] : [];
@@ -1322,7 +1398,10 @@ export class RpoDeployService {
    * Retorna { type: 'patch' | 'source', files: string[] }
    * Lança erro se misturar patch pronto (.ptm/.upd/.pak) com fontes (.prw/.tlpp/etc).
    */
-  private normalizePatchFiles(patchPaths: string[]): { type: 'patch' | 'source'; files: string[] } {
+  private normalizePatchFiles(patchPaths: string[]): {
+    type: 'patch' | 'source';
+    files: string[];
+  } {
     if (!patchPaths || patchPaths.length === 0) {
       throw new Error('Nenhum arquivo informado.');
     }
@@ -1370,8 +1449,8 @@ export class RpoDeployService {
         }
       } catch {}
       const lower = p.toLowerCase();
-      const isSource = sourceExts.some(ext => lower.endsWith(ext));
-      const isPatch = patchExts.some(ext => lower.endsWith(ext));
+      const isSource = sourceExts.some((ext) => lower.endsWith(ext));
+      const isPatch = patchExts.some((ext) => lower.endsWith(ext));
 
       if (isSource) hasSource = true;
       if (isPatch) hasPatch = true;
@@ -1412,9 +1491,7 @@ export class RpoDeployService {
     try {
       const entries = readdirSync(patchPath, { withFileTypes: true });
       const patches = entries
-        .filter(
-          (e) => e.isFile() && /\.(ptm|upd|pak)$/i.test(e.name),
-        )
+        .filter((e) => e.isFile() && /\.(ptm|upd|pak)$/i.test(e.name))
         .map((e) => join(patchPath, e.name));
       return patches.sort((a, b) => b.length - a.length)[0];
     } catch {
@@ -1589,14 +1666,19 @@ export class RpoDeployService {
       };
     }
     let result: RpoDeployResult | undefined;
-    let caughtError: unknown = null;
     try {
-      result = await this.deployLocked(environmentId, normalizedPaths, actor, options);
+      result = await this.deployLocked(
+        environmentId,
+        normalizedPaths,
+        actor,
+        options,
+      );
       return result;
     } catch (e) {
-      caughtError = e;
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(`Deploy de "${normalizedPaths.join(', ')}" rejeitado: ${message}`);
+      this.logger.warn(
+        `Deploy de "${normalizedPaths.join(', ')}" rejeitado: ${message}`,
+      );
       result = {
         ok: false,
         error: message,
@@ -1642,7 +1724,11 @@ export class RpoDeployService {
     actor: string,
     options: RpoDeployOptions = {},
   ): Promise<RpoDeployResult> {
-    const paths: string[] = Array.isArray(patchPaths) ? patchPaths : typeof patchPaths === 'string' && patchPaths ? [patchPaths] : [];
+    const paths: string[] = Array.isArray(patchPaths)
+      ? patchPaths
+      : typeof patchPaths === 'string' && patchPaths
+        ? [patchPaths]
+        : [];
     patchPaths = paths;
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
@@ -1674,7 +1760,11 @@ export class RpoDeployService {
       cfg.tdsPsw = String(options.tdsPsw);
     }
     if (options.saveCredentials) {
-      const saved: RpoConfig = { ...cfg, tdsUser: cfg.tdsUser, tdsPsw: cfg.tdsPsw };
+      const saved: RpoConfig = {
+        ...cfg,
+        tdsUser: cfg.tdsUser,
+        tdsPsw: cfg.tdsPsw,
+      };
       this.saveConfig(environmentId, saved);
       this.logger.log(
         `Credenciais TDS de "${environmentId}" salvas na configuração.`,
@@ -1760,7 +1850,8 @@ export class RpoDeployService {
       // acabou de ser reiniciado (pelo deploy anterior ou clonagem) e ainda não
       // está aceitando conexões TDS — aguarda até 60s.
       await progress('Autenticando no compila (TDS-CLI)...');
-      let auth: { exitCode: number; stdout: string; stderr: string } | undefined;
+      let auth:
+        { exitCode: number; stdout: string; stderr: string } | undefined;
       let authAttempts = 0;
       const maxAuthAttempts = 10;
       while (authAttempts < maxAuthAttempts) {
@@ -1783,7 +1874,8 @@ export class RpoDeployService {
           out.includes('Could not connect') ||
           out.includes('non numeric') ||
           out.includes('Server returned a non numeric value') ||
-          out.includes('Validate server') && out.includes('Could not connect');
+          (out.includes('Validate server') &&
+            out.includes('Could not connect'));
         if (!isConnError || authAttempts >= maxAuthAttempts) break;
         const delayMs = 3000;
         this.logger.warn(
@@ -1890,7 +1982,9 @@ export class RpoDeployService {
         }
       }
 
-      await progress(`Validando/compilando no compila (${actions.validate})...`);
+      await progress(
+        `Validando/compilando no compila (${actions.validate})...`,
+      );
       const validate = await this.runAdvpls(
         cfg,
         this.buildScript(
@@ -2277,7 +2371,7 @@ export class RpoDeployService {
     stamp: string,
     actor: string,
   ): Promise<RpoRollbackResult> {
-    let manifest = await this.loadManifest(environmentId, stamp);
+    const manifest = await this.loadManifest(environmentId, stamp);
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
       return { ok: false, error: 'Configuração do ambiente não encontrada.' };
@@ -2295,7 +2389,10 @@ export class RpoDeployService {
       // Constrói inis sintéticos a partir da config atual + pastas físicas do stamp — pre-valida tudo antes de reescrever
       const logs: string[] = [];
       try {
-        const pending: Array<{ iniPath: string; rewriteTargets: RpoSectionRef[] }> = [];
+        const pending: Array<{
+          iniPath: string;
+          rewriteTargets: RpoSectionRef[];
+        }> = [];
         for (const iniPath of cfg.prodInis) {
           let doc: IniDocument;
           try {
@@ -2303,28 +2400,46 @@ export class RpoDeployService {
           } catch {
             throw new Error(`Não foi possível ler "${iniPath}".`);
           }
-          const sections = this.selectSections(this.sectionsWithFolder(doc), environmentId);
+          const sections = this.selectSections(
+            this.sectionsWithFolder(doc),
+            environmentId,
+          );
           const use = sections.length ? sections : this.sectionsWithFolder(doc);
-          if (!use.length) throw new Error(`Nenhuma seção com SourcePath em "${iniPath}".`);
+          if (!use.length)
+            throw new Error(`Nenhuma seção com SourcePath em "${iniPath}".`);
           const rewriteTargets: RpoSectionRef[] = [];
           for (const sec of use) {
             const anchor = rpoAnchorFolder(sec.folder);
             const prefix = basename(sec.folder).includes('_')
               ? basename(sec.folder).slice(0, basename(sec.folder).indexOf('_'))
               : basename(sec.folder);
-            const candidate = info.folders.find((f) => rpoAnchorFolder(f) === anchor && basename(f) === `${prefix}_${stamp}`);
+            const candidate = info.folders.find(
+              (f) =>
+                rpoAnchorFolder(f) === anchor &&
+                basename(f) === `${prefix}_${stamp}`,
+            );
             const fallback = candidate || join(anchor, `${prefix}_${stamp}`);
             if (!existsSync(fallback)) {
-              throw new Error(`Pasta de RPO "${fallback}" não existe mais (rollback físico indisponível).`);
+              throw new Error(
+                `Pasta de RPO "${fallback}" não existe mais (rollback físico indisponível).`,
+              );
             }
             rewriteTargets.push({ name: sec.name, folder: fallback });
           }
           pending.push({ iniPath, rewriteTargets });
         }
         for (const { iniPath, rewriteTargets } of pending) {
-          const rewritten = await this.rewriteIniAtomic(iniPath, rewriteTargets);
-          if (!rewritten) throw new Error(`Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`);
-          const targets = [...new Set(rewriteTargets.map((s) => s.folder))].join(', ');
+          const rewritten = await this.rewriteIniAtomic(
+            iniPath,
+            rewriteTargets,
+          );
+          if (!rewritten)
+            throw new Error(
+              `Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`,
+            );
+          const targets = [
+            ...new Set(rewriteTargets.map((s) => s.folder)),
+          ].join(', ');
           logs.push(`${iniPath} → ${targets}`);
           const svc = cfg.iniServices[iniPath];
           if (svc) await this.restartService(svc);
@@ -2334,9 +2449,19 @@ export class RpoDeployService {
           action: 'rpo.rollback',
           target: environmentId,
           result: 'success',
-          detail: { stamp, folder: info.folders[0], physical: true, inis: cfg.prodInis.length },
+          detail: {
+            stamp,
+            folder: info.folders[0],
+            physical: true,
+            inis: cfg.prodInis.length,
+          },
         });
-        await this.notify.notify(environmentId, 'rpo.rollback', true, `Rollback (físico) para ${stamp} concluído.`);
+        await this.notify.notify(
+          environmentId,
+          'rpo.rollback',
+          true,
+          `Rollback (físico) para ${stamp} concluído.`,
+        );
         // Cria manifest sintético para retorno
         const synthetic: RpoManifest = {
           environmentId,
@@ -2352,7 +2477,10 @@ export class RpoDeployService {
           compilaHashAfter: '',
           rpoFolder: info.folders[0],
           distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
-          newFolders: info.folders.map((f) => ({ oldFolder: rpoAnchorFolder(f), newFolder: f })),
+          newFolders: info.folders.map((f) => ({
+            oldFolder: rpoAnchorFolder(f),
+            newFolder: f,
+          })),
           inis: [],
           buildKillUsers: false,
           connectionsKilled: 0,
@@ -2367,8 +2495,18 @@ export class RpoDeployService {
           result: 'failure',
           detail: { stamp, reason: String(error), physical: true },
         });
-        await this.notify.notify(environmentId, 'rpo.rollback', false, `Falha no rollback físico: ${String(error)}`);
-        return { ok: false, error: String(error), manifest: undefined, log: logs.join('\n') };
+        await this.notify.notify(
+          environmentId,
+          'rpo.rollback',
+          false,
+          `Falha no rollback físico: ${String(error)}`,
+        );
+        return {
+          ok: false,
+          error: String(error),
+          manifest: undefined,
+          log: logs.join('\n'),
+        };
       }
     }
     const distinctFolders = [
@@ -2484,7 +2622,8 @@ export class RpoDeployService {
       if (serviceNames.length === 0) {
         return {
           ok: false,
-          error: 'Nenhum serviço de produção registrado no manifest para reiniciar.',
+          error:
+            'Nenhum serviço de produção registrado no manifest para reiniciar.',
         };
       }
       const logs: string[] = [];
@@ -2540,10 +2679,13 @@ function defaultAdvplsRunner(
     let stdout = '';
     let stderr = '';
     let killedByTimeout = false;
-    const timer = setTimeout(() => {
-      killedByTimeout = true;
-      child.kill();
-    }, 10 * 60 * 1000);
+    const timer = setTimeout(
+      () => {
+        killedByTimeout = true;
+        child.kill();
+      },
+      10 * 60 * 1000,
+    );
     const child = spawn(command, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -2622,5 +2764,3 @@ export function rpoAnchorFolder(oldFolder: string): string {
   }
   return anchor;
 }
-
-

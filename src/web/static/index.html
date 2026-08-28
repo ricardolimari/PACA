@@ -1079,15 +1079,17 @@
           </div>
         </div>
 
-        <div class="config-section">
-          <h3>Saída do deploy <span class="h3-note">— atualização em tempo real, estilo VS Code</span></h3>
-          <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
-        </div>
-
-        <div class="config-section">
-          <h3>Resultado</h3>
-          <div id="rpo-check-result" class="hidden"></div>
-        </div>
+        <details class="adv" id="rpo-details">
+          <summary>Ver detalhes do deploy</summary>
+          <div class="config-section" style="margin-top:8px;">
+            <h3>Saída do deploy <span class="h3-note">— atualização em tempo real, estilo VS Code</span></h3>
+            <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
+          </div>
+          <div class="config-section">
+            <h3>Resultado</h3>
+            <div id="rpo-check-result" class="hidden"></div>
+          </div>
+        </details>
 
         <div class="config-section">
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
@@ -2333,6 +2335,17 @@ el.innerHTML = `
           setStatus('Informe a pasta do patch e selecione um ambiente.', 'error');
           return;
         }
+        // Trava concorrente: verifica se há deploy em andamento
+        try {
+          const busyCheck = await fetch('/api/rpo/deploy/status');
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+            resultEl.className = '';
+            resultEl.innerHTML = `<div class="patch-summary">Bloqueado: já existe uma aplicação em andamento (${(busyData.busyEnvironments||[]).join(', ')}). Aguarde ela terminar.</div>`;
+            return;
+          }
+        } catch {}
         const ok = await confirmAction({
           title: `Aplicar patch em ${targetPath}`,
           body: `Isso vai copiar os arquivos do patch para ${targetPath}.`,
@@ -3359,7 +3372,42 @@ el.innerHTML = `
         }
       }
 
+      // Helper: verifica se há deploy em andamento (global)
+      async function isDeployBusy() {
+        try {
+          const qs = rpoEnv ? '?environmentId=' + encodeURIComponent(rpoEnv) : '';
+          const res = await fetch('/api/rpo/deploy/status' + qs);
+          const data = await res.json();
+          return !!(data.busy || data.anyBusy);
+        } catch { return false; }
+      }
+      async function updateDeployButtonState() {
+        const btn = $('rpo-deploy');
+        const patchBtn = $('patch-apply');
+        try {
+          const busy = await isDeployBusy();
+          if (busy) {
+            if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; btn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+            if (patchBtn) { patchBtn.disabled = true; patchBtn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+          } else {
+            if (btn) { btn.disabled = false; btn.textContent = 'Aplicar Agora'; btn.title = ''; }
+            if (patchBtn) { patchBtn.disabled = false; patchBtn.title = ''; }
+          }
+        } catch {}
+      }
+      // Poll periódico do estado do botão (trava concorrente visível) — inclui quando aba Patch está aberta
+      setInterval(() => {
+        const rpoPage = document.getElementById('rpo');
+        if (rpoPage && !rpoPage.classList.contains('hidden')) updateDeployButtonState();
+        else if (!rpoEnv) updateDeployButtonState();
+      }, 3000);
+
       async function rpoDeploy() {
+        const deployBtn = $('rpo-deploy');
+        if (deployBtn && deployBtn.disabled && deployBtn.textContent === 'Aplicando...') {
+          setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+          return;
+        }
         const fileInput = $('rpo-patch-files');
         const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
         
@@ -3386,6 +3434,16 @@ el.innerHTML = `
           setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
+        // Trava concorrente: verifica antes de começar
+        try {
+          const busyCheck = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+            await updateDeployButtonState();
+            return;
+          }
+        } catch {}
         const restart = $('rpo-restart') ? $('rpo-restart').checked : false;
         // Sincroniza flag reutilizada applyOldProgram com checkbox de ação (desmarcado por padrão) — persiste para Config refletir
         const applyOldActionEl = $('rpo-apply-old-action');
@@ -3424,9 +3482,16 @@ el.innerHTML = `
             return;
           }
         }
+        // Limpa painel de saída/resultado antes de iniciar novo deploy (Item 3)
+        const logEl = $('rpo-deploy-log');
+        const resultEl = $('rpo-check-result');
+        const detailsEl = $('rpo-details');
+        if (logEl) logEl.textContent = '';
+        if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; }
+        if (detailsEl) detailsEl.open = false;
         // Upload files
         setStatus('Enviando arquivos para o servidor...', '');
-        $('rpo-deploy').disabled = true;
+        if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let patchPaths = [];
         try {
           const formData = new FormData();
@@ -3442,12 +3507,11 @@ el.innerHTML = `
           setStatus('Arquivos enviados. Iniciando deploy...', '');
         } catch (e) {
           setStatus('Erro no upload: ' + e.message, 'error');
-          $('rpo-deploy').disabled = false;
+          if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
           return;
         }
-        $('rpo-deploy').disabled = true;
         setStatus('Deploy em andamento (pode levar alguns minutos)...', '');
-        const logEl = $('rpo-deploy-log');
+        if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let seenStamp = null;
         let seenBytes = 0;
         async function pollDeployLog() {
@@ -3458,36 +3522,62 @@ el.innerHTML = `
               if (data.stamp !== seenStamp) {
                 seenStamp = data.stamp;
                 seenBytes = 0;
-                logEl.textContent = '';
+                // Não limpa aqui: já limpo no início; só reseta se stamp mudou
+                if (logEl.textContent !== '') logEl.textContent = '';
               }
-              if (data.lines.length > seenBytes) {
-                logEl.textContent = data.lines.slice(seenBytes);
+              if (data.lines && data.lines.length > seenBytes) {
+                // Correção: backend retorna lines como string completa; frontend mostra conteúdo completo
+                // Para exibição incremental, mostra o tail após seenBytes, mas mantém histórico visível
+                const newChunk = data.lines.slice(seenBytes);
+                if (logEl.textContent === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)') {
+                  logEl.textContent = newChunk;
+                } else {
+                  logEl.textContent += newChunk;
+                }
                 seenBytes = data.lines.length;
                 logEl.scrollTop = logEl.scrollHeight;
+              } else if (data.lines && data.lines.length === 0 && seenBytes === 0) {
+                // aguarda log aparecer
               }
             }
           } catch (_) { /* polling best-effort */ }
         }
+        async function pollBusy() {
+          try {
+            const res = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
+            const data = await res.json();
+            return !!(data.busy || data.anyBusy);
+          } catch { return false; }
+        }
         const pollTimer = setInterval(pollDeployLog, 1000);
         await pollDeployLog();
+        let finalStatus = 'unknown';
+        let finalError = '';
         try {
           let confirmCloneCompila = false;
-          for (;;) {
-            const res = await fetch('/api/rpo/deploy', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                environmentId: rpoEnv,
-                patchPaths,
-                restart,
-                confirmCloneCompila,
-                ...creds,
-              }),
-            });
-            const data = await res.json();
+          let deployStarted = false;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            let res;
+            try {
+              res = await fetch('/api/rpo/deploy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  environmentId: rpoEnv,
+                  patchPaths,
+                  restart,
+                  confirmCloneCompila,
+                  ...creds,
+                }),
+              });
+            } catch (e) {
+              setStatus('Erro no deploy: ' + e.message, 'error');
+              renderResult('Erro no deploy: ' + e.message);
+              break;
+            }
+            let data;
+            try { data = await res.json(); } catch { data = { ok: false, error: 'Resposta inválida do servidor' }; }
             if (data.requireConfirmation && data.requireConfirmation.type === 'cloneCompila') {
-              // O compila está divergente do principal: perguntar antes de
-              // parar o serviço e copiar o RPO (~600MB).
               const yes = await confirmAction({
                 title: 'Atualizar o compila antes de aplicar?',
                 body: 'O RPO do compila está DIFERENTE do principal.',
@@ -3498,7 +3588,6 @@ el.innerHTML = `
               });
               if (!yes) {
                 setStatus('Deploy cancelado: compila não atualizado.', 'warn');
-                // Cancelamento explícito: limpar diretório temporário do upload
                 try {
                   await fetch('/api/rpo/upload/cleanup', {
                     method: 'POST',
@@ -3507,12 +3596,87 @@ el.innerHTML = `
                   });
                 } catch {}
                 clearInterval(pollTimer);
+                if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
                 return;
               }
               confirmCloneCompila = true;
               continue;
             }
-            if (!data.ok) {
+            if (!data.ok && data.error && data.error.includes('Já existe uma aplicação em andamento')) {
+              setStatus(data.error, 'error');
+              renderResult(data.error);
+              break;
+            }
+            if (data.started) {
+              deployStarted = true;
+              setStatus('Deploy iniciado em background. Acompanhe a saída do deploy (polling)...', '');
+              // Poll atéBusy liberar — inclui restarts de appservers
+              let polls = 0;
+              let lastBusy = true;
+              while (polls < 600) { // até 10 min (600*1s)
+                await new Promise(r => setTimeout(r, 1000));
+                await pollDeployLog();
+                const busy = await pollBusy();
+                if (!busy && lastBusy) {
+                  // espera 2s extras para garantir que manifest/log finalizaram
+                  await new Promise(r => setTimeout(r, 2000));
+                  await pollDeployLog();
+                  const stillBusy = await pollBusy();
+                  if (!stillBusy) break;
+                }
+                lastBusy = busy;
+                if (!busy) break;
+                polls++;
+              }
+              await pollDeployLog();
+              // Infere sucesso/falha via log e histórico
+              const logText = logEl ? logEl.textContent : '';
+              if (logText.includes('Deploy concluído') || logText.includes('Patch aplicado com sucesso no compila') && !logText.includes('ERRO')) {
+                // Tenta confirmar via histórico
+                try {
+                  const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
+                  const hData = await hRes.json();
+                  const latest = (hData.history || [])[0];
+                  if (latest) {
+                    setStatus('Deploy concluído em ' + latest.rpoFolder + (latest.restartPending ? '. Reinício ADIADO — use "Reiniciar agora" no histórico.' : '. Appservers reapontados e reiniciados.'), latest.restartPending ? 'warn' : 'ok');
+                    renderResult(logText + '\n' + latest.rpoFolder);
+                  } else {
+                    setStatus('Deploy concluído. Verifique a saída do deploy e o histórico.', 'ok');
+                    renderResult(logText);
+                  }
+                } catch {
+                  setStatus('Deploy concluído (verifique saída).', 'ok');
+                  renderResult(logText);
+                }
+                await loadRpoHistory();
+              } else if (logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou')) {
+                setStatus('Deploy falhou — veja a saída do deploy.', 'error');
+                renderResult(logText || 'Falha no deploy — veja a saída.');
+              } else {
+                // Fallback: verifica histórico para saber se manifest foi criado
+                try {
+                  const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
+                  const hData = await hRes.json();
+                  if (hData.history && hData.history.length) {
+                    const latest = hData.history[0];
+                    // Se latest é recente (<2min), considera sucesso
+                    const age = Date.now() - new Date(latest.createdAt).getTime();
+                    if (age < 120000) {
+                      setStatus('Deploy concluído em ' + latest.rpoFolder, 'ok');
+                      renderResult(logText + '\n' + latest.rpoFolder);
+                    } else {
+                      setStatus('Deploy finalizado — verifique saída e histórico.', 'warn');
+                      renderResult(logText || 'Sem log disponível.');
+                    }
+                  } else {
+                    setStatus('Deploy falhou ou foi cancelado — veja a saída.', 'error');
+                    renderResult(logText || 'Falha — sem histórico.');
+                  }
+                } catch {
+                  renderResult(logText || 'Finalizado.');
+                }
+              }
+            } else if (!data.ok) {
               setStatus(
                 'Deploy falhou' + (data.rolledBack ? ' — rollback automático executado.' : '.') +
                   ' ' + (data.error || ''),
@@ -3520,6 +3684,7 @@ el.innerHTML = `
               );
               renderResult(data.log || data.error || 'falha');
             } else {
+              // Caso legacy: resposta síncrona com folder
               setStatus(
                 data.restartPending
                   ? 'Deploy concluído em ' + data.folder + '. Reinício ADIADO — use "Reiniciar agora" no histórico quando quiser subir a produção.'
@@ -3531,12 +3696,16 @@ el.innerHTML = `
             }
             break;
           }
+          if (!deployStarted) {
+            // Caso não entrou em modo started (erro imediato), nada a polling extra
+          }
         } catch (e) {
           setStatus('Erro no deploy: ' + e.message, 'error');
         } finally {
           clearInterval(pollTimer);
           await pollDeployLog();
-          $('rpo-deploy').disabled = false;
+          if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
+          await updateDeployButtonState();
         }
       }
 

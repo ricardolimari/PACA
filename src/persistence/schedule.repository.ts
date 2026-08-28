@@ -67,6 +67,14 @@ export class ScheduleRepository {
       .run(id);
   }
 
+  postpone(id: number, newScheduledFor: string): void {
+    this.db.instance
+      .prepare(
+        `UPDATE schedules SET status = 'pending', scheduled_for = ? WHERE id = ?`,
+      )
+      .run(newScheduledFor, id);
+  }
+
   finish(id: number, status: 'done' | 'failed', result?: unknown): void {
     this.db.instance
       .prepare(

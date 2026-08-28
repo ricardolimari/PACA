@@ -71,9 +71,7 @@ export class RpoController {
         current?.validateAction ??
         'compile',
       applyAction:
-        body.config?.applyAction?.trim() ??
-        current?.applyAction ??
-        'compile',
+        body.config?.applyAction?.trim() ?? current?.applyAction ?? 'compile',
       tdsUser: body.config?.tdsUser?.trim() ?? current?.tdsUser ?? '',
       tdsPsw: body.config?.tdsPsw ?? current?.tdsPsw ?? '',
       includesDir:
@@ -128,6 +126,20 @@ export class RpoController {
     };
   }
 
+  @Get('deploy/status')
+  deployStatus(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      return {
+        ok: true,
+        busy: this.rpo.isAnyBusy(),
+        anyBusy: this.rpo.isAnyBusy(),
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
+    }
+    const s = this.rpo.getDeployStatus(environmentId);
+    return { ok: true, environmentId, ...s };
+  }
+
   @Post('deploy')
   async deploy(
     @Body()
@@ -144,25 +156,80 @@ export class RpoController {
   ) {
     const environmentId = body.environmentId?.trim();
     // Support both patchPath (single string) and patchPaths (array) for backward compatibility
-    const patchPaths: string[] = Array.isArray(body.patchPaths) && body.patchPaths.length > 0
-      ? body.patchPaths
-      : (body.patchPath?.trim() ? [body.patchPath.trim()] : []);
+    const patchPaths: string[] =
+      Array.isArray(body.patchPaths) && body.patchPaths.length > 0
+        ? body.patchPaths
+        : body.patchPath?.trim()
+          ? [body.patchPath.trim()]
+          : [];
     if (!environmentId) {
       throw new BadRequestException('Informe "environmentId".');
     }
     if (patchPaths.length === 0) {
-      throw new BadRequestException('Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).');
+      throw new BadRequestException(
+        'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
+      );
+    }
+    // Trava concorrente global: se qualquer deploy em andamento, bloqueia
+    if (this.rpo.isAnyBusy()) {
+      const busy = this.rpo.getBusyEnvironments();
+      this.logger.warn(
+        `Deploy bloqueado: já existe deploy em andamento para "${busy.join(', ')}", solicitado para "${environmentId}".`,
+      );
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.',
+        busyEnvironments: busy,
+      };
+    }
+    // Checagem síncrona de clonagem divergente: se precisa confirmação e não foi confirmada, retorna requireConfirmation imediatamente
+    if (!body.confirmCloneCompila) {
+      try {
+        const preview = (await this.rpo.getClonePreview(environmentId)) as {
+          needsConfirmation: boolean;
+          productionHash?: string;
+          compilaHash?: string;
+        };
+        if (preview.needsConfirmation) {
+          this.logger.log(
+            `Deploy de "${environmentId}" requer confirmação de cloneCompila (compila divergente).`,
+          );
+          return {
+            ok: false,
+            error:
+              'O RPO do compila está diferente do principal. Deseja atualizar o compila antes de aplicar?',
+            requireConfirmation: {
+              type: 'cloneCompila',
+              productionHash: preview.productionHash,
+              compilaHash: preview.compilaHash,
+            },
+          };
+          // eslint-disable-next-line no-empty
+        }
+      } catch {}
     }
     this.logger.log(
       `Deploy de RPO solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
     );
-    return this.rpo.deploy(environmentId, patchPaths, 'web-ui', {
-      restart: body.restart,
-      tdsUser: body.tdsUser,
-      tdsPsw: body.tdsPsw,
-      saveCredentials: body.saveCredentials,
-      confirmCloneCompila: body.confirmCloneCompila,
-    });
+    // Dispara em background e responde imediatamente (evita Failed to fetch por timeout de minutos)
+    void this.rpo
+      .deploy(environmentId, patchPaths, 'web-ui', {
+        restart: body.restart,
+        tdsUser: body.tdsUser,
+        tdsPsw: body.tdsPsw,
+        saveCredentials: body.saveCredentials,
+        confirmCloneCompila: body.confirmCloneCompila,
+      })
+      .catch((e) =>
+        this.logger.error(`Deploy background falhou: ${String(e)}`),
+      );
+    return {
+      ok: true,
+      started: true,
+      environmentId,
+      message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
+    };
   }
 
   @Post('restart')
@@ -171,6 +238,14 @@ export class RpoController {
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
       throw new BadRequestException('Informe "environmentId" e "stamp".');
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
     }
     this.logger.log(
       `Reinício pendente solicitado: "${environmentId}" para "${stamp}".`,
@@ -184,6 +259,14 @@ export class RpoController {
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
       throw new BadRequestException('Informe "environmentId" e "stamp".');
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
     }
     this.logger.log(
       `Rollback de RPO solicitado: "${environmentId}" para "${stamp}".`,
@@ -227,43 +310,55 @@ export class RpoController {
   }
 
   @Post('upload')
-  @UseInterceptors(FileFieldsInterceptor([
-    { name: 'files', maxCount: 50 },
-  ], {
-    storage: diskStorage({
-      destination: (req: any, file, cb) => {
-        if (!req.uploadUuid) req.uploadUuid = uuidv4();
-        const uploadDir = join(pacaConfig.dataDir, 'uploads', req.uploadUuid);
-        try {
-          if (!existsSync(uploadDir)) mkdirSync(uploadDir, { recursive: true });
-        } catch {}
-        cb(null, uploadDir);
-      },
-      filename: (req, file, cb) => {
-        cb(null, file.originalname);
-      },
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'files', maxCount: 50 }], {
+      storage: diskStorage({
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
+        destination: (req: any, file, cb) => {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+          if (!req.uploadUuid) req.uploadUuid = uuidv4();
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
+          const uploadDir = join(pacaConfig.dataDir, 'uploads', req.uploadUuid);
+          try {
+            if (!existsSync(uploadDir))
+              mkdirSync(uploadDir, { recursive: true });
+            // eslint-disable-next-line no-empty
+          } catch {}
+          cb(null, uploadDir);
+        },
+        filename: (req, file, cb) => {
+          cb(null, file.originalname);
+        },
+      }),
     }),
-  }))
+  )
+  // eslint-disable-next-line @typescript-eslint/require-await
   async upload(@UploadedFiles() files: { files?: MulterFile[] }) {
     const uploadedFiles = files?.files ?? [];
     if (uploadedFiles.length === 0) {
       throw new BadRequestException('Nenhum arquivo enviado.');
     }
-    const paths = uploadedFiles.map(f => f.path);
+    const paths = uploadedFiles.map((f) => f.path);
     return { ok: true, paths };
   }
 
   @Post('upload/cleanup')
+  // eslint-disable-next-line @typescript-eslint/require-await
   async cleanupUpload(
     @Body() body: { patchPath?: string; patchPaths?: string[] },
   ) {
-    const patchPaths: string[] = Array.isArray(body.patchPaths) && body.patchPaths.length > 0
-      ? body.patchPaths
-      : (body.patchPath?.trim() ? [body.patchPath.trim()] : []);
+    const patchPaths: string[] =
+      Array.isArray(body.patchPaths) && body.patchPaths.length > 0
+        ? body.patchPaths
+        : body.patchPath?.trim()
+          ? [body.patchPath.trim()]
+          : [];
     if (patchPaths.length === 0) {
       throw new BadRequestException('Informe "patchPath" ou "patchPaths".');
     }
-    this.logger.log(`Limpeza explícita de upload solicitada: "${patchPaths.join(', ')}".`);
+    this.logger.log(
+      `Limpeza explícita de upload solicitada: "${patchPaths.join(', ')}".`,
+    );
     this.rpo.cleanupPendingUpload(patchPaths);
     return { ok: true };
   }

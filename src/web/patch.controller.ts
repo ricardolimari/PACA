@@ -8,6 +8,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PatchService } from '../protheus/patch.service';
+import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { AuditLogService } from '../persistence';
 
 @Controller('api/patch')
@@ -17,6 +18,7 @@ export class PatchController {
   constructor(
     private readonly patch: PatchService,
     private readonly audit: AuditLogService,
+    private readonly rpo: RpoDeployService,
   ) {}
 
   @Get('inspect')
@@ -67,6 +69,14 @@ export class PatchController {
     const targetPath = body.targetPath?.trim();
     if (!patchPath || !targetPath) {
       throw new BadRequestException('Informe "patchPath" e "targetPath".');
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
     }
 
     this.logger.log(`Aplicando patch "${patchPath}" em "${targetPath}".`);
