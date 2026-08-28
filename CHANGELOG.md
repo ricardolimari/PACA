@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: corrige DisplayName do serviço Windows de "Assistant" para "Agent" (PACA - Protheus Administration & Control Agent) no binário PACAService.exe e no instalador (NSIS + sc config)
 - fix: adiciona espera com retry (até 60s, a cada 2-3s) após reinício do compila antes de validar/aplicar, evita race 'Server returned a non numeric value' quando o AppServer ainda não está pronto para TDS
 - feat: simplifica conexão do compila (auto host/porta), evita pedir senha já salva
 - fix: corrige limpeza prematura do upload no deploy de RPO quando há divergência compila/produção — mantém diretório temporário enquanto aguarda confirmação (cloneCompila) e só limpa após sucesso/falha/cancelamento explícito (via /api/rpo/upload/cleanup)

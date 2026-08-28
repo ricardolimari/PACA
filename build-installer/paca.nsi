@@ -10,7 +10,7 @@ Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "out\PACA-Setup-0.4.20.exe"
+OutFile "out\PACA-Setup-0.4.22.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -181,7 +181,7 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.20"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.22"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -199,6 +199,9 @@ Section "Instalar PACA" SEC_MAIN
   ${If} $0 != 0
     DetailPrint "ATENÇÃO: falha ao instalar o serviço. Veja o log em $INSTDIR\logs."
   ${EndIf}
+  ; --- Corrige DisplayName (caso binário antigo tenha Assistant) ---
+  nsExec::ExecToLog 'sc config PACA DisplayName= "PACA - Protheus Administration & Control Agent"'
+  Pop $0
 
   ; --- Regra de firewall (fallback caso o script não rode) ---
   DetailPrint "Configurando regra de firewall para a porta $PortValue..."
