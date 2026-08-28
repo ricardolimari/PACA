@@ -1186,11 +1186,7 @@
 
         <div class="config-section" id="cfg-conexao">
           <h3>Conexão Protheus</h3>
-          <p class="field-hint">Endereço do AppServer de compilação para o TDS-CLI. Use <code>localhost</code> se o PACA roda na mesma máquina.</p>
-          <div class="form-row">
-            <label class="path-label" for="config-rpo-server">Servidor (host:porta)</label>
-            <input type="text" id="config-rpo-server" value="localhost" aria-label="Servidor host:porta" autocomplete="off" inputmode="text" name="server" spellcheck="false" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
-          </div>
+          <p class="field-hint">Conexão fixa em <code>localhost</code> — porta lida automaticamente do <code>appserver.ini</code> do compila (<code>[TCP] Port=</code>).</p>
           <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
           <div class="form-row" style="gap:12px; flex-wrap:wrap; align-items:center;">
             <label class="path-label" for="config-rpo-tds-user">Usuário Protheus</label>
@@ -2593,34 +2589,9 @@ el.innerHTML = `
           detail: '',
           okLabel: 'Excluir agendamento',
         });
-if (!ok) {
+        if (!ok) {
           setStatus('Agendamento cancelado.');
           return;
-        }
-        if (!rpoConfig.tdsUser || !rpoConfig.tdsPsw) {
-          const creds = await credsAction({
-            title: `Credenciais TDS para ${rpoEnv}`,
-            body: 'O deploy agendado roda pelo daemon, sem tela. As credenciais precisam ficar SALVAS na configuração.',
-            detail: 'Marque "Salvar credenciais" abaixo para que o agendamento consiga autenticar quando for executado.',
-            okLabel: 'Salvar e agendar',
-            defaultUser: rpoConfig.tdsUser || '',
-          });
-          if (!creds) {
-            setStatus('Agendamento cancelado (sem credenciais salvas).');
-            return;
-          }
-          rpoConfig.tdsUser = creds.tdsUser;
-          rpoConfig.tdsPsw = creds.tdsPsw;
-          const sc = await fetch('/api/rpo/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }),
-          });
-          const scData = await sc.json();
-          if (!scData.ok) {
-            setStatus('Erro ao salvar credenciais: ' + (scData.message || 'falha'), 'error');
-            return;
-          }
         }
         try {
           const res = await fetch('/api/schedules/' + id, { method: 'DELETE' });
@@ -3056,7 +3027,7 @@ if (!ok) {
                     .join('')
               : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
             if (compSel) compSel.innerHTML = compOptions;
-            const serverEl = $('config-rpo-server'); if (serverEl) serverEl.value = rpoConfig.compilaServer || 'localhost';
+            rpoConfig.compilaServer = 'localhost';
             const advplsEl = $('config-rpo-advpls'); if (advplsEl) advplsEl.value = rpoConfig.advplsPath || '';
             const tdsUserEl = $('config-rpo-tds-user'); if (tdsUserEl) tdsUserEl.value = rpoConfig.tdsUser || '';
             const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = rpoConfig.tdsPsw || '';
@@ -3118,8 +3089,7 @@ if (!ok) {
         rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
         if (compila) rpoConfig.compilaIni = compila.iniPath;
-        const serverEl = $('config-rpo-server');
-        rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
+        rpoConfig.compilaServer = 'localhost';
         const advplsEl = $('config-rpo-advpls');
         rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
         const tdsUserEl = $('config-rpo-tds-user');
@@ -3210,8 +3180,7 @@ if (!ok) {
           await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
           return;
         }
-        const serverEl = $('config-rpo-server');
-        rpoConfig.compilaServer = serverEl ? serverEl.value.trim() || 'localhost' : 'localhost';
+        rpoConfig.compilaServer = 'localhost';
         const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
         const tdsPswEl = $('config-rpo-tds-psw');
@@ -3431,17 +3400,22 @@ if (!ok) {
           setStatus('Deploy cancelado.');
           return;
         }
-        const creds = await credsAction({
-          title: `Credenciais TDS para ${rpoEnv}`,
-          body: 'Informe o usuário e a senha do Protheus para autenticar no AppServer de compilação (ação de autenticação do TDS-CLI).',
-          detail: 'Usuário salvo na configuração: ' + (rpoConfig.tdsUser || '(nenhum)') +
-            '\n\nDeixar "Salvar credenciais" marcado grava a senha na configuração — necessário para deploys agendados. Desmarcar usa a senha apenas nesta execução.',
-          okLabel: 'Aplicar patch (deploy)',
-          defaultUser: rpoConfig.tdsUser || '',
-        });
-        if (!creds) {
-          setStatus('Deploy cancelado (sem credenciais).');
-          return;
+        let creds;
+        if (rpoConfig.tdsUser && rpoConfig.tdsPsw) {
+          creds = { tdsUser: rpoConfig.tdsUser, tdsPsw: rpoConfig.tdsPsw, saveCredentials: false };
+        } else {
+          creds = await credsAction({
+            title: `Credenciais TDS para ${rpoEnv}`,
+            body: 'Informe o usuário e a senha do Protheus para autenticar no AppServer de compilação (ação de autenticação do TDS-CLI).',
+            detail: 'Usuário salvo na configuração: ' + (rpoConfig.tdsUser || '(nenhum)') +
+              '\n\nDeixar "Salvar credenciais" marcado grava a senha na configuração — necessário para deploys agendados. Desmarcar usa a senha apenas nesta execução.',
+            okLabel: 'Aplicar patch (deploy)',
+            defaultUser: rpoConfig.tdsUser || '',
+          });
+          if (!creds) {
+            setStatus('Deploy cancelado (sem credenciais).');
+            return;
+          }
         }
         // Upload files
         setStatus('Enviando arquivos para o servidor...', '');
@@ -3591,6 +3565,31 @@ if (!ok) {
         if (!rpoEnv || files.length === 0) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
+        }
+        if (!rpoConfig.tdsUser || !rpoConfig.tdsPsw) {
+          const creds = await credsAction({
+            title: `Credenciais TDS para ${rpoEnv}`,
+            body: 'O deploy agendado roda pelo daemon, sem tela. As credenciais precisam ficar SALVAS na configuração.',
+            detail: 'Marque "Salvar credenciais" abaixo para que o agendamento consiga autenticar quando for executado.',
+            okLabel: 'Salvar e agendar',
+            defaultUser: rpoConfig.tdsUser || '',
+          });
+          if (!creds) {
+            setStatus('Agendamento cancelado (sem credenciais salvas).');
+            return;
+          }
+          rpoConfig.tdsUser = creds.tdsUser;
+          rpoConfig.tdsPsw = creds.tdsPsw;
+          const sc = await fetch('/api/rpo/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }),
+          });
+          const scData = await sc.json();
+          if (!scData.ok) {
+            setStatus('Erro ao salvar credenciais: ' + (scData.message || 'falha'), 'error');
+            return;
+          }
         }
         const when = await openRpoScheduleModal();
         if (!when) return;

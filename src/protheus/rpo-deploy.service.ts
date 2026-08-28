@@ -371,6 +371,45 @@ export class RpoDeployService {
     return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
   }
 
+  private async getCompilaPort(cfg: RpoConfig): Promise<number | undefined> {
+    if (!cfg.compilaIni) return undefined;
+    try {
+      const file = await IniFile.read(cfg.compilaIni);
+      const tcpPort = file.get('TCP', 'Port');
+      if (tcpPort) {
+        const n = Number(String(tcpPort).trim());
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      const compila = await this.resolveCompila(cfg);
+      const candidates = [compila.sectionName, 'General'];
+      for (const sec of candidates) {
+        const p = this.portOf(file.document, sec);
+        if (p) return p;
+      }
+      for (const secName of Object.keys(file.document)) {
+        const p = this.portOf(file.document, secName);
+        if (p) return p;
+      }
+    } catch {
+      /* falha ao ler ini: fallback para localhost sem porta */
+    }
+    return undefined;
+  }
+
+  private async resolveCompilaServer(cfg: RpoConfig): Promise<string> {
+    const port = await this.getCompilaPort(cfg);
+    if (port) {
+      this.logger.log(
+        `Servidor do compila resolvido como localhost:${port} (porta lida do .ini do compila).`,
+      );
+      return `localhost:${port}`;
+    }
+    this.logger.log(
+      `Servidor do compila resolvido como localhost (porta não encontrada no .ini, usando fallback).`,
+    );
+    return 'localhost';
+  }
+
   // ----------------------------------------------------------- utilities
 
   private manifestPath(environmentId: string, stamp: string): string {
@@ -1539,7 +1578,7 @@ export class RpoDeployService {
 
       const prodPrimary = prod[0].sections[0];
       const productionHash = await this.hashFolder(prodPrimary.folder);
-      const server = cfg.compilaServer || 'localhost';
+      const server = await this.resolveCompilaServer(cfg);
       const actions = this.resolvePatchActions(cfg, patchPaths);
 
       // Autenticação ANTES de qualquer parada/subida de serviço: credenciais
