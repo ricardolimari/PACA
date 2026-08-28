@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: exibe histórico de versões de RPO para rollback na tela Patch — corrige listManifests (duplo prefixo rpo_) e mescla pastas físicas em disco (robustez mesmo sem manifest), histórico carrega automaticamente para ambiente ativo
 - fix: reverte mecanismo de serviço de PACAService.exe (wrapper C#) para NSSM — corrige falha silenciosa de inicialização, restaura logs claros em logs/paca.out.log e AppEnvironmentExtra com PACA_HOST
 - fix: corrige DisplayName do serviço Windows de "Assistant" para "Agent" (PACA - Protheus Administration & Control Agent) no binário PACAService.exe e no instalador (NSIS + sc config)
 - fix: adiciona espera com retry (até 60s, a cada 2-3s) após reinício do compila antes de validar/aplicar, evita race 'Server returned a non numeric value' quando o AppServer ainda não está pronto para TDS

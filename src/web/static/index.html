@@ -1351,8 +1351,15 @@
         if (page === 'patch') loadBackups();
         if (page === 'environments') renderEnvironments();
         if (page === 'rpo') {
-          fillRpoEnvSelect();
+          // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
+          void loadRpoHistory();
           if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv);
+          else if (!rpoEnv) {
+            fetch('/api/settings').then(r=>r.json()).then(s=>{
+              const env = s.lastRpoEnv;
+              if (env) { rpoEnv = env; void loadRpoConfig(env); void loadRpoHistory(); }
+            }).catch(()=>{});
+          }
         }
         if (page === 'dashboard') renderDashboard();
         if (page === 'config') {
@@ -3649,17 +3656,31 @@ el.innerHTML = `
       }
 
       async function loadRpoHistory() {
-        if (!rpoEnv) return;
+        let env = rpoEnv;
+        if (!env) {
+          try {
+            const s = await fetch('/api/settings').then(r=>r.json());
+            env = s.lastRpoEnv || '';
+            if (env) rpoEnv = env;
+          } catch {}
+          if (!env && envCache.length) {
+            const first = envCache.find(e => e.type === 'appserver');
+            if (first) { env = first.serviceName; rpoEnv = env; }
+          }
+        }
+        if (!env) return;
         const el = $('rpo-history');
+        // guarda env resolvido para uso no fetch
+        const fetchEnv = env;
         try {
           const res = await fetch(
-            '/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv),
+            '/api/rpo/history?environmentId=' + encodeURIComponent(fetchEnv),
           );
           const data = await res.json();
           const rows = data.history || [];
           if (!rows.length) {
             el.className = 'empty';
-            el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(rpoEnv) + '.';
+            el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(fetchEnv) + '.';
             return;
           }
           el.className = '';

@@ -599,7 +599,9 @@ export class RpoDeployService {
       if (!name.endsWith('.json')) {
         continue;
       }
-      const stamp = name.slice(0, -'.json'.length);
+      // nome no disco: rpo_2026-08-27_0956.json — stamp é sem prefixo rpo_
+      let stamp = name.slice(0, -'.json'.length);
+      if (stamp.startsWith('rpo_')) stamp = stamp.slice(4);
       const manifest = await this.loadManifest(environmentId, stamp);
       if (manifest) {
         entries.push({ stamp, manifest });
@@ -607,6 +609,109 @@ export class RpoDeployService {
     }
     entries.sort((a, b) => b.stamp.localeCompare(a.stamp));
     return entries;
+  }
+
+  /**
+   * Versões físicas em disco: escaneia os anchors dos RPOs de produção e
+   * coleta pastas com nome no padrão rpo_/apo_ AAAA-MM-DD_HHMM.
+   * Usado para robustez — nenhuma versão real fica invisível só porque o
+   * manifest falhou ou foi perdido.
+   */
+  private async collectPhysicalVersions(
+    environmentId: string,
+  ): Promise<Map<string, { createdAt: string; folders: string[] }>> {
+    const map = new Map<string, { createdAt: string; folders: string[] }>();
+    const cfg = this.getConfig(environmentId);
+    if (!cfg || !cfg.prodInis.length) return map;
+    const anchors = new Set<string>();
+    for (const iniPath of cfg.prodInis) {
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        const sections = this.sectionsWithFolder(doc);
+        const selected = this.selectSections(sections, environmentId);
+        // se não houver seção com nome exato, usa todas (mesmo fallback do deploy)
+        const use = selected.length ? selected : sections;
+        for (const s of use) {
+          anchors.add(rpoAnchorFolder(s.folder));
+        }
+      } catch {
+        /* ini ilegível — ignora */
+      }
+    }
+    // Fallback: se anchors vazio, tenta usar rpoPath genérico das settings
+    if (anchors.size === 0) {
+      const rawRpoPath = this.settings.get('rpoPath');
+      if (rawRpoPath) anchors.add(rpoAnchorFolder(rawRpoPath.trim()));
+    }
+    for (const anchor of anchors) {
+      let entries: Dirent[];
+      try {
+        entries = await readdir(anchor, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const m = entry.name.match(/(\d{4}-\d{2}-\d{2}_\d{4})$/);
+        if (!m) continue;
+        const stamp = m[1];
+        const fullPath = join(anchor, entry.name);
+        let createdAt = new Date().toISOString();
+        try {
+          const st = await stat(fullPath);
+          createdAt = st.mtime.toISOString();
+        } catch {}
+        const existing = map.get(stamp);
+        if (!existing) {
+          map.set(stamp, { createdAt, folders: [fullPath] });
+        } else {
+          existing.folders.push(fullPath);
+          if (createdAt < existing.createdAt) existing.createdAt = createdAt;
+        }
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Histórico mesclado: manifests + pastas físicas. Garante que toda versão
+   * real em disco apareça para rollback, mesmo sem manifest.
+   */
+  async listHistory(
+    environmentId: string,
+  ): Promise<Array<{ stamp: string; manifest: RpoManifest }>> {
+    const manifests = await this.listManifests(environmentId);
+    const byStamp = new Map<string, { stamp: string; manifest: RpoManifest }>();
+    for (const e of manifests) byStamp.set(e.stamp, e);
+    const physical = await this.collectPhysicalVersions(environmentId);
+    for (const [stamp, info] of physical) {
+      if (byStamp.has(stamp)) continue;
+      // Sintético — sem manifest, só dados físicos. Usa primeiro folder como rpoFolder.
+      const synthetic: RpoManifest = {
+        environmentId,
+        stamp,
+        createdAt: info.createdAt,
+        actor: 'desconhecido',
+        patchPath: '(sem registro — pasta física em disco)',
+        compilaService: '',
+        compilaServer: '',
+        validateExit: 0,
+        applyExit: 0,
+        productionHash: '',
+        compilaHashAfter: '',
+        rpoFolder: info.folders[0] || '',
+        distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
+        newFolders: info.folders.map((f) => ({ oldFolder: rpoAnchorFolder(f), newFolder: f })),
+        inis: [],
+        buildKillUsers: false,
+        connectionsKilled: 0,
+        restartPending: false,
+      };
+      byStamp.set(stamp, { stamp, manifest: synthetic });
+    }
+    const merged = [...byStamp.values()];
+    merged.sort((a, b) => b.stamp.localeCompare(a.stamp));
+    return merged;
   }
 
   private async hashFolder(folder: string): Promise<string> {
@@ -2172,16 +2277,99 @@ export class RpoDeployService {
     stamp: string,
     actor: string,
   ): Promise<RpoRollbackResult> {
-    const manifest = await this.loadManifest(environmentId, stamp);
-    if (!manifest) {
-      return {
-        ok: false,
-        error: `Manifest "${stamp}" não encontrado para "${environmentId}".`,
-      };
-    }
+    let manifest = await this.loadManifest(environmentId, stamp);
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
       return { ok: false, error: 'Configuração do ambiente não encontrada.' };
+    }
+    // Fallback físico: se não há manifest mas a pasta existe em disco, permite rollback direto
+    if (!manifest) {
+      const physical = await this.collectPhysicalVersions(environmentId);
+      const info = physical.get(stamp);
+      if (!info) {
+        return {
+          ok: false,
+          error: `Manifest "${stamp}" não encontrado para "${environmentId}".`,
+        };
+      }
+      // Constrói inis sintéticos a partir da config atual + pastas físicas do stamp — pre-valida tudo antes de reescrever
+      const logs: string[] = [];
+      try {
+        const pending: Array<{ iniPath: string; rewriteTargets: RpoSectionRef[] }> = [];
+        for (const iniPath of cfg.prodInis) {
+          let doc: IniDocument;
+          try {
+            doc = (await IniFile.read(iniPath)).document;
+          } catch {
+            throw new Error(`Não foi possível ler "${iniPath}".`);
+          }
+          const sections = this.selectSections(this.sectionsWithFolder(doc), environmentId);
+          const use = sections.length ? sections : this.sectionsWithFolder(doc);
+          if (!use.length) throw new Error(`Nenhuma seção com SourcePath em "${iniPath}".`);
+          const rewriteTargets: RpoSectionRef[] = [];
+          for (const sec of use) {
+            const anchor = rpoAnchorFolder(sec.folder);
+            const prefix = basename(sec.folder).includes('_')
+              ? basename(sec.folder).slice(0, basename(sec.folder).indexOf('_'))
+              : basename(sec.folder);
+            const candidate = info.folders.find((f) => rpoAnchorFolder(f) === anchor && basename(f) === `${prefix}_${stamp}`);
+            const fallback = candidate || join(anchor, `${prefix}_${stamp}`);
+            if (!existsSync(fallback)) {
+              throw new Error(`Pasta de RPO "${fallback}" não existe mais (rollback físico indisponível).`);
+            }
+            rewriteTargets.push({ name: sec.name, folder: fallback });
+          }
+          pending.push({ iniPath, rewriteTargets });
+        }
+        for (const { iniPath, rewriteTargets } of pending) {
+          const rewritten = await this.rewriteIniAtomic(iniPath, rewriteTargets);
+          if (!rewritten) throw new Error(`Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`);
+          const targets = [...new Set(rewriteTargets.map((s) => s.folder))].join(', ');
+          logs.push(`${iniPath} → ${targets}`);
+          const svc = cfg.iniServices[iniPath];
+          if (svc) await this.restartService(svc);
+        }
+        this.audit.record({
+          actor,
+          action: 'rpo.rollback',
+          target: environmentId,
+          result: 'success',
+          detail: { stamp, folder: info.folders[0], physical: true, inis: cfg.prodInis.length },
+        });
+        await this.notify.notify(environmentId, 'rpo.rollback', true, `Rollback (físico) para ${stamp} concluído.`);
+        // Cria manifest sintético para retorno
+        const synthetic: RpoManifest = {
+          environmentId,
+          stamp,
+          createdAt: info.createdAt,
+          actor: 'desconhecido',
+          patchPath: '(sem registro — pasta física em disco)',
+          compilaService: cfg.compilaService,
+          compilaServer: cfg.compilaServer,
+          validateExit: 0,
+          applyExit: 0,
+          productionHash: '',
+          compilaHashAfter: '',
+          rpoFolder: info.folders[0],
+          distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
+          newFolders: info.folders.map((f) => ({ oldFolder: rpoAnchorFolder(f), newFolder: f })),
+          inis: [],
+          buildKillUsers: false,
+          connectionsKilled: 0,
+          restartPending: false,
+        };
+        return { ok: true, manifest: synthetic, log: logs.join('\n') };
+      } catch (error) {
+        this.audit.record({
+          actor,
+          action: 'rpo.rollback',
+          target: environmentId,
+          result: 'failure',
+          detail: { stamp, reason: String(error), physical: true },
+        });
+        await this.notify.notify(environmentId, 'rpo.rollback', false, `Falha no rollback físico: ${String(error)}`);
+        return { ok: false, error: String(error), manifest: undefined, log: logs.join('\n') };
+      }
     }
     const distinctFolders = [
       ...new Set(

@@ -204,7 +204,7 @@ export class RpoController {
     if (!environmentId) {
       throw new BadRequestException('Informe "environmentId".');
     }
-    const entries = await this.rpo.listManifests(environmentId);
+    const entries = await this.rpo.listHistory(environmentId);
     return {
       ok: true,
       environmentId,
