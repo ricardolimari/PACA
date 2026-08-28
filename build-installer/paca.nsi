@@ -116,7 +116,9 @@ FunctionEnd
 Section "Instalar PACA" SEC_MAIN
   SetRegView 64
   ; --- Detecta instalação existente (upgrade) ---
+  ; Suporta migracao de PACAService.exe legado para NSSM
   IfFileExists "$INSTDIR\PACAService.exe" isUpgrade 0
+  IfFileExists "$INSTDIR\nssm.exe" isUpgrade 0
   Goto freshInstall
   isUpgrade:
     MessageBox MB_OK|MB_ICONINFORMATION "O PACA já está instalado nesta máquina.$\n$\nEsta instalação será uma ATUALIZAÇÃO.$\nO instalador irá parar o serviço automaticamente antes de copiar os novos arquivos." IDOK upgradeDetected
@@ -126,6 +128,10 @@ Section "Instalar PACA" SEC_MAIN
     nsExec::ExecToLog 'sc.exe stop PACA'
     Pop $0
     Sleep 3000
+    ; Caso NSSM ainda exista, tenta parar por ele tambem
+    nsExec::ExecToLog '"$INSTDIR\nssm.exe" stop PACA'
+    Pop $0
+    Sleep 1000
     ; Verifica se parou
     nsExec::ExecToLog 'sc.exe query PACA | findstr "STOPPED"'
     Pop $1
@@ -160,12 +166,12 @@ Section "Instalar PACA" SEC_MAIN
   SetOutPath "$INSTDIR\app\bin\advpls"
   File /r "content\app\bin\advpls\*"
 
-  ; --- Runtime Node e Service Wrapper ---
+  ; --- Runtime Node e NSSM ---
   SetOutPath "$INSTDIR\runtime"
   File "content\runtime\node.exe"
 
   SetOutPath "$INSTDIR"
-  File "content\PACAService.exe"
+  File "content\nssm.exe"
 
   ; --- Scripts de serviço (install/remove) ---
   SetOutPath "$INSTDIR\scripts"
@@ -178,6 +184,11 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Pasta de logs ---
   CreateDirectory "$INSTDIR\logs"
+
+  ; --- Remove PACAService.exe legado se existir (migracao para NSSM) ---
+  Delete "$INSTDIR\PACAService.exe"
+  Delete "$INSTDIR\PACAService.InstallLog"
+  Delete "$INSTDIR\InstallUtil.InstallLog"
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
@@ -232,6 +243,9 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\scripts"
   Delete "$INSTDIR\nssm.exe"
   Delete "$INSTDIR\PACAService.exe"
+  Delete "$INSTDIR\PACAService.InstallLog"
+  Delete "$INSTDIR\InstallUtil.InstallLog"
+  Delete "$INSTDIR\paca.ico"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\logs\paca.out.log"
   Delete "$INSTDIR\logs\paca.err.log"
@@ -246,19 +260,3 @@ Section "Uninstall"
     RMDir /r "$1\PACA"
   nodata:
 SectionEnd
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
