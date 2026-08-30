@@ -1609,6 +1609,7 @@ el.innerHTML = `
       }
 
       async function nativeBrowse(inputId, mode, multi = false) {
+        if (mode === 'folder') return openFsModal(inputId, mode, multi);
         const input = $(inputId);
         const startPath = input.value.trim() || '';
         setStatus('Abrindo seletor do Windows...', '');
@@ -1648,6 +1649,7 @@ el.innerHTML = `
         }
       }
       async function browseAuto(inputId, mode, multi = false) {
+        if (mode === 'folder') return openFsModal(inputId, mode, multi);
         const isLocal = await isLocalAccess();
         if (isLocal) return nativeBrowse(inputId, mode, multi);
         return openFsModal(inputId, mode, multi);
