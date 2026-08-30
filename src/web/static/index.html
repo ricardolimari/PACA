@@ -1552,8 +1552,10 @@ el.innerHTML = `
         });
       }
 
-      function setStatus(msg, cls) {
+      function setStatus(msg, cls, opts) {
         if (!msg) return;
+        const silent = !!(opts && opts.silent);
+        if (silent && cls !== 'error') return;
         const stack = $('toast-stack');
         if (!stack) return;
         const variant = cls === 'ok' ? 'ok' : cls === 'error' ? 'error' : cls === 'warn' ? 'warn' : 'neutral';
@@ -1762,47 +1764,50 @@ el.innerHTML = `
           .replaceAll('"', '&quot;');
       }
 
-       async function scan() {
-        const path = $('path').value.trim();
-        if (!path) {
-          setStatus('Configure a pasta bin do Protheus nas Configurações.', 'error');
-          return;
-        }
-        const _scanBtn = $('scan-btn');
-        if (_scanBtn) _scanBtn.disabled = true;
-        setStatus('Escaneando…', '');
-        showProgress('Escaneando pasta bin...');
-        try {
-          const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
-          let data;
-          try {
-            data = await res.json();
-          } catch {
-            throw new Error('Resposta inválida do servidor (HTTP ' + res.status + ')');
-          }
-          if (data && Array.isArray(data.environments)) {
-            envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
-            renderEnvironments();
-            fillScheduleSelect();
-            fillPatchSelect();
-            if (data.ok === false) {
-              setStatus(data.error || 'Falha na varredura.', 'error');
-            } else if (data.environments.length === 0) {
-              const ini = data.diagnostics ? data.diagnostics.iniFiles : 0;
-              setStatus(
-                `Varredura concluída: 0 ambiente(s). Nenhum serviço reconhecido (${ini} arquivo(s) .ini encontrados).`,
-              );
-            } else {
-              setStatus(`Varredura concluída: ${data.environments.length} ambiente(s).`, 'ok');
-            }
-          } else {
-            envGroups.bin = [];
-            renderEnvironments();
-            setStatus('Resposta inesperada do servidor.', 'error');
-          }
-        } catch (e) {
-          setStatus('Erro na varredura: ' + e.message, 'error');
-        } finally {
+        async function scan(opts) {
+         const _silent = !!(opts && opts.silent);
+         const _s = _silent ? { silent: true } : undefined;
+         const path = $('path').value.trim();
+         if (!path) {
+           setStatus('Configure a pasta bin do Protheus nas Configurações.', 'error', _s);
+           return;
+         }
+         const _scanBtn = $('scan-btn');
+         if (_scanBtn) _scanBtn.disabled = true;
+         setStatus('Escaneando…', '', _s);
+         showProgress('Escaneando pasta bin...');
+         try {
+           const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
+           let data;
+           try {
+             data = await res.json();
+           } catch {
+             throw new Error('Resposta inválida do servidor (HTTP ' + res.status + ')');
+           }
+           if (data && Array.isArray(data.environments)) {
+             envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+             renderEnvironments();
+             fillScheduleSelect();
+             fillPatchSelect();
+             if (data.ok === false) {
+               setStatus(data.error || 'Falha na varredura.', 'error', _s);
+             } else if (data.environments.length === 0) {
+               const ini = data.diagnostics ? data.diagnostics.iniFiles : 0;
+               setStatus(
+                 `Varredura concluída: 0 ambiente(s). Nenhum serviço reconhecido (${ini} arquivo(s) .ini encontrados).`,
+                 '', _s,
+               );
+             } else {
+               setStatus(`Varredura concluída: ${data.environments.length} ambiente(s).`, 'ok', _s);
+             }
+           } else {
+             envGroups.bin = [];
+             renderEnvironments();
+             setStatus('Resposta inesperada do servidor.', 'error', _s);
+           }
+         } catch (e) {
+           setStatus('Erro na varredura: ' + e.message, 'error', _s);
+         } finally {
           if (_scanBtn) _scanBtn.disabled = false;
           const _sb2 = $('scan-btn');
           if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
@@ -2505,48 +2510,50 @@ el.innerHTML = `
         }
       }
 
-      async function scanSpecial(kind) {
-        const input = $(SPECIAL_INPUT[kind]);
-        const btn = $(SPECIAL_BTN[kind]);
-        const path = input ? input.value.trim() : '';
-        if (!path) {
-          setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error');
-          return;
-        }
-        if (btn) btn.disabled = true;
-        setStatus('Descobrindo…'  + GROUP_LABEL[kind] + ' em ' + path + '...', '');
-        showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
-        try {
-          const res = await fetch(
-            '/api/environments/discover?kind=' + encodeURIComponent(kind) +
-            '&path=' + encodeURIComponent(path),
-          );
-          const data = await res.json();
-          envGroups[kind] = (data.environments || []).map((e) => ({
-            ...e,
-            sourceLabel: GROUP_LABEL[kind],
-          }));
-          renderEnvironments();
-          fillScheduleSelect();
-          fillPatchSelect();
-          if (!envGroups[kind].length) {
-            const expected =
-              kind === 'dbaccess'
-                ? 'dbaccess.ini na pasta'
-                : 'BIN\\appserver.ini';
-            setStatus(
-              GROUP_LABEL[kind] + ' não encontrado em ' + path + '. Espera-se ' + expected + '.',
-              'error',
-            );
-          } else {
-            setStatus(
-              envGroups[kind][0].serviceName + ' adicionado (' + GROUP_LABEL[kind] + ').',
-              'ok',
-            );
-          }
-        } catch (e) {
-          setStatus('Erro ao descobrir: ' + e.message, 'error');
-        } finally {
+       async function scanSpecial(kind, opts) {
+         const _silent = !!(opts && opts.silent);
+         const _s = _silent ? { silent: true } : undefined;
+         const input = $(SPECIAL_INPUT[kind]);
+         const btn = $(SPECIAL_BTN[kind]);
+         const path = input ? input.value.trim() : '';
+         if (!path) {
+           setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error', _s);
+           return;
+         }
+         if (btn) btn.disabled = true;
+         setStatus('Descobrindo…'  + GROUP_LABEL[kind] + ' em ' + path + '...', '', _s);
+         showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
+         try {
+           const res = await fetch(
+             '/api/environments/discover?kind=' + encodeURIComponent(kind) +
+             '&path=' + encodeURIComponent(path),
+           );
+           const data = await res.json();
+           envGroups[kind] = (data.environments || []).map((e) => ({
+             ...e,
+             sourceLabel: GROUP_LABEL[kind],
+           }));
+           renderEnvironments();
+           fillScheduleSelect();
+           fillPatchSelect();
+           if (!envGroups[kind].length) {
+             const expected =
+               kind === 'dbaccess'
+                 ? 'dbaccess.ini na pasta'
+                 : 'BIN\\appserver.ini';
+             setStatus(
+               GROUP_LABEL[kind] + ' não encontrado em ' + path + '. Espera-se ' + expected + '.',
+               'error', _s,
+             );
+           } else {
+             setStatus(
+               envGroups[kind][0].serviceName + ' adicionado (' + GROUP_LABEL[kind] + ').',
+               'ok', _s,
+             );
+           }
+         } catch (e) {
+           setStatus('Erro ao descobrir: ' + e.message, 'error', _s);
+         } finally {
           if (btn) btn.disabled = false;
           hideProgress();
           refreshDash();
@@ -2773,10 +2780,13 @@ el.innerHTML = `
       };
       function fillRpoEnvSelect() { return; }
 
-      async function loadRpoConfig(serviceName) {
-        const compEl = $('config-rpo-compila');
-        const chosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
-        if (!chosen) { setStatus('Escanee ambientes primeiro.', 'error'); return; }
+       async function loadRpoConfig(serviceName, opts) {
+         if (serviceName && typeof serviceName === 'object' && serviceName.silent) { opts = serviceName; serviceName = ''; }
+         const _silent = !!(opts && opts.silent);
+         const _s = _silent ? { silent: true } : undefined;
+         const compEl = $('config-rpo-compila');
+         const chosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
+         if (!chosen) { setStatus('Escanee ambientes primeiro.', 'error', _s); return; }
         rpoEnv = chosen;
         if (compEl && compEl.value !== rpoEnv) compEl.value = rpoEnv;
         // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
@@ -2831,17 +2841,17 @@ el.innerHTML = `
            if (discEl) discEl.innerHTML = discHtml;
           const actionsEl = $('rpo-actions');
           if (actionsEl) actionsEl.classList.remove('hidden');
-          setStatus(
-            data.config
-              ? 'Configuração de ' + rpoEnv + ' carregada.'
-              : 'Sem configuração para ' + rpoEnv + '. Defina compila, produção e advpls e salve.',
-            data.config ? 'ok' : 'error',
-          );
-          await loadRpoHistory();
-          await refreshDeployLog();
-        } catch (e) {
-          setStatus('Erro ao carregar config: ' + e.message, 'error');
-        }
+           setStatus(
+             data.config
+               ? 'Configuração de ' + rpoEnv + ' carregada.'
+               : 'Sem configuração para ' + rpoEnv + '. Defina compila, produção e advpls e salve.',
+             data.config ? 'ok' : 'error', _s,
+           );
+           await loadRpoHistory();
+           await refreshDeployLog();
+         } catch (e) {
+           setStatus('Erro ao carregar config: ' + e.message, 'error', _s);
+         }
       }
 
       async function refreshDeployLog() {
@@ -3715,26 +3725,31 @@ el.innerHTML = `
         } catch {
           /* servidor indisponível */
         }
-        await loadSettingsPaths();
-        if ($('path').value.trim()) {
-          setStatus('Pasta lembrada: ' + $('path').value + '. Varredura automática...');
-          await scan();
-          await scanSpecial('dbaccess');
-          await scanSpecial('license');
-          if ($('tss-path').value.trim()) await scanSpecial('tss');
-        }
-        // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
-        try {
-          fillRpoEnvSelect();
-          const compEl = $('config-rpo-compila');
-          if (compEl && envCache.length && !compEl.options.length) {
-            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
-            compEl.innerHTML = opts;
-          }
-          if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
-            if (compEl) compEl.value = rpoEnv;
-            await loadRpoConfig(rpoEnv);
+         await loadSettingsPaths();
+         const _autoSilent = { silent: true };
+         if ($('path').value.trim()) {
+           setStatus('Pasta lembrada: ' + $('path').value + '. Varredura automática...', '', _autoSilent);
+           await scan(_autoSilent);
+           await scanSpecial('dbaccess', _autoSilent);
+           await scanSpecial('license', _autoSilent);
+           if ($('tss-path').value.trim()) await scanSpecial('tss', _autoSilent);
+           try {
+             const total = mergedEnvironments().length;
+             if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok');
+           } catch {}
+         }
+         // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
+         try {
+           fillRpoEnvSelect();
+           const compEl = $('config-rpo-compila');
+           if (compEl && envCache.length && !compEl.options.length) {
+             const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+             const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+             compEl.innerHTML = opts;
+           }
+           if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
+             if (compEl) compEl.value = rpoEnv;
+             await loadRpoConfig(rpoEnv, _autoSilent);
           } else if (rpoEnv) {
             // Ambiente salvo não existe mais — limpa lastRpoEnv
             rpoEnv = '';

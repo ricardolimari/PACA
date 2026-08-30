@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: silencia toasts da rotina automática de inicialização (init/scan) — setStatus ganha flag {silent:true} (erros ainda aparecem), auto-scan mostra no máximo um resumo único "Ambientes carregados: N encontrado(s)" em vez de 7-8 balões empilhados
 - style: reverte visual para estado pre-skills, preserva funcionalidades — restaura :root (cores #2dd4bf, radius 10/14/20, shadows, espaços) e densidade base (body 14px/236px/radial, main 22/30/40, config-section 28px/16px) mantendo toast, popups dos 4 Salvar, trava concorrente e histórico de RPO
 - style: repaginada anti-ui-slop (contrato teal #14B8A6 + slate-950, mono JetBrains Mono, trilho de severidade) — remove gradientes/shadows/lifts decorativos, densifica tabelas/painéis, hierarquia primária única no hero (Escanear tudo sólido), sidebar flat com rail teal, stat-cards sem tint — backup em `.backup-repaginada-20260830/` para rollback
 - fix: remove linguagem de pendência do reinício opcional (hot patch neutro) e confirma escopo do restart apenas para appservers — pill "reinício pendente" (vermelha) agora "Aplicado (sem reinício)" (neutra), textos de confirmação/status/notificação neutralizados, dashboard não conta hot patch como pendência, botão Reiniciar agora mantido
