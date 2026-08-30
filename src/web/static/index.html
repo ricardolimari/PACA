@@ -3456,7 +3456,7 @@ el.innerHTML = `
         const ok = await confirmAction({
           title: `Aplicar patch (deploy) em ${rpoEnv}`,
           body: 'Isso vai aplicar o patch no ambiente de compilação e PROMOVER o RPO para a produção.',
-          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'O restart está ADIADO — a produção passa a apontar para o novo RPO e fica com "reinício pendente" até você reiniciar pelo histórico.\n') +
+          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'Aplicado sem reinício (hot patch) — a produção já aponta para o novo RPO. Reinicie quando desejar pelo histórico ("Reiniciar agora").\n') +
             (impactText || '(sem impacto detectado)') +
             '\n\nFalha após a promoção dispara rollback automático.',
           okLabel: 'Aplicar patch (deploy)',
@@ -3638,7 +3638,7 @@ el.innerHTML = `
                   const hData = await hRes.json();
                   const latest = (hData.history || [])[0];
                   if (latest) {
-                    setStatus('Deploy concluído em ' + latest.rpoFolder + (latest.restartPending ? '. Reinício ADIADO — use "Reiniciar agora" no histórico.' : '. Appservers reapontados e reiniciados.'), latest.restartPending ? 'warn' : 'ok');
+                    setStatus('Deploy concluído em ' + latest.rpoFolder + (latest.restartPending ? '. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : '. Appservers reapontados e reiniciados.'), 'ok');
                     renderResult(logText + '\n' + latest.rpoFolder);
                   } else {
                     setStatus('Deploy concluído. Verifique a saída do deploy e o histórico.', 'ok');
@@ -3687,9 +3687,9 @@ el.innerHTML = `
               // Caso legacy: resposta síncrona com folder
               setStatus(
                 data.restartPending
-                  ? 'Deploy concluído em ' + data.folder + '. Reinício ADIADO — use "Reiniciar agora" no histórico quando quiser subir a produção.'
+                  ? 'Deploy concluído em ' + data.folder + '. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.'
                   : 'Deploy concluído em ' + data.folder + '. Appservers reapontados e reiniciados.',
-                data.restartPending ? 'warn' : 'ok',
+                'ok',
               );
               renderResult((data.log || '') + '\n' + data.folder);
               await loadRpoHistory();
@@ -3864,7 +3864,7 @@ el.innerHTML = `
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
                   <td>${
                     r.restartPending
-                      ? '<span class="pill bad">reinício pendente</span>'
+                      ? '<span class="pill neutral">Aplicado (sem reinício)</span>'
                       : r.restartedAt
                         ? '<span class="pill ok">reiniciado</span>'
                         : '<span class="pill ok">reiniciado</span>'
@@ -3886,13 +3886,13 @@ el.innerHTML = `
 
       async function rpoRestart(stamp) {
         const ok = await confirmAction({
-          title: 'Reiniciar produção (reinício pendente ' + stamp + ')',
-          body: 'Isso reinicia os appservers de produção para que passem a rodar o novo RPO já aplicado.',
-          detail: 'Sessões ativas serão encerradas durante o restart.',
+          title: 'Reiniciar produção (' + stamp + ')',
+          body: 'Isso reinicia os appservers de produção para que passem a rodar o novo RPO já aplicado (hot patch).',
+          detail: 'Sessões ativas serão encerradas durante o restart. Use quando desejar, em janela de manutenção.',
           okLabel: 'Reiniciar agora',
         });
         if (!ok) {
-          setStatus('Reinício adiado (nenhuma alteração).');
+          setStatus('Reinício não executado (nenhuma alteração).');
           return;
         }
         try {

@@ -2179,8 +2179,9 @@ export class RpoDeployService {
           rpoFolderNameFor(prodPrimary.folder, stamp),
         );
 
-      // Reinício opcional: manual pode adiar (estado "reinício pendente" no
-      // manifest e na UI); agendado/automático sempre reinicia.
+      // Reinício opcional: manual pode aplicar sem reiniciar (hot patch suportado pela TOTVS).
+      // O RPO já está promovido; restartPending apenas registra que o conteúdo foi
+      // aplicado sem reinício — o usuário reinicia quando desejar (estado neutro, não pendência).
       // O restart SÓ acontece aqui — depois do patch validado, aplicado e dos
       // inis reescritos com sucesso.
       const restart = options.restart !== false;
@@ -2196,7 +2197,7 @@ export class RpoDeployService {
         await progress('Produção reiniciada com o novo RPO.');
       } else {
         await progress(
-          'Patch promovido. Reinício ADIADO — conclua pelo histórico ("Reiniciar agora").',
+          'Patch promovido. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico ("Reiniciar agora").',
         );
       }
 
@@ -2246,7 +2247,7 @@ export class RpoDeployService {
         'rpo.deploy',
         true,
         `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
-          restart ? ', reiniciados.' : ' — reinício adiado (pendente).'
+          restart ? ', reiniciados.' : ' — aplicado sem reinício (hot patch).'
         }`,
       );
       await progress(
@@ -2584,12 +2585,12 @@ export class RpoDeployService {
     }
   }
 
-  // ----------------------------------------------- reinício adiado (pending)
+  // ----------------------------------------------- reinício opcional (hot patch)
 
   /**
-   * Conclui o reinício de um deploy que foi feito com restart adiado
-   * (restartPending). Reinicia os serviços que o manifest registrou e
-   * atualiza o manifest marcando o reinício como concluído.
+   * Conclui o reinício de um deploy que foi aplicado sem reinício
+   * (restartPending = hot patch). Reinicia os serviços que o manifest registrou e
+   * atualiza o manifest marcando o reinício como concluído. Linguagem neutra: não é pendência.
    */
   async restartNow(
     environmentId: string,
@@ -2613,7 +2614,7 @@ export class RpoDeployService {
       if (!manifest.restartPending) {
         return {
           ok: false,
-          error: `O deploy "${stamp}" não está com reinício pendente (restartPending=false).`,
+          error: `O deploy "${stamp}" não está marcado como aplicado sem reinício (restartPending=false).`,
         };
       }
       const serviceNames = [
@@ -2645,7 +2646,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.restart',
         true,
-        `Reinício pendente do deploy ${stamp} concluído (${serviceNames.join(', ')}).`,
+        `Reinício do deploy ${stamp} concluído (${serviceNames.join(', ')}).`,
       );
       return { ok: true, log: logs.join('\n'), stamp };
     } catch (error) {
@@ -2660,7 +2661,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.restart',
         false,
-        `Falha ao concluir reinício pendente: ${String(error)}`,
+        `Falha ao concluir reinício: ${String(error)}`,
       );
       return { ok: false, error: String(error), stamp };
     } finally {

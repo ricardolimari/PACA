@@ -666,7 +666,7 @@ describe('RpoDeployService', () => {
     expect(content).not.toMatch(/rpo_\d/);
   });
 
-  it('deploy com restart adiado grava restartPending e restartNow reinicia', async () => {
+  it('deploy aplicado sem reinício grava restartPending e restartNow reinicia', async () => {
     const deployed = await service.deploy(
       'ENV1',
       join(base, 'protheus-test', 'patch'),
@@ -688,7 +688,7 @@ describe('RpoDeployService', () => {
     expect(after?.restartedAt).toBeDefined();
   });
 
-  it('restartNow recusa um manifest sem reinício pendente', async () => {
+  it('restartNow recusa um manifest sem reinício adiado', async () => {
     const deployed = await service.deploy(
       'ENV1',
       join(base, 'protheus-test', 'patch'),
@@ -699,7 +699,7 @@ describe('RpoDeployService', () => {
 
     const restarted = await service.restartNow('ENV1', deployed.stamp!);
     expect(restarted.ok).toBe(false);
-    expect(restarted.error).toMatch(/pendente/i);
+    expect(restarted.error).toMatch(/aplicado sem reinício|restartPending/i);
   });
 
   it('discover detecta caminhos distintos e sincronizados', async () => {

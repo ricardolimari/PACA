@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: remove linguagem de pendência do reinício opcional (hot patch neutro) e confirma escopo do restart apenas para appservers — pill "reinício pendente" (vermelha) agora "Aplicado (sem reinício)" (neutra), textos de confirmação/status/notificação neutralizados, dashboard não conta hot patch como pendência, botão Reiniciar agora mantido
 - fix: trava deploy concorrente, corrige Failed to fetch, esconde painel de resultado por padrão — deploy agora dispara em background (resposta rápida, polling de log, sem manter conexão aberta minutos), trava global (409) para qualquer nova aplicação enquanto houver deploy em andamento (inclui restarts), agendamento adiado 5min com auditoria, painel Saída/Resultado recolhido em <details> e limpo ao iniciar
 - fix: exibe histórico de versões de RPO para rollback na tela Patch — corrige listManifests (duplo prefixo rpo_) e mescla pastas físicas em disco (robustez mesmo sem manifest), histórico carrega automaticamente para ambiente ativo
 - fix: reverte mecanismo de serviço de PACAService.exe (wrapper C#) para NSSM — corrige falha silenciosa de inicialização, restaura logs claros em logs/paca.out.log e AppEnvironmentExtra com PACA_HOST

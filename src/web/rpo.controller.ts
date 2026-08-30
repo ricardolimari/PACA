@@ -248,7 +248,7 @@ export class RpoController {
       };
     }
     this.logger.log(
-      `Reinício pendente solicitado: "${environmentId}" para "${stamp}".`,
+      `Reinício solicitado (deploy aplicado sem reinício): "${environmentId}" para "${stamp}".`,
     );
     return this.rpo.restartNow(environmentId, stamp, 'web-ui');
   }
