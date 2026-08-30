@@ -29,6 +29,7 @@
 - fix: Atividade recente exibe mais ações (scan/discover/rpo.config) e até 12 itens, sem espaço vazio
 - fix: seletor de patch usa seletor nativo (multi-arquivo) enviando caminhos completos ao servidor — evita "Arquivo não encontrado"
 - fix: selecao de arquivo via upload real, remove dependencia de caminho de disco
+- feat: padroniza feedback em popup nos 4 botões Salvar de Configurações — generaliza showPastasResult para showSaveResult reutilizável (usada pelos 4 botões), mantém setStatus em paralelo e corrige exibição do modal (modal.classList.remove hidden)
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

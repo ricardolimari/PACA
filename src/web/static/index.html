@@ -1116,7 +1116,7 @@
       }
 
        /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
-       function showPastasResult({ title, body, detail = '', variant = 'neutral' }) {
+       function showSaveResult({ title, body, detail = '', variant = 'neutral' }) {
          return new Promise((resolve) => {
            const modal = $('pastas-result-modal');
            $('pastas-result-title-text').textContent = title;
@@ -1145,9 +1145,12 @@
            okBtn.addEventListener('click', onOk);
            modal.addEventListener('click', onOverlay);
            document.addEventListener('keydown', onKey);
+           modal.classList.remove('hidden');
            okBtn.focus();
          });
        }
+       // Compat: nome legado da tarefa anterior — delega para a genérica
+       function showPastasResult(opts) { return showSaveResult(opts); }
 
        /* ---------- Modal de credenciais TDS (senha na hora) ---------- */
        function credsAction({ title, body, detail = '', okLabel = 'Confirmar', defaultUser = '' }) {
@@ -2599,7 +2602,7 @@ el.innerHTML = `
            if (d.includes('pulado')) return '– ' + d;
            return '• ' + d;
          }).join('\n');
-         await showPastasResult({ title, body, detail: detailText, variant });
+         await showSaveResult({ title, body, detail: detailText, variant });
          if (btn) btn.disabled = false;
        }
 
@@ -2822,7 +2825,7 @@ el.innerHTML = `
       async function savePipeline() {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
-          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação no campo acima antes de salvar as Definições de Compilação.', detail: '', variant: 'warn' });
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação no campo acima antes de salvar as Definições de Compilação.', detail: '', variant: 'warn' });
           return;
         }
         const compilaEl = $('config-rpo-compila');
@@ -2844,23 +2847,23 @@ el.innerHTML = `
           const data = await res.json();
           if (!data.ok) {
             setStatus('Erro ao salvar Definições de Compilação: ' + (data.message || 'falha'), 'error');
-            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Definições de Compilação: ' + (data.message || 'erro desconhecido') + '. Verifique os campos e tente novamente.', detail: '', variant: 'error' });
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Definições de Compilação: ' + (data.message || 'erro desconhecido') + '. Verifique os campos e tente novamente.', detail: '', variant: 'error' });
             return;
           }
           Object.assign(rpoConfig, data.config);
           setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
           const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
-          await showPastasResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+          await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
         } catch (e) {
           setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');
-          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + e.message, detail: '', variant: 'error' });
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + e.message, detail: '', variant: 'error' });
         }
       }
 
       async function saveConexao() {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
-          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
           return;
         }
         rpoConfig.compilaServer = 'localhost';
@@ -2873,23 +2876,23 @@ el.innerHTML = `
           const data = await res.json();
           if (!data.ok) {
             setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error');
-            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar a Conexão Protheus: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar a Conexão Protheus: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
             return;
           }
           Object.assign(rpoConfig, data.config);
           setStatus('Conexão Protheus de ' + rpoEnv + ' salva.', 'ok');
           const detail = `Servidor: ${rpoConfig.compilaServer || 'localhost'}\nUsuário: ${rpoConfig.tdsUser || '(não informado)'}\nSenha: ${rpoConfig.tdsPsw ? '••••••••' : '(vazia)'}`;
-          await showPastasResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+          await showSaveResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
         } catch (e) {
           setStatus('Erro ao salvar Conexão: ' + e.message, 'error');
-          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + e.message, detail: '', variant: 'error' });
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + e.message, detail: '', variant: 'error' });
         }
       }
 
       async function saveFerramentas() {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
-          await showPastasResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
           return;
         }
         const advplsEl = $('config-rpo-advpls');
@@ -2899,16 +2902,16 @@ el.innerHTML = `
           const data = await res.json();
           if (!data.ok) {
             setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error');
-            await showPastasResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
             return;
           }
           Object.assign(rpoConfig, data.config);
           setStatus('Ferramentas de ' + rpoEnv + ' salvas.', 'ok');
           const detailF = `advpls: ${rpoConfig.advplsPath || '(vazio — usará o embarcado)'}`;
-          await showPastasResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
+          await showSaveResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
         } catch (e) {
           setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error');
-          await showPastasResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + e.message, detail: '', variant: 'error' });
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + e.message, detail: '', variant: 'error' });
         }
       }
 
