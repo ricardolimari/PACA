@@ -3,6 +3,9 @@
   deploy-local.ps1 — Deploy local único do PACA
   Sequência:
     1. npm run build
+    1b. Sincroniza build-installer/content/app/node_modules (fonte do instalador)
+        + sincroniza C:\Program Files\PACA\app\node_modules (instalação viva)
+        — são DUAS cópias independentes, corrigir uma não corrige a outra
     2. sc.exe stop PACA
     3. Apagar C:\Program Files\PACA\app\dist por completo
     4. Copiar dist\ novo para lá
@@ -53,6 +56,42 @@ try {
 } finally { Pop-Location }
 
 if (-not (Test-Path $distSrc)) { throw "dist\ nao encontrado apos build: $distSrc" }
+
+# 1b. Sincroniza node_modules — DUAS cópias independentes
+#     (a) build-installer/content/app/node_modules → fonte do instalador NSIS
+#     (b) C:\Program Files\PACA\app\node_modules  → instalação viva
+#     Corrigir (a) não corrige (b) e vice-versa. deploy-local deve garantir ambas.
+Write-Host "[1b/6] Sincronizando dependências de produção..." -ForegroundColor Cyan
+$syncScript = Join-Path $projectRoot "build-installer\sync-installer-deps.ps1"
+if (Test-Path $syncScript) {
+  Write-Host "  -> $syncScript" -ForegroundColor DarkGray
+  & powershell -ExecutionPolicy Bypass -File $syncScript
+  if ($LASTEXITCODE -ne 0) { throw "sync-installer-deps.ps1 falhou (exit $LASTEXITCODE)" }
+  Write-Host "[1b/6] build-installer/content/app/node_modules sincronizado" -ForegroundColor Green
+} else {
+  Write-Host "  Aviso: $syncScript não encontrado, pulando sincronização do instalador." -ForegroundColor Yellow
+}
+# Sincroniza instalação viva (C:\Program Files\PACA\app) via robocopy a partir da
+# fonte canônica build-installer/content/app/node_modules (já validada acima)
+$installerNodeModules = Join-Path $projectRoot "build-installer\content\app\node_modules"
+$liveAppDir = "C:\Program Files\PACA\app"
+$liveNodeModules = Join-Path $liveAppDir "node_modules"
+$livePackageJson = Join-Path $liveAppDir "package.json"
+if (Test-Path $installerNodeModules) {
+  Write-Host "  Sincronizando $liveNodeModules a partir de build-installer/content/app/node_modules..." -ForegroundColor Cyan
+  # Garante package.json atualizado na instalação viva
+  Copy-Item -LiteralPath (Join-Path $projectRoot "package.json") -Destination $livePackageJson -Force
+  if (Test-Path (Join-Path $projectRoot "package-lock.json")) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "package-lock.json") -Destination (Join-Path $liveAppDir "package-lock.json") -Force
+  }
+  # Robocopy espelha node_modules de produção (validado) para a instalação viva
+  & robocopy $installerNodeModules $liveNodeModules /E /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
+  $rc = $LASTEXITCODE
+  if ($rc -ge 8) { throw "robocopy node_modules falhou com código $rc" }
+  Write-Host "[1b/6] Instalação viva node_modules sincronizada" -ForegroundColor Green
+} else {
+  Write-Host "  Aviso: $installerNodeModules não existe, não foi possível sincronizar instalação viva." -ForegroundColor Yellow
+}
 
 # 2. Parar servico
 Write-Host "[2/6] Parando servico PACA (sc.exe stop PACA) ..." -ForegroundColor Cyan

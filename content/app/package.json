@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "paca",
   "version": "0.4.23",
   "description": "",
@@ -8,6 +8,8 @@
   "scripts": {
     "build": "nest build && npm run copy-assets",
     "copy-assets": "xcopy /E /I /Y dist content\\app\\dist 2>nul || robocopy dist content\\app\\dist /E /NFL /NDL /NJH /NP && xcopy /E /I /Y dist build-installer\\content\\app\\dist 2>nul || robocopy dist build-installer\\content\\app\\dist /E /NFL /NDL /NJH /NP && xcopy /E /I /Y scripts content\\app\\scripts 2>nul || robocopy scripts content\\app\\scripts /E /NFL /NDL /NJH /NP && xcopy /E /I /Y scripts build-installer\\content\\app\\scripts 2>nul || robocopy scripts build-installer\\content\\app\\scripts /E /NFL /NDL /NJH /NP",
+    "sync:installer-deps": "powershell -ExecutionPolicy Bypass -File build-installer/sync-installer-deps.ps1",
+    "build:installer": "npm run build && npm run sync:installer-deps && \"%PROGRAMFILES(X86)%\\NSIS\\makensis.exe\" build-installer/paca.nsi",
     "fix-encoding": "node fix-encoding.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -25,12 +27,15 @@
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
+    "@types/multer": "^2.2.0",
+    "@types/uuid": "^10.0.0",
     "better-sqlite3": "^13.0.3",
     "iconv-lite": "^0.7.3",
     "ini": "^7.0.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "systeminformation": "^5.33.1"
+    "systeminformation": "^5.33.1",
+    "uuid": "^14.0.2"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -77,10 +82,3 @@
     "testEnvironment": "node"
   }
 }
-
-
-
-
-
-
-

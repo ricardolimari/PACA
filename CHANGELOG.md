@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: corrige `Cannot find module 'uuid'` no serviço recém-instalado — cria `build-installer/sync-installer-deps.ps1` (copia `package.json`+`package-lock.json` e roda `npm ci --omit=dev --ignore-scripts` com validação) e integra no `deploy-local.ps1` + novo npm script `build:installer`/`sync:installer-deps`; garante que `build-installer/content/app/node_modules` (fonte do instalador) e `C:\Program Files\PACA\app\node_modules` (instalação viva) sejam duas cópias sincronizadas via `package.json`, eliminando correção manual por dependência
 - fix: silencia toasts da rotina automática de inicialização (init/scan) — setStatus ganha flag {silent:true} (erros ainda aparecem), auto-scan mostra no máximo um resumo único "Ambientes carregados: N encontrado(s)" em vez de 7-8 balões empilhados
 - style: reverte visual para estado pre-skills, preserva funcionalidades — restaura :root (cores #2dd4bf, radius 10/14/20, shadows, espaços) e densidade base (body 14px/236px/radial, main 22/30/40, config-section 28px/16px) mantendo toast, popups dos 4 Salvar, trava concorrente e histórico de RPO
 - style: repaginada anti-ui-slop (contrato teal #14B8A6 + slate-950, mono JetBrains Mono, trilho de severidade) — remove gradientes/shadows/lifts decorativos, densifica tabelas/painéis, hierarquia primária única no hero (Escanear tudo sólido), sidebar flat com rail teal, stat-cards sem tint — backup em `.backup-repaginada-20260830/` para rollback

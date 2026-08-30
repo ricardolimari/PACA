@@ -35,6 +35,9 @@ npm run test:e2e       # e2e (test/jest-e2e.json, test/app.e2e-spec.ts)
 - Version is **duplicated**: `package.json` **and** `build-installer/paca.nsi` `DisplayVersion` (both 0.2.0 today) **and** `build-installer/content/app/package.json`. Bump all three on release.
 - Installer build is **not** an npm script — NSIS script `build-installer/paca.nsi` packages pre-built `content/app/dist`, `content/app/node_modules`, `runtime/node.exe`, `nssm.exe`. After code changes you must refresh `content/app/dist` (and node_modules when deps change) before building.
 - `build/sign-installer.cmd` signs `build-installer/out\PACA-Setup.exe` with signtool from the Windows SDK.
+- **Dependências — duas cópias independentes que desincronizam sozinhas:** existe `build-installer/content/app/node_modules` (fonte do instalador NSIS) **e** `C:\Program Files\PACA\app\node_modules` (instalação viva). **Corrigir uma não corrige a outra.** Toda vez que `package.json#dependencies` mudar (ex.: adicionar `uuid`), **ambas** precisam ser atualizadas:
+  - **Instalação viva** → `deploy-local.ps1` já faz isso automaticamente desde o fix: roda `build-installer/sync-installer-deps.ps1` e depois espelha `build-installer/content/app/node_modules` para `C:\Program Files\PACA\app\node_modules` via robocopy (além de `dist`).
+  - **Fonte do instalador** → `build-installer/sync-installer-deps.ps1` copia `package.json`+`package-lock.json` da raiz para `build-installer/content/app/` e roda `npm ci --omit=dev` (ou `npm install --omit=dev`) nesse prefix; valida que toda `dependencies` está presente. **Nunca** copie uma dependência manualmente (`Copy-Item uuid`); use o script. O npm script `npm run sync:installer-deps` e `npm run build:installer` (build + sync + makensis) garantem isso antes de empacotar. Validar com `Test-Path build-installer/content/app/node_modules/<nova-dep>` antes de chamar `makensis`.
 
 ## Testing quirks
 
