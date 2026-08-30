@@ -103,8 +103,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .menu-toggle { display: none; }
 .sidebar-backdrop { display: none; }
 main { grid-column: 2; padding: 32px 32px 48px; max-width: 1280px; min-width: 0; }
-.status-line { color: var(--muted); margin: 0 0 14px; font-size: 11px; font-family: var(--font-mono); letter-spacing: 0.02em; }
-.status-line.error { color: var(--critical); } .status-line.ok { color: var(--ok); } .status-line.warn { color: var(--warn); }
+#toast-stack { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: 400px; width: calc(100vw - 32px); }
+.toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px 12px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.06); font-family: var(--font-sans); font-size: 13px; line-height: 1.5; color: var(--text-2); animation: toast-in 220ms cubic-bezier(0.16,1,0.3,1); position: relative; overflow: hidden; }
+.toast::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 8px 0 0 8px; }
+.toast-neutral::before { background: var(--border-strong); }
+.toast-ok { border-color: var(--ok-border); }
+.toast-ok::before { background: var(--ok); }
+.toast-warn { border-color: var(--warn-border); }
+.toast-warn::before { background: var(--warn); }
+.toast-error { border-color: var(--critical-border); }
+.toast-error::before { background: var(--critical); }
+.toast-msg { flex: 1; word-break: break-word; padding-left: 4px; }
+.toast-close { background: none; border: none; color: var(--faint); cursor: pointer; padding: 2px 4px; font-size: 16px; line-height: 1; flex: 0 0 auto; }
+.toast-close:hover { color: var(--text); }
+.toast.leaving { animation: toast-out 180ms ease forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes toast-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(6px); } }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .page-head h2 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.04em; line-height: 1.1; }
 .page-head .page-desc { color: var(--muted); font-size: 13.5px; margin: 8px 0 0; max-width: 680px; line-height: 1.5; font-family: var(--font-sans); }
@@ -318,7 +332,7 @@ pre.deploy-log { max-height: 260px; overflow-y: auto; white-space: pre-wrap; wor
       </button>
       <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
 
-      <div class="status-line" id="status" role="status" aria-live="polite" aria-atomic="true">Nenhuma varredura ainda.</div>
+      <div id="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
       <div id="action-progress" class="progress-wrap hidden" role="status" aria-live="polite" aria-atomic="true">
         <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="progress-text" id="progress-text"></div>
@@ -1223,9 +1237,35 @@ el.innerHTML = `
       }
 
       function setStatus(msg, cls) {
-        const el = $('status');
-        el.textContent = msg;
-        el.className = 'status-line' + (cls ? ' ' + cls : '');
+        if (!msg) return;
+        const stack = $('toast-stack');
+        if (!stack) return;
+        const variant = cls === 'ok' ? 'ok' : cls === 'error' ? 'error' : cls === 'warn' ? 'warn' : 'neutral';
+        const toast = document.createElement('div');
+        toast.className = 'toast toast-' + variant;
+        toast.setAttribute('role', variant === 'error' || variant === 'warn' ? 'alert' : 'status');
+        const msgEl = document.createElement('div');
+        msgEl.className = 'toast-msg';
+        msgEl.textContent = msg;
+        const close = document.createElement('button');
+        close.className = 'toast-close';
+        close.setAttribute('aria-label', 'Fechar notificacao');
+        close.textContent = '\u00d7';
+        close.addEventListener('click', () => dismiss());
+        toast.appendChild(msgEl);
+        toast.appendChild(close);
+        stack.appendChild(toast);
+        const timeout = variant === 'error' ? 7000 : variant === 'warn' ? 6000 : 4000;
+        let timer = setTimeout(dismiss, timeout);
+        toast.addEventListener('mouseenter', () => clearTimeout(timer));
+        toast.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 1500); });
+        function dismiss() {
+          if (toast.classList.contains('leaving')) return;
+          clearTimeout(timer);
+          toast.classList.add('leaving');
+          toast.addEventListener('animationend', () => toast.remove(), { once: true });
+          setTimeout(() => { if (toast.parentNode) toast.remove(); }, 300);
+        }
       }
 
       /* ---------- Barra de progresso ---------- */

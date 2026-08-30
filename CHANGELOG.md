@@ -30,6 +30,7 @@
 - fix: seletor de patch usa seletor nativo (multi-arquivo) enviando caminhos completos ao servidor — evita "Arquivo não encontrado"
 - fix: selecao de arquivo via upload real, remove dependencia de caminho de disco
 - feat: padroniza feedback em popup nos 4 botões Salvar de Configurações — generaliza showPastasResult para showSaveResult reutilizável (usada pelos 4 botões), mantém setStatus em paralelo e corrige exibição do modal (modal.classList.remove hidden)
+- feat: substitui linha de status fixa por notificações toast — remove #status do topo, cria #toast-stack fixo canto inferior direito (empilhadas, desaparecem sozinhas: 4s neutro/ok, 6s warn, 7s error), cores por severidade, persiste entre páginas sem ficar grudada
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
