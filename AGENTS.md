@@ -48,15 +48,6 @@ npm run test:e2e       # e2e (test/jest-e2e.json, test/app.e2e-spec.ts)
 `graphify-out/` holds a queryable code graph of this repo (`graph.html` to view, `GRAPH_REPORT.md` for the audit). On a "how does X connect to Y" question, prefer a graphify query over manual hunting.
 
 
-
-
-
-
-
-
-
-
-
 # PACA — Diretrizes de UI/Design
 
 > Adicionar como seção do `AGENTS.md` do projeto, ou como arquivo separado referenciado nele. Vale para toda tela do PACA (Electron + React + Tailwind).
@@ -147,3 +138,17 @@ Responsivo não é prioridade (app desktop, janela fixa é aceitável), mas **ac
 - Antes de qualquer mudança que toque em mais de um arquivo, criar um commit de checkpoint primeiro, para permitir reverter isolado se o resultado não for aprovado.
 - Correção cirúrgica é a prioridade: para um bug pontual, o `git diff --stat` da correção deve ser proporcional ao problema — uma mudança pequena não deve gerar centenas/milhares de linhas de diff. Se gerar, parar e explicar antes de prosseguir.
 - Ao terminar, adicionar uma linha em `CHANGELOG.md` (criar o arquivo se não existir) descrevendo a mudança em uma frase, para que apareça automaticamente documentada na próxima versão do instalador.
+
+
+## Nunca executar comandos amplos/destrutivos sobre processos ou janelas do usuário
+
+Já aconteceu de uma tarefa sem relação nenhuma com processos do sistema (ajuste de UI) matar o Chrome inteiro (`taskkill /IM chrome.exe /F` ou equivalente), derrubando todas as janelas abertas do usuário, incluindo trabalho não relacionado à tarefa.
+
+**Regra permanente:**
+- Nunca execute comandos que afetem processos ou janelas **por nome genérico** (`taskkill /IM <processo>`, `Stop-Process -Name <nome>`) quando isso pode atingir instâncias que não têm relação com a tarefa atual — isso inclui navegadores, editores, e qualquer aplicativo que o usuário provavelmente tem aberto para outras coisas.
+- **Se precisar testar algo no navegador, sempre abra uma instância isolada, própria para teste — nunca reaproveite ou dependa do navegador que o usuário já tem aberto.** Formas de isolar:
+  - Use a skill/ferramenta de teste de webapp já instalada no projeto (`webapp-testing`), que controla seu próprio navegador automatizado (ex.: Playwright/Puppeteer), separado de qualquer janela manual do usuário.
+  - Se abrir o Chrome manualmente para teste, sempre com um perfil temporário isolado (ex.: `--user-data-dir=<pasta temporária>`), e guarde o PID exato do processo que você mesmo iniciou.
+  - Ao encerrar, feche **apenas esse PID específico** (`Stop-Process -Id <PID>`), nunca por nome genérico do processo.
+- Com essa isolação, você pode testar e encerrar sua própria instância de navegador livremente, de forma autônoma, sem precisar perguntar ao usuário — o ponto não é pedir permissão a cada teste, é garantir que o processo encerrado seja sempre e comprovadamente o que você mesmo abriu, nunca algo que possa pertencer ao usuário.
+- Esse princípio (nunca ação ampla que possa atingir algo fora do escopo da tarefa) vale para qualquer comando de efeito amplo sobre o sistema do usuário, não só `taskkill` de navegador.

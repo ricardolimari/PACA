@@ -1,0 +1,3571 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#FBFBFA" />
+    <meta name="color-scheme" content="dark light" />
+    <title>PACA - Protheus Administration & Control Agent</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="preconnect" href="/" />
+    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.0.3/src/bold/style.css" />
+    <style>
+@import url('https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600;6..72,700&family=Instrument+Serif&family=JetBrains+Mono:wght@400;500&display=swap');
+:root {
+  --bg: #FBFBFA;
+  --bg-warm: #F7F6F3;
+  --panel: #FFFFFF;
+  --panel-alt: #F9F9F8;
+  --border: #EAEAEA;
+  --border-strong: #E0E0DE;
+  --text: #111111;
+  --text-2: #2F3437;
+  --muted: #787774;
+  --faint: #9A9A98;
+  --accent: #111111;
+  --accent-hover: #333333;
+  --accent-contrast: #FFFFFF;
+  --accent-dim: rgba(17,17,17,0.06);
+  --neutral-bg: #F7F6F3;
+  --warn: #956400;
+  --warn-bg: #FBF3DB;
+  --warn-border: #F0E0B8;
+  --critical: #9F2F2D;
+  --critical-bg: #FDEBEC;
+  --critical-border: #F5CFCF;
+  --ok: #346538;
+  --ok-bg: #EDF3EC;
+  --ok-border: #CFDFD1;
+  --info: #1F6C9F;
+  --info-bg: #E1F3FE;
+  --info-border: #C6E6FD;
+  --danger: #9F2F2D;
+  --danger-hover: #7F2523;
+  --font-sans: 'Geist Sans', 'SF Pro Display', 'Helvetica Neue', 'Switzer', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Newsreader', 'Instrument Serif', 'Lyon Text', 'Playfair Display', serif;
+  --font-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', monospace;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; color-scheme: light; }
+html, body { margin: 0; }
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+  display: grid;
+  grid-template-columns: 252px 1fr;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: -20% -10% auto -10%;
+  height: 520px;
+  background: radial-gradient(ellipse at 30% 20%, rgba(120,119,116,0.03) 0%, transparent 60%), radial-gradient(ellipse at 80% 10%, rgba(31,108,159,0.02) 0%, transparent 55%);
+  pointer-events: none;
+  z-index: -1;
+  animation: drift 28s ease-in-out infinite alternate;
+}
+@keyframes drift { 0% { transform: translate3d(0,0,0); } 100% { transform: translate3d(-18px,12px,0); } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+.skip-link { position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden; }
+.skip-link:focus { left:12px; top:12px; width:auto; height:auto; padding:8px 12px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:6px; z-index:999; }
+h1,h2,h3 { font-family: var(--font-serif); letter-spacing: -0.03em; line-height: 1.1; color: var(--text); }
+h1 { font-weight: 600; } h2 { font-weight: 600; } h3 { font-family: var(--font-sans); letter-spacing: -0.02em; line-height: 1.2; font-weight: 600; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+:target { scroll-margin-top: 20px; }
+.reveal { opacity: 0; transform: translateY(12px); transition: opacity 600ms cubic-bezier(0.16,1,0.3,1), transform 600ms cubic-bezier(0.16,1,0.3,1); will-change: opacity, transform; }
+.reveal.in { opacity: 1; transform: translateY(0); }
+.sidebar { grid-column: 1; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 0; padding: 20px 14px 16px; background: var(--panel); border-right: 1px solid var(--border); }
+.sidebar .brand { padding: 2px 6px 18px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.sidebar .brand h1 { margin: 0; font-family: var(--font-serif); font-size: 22px; font-weight: 700; letter-spacing: -0.04em; color: var(--text); line-height: 1; }
+.sidebar .brand .brand-logo { height: 42px; width: auto; display: block; filter: grayscale(1); opacity: 0.92; }
+.sidebar .brand .tag { display: block; color: var(--muted); font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; line-height: 1.4; }
+.sidebar nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; margin-top: 16px; padding-right: 2px; }
+.nav-item { display: flex; align-items: center; gap: 10px; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; padding: 8px 10px; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; font-family: var(--font-sans); transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
+.nav-item:hover { color: var(--text); background: var(--bg-warm); border-color: var(--border); }
+.nav-item.active { color: #FFFFFF; background: var(--text); border-color: var(--text); }
+.nav-item.active .ico { color: var(--accent-contrast); }
+.nav-item .ico { width: 16px; height: 16px; flex: 0 0 auto; opacity: 1; stroke-width: 2.2; }
+.nav-sep { height: 1px; background: var(--border); margin: 10px 6px; }
+.side-foot { border-top: 1px solid var(--border); padding-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+#theme-toggle { background: var(--bg-warm); color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 11px; cursor: pointer; font-family: var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; }
+#theme-toggle:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel); }
+.side-foot .version { color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
+.menu-toggle { display: none; }
+.sidebar-backdrop { display: none; }
+main { grid-column: 2; padding: 32px 32px 48px; max-width: 1280px; min-width: 0; }
+.status-line { color: var(--muted); margin: 0 0 14px; font-size: 11px; font-family: var(--font-mono); letter-spacing: 0.02em; }
+.status-line.error { color: var(--critical); } .status-line.ok { color: var(--ok); } .status-line.warn { color: var(--warn); }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.page-head h2 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.04em; line-height: 1.1; }
+.page-head .page-desc { color: var(--muted); font-size: 13.5px; margin: 8px 0 0; max-width: 680px; line-height: 1.5; font-family: var(--font-sans); }
+.page-head .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.hidden { display: none !important; }
+.hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 20px; padding: 28px 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+.hero h2 { margin: 0; font-size: 32px; font-weight: 600; letter-spacing: -0.04em; line-height: 1.05; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-family: var(--font-serif); }
+.hero p { color: var(--muted); margin: 8px 0 0; font-size: 14px; line-height: 1.6; max-width: 640px; font-family: var(--font-sans); }
+.hero .actions .primary { background: var(--text); color: var(--accent-contrast); border: 1px solid var(--text); border-radius: 6px; }
+.hero .actions .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.hero .actions .primary:active { transform: scale(0.98); }
+.bulk-actions { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.bulk-actions .bulk-svc { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: none; font-weight: 600; font-size: 12.5px; transition: background 150ms ease, border-color 150ms ease, color 150ms ease; }
+.bulk-actions .bulk-svc:hover { background: var(--bg-warm); border-color: var(--border-strong); }
+.bulk-actions .bulk-svc:active { transform: scale(0.98); }
+.bulk-actions .bulk-svc[data-bulk="start"] { color: var(--ok); }
+.bulk-actions .bulk-svc[data-bulk="start"]:hover { background: var(--ok-bg); border-color: var(--ok-border); }
+.bulk-actions .bulk-svc[data-bulk="stop"] { color: var(--critical); }
+.bulk-actions .bulk-svc[data-bulk="stop"]:hover { background: var(--critical-bg); border-color: var(--critical-border); }
+.bulk-actions .bulk-svc[data-bulk="restart"] { color: var(--warn); }
+.bulk-actions .bulk-svc[data-bulk="restart"]:hover { background: var(--warn-bg); border-color: var(--warn-border); }
+.quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+.quick-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px 20px; text-align: left; cursor: pointer; color: var(--text); font-family: var(--font-sans); transition: border-color 200ms ease, background 200ms ease, box-shadow 200ms ease; }
+.quick-card:hover { border-color: var(--border-strong); background: var(--panel-alt); box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+.quick-card:active { transform: scale(0.98); }
+.quick-card strong { display: block; font-size: 13px; margin-bottom: 4px; font-weight: 600; letter-spacing: -0.01em; }
+.quick-card span { color: var(--muted); font-size: 12px; line-height: 1.5; display: block; }
+.stat-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+.stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px 18px; position: relative; overflow: hidden; transition: border-color 200ms ease, box-shadow 200ms ease; }
+.stat-card::before { content: ''; position:absolute; top:0; bottom:0; left:0; width:3px; background: var(--border); }
+.stat-card.ok::before { background: var(--ok); } .stat-card.bad::before { background: var(--critical); } .stat-card.warn::before { background: var(--warn); }
+.stat-card:hover { border-color: var(--border-strong); box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+.stat-num { font-size: 28px; font-weight: 700; font-family: var(--font-mono); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; color: var(--text); }
+.stat-label { color: var(--muted); font-size: 10px; margin-top: 6px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; font-family: var(--font-mono); }
+.dash-grid { display: grid; grid-template-columns: 1.45fr 0.9fr; gap: 12px; margin-bottom: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; box-shadow: none; transition: border-color 150ms ease, box-shadow 200ms ease; overflow: hidden; }
+.panel:hover { border-color: var(--border-strong); box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.panel-head h3 { margin: 0; font-size: 11px; font-weight: 700; color: var(--text); letter-spacing: 0.08em; text-transform: uppercase; font-family: var(--font-mono); }
+.feed-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.feed-item:last-child { border-bottom: none; }
+.feed-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; } .feed-dot.ok { background: var(--ok); } .feed-dot.bad { background: var(--critical); } .feed-dot.warn { background: var(--warn); }
+.feed-act { font-family: var(--font-mono); color: var(--text); font-weight: 600; white-space: nowrap; font-size: 11px; }
+.feed-target { color: var(--muted); font-family: var(--font-mono); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.feed-time { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.path-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.path-label { color: var(--muted); font-size: 11px; width: 196px; flex: 0 0 auto; text-align: right; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-family: var(--font-mono); }
+.config-section { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; box-shadow: none; margin-bottom: 16px; }
+.config-section > h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); font-weight: 700; font-family: var(--font-mono); }
+.config-section > h3 .h3-note { text-transform: none; font-weight: 400; letter-spacing: normal; color: var(--muted); font-size: 11px; font-family: var(--font-sans); }
+.field-hint { color: var(--faint); font-size: 12px; line-height: 1.6; margin: 0 0 10px; max-width: 720px; }
+.config-tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; position: sticky; top: 0; background: var(--bg); padding: 10px 0; z-index: 2; border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); }
+.config-tabs a { text-decoration: none; padding: 6px 12px; border-radius: 9999px; border: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-family: var(--font-mono); background: var(--panel); }
+.config-tabs a:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-warm); }
+.field-hint code { font-family: var(--font-mono); background: var(--bg-warm); padding: 2px 6px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border); color: var(--text); }
+details.adv { margin: 0 0 14px; }
+details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12px; list-style: none; font-weight: 600; font-family: var(--font-mono); letter-spacing: 0.02em; }
+details.adv > summary::-webkit-details-marker { display: none; }
+details.adv > summary::before { content: '+  '; color: var(--faint); font-size: 12px; }
+details.adv[open] > summary::before { content: '-  '; }
+input[type='text'], input[type='password'], input[type='datetime-local'], select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: var(--font-sans); }
+input[type='text']:focus, input[type='password']:focus, input[type='datetime-local']:focus, select:focus { border-color: var(--text); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+input[type='text'], input[type='password'] { flex: 1; min-width: 240px; }
+.path-group { display: flex; gap: 6px; flex: 1; min-width: 300px; }
+button { background: var(--text); color: var(--accent-contrast); border: 1px solid var(--text); border-radius: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: var(--font-sans); transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 100ms ease; }
+button:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button:active { transform: scale(0.98); }
+button:disabled { opacity: 0.45; cursor: default; transform: none; }
+button.ghost { background: var(--panel); color: var(--text); border: 1px solid var(--border); font-weight: 500; }
+button.ghost:hover { border-color: var(--border-strong); background: var(--bg-warm); }
+button.browse { background: var(--bg-warm); color: var(--text); border: 1px solid var(--border); padding: 8px 12px; font-size: 13px; }
+button.browse:hover { background: var(--panel); border-color: var(--border-strong); }
+button.small { padding: 6px 10px; font-size: 12px; border-radius: 6px; }
+button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+button.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+button.danger-ghost { background: var(--panel); color: var(--critical); border: 1px solid var(--critical-border); font-weight: 600; }
+button.danger-ghost:hover { background: var(--critical-bg); border-color: var(--critical); }
+.sr-file-input { opacity: 0; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+label.ghost { display: inline-flex; align-items: center; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: var(--font-sans); }
+label.ghost:hover { border-color: var(--border-strong); background: var(--bg-warm); }
+.file-name { color: var(--muted); font-size: 12px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.pill { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 9999px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; font-family: var(--font-mono); text-transform: uppercase; border: 1px solid transparent; line-height: 1.2; }
+.pill.neutral { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+.pill.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+.pill.bad { background: var(--critical-bg); color: var(--critical); border-color: var(--critical-border); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
+.pill.mute { background: var(--neutral-bg); color: var(--faint); border-color: var(--border); }
+kbd { border: 1px solid var(--border); border-radius: 4px; background: var(--bg-warm); font-family: var(--font-mono); font-size: 11px; padding: 2px 6px; color: var(--text); box-shadow: 0 1px 0 rgba(0,0,0,0.06); }
+.progress-wrap { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
+.progress-track { flex: 1; height: 4px; border-radius: 999px; background: var(--bg-warm); border: 1px solid var(--border); overflow: hidden; }
+.progress-fill { height: 100%; width: 0%; background: var(--text); border-radius: 999px; transition: width 0.2s ease; transform-origin: left center; }
+.progress-fill.indet { width: 36%; animation: progress-slide 1.15s ease-in-out infinite; will-change: transform; }
+@keyframes progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(280%); } }
+@media (prefers-reduced-motion: reduce) { .progress-fill, .progress-fill.indet { transition: none; animation: none; } * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+.progress-text { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+.env-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.env-table th { text-align: left; padding: 10px 14px; color: var(--faint); font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; background: var(--bg-warm); border-bottom: 1px solid var(--border); font-family: var(--font-mono); }
+.env-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--panel); }
+.env-table tbody tr:last-child td { border-bottom: none; }
+.env-table tbody tr:hover td { background: var(--panel-alt); }
+.env-name { font-weight: 600; font-size: 13px; line-height: 1.2; color: var(--text); letter-spacing: -0.01em; }
+.env-meta { color: var(--muted); font-family: var(--font-mono); font-size: 11px; word-break: break-all; line-height: 1.35; }
+.type-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-family: var(--font-mono); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--bg-warm); border: 1px solid var(--border); }
+table.sched { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel); }
+table.sched th, table.sched td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+table.sched th { color: var(--faint); font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; background: var(--bg-warm); font-family: var(--font-mono); }
+table.sched td { font-family: var(--font-mono); font-size: 11.5px; background: var(--panel); }
+table.sched tbody tr:hover td { background: var(--panel-alt); }
+.sched-form, .form-row { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; box-shadow: none; }
+.empty { color: var(--muted); text-align: center; padding: 32px 18px; font-size: 13px; line-height: 1.6; border: 1px dashed var(--border); border-radius: 12px; background: var(--panel-alt); }
+.empty::before { content: '—'; display:block; font-size: 13px; color: var(--faint); margin-bottom: 6px; font-family: var(--font-mono); letter-spacing: 0.06em; }
+.empty strong { color: var(--text); font-weight: 600; }
+pre.log { background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 12px; font-family: var(--font-mono); color: #E8E8E6; margin-top: 0; line-height: 1.6; }
+pre.deploy-log { max-height: 260px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; background: #111111; color: #E8E8E6; border-color: #222222; line-height: 1.6; }
+.patch-summary { font-size: 12px; margin-bottom: 10px; color: var(--muted); font-family: var(--font-mono); white-space: pre-line; line-height: 1.6; }
+.modal { position: fixed; inset: 0; background: rgba(17,17,17,0.42); display: flex; align-items: center; justify-content: center; z-index: 50; overscroll-behavior: contain; backdrop-filter: blur(2px); }
+.modal-box { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; width: min(560px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 22px; gap: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.08); }
+.modal-box h2 { margin: 0; font-size: 15px; font-weight: 600; font-family: var(--font-sans); letter-spacing: -0.02em; }
+.confirm-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-family: var(--font-sans); }
+.confirm-title .severity { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: 0 0 auto; }
+.confirm-body { font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.confirm-detail { margin: 6px 0 0; padding: 10px 12px; background: var(--critical-bg); border: 1px solid var(--critical-border); border-radius: 8px; color: var(--critical); font-size: 11.5px; font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; }
+.confirm-detail.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--text); }
+.confirm-detail.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--text); }
+.confirm-detail.neutral { background: var(--panel-alt); border-color: var(--border); color: var(--muted); }
+.confirm-detail.error { background: var(--critical-bg); border-color: var(--critical-border); color: var(--critical); }
+.confirm-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.fs-entry { display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px; border-radius: 6px; }
+.fs-entry:hover { background: var(--bg-warm); }
+.fs-entry .fs-icon { width:16px;text-align:center;flex:0 0 auto; font-size: 13px; }
+.fs-entry .fs-name { flex:1;word-break:break-all;font-family:var(--font-mono);font-size:12px; }
+@media (max-width: 900px) {
+  body { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+  .sidebar nav { flex-direction: row; flex-wrap: wrap; }
+  .quick-grid, .stat-grid { grid-template-columns: repeat(2, 1fr); }
+  .dash-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 768px) {
+  main { padding: 18px 16px 28px; }
+  .sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: 272px; max-width: 84vw; z-index: 100; transform: translateX(-100%); transition: transform 0.22s ease; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); padding: 16px 14px; }
+  .sidebar.open { transform: translateX(0); }
+  .sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(17,17,17,0.32); z-index: 99; }
+  .sidebar-backdrop.open { display: block; }
+  .sidebar nav { flex-direction: column; gap: 2px; }
+  .nav-item { padding: 11px 10px; font-size: 13px; min-height: 40px; }
+  .menu-toggle { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
+  .quick-grid, .stat-grid { grid-template-columns: 1fr; }
+  .hero { flex-direction: column; align-items: stretch; gap: 14px; padding: 20px; }
+  .page-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+}
+@media (max-width: 480px) { main { padding: 14px 12px 20px; } .stat-num { font-size: 22px; } .panel { padding: 16px; } }
+
+
+</style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Pular para o conteúdo principal</a>
+    <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
+<div class="brand">
+        <img src="/logo.png" alt="PACA — logo" width="120" height="80" style="height:56px;width:auto;display:block;" loading="eager" fetchpriority="high" decoding="async">
+        <span class="tag" translate="no">Protheus Administration &amp; Control Agent</span>
+      </div>
+      <nav aria-label="Navegação principal">
+        <button class="nav-item active" data-page="dashboard">
+          <i class="ph ph-house ico" aria-hidden="true"></i>
+          Início
+        </button>
+        <button class="nav-item" data-page="environments">
+          <i class="ph ph-stack ico" aria-hidden="true"></i>
+          Ambientes
+        </button>
+         <button class="nav-item" data-page="schedules">
+           <i class="ph ph-clock ico" aria-hidden="true"></i>
+           Agendamentos
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="patch">
+          <i class="ph ph-package ico" aria-hidden="true"></i>
+          Binários
+        </button>
+         <button class="nav-item" data-page="rpo">
+           <i class="ph ph-upload-simple ico" aria-hidden="true"></i>
+           Patch
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="audit">
+          <i class="ph ph-list-bullets ico" aria-hidden="true"></i>
+          Auditoria
+        </button>
+         <button class="nav-item" data-page="system">
+           <i class="ph ph-monitor ico" aria-hidden="true"></i>
+           Sistema
+         </button>
+         <div class="nav-sep" aria-hidden="true"></div>
+         <button class="nav-item" data-page="config">
+          <i class="ph ph-sliders ico" aria-hidden="true"></i>
+          Configurações
+        </button>
+      </nav>
+      <div class="side-foot">
+        <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">Escuro</button>
+        <span class="version" id="app-version">v…</span>
+      </div>
+    </aside>
+
+<main id="main-content" tabindex="-1">
+      <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false" aria-controls="sidebar">
+        <i class="ph ph-list" aria-hidden="true" style="font-size:20px"></i>
+      </button>
+      <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+      <div class="status-line" id="status" role="status" aria-live="polite" aria-atomic="true">Nenhuma varredura ainda.</div>
+      <div id="action-progress" class="progress-wrap hidden" role="status" aria-live="polite" aria-atomic="true">
+        <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-text" id="progress-text"></div>
+      </div>
+
+      <!-- ==================== Início (Dashboard) ==================== -->
+      <section id="dashboard" class="page">
+        <div class="hero">
+          <div>
+            <h2>Painel de controle <span class="pill ok">ao vivo</span></h2>
+            <p style="text-wrap:balance;">Visão geral dos ambientes Protheus gerenciados pelo PACA — tudo pronto para você decidir com segurança.</p>
+          </div>
+          <div class="actions">
+            <button id="dash-scan" class="primary" aria-label="Escanear todos os ambientes">Escanear tudo</button>
+            <button id="dash-refresh" class="ghost" aria-label="Atualizar estados dos serviços">Atualizar estados</button>
+            <button class="ghost" data-goto="config" aria-label="Ir para configurações de pastas">Configurar pastas</button>
+          </div>
+        </div>
+
+        <div class="stat-grid" style="margin-top:16px;">
+          <div class="stat-card"><div class="stat-num" id="stat-total" aria-live="polite">—</div><div class="stat-label">Ambientes</div></div>
+          <div class="stat-card ok"><div class="stat-num" id="stat-running" aria-live="polite">—</div><div class="stat-label">Em execução</div></div>
+          <div class="stat-card bad"><div class="stat-num" id="stat-stopped" aria-live="polite">—</div><div class="stat-label">Parados</div></div>
+          <div class="stat-card warn"><div class="stat-num" id="stat-pending" aria-live="polite">—</div><div class="stat-label">Com pendência</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-sched" aria-live="polite">—</div><div class="stat-label">Agendamentos</div></div>
+        </div>
+
+        <div class="dash-grid">
+          <div class="panel">
+            <div class="panel-head"><h3>Ambientes</h3><button class="small ghost" data-goto="environments">Ver todos</button></div>
+            <div id="dash-envs" aria-live="polite"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Atividade recente</h3><button class="small ghost" data-goto="audit">Ver auditoria</button></div>
+            <div id="dash-audit" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>Próximos agendamentos</h3><button class="small ghost" data-goto="schedules">Ver todos</button></div>
+          <div id="dash-sched" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- ==================== Ambientes ==================== -->
+      <section id="environments" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Ambientes</h2>
+            <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
+          </div>
+          <div class="actions">
+            <button id="refresh-btn" class="ghost" title="Repete a varredura da pasta bin (atualiza estados)">Atualizar estados</button>
+            <button id="scan-all-btn" class="ghost" title="Escaneia bin, DBAccess, License e TSS de uma vez">Escanear tudo</button>
+            <button class="ghost" data-goto="config">Configurar pastas</button>
+          </div>
+        </div>
+        <div class="bulk-actions">
+          <button class="ghost bulk-svc" data-bulk="start" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="stop" title="Para todos os serviços Protheus">Parar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="restart" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
+        </div>
+        <div id="env-body">
+          <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
+            Nenhum ambiente por aqui ainda — vamos escanear?
+            <div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== Agendamentos ==================== -->
+      <section id="schedules" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Agendamentos</h2>
+            <p class="page-desc">Ações executadas automaticamente pelo daemon do PACA.</p>
+          </div>
+        </div>
+        <div class="sched-form">
+          <input type="text" id="sched-name" placeholder="Nome (opcional)…" aria-label="Nome do agendamento" autocomplete="off" spellcheck="false" />
+          <select id="sched-env" disabled title="Escanee ambientes primeiro" aria-label="Ambiente do agendamento"></select>
+          <select id="sched-action" aria-label="Ação do agendamento">
+            <option value="start">Iniciar</option>
+            <option value="stop">Parar</option>
+            <option value="restart">Reiniciar</option>
+          </select>
+          <input type="datetime-local" id="sched-when" aria-label="Data e hora do agendamento" />
+          <button id="sched-create">Agendar</button>
+        </div>
+        <div id="sched-body" class="empty" data-empty="sched" aria-live="polite">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>
+      </section>
+
+      <!-- ==================== Binários ==================== -->
+      <section id="patch" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Binários</h2>
+            <p class="page-desc">Aplicar atualizações de binários no AppServer de compilação. Backups automáticos antes de cada substituição.</p>
+          </div>
+        </div>
+        <div class="form-row">
+          <span class="path-label" style="width:auto;">AppServer de compilação (Binários)</span>
+          <select id="patch-appserver" disabled title="Escolha o AppServer onde o patch será aplicado"></select>
+        </div>
+        <div class="form-row">
+          <div class="path-group">
+            <input
+              type="text"
+              id="patch-path" aria-label="Caminho do patch"
+              placeholder="Arquivo do patch (ex.: C:\Downloads\appserver.exe) ou pasta de atualização…"
+            />
+          </div>
+          <select id="patch-env" disabled title="Destino do patch (ajustado pelo AppServer de compilação)"></select>
+          <button id="patch-inspect" class="ghost">Inspecionar</button>
+          <button id="patch-apply" class="danger-ghost">Aplicar patch</button>
+          <input type="datetime-local" id="patch-when" title="Data/hora para aplicação agendada" />
+          <button id="patch-schedule" class="ghost" title="Aplica o patch automaticamente na data/hora informada">Agendar aplicação</button>
+        </div>
+        <div id="patch-result" class="empty" data-empty="patch" aria-live="polite">Escolha o AppServer, informe o patch e clique em Inspecionar para começar.</div>
+        <div id="patch-rollback" class="form-row hidden">
+          <select id="patch-backup" title="Backup disponível para rollback"></select>
+          <button id="patch-restore" class="danger-ghost">Restaurar backup (rollback)</button>
+        </div>
+      </section>
+
+      <!-- ==================== Patch ==================== -->
+      <section id="rpo" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Patch</h2>
+          </div>
+        </div>
+
+        <div id="rpo-actions" class="hidden">
+          <div class="config-section">
+            <h3>Aplicar patch / fonte</h3>
+            <div class="form-row">
+              <div class="path-group" style="align-items:center;">
+                <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+                <label for="rpo-patch-files" class="ghost">Escolher arquivos</label>
+                <span id="rpo-patch-files-name" class="file-name">Nenhum arquivo selecionado</span>
+              </div>
+            </div>
+            <div class="form-row">
+              <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
+              <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
+            </div>
+            <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
+                <input type="checkbox" id="rpo-apply-old-action" style="width:auto;" />
+                Aplicar fontes/recursos mais antigos que o RPO
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
+                <input type="checkbox" id="rpo-restart" style="width:auto;" />
+                Reiniciar todos os appservers ao aplicar
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <details class="adv" id="rpo-details">
+          <summary>Ver detalhes do deploy</summary>
+          <div class="config-section" style="margin-top:8px;">
+            <h3>Saída do deploy <span class="h3-note">— atualização em tempo real, estilo VS Code</span></h3>
+            <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
+          </div>
+          <div class="config-section">
+            <h3>Resultado</h3>
+            <div id="rpo-check-result" class="hidden"></div>
+          </div>
+        </details>
+
+        <div class="config-section">
+          <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
+          <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
+        </div>
+      </section>
+
+      <!-- ==================== Auditoria ==================== -->
+      <section id="audit" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Auditoria</h2>
+            <p class="page-desc">Registro de todas as operações realizadas pelo painel e pelo daemon.</p>
+          </div>
+        </div>
+        <div id="audit-body"><div class="empty">Carregando…</div></div>
+      </section>
+
+      <!-- ==================== Sistema ==================== -->
+      <section id="system" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Sistema</h2>
+            <p class="page-desc">Informações da máquina onde o PACA está instalado.</p>
+          </div>
+        </div>
+        <div id="system-card" class="empty">Carregando…</div>
+      </section>
+
+      <!-- ==================== Configurações ==================== -->
+      <section id="config" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Configurações</h2>
+            <p class="page-desc">Pastas dos componentes do Protheus. Configure uma vez — o PACA lembra para as próximas sessões.</p>
+          </div>
+        </div>
+        <div class="config-section" id="cfg-pastas">
+          <h3>Definição de Pastas do Ambiente</h3>
+          <div class="form-row">
+            <label class="path-label" for="path">Pasta bin do Protheus</label>
+            <div class="path-group">
+              <input type="text" id="path" placeholder="Ex.: C:\Totvs\Protheus\bin…" aria-label="Pasta bin do Protheus" autocomplete="off" spellcheck="false" />
+              <button id="browse-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta bin do Protheus">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dba-path">Pasta do DBAccess</label>
+            <div class="path-group">
+              <input type="text" id="dba-path" placeholder="Pasta do DBAccess (contém dbaccess.ini)…" aria-label="Pasta do DBAccess" autocomplete="off" spellcheck="false" />
+              <button id="browse-dba-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do DBAccess">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="lic-path">Pasta do License Server</label>
+            <div class="path-group">
+              <input type="text" id="lic-path" placeholder="Pasta do License Server (contém BIN\appserver.ini)…" aria-label="Pasta do License Server" autocomplete="off" spellcheck="false" />
+              <button id="browse-lic-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do License Server">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="tss-path">Pasta do TSS</label>
+            <div class="path-group">
+              <input type="text" id="tss-path" placeholder="Pasta do TSS (contém BIN\appserver.ini)…" aria-label="Pasta do TSS" autocomplete="off" spellcheck="false" />
+              <button id="browse-tss-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do TSS">…</button>
+            </div>
+          </div>
+           <div class="form-row">
+             <label class="path-label" for="config-rpo-includes">Includes</label>
+            <div class="path-group">
+              <input type="text" id="config-rpo-includes" placeholder="pasta com os includes (ex.: C:\…\INCLUDES)…" aria-label="Pasta de includes" autocomplete="off" spellcheck="false" />
+              <button id="browse-includes-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta de includes">…</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="save-pastas-btn">Salvar</button>
+          </div>
+        </div>
+
+        <div class="config-section" id="cfg-pipeline">
+          <h3>Definições de Compilação</h3>
+          <p class="field-hint">Definido uma única vez para esta instalação. Ao trocar o AppServer de compilação, a configuração salva é carregada automaticamente.</p>
+          <div class="form-row">
+            <label class="path-label" for="config-rpo-compila">AppServer de compilação</label>
+            <select id="config-rpo-compila" class="rpo-select"></select>
+          </div>
+          <p class="field-hint">Destino — os arquivos <code>appserver.ini</code> destes AppServers serão alterados para apontar para o novo RPO.</p>
+          <div class="form-row" style="align-items:flex-start;">
+            <span class="path-label">Produção (appservers)</span>
+            <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-pipeline-save">Salvar</button>
+          </div>
+        </div>
+
+        <div class="config-section" id="cfg-conexao">
+          <h3>Conexão Protheus</h3>
+          <p class="field-hint">Conexão fixa em <code>localhost</code> — porta lida automaticamente do <code>appserver.ini</code> do compila (<code>[TCP] Port=</code>).</p>
+          <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
+          <div class="form-row" style="gap:12px; flex-wrap:wrap; align-items:center;">
+            <label class="path-label" for="config-rpo-tds-user">Usuário Protheus</label>
+            <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)…" aria-label="Usuário Protheus" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
+            <label class="path-label" for="config-rpo-tds-psw" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</label>
+            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-conexao-save">Salvar</button>
+          </div>
+        </div>
+
+        <div class="config-section" id="cfg-ferramentas">
+          <h3>4. Ferramentas</h3>
+          <p class="field-hint">Deixe vazio para usar o <code>advpls</code> embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
+          <div class="form-row">
+            <label class="path-label" for="config-rpo-advpls">advpls (TDS-CLI)</label>
+            <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)…" aria-label="Caminho do advpls" autocomplete="off" spellcheck="false" />
+            <button id="config-rpo-detect" class="ghost small">Detectar</button>
+          </div>
+          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-ferramentas-save">Salvar</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="confirm-title"><span class="severity" aria-hidden="true"></span><span id="confirm-title-text"></span></h2>
+        <div class="confirm-body" id="confirm-body"></div>
+        <div class="confirm-detail" id="confirm-detail"></div>
+        <div class="confirm-foot">
+          <button id="confirm-cancel" class="ghost">Cancelar</button>
+          <button id="confirm-ok" class="danger">Parar serviço</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="creds-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="creds-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="creds-title"><span class="severity" aria-hidden="true"></span><span id="creds-title-text">Credenciais TDS</span></h2>
+        <div class="confirm-body" id="creds-body">Informe as credenciais do Protheus para autenticar no AppServer de compilação.</div>
+        <div class="form-row">
+          <span class="path-label">Usuário</span>
+          <input type="text" id="creds-user" autocomplete="off" spellcheck="false" style="flex:1;" />
+        </div>
+        <div class="form-row">
+          <span class="path-label">Senha</span>
+          <input type="password" id="creds-psw" autocomplete="off" spellcheck="false" style="flex:1;" />
+        </div>
+        <div class="form-row">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
+            <input type="checkbox" id="creds-save" checked />
+            Salvar credenciais nesta configuração (necessário para deploys agendados)
+          </label>
+        </div>
+        <div class="confirm-detail" id="creds-detail"></div>
+        <div class="confirm-foot">
+          <button id="creds-cancel" class="ghost">Cancelar</button>
+          <button id="creds-ok" class="danger">Aplicar patch</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="rpo-schedule-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rpo-schedule-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="rpo-schedule-title"><span class="severity" aria-hidden="true"></span><span id="rpo-schedule-title-text">Agendar aplicação</span></h2>
+        <div class="confirm-body" id="rpo-schedule-body">Escolha a data e hora para o deploy agendado.</div>
+        <div class="form-row">
+          <span class="path-label">Data/hora</span>
+          <input type="datetime-local" id="rpo-schedule-when" style="flex:1;" />
+        </div>
+        <div class="confirm-detail hidden" id="rpo-schedule-detail"></div>
+        <div class="confirm-foot">
+          <button id="rpo-schedule-cancel" class="ghost">Cancelar</button>
+          <button id="rpo-schedule-confirm" class="danger">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
+     <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fs-title">
+       <div class="modal-box" style="width:min(720px,95vw);max-height:85vh;">
+         <h2 class="confirm-title" id="fs-title"><span id="fs-title-text">Navegar no servidor</span><span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--faint)" id="fs-mode-badge"></span></h2>
+         <div id="fs-current-path" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);background:var(--panel-2);padding:6px 8px;border-radius:6px;border:1px solid var(--border);word-break:break-all;"></div>
+         <div id="fs-breadcrumb" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);margin:6px 0;"></div>
+         <div id="fs-list" style="border:1px solid var(--border);border-radius:8px;max-height:50vh;overflow:auto;background:var(--panel);"></div>
+         <div class="confirm-foot" style="margin-top:8px;">
+           <button id="fs-up" class="ghost small" title="Voltar ao diretório pai">⬆ Voltar</button>
+           <div style="flex:1"></div>
+           <button id="fs-cancel" class="ghost">Cancelar</button>
+           <button id="fs-select" class="danger" title="Selecionar a pasta atual">Selecionar esta pasta</button>
+         </div>
+       </div>
+     </div>
+
+      <div id="pastas-result-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pastas-result-title">
+        <div class="modal-box">
+          <h2 class="confirm-title" id="pastas-result-title"><span id="pastas-result-severity" class="severity" aria-hidden="true" style="background: var(--ok);"></span><span id="pastas-result-title-text">Pastas salvas</span></h2>
+          <div class="confirm-body" id="pastas-result-body"></div>
+          <div class="confirm-detail" id="pastas-result-detail"></div>
+          <div class="confirm-foot">
+            <button id="pastas-result-ok" style="background: var(--accent); color: var(--accent-contrast); border: none; border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;">OK</button>
+          </div>
+        </div>
+      </div>
+
+     <script>
+      const $ = (id) => document.getElementById(id);
+      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch' };
+      const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
+      const SPECIAL_INPUT = { dbaccess: 'dba-path', license: 'lic-path', tss: 'tss-path' };
+      const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
+      let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
+      let envCache = [];
+      let patchAppServer = '';
+      function serviceDisplay(env) {
+        if (env.serviceDisplayName) return env.serviceDisplayName;
+        let name = String(env.serviceName || '');
+        name = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+        return name.split(' ').filter(Boolean).map(function(w){ return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ') || name;
+      }
+      function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
+
+      /* ---------- Tema claro/escuro ---------- */
+      const THEME_KEY = 'paca-theme';
+      function applyTheme(theme) {
+        document.documentElement.dataset.theme = theme;
+        const btn = $('theme-toggle');
+        if (btn) btn.textContent = theme === 'light' ? 'Claro' : 'Escuro';
+      }
+      function initTheme() {
+        let saved = null;
+        try { saved = localStorage.getItem(THEME_KEY); } catch { /* storage indisponível */ }
+        applyTheme(saved === 'dark' ? 'dark' : 'light');
+      }
+      $('theme-toggle').addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        applyTheme(next);
+        try { localStorage.setItem(THEME_KEY, next); } catch { /* storage indisponível */ }
+      });
+
+      /* ---------- Navegação por páginas ---------- */
+      const PAGE_KEY = 'paca-page';
+      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','audit','system','config']);
+      function goTo(page) {
+        if (!VALID_PAGES.has(page)) page = 'dashboard';
+        document.querySelectorAll('.nav-item').forEach((n) =>
+          n.classList.toggle('active', n.dataset.page === page),
+        );
+        document.querySelectorAll('.page').forEach((p) =>
+          p.classList.toggle('hidden', p.id !== page),
+        );
+        try { localStorage.setItem(PAGE_KEY, page); } catch {}
+        if (location.hash !== '#' + page) {
+          try { history.replaceState(null, '', '#' + page); } catch { location.hash = page; }
+        }
+        if (page === 'audit') loadAudit();
+        if (page === 'schedules') loadSchedules();
+        if (page === 'system') loadSystem();
+        if (page === 'patch') loadBackups();
+        if (page === 'environments') renderEnvironments();
+        if (page === 'rpo') {
+          // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
+          void loadRpoHistory();
+          if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv);
+          else if (!rpoEnv) {
+            fetch('/api/settings').then(r=>r.json()).then(s=>{
+              const env = s.lastRpoEnv;
+              if (env) { rpoEnv = env; void loadRpoConfig(env); void loadRpoHistory(); }
+            }).catch(()=>{});
+          }
+        }
+        if (page === 'dashboard') renderDashboard();
+        if (page === 'config') {
+          loadSettingsPaths();
+          // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN
+          const compEl = $('config-rpo-compila');
+          if (compEl && envCache.length && !compEl.options.length) {
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            compEl.innerHTML = opts;
+            if (rpoEnv) compEl.value = rpoEnv;
+          }
+        }
+      }
+      window.addEventListener('hashchange', () => {
+        const h = location.hash.slice(1);
+        if (VALID_PAGES.has(h)) goTo(h);
+      });
+
+      /* ---------- Severidade de estado ---------- */
+      const STATE_LABEL = {
+        RUNNING: 'Em execução',
+        STOPPED: 'Parado',
+        START_PENDING: 'Iniciando...',
+        STOP_PENDING: 'Parando...',
+        PAUSED: 'Pausado',
+        CONTINUE_PENDING: 'Retomando...',
+        PAUSE_PENDING: 'Pausando...',
+        UNKNOWN: 'Desconhecido',
+      };
+      function stateLabel(state) {
+        return STATE_LABEL[state] || state;
+      }
+      function stateSeverity(state) {
+        switch (state) {
+          case 'RUNNING': return 'ok';
+          case 'STOPPED': return 'bad';
+          case 'START_PENDING':
+          case 'STOP_PENDING':
+          case 'PAUSED':
+          case 'CONTINUE_PENDING':
+          case 'PAUSE_PENDING':
+            return 'warn';
+          default: return 'mute';
+        }
+      }
+      function pillFor(state) {
+        return `<span class="pill ${stateSeverity(state)}">${escapeHtml(stateLabel(state))}</span>`;
+      }
+      function statusPill(status) {
+        const cls = status === 'done' ? 'ok' : status === 'failed' ? 'bad' : 'warn';
+        return `<span class="pill ${cls}">${status}</span>`;
+      }
+      function resultPill(result) {
+        const cls = result === 'success' ? 'ok' : result === 'failure' ? 'bad' : 'warn';
+        return `<span class="pill ${cls}">${escapeHtml(String(result))}</span>`;
+      }
+
+      /* ---------- Modal de confirmação (fricção) ---------- */
+      function confirmAction({ title, body, detail = '', okLabel = 'Confirmar' }) {
+        return new Promise((resolve) => {
+          const modal = $('confirm-modal');
+          $('confirm-title-text').textContent = title;
+          $('confirm-body').textContent = body;
+          const detailEl = $('confirm-detail');
+          detailEl.textContent = detail;
+          detailEl.classList.toggle('hidden', !detail);
+          const okBtn = $('confirm-ok');
+          okBtn.textContent = okLabel;
+          modal.classList.remove('hidden');
+          const finish = (result) => {
+            modal.classList.add('hidden');
+            okBtn.removeEventListener('click', onOk);
+            $('confirm-cancel').removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+          };
+          const onOk = () => finish(true);
+          const onCancel = () => finish(false);
+          const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            else if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+          };
+          okBtn.addEventListener('click', onOk);
+          $('confirm-cancel').addEventListener('click', onCancel);
+          document.addEventListener('keydown', onKey);
+          $('confirm-cancel').focus();
+        });
+      }
+
+       /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
+       function showSaveResult({ title, body, detail = '', variant = 'neutral' }) {
+         return new Promise((resolve) => {
+           const modal = $('pastas-result-modal');
+           $('pastas-result-title-text').textContent = title;
+           $('pastas-result-body').textContent = body;
+           const severity = $('pastas-result-severity');
+           const detailEl = $('pastas-result-detail');
+           detailEl.textContent = detail;
+           detailEl.classList.toggle('hidden', !detail);
+           const variantMap = { success:'ok', ok:'ok', error:'error', warn:'warn', warning:'warn', neutral:'neutral', info:'neutral' };
+           const cls = variantMap[variant] || 'neutral';
+           detailEl.className = 'confirm-detail ' + cls;
+           if (!detail) detailEl.classList.add('hidden');
+           const sevColor = cls === 'ok' ? 'var(--ok)' : cls === 'warn' ? 'var(--warn)' : cls === 'error' ? 'var(--danger)' : 'var(--muted)';
+           if (severity) severity.style.background = sevColor;
+           const okBtn = $('pastas-result-ok');
+           const finish = () => {
+             modal.classList.add('hidden');
+             okBtn.removeEventListener('click', onOk);
+             modal.removeEventListener('click', onOverlay);
+             document.removeEventListener('keydown', onKey);
+             resolve();
+           };
+           const onOk = () => finish();
+           const onOverlay = (e) => { if (e.target === modal) finish(); };
+           const onKey = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); finish(); } };
+           okBtn.addEventListener('click', onOk);
+           modal.addEventListener('click', onOverlay);
+           document.addEventListener('keydown', onKey);
+           modal.classList.remove('hidden');
+           okBtn.focus();
+         });
+       }
+       // Compat: nome legado da tarefa anterior — delega para a genérica
+       function showPastasResult(opts) { return showSaveResult(opts); }
+
+       /* ---------- Modal de credenciais TDS (senha na hora) ---------- */
+       function credsAction({ title, body, detail = '', okLabel = 'Confirmar', defaultUser = '' }) {
+        return new Promise((resolve) => {
+          const modal = $('creds-modal');
+          $('creds-title-text').textContent = title;
+          $('creds-body').textContent = body;
+          const detailEl = $('creds-detail');
+          detailEl.textContent = detail;
+          detailEl.classList.toggle('hidden', !detail);
+          const okBtn = $('creds-ok');
+          okBtn.textContent = okLabel;
+          const userEl = $('creds-user');
+          const pswEl = $('creds-psw');
+          const saveEl = $('creds-save');
+          userEl.value = defaultUser || '';
+          pswEl.value = '';
+          modal.classList.remove('hidden');
+          const finish = (result) => {
+            modal.classList.add('hidden');
+            okBtn.removeEventListener('click', onOk);
+            $('creds-cancel').removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+          };
+          const onOk = () => {
+            finish({
+              tdsUser: userEl.value.trim(),
+              tdsPsw: pswEl.value,
+              saveCredentials: saveEl.checked,
+            });
+          };
+          const onCancel = () => finish(null);
+          const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            else if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+          };
+          okBtn.addEventListener('click', onOk);
+          $('creds-cancel').addEventListener('click', onCancel);
+          document.addEventListener('keydown', onKey);
+          userEl.focus();
+        });
+      }
+
+      /* ---------- Modal de agendamento RPO (data/hora via popup) ---------- */
+      function openRpoScheduleModal() {
+        return new Promise((resolve) => {
+          const modal = $('rpo-schedule-modal');
+          const input = $('rpo-schedule-when');
+          const okBtn = $('rpo-schedule-confirm');
+          const cancelBtn = $('rpo-schedule-cancel');
+          input.value = '';
+          modal.classList.remove('hidden');
+          input.focus();
+          const finish = (result) => {
+            modal.classList.add('hidden');
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            modal.removeEventListener('click', onOverlay);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+          };
+          const onOk = () => {
+            const val = input.value;
+            if (!val) {
+              setStatus('Escolha a data/hora para o agendamento.', 'error');
+              input.focus();
+              return;
+            }
+            finish(val);
+          };
+          const onCancel = () => finish(null);
+          const onOverlay = (e) => { if (e.target === modal) finish(null); };
+          const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            else if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+          };
+          okBtn.addEventListener('click', onOk);
+          cancelBtn.addEventListener('click', onCancel);
+          modal.addEventListener('click', onOverlay);
+          document.addEventListener('keydown', onKey);
+        });
+      }
+
+      function auditLabel(action) {
+        const map = {
+          'environments.start': 'Iniciou o serviço',
+          'environments.stop': 'Parou o serviço',
+          'environments.restart': 'Reiniciou o serviço',
+          'environments.scan': 'Escaneou ambientes',
+          'environments.discover': 'Descobriu ambiente',
+          'environments.rpo': 'Configurou RPO',
+          'environments.refresh': 'Atualizou ambientes',
+          'patch.apply': 'Aplicou patch',
+          'patch.restore': 'Restaurou backup',
+          'patch': 'Patch',
+          'rpo.deploy': 'Aplicou RPO',
+          'rpo.rollback': 'Reverteu RPO',
+          'rpo.restart': 'Reiniciou produção',
+          'rpo.config': 'Salvou configuração',
+          'rpo.detect': 'Detectou advpls',
+          'rpo.discover': 'Descobriu RPOs',
+          'rpo.check': 'Verificou RPO',
+          'rpo.impact': 'Verificou impacto',
+          'rpoDeploy': 'Deploy de RPO',
+          'schedule.execute': 'Executou agendamento',
+          'schedule.create': 'Criou agendamento',
+          'browse.native': 'Navegou (seletor)',
+          'browse': 'Navegou',
+          'settings': 'Alterou configuração',
+        };
+        if (map[action]) return map[action];
+        if (action.startsWith('environments.')) {
+          const v = action.split('.')[1];
+          const m = { start: 'Iniciou o serviço', stop: 'Parou o serviço', restart: 'Reiniciou o serviço', scan: 'Escaneou ambientes', discover: 'Descobriu ambiente', rpo: 'Configurou RPO' };
+          if (m[v]) return m[v];
+        }
+        if (action.startsWith('rpo.')) {
+          const v = action.split('.')[1];
+          const m2 = { deploy: 'Aplicou RPO', rollback: 'Reverteu RPO', restart: 'Reiniciou produção', config: 'Salvou configuração', detect: 'Detectou advpls', discover: 'Descobriu RPOs', check: 'Verificou RPO', impact: 'Verificou impacto' };
+          if (m2[v]) return m2[v];
+        }
+        return action;
+      }
+
+      /* ---------- Dashboard ---------- */
+      async function renderDashboard() {
+        const list = mergedEnvironments();
+        const running = list.filter((e) => e.state === 'RUNNING' || e.state === 'START_PENDING').length;
+        const stopped = list.filter((e) => e.state === 'STOPPED' || e.state === 'STOP_PENDING').length;
+        const pending = list.filter((e) => stateSeverity(e.state) === 'warn').length;
+        $('stat-total').textContent = list.length;
+        $('stat-running').textContent = running;
+        $('stat-stopped').textContent = stopped;
+        $('stat-pending').textContent = pending;
+
+        const envEl = $('dash-envs');
+        if (!list.length) {
+          envEl.innerHTML =
+            '<div class="empty">Nenhum ambiente escaneado.<div class="cta"><button class="small" data-goto="config">Configurar pastas</button></div></div>';
+        } else {
+          envEl.innerHTML =
+            '<table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' +
+            list
+              .slice(0, 8)
+              .map((env) => {
+                const sev = stateSeverity(env.state);
+                const rowCls =
+                  sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+                return `<tr class="${rowCls}">
+                  <td><div class="env-name">${escapeHtml(serviceDisplay(env))}</div><div class="env-meta">${escapeHtml(serviceTechnical(env))}</div></td>
+                  <td><span class="type-tag">${escapeHtml(env.type)}</span></td>
+                  <td>${pillFor(env.state)}</td>
+                  <td class="cell-actions">${dashActions(env)}</td>
+                </tr>`;
+              })
+              .join('') +
+            '</tbody></table>';
+        }
+
+        try {
+          const res = await fetch('/api/schedules');
+          const rows = await res.json();
+          const upcoming = rows.filter((r) => String(r.status) !== 'done');
+          $('stat-sched').textContent = upcoming.length;
+          renderDashSchedules(upcoming.slice(0, 5));
+        } catch {
+          $('stat-sched').textContent = '—';
+          $('dash-sched').innerHTML = '<div class="empty">Não foi possível carregar.</div>';
+        }
+
+        try {
+          const res = await fetch('/api/audit');
+          const rows = await res.json();
+          const feed = $('dash-audit');
+          const hiddenActions = new Set(['browse','settings']);
+          const isHidden = (a) => {
+            const act = String(a.action || '');
+            return hiddenActions.has(act);
+          };
+          const filtered = rows.filter(a => !isHidden(a));
+          const slice = filtered.slice(0, 12);
+          if (!slice.length) {
+            feed.innerHTML = '<div class="empty">Nenhuma atividade ainda.</div>';
+            return;
+          }
+          feed.innerHTML =
+            '<div class="feed">' +
+            slice
+              .map((a) => {
+                const cls =
+                  a.result === 'success' ? 'ok' : a.result === 'failure' ? 'bad' : 'warn';
+                const time = a.timestamp
+                  ? new Date(String(a.timestamp)).toLocaleTimeString('pt-BR')
+                  : '';
+                return `<div class="feed-item"><span class="feed-dot ${cls}"></span><span class="feed-act">${escapeHtml(auditLabel(String(a.action)))}</span><span class="feed-target">${escapeHtml(String(a.target ?? ''))}</span><span class="feed-time">${escapeHtml(time)}</span></div>`;
+              })
+              .join('') +
+            '</div>';
+        } catch (e) {
+          $('dash-audit').innerHTML = `<div class="empty">${escapeHtml(String(e.message || e))}</div>`;
+        }
+      }
+
+      function dashActions(env) {
+        if (!env.serviceFound) {
+          return '<span class="pill mute">não encontrado</span>';
+        }
+        const running = env.state === 'RUNNING' || env.state === 'START_PENDING';
+        const stopped = env.state === 'STOPPED' || env.state === 'STOP_PENDING';
+        const act = (a, label, cls) =>
+          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${a}">${label}</button>`;
+        return `<div class="btn-group">${stopped ? act('start', 'Iniciar') : ''}${running ? act('stop', 'Parar', 'danger') : ''}${act('restart', 'Reiniciar', 'danger-ghost')}</div>`;
+      }
+
+      function renderDashSchedules(rows) {
+        const el = $('dash-sched');
+        if (!rows.length) {
+          el.innerHTML = '<div class="empty">Nenhum agendamento pendente.</div>';
+          return;
+        }
+        el.innerHTML =
+          '<table class="sched"><thead><tr><th>Quando</th><th>Ação</th><th>Ambiente</th><th>Status</th></tr></thead><tbody>' +
+          rows
+            .map(
+              (r) => `<tr>
+                <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
+                <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
+                <td data-label="Ambiente">${escapeHtml(String(r.environment_id))}</td>
+                <td data-label="Status">${statusPill(String(r.status))}</td>
+              </tr>`,
+            )
+            .join('') +
+          '</tbody></table>';
+      }
+
+      function refreshDash() {
+        if (!document.getElementById('dashboard').classList.contains('hidden')) {
+          renderDashboard();
+        }
+      }
+
+      /* ---------- Auditoria ---------- */
+      function compactDetail(detail) {
+        if (detail == null) return '';
+        if (typeof detail === 'object') {
+          try { return JSON.stringify(detail); } catch { return String(detail); }
+        }
+        return String(detail);
+      }
+      async function loadAudit() {
+        const el = $('audit-body');
+        el.innerHTML = '<div class="empty">Carregando…</div>';
+        try {
+          const res = await fetch('/api/audit');
+          const rows = await res.json();
+          if (!rows.length) {
+            el.innerHTML = '<div class="empty">Nenhum registro de auditoria.</div>';
+            return;
+          }
+          el.innerHTML =
+            '<table class="sched"><thead><tr><th>Hora</th><th>Ação</th><th>Alvo</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>' +
+            rows
+              .map((a) => `<tr>
+                <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
+                <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(auditLabel(String(a.action)))}</td>
+                <td data-label="Alvo">${escapeHtml(String(a.target ?? ''))}</td>
+                <td data-label="Resultado">${resultPill(String(a.result))}</td>
+                <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${escapeHtml(compactDetail(a.detail))}</td>
+              </tr>`)
+              .join('') +
+            '</tbody></table>';
+        } catch (e) {
+          el.innerHTML = `<div class="empty">Erro: ${escapeHtml(String(e.message || e))}</div>`;
+        }
+      }
+
+      /* ---------- Ambientes ---------- */
+      function cardActions(env) {
+        if (!env.serviceFound) {
+          return '<div class="btn-group"><button class="small ghost" disabled title="Serviço não encontrado">Serviço não encontrado</button></div>';
+        }
+        const running = env.state === 'RUNNING' || env.state === 'START_PENDING';
+        const stopped = env.state === 'STOPPED' || env.state === 'STOP_PENDING';
+        const btn = (action, label, cls) =>
+          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${action}">${label}</button>`;
+        return `<div class="btn-group">${
+          stopped ? btn('start', ACTION_LABEL.start) : ''
+        }${
+          running ? btn('stop', ACTION_LABEL.stop, 'danger') : ''
+        }${btn('restart', ACTION_LABEL.restart, 'danger-ghost')}</div>`;
+      }
+
+      function renderEnvironments() {
+        const list = mergedEnvironments();
+        envCache = list;
+        const el = $('env-body');
+        if (!list || !list.length) {
+          el.innerHTML =
+            '<div class="empty" id="environments-empty" data-empty="env" aria-live="polite">Nenhum ambiente por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
+          return;
+        }
+el.innerHTML = `
+          <table class="env-table">
+            <thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead>
+            <tbody>
+              ${list.map((env) => {
+                const sev = stateSeverity(env.state);
+                const rowCls =
+                  sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+                return `
+                <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
+                  <td data-label="Serviço">
+                    <div class="env-name">${escapeHtml(serviceDisplay(env))}</div>
+                    <div class="env-meta">${escapeHtml(serviceTechnical(env))} · ${escapeHtml(env.iniPath)}</div>
+                  </td>
+                  <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
+                  <td data-label="Origem">${escapeHtml(env.sourceLabel || '')}</td>
+                  <td data-label="Estado"><span id="state-${encodeURIComponent(env.serviceName)}">${pillFor(env.state)}</span></td>
+                  <td class="cell-actions" data-label="Ações">${cardActions(env)}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>`;
+}
+      function mergedEnvironments() {
+        const list = ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
+        return list.slice().sort(function(a,b){
+          const an = (serviceDisplay(a) || '').toLowerCase();
+          const bn = (serviceDisplay(b) || '').toLowerCase();
+          return an.localeCompare(bn, 'pt-BR');
+        });
+      }
+
+      function setStatus(msg, cls) {
+        const el = $('status');
+        el.textContent = msg;
+        el.className = 'status-line' + (cls ? ' ' + cls : '');
+      }
+
+      /* ---------- Barra de progresso ---------- */
+      function showProgress(text, pct) {
+        const wrap = $('action-progress');
+        if (!wrap) return;
+        wrap.classList.remove('hidden');
+        $('progress-text').textContent = text || '';
+        const fill = $('progress-fill');
+        if (pct == null) {
+          fill.classList.add('indet');
+          fill.style.width = '';
+        } else {
+          fill.classList.remove('indet');
+          fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        }
+      }
+      function hideProgress() {
+        const wrap = $('action-progress');
+        if (!wrap) return;
+        wrap.classList.add('hidden');
+        $('progress-text').textContent = '';
+      }
+
+      async function nativeBrowse(inputId, mode, multi = false) {
+        const input = $(inputId);
+        const startPath = input.value.trim() || '';
+        setStatus('Abrindo seletor do Windows...', '');
+        try {
+          const res = await fetch('/api/browse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, startPath, multi }),
+          });
+          const data = await res.json();
+          if (data.ok && data.native && !data.cancelled && data.path) {
+            input.value = data.path;
+            setStatus('Selecionado: ' + data.path, 'ok');
+            return true;
+          }
+          // Seletor nativo falhou (ex.: sem sessão interativa no servidor) — usa navegador do painel
+          const msg = data.error || 'Seletor nativo indisponível (sem sessão interativa no servidor). Usando navegador do painel...';
+          setStatus(msg, 'warn');
+          return openFsModal(inputId, mode, multi);
+        } catch {
+          setStatus('Servidor indisponível. Usando navegador do painel...', 'warn');
+          return openFsModal(inputId, mode, multi);
+        }
+      }
+
+      // --- Navegador embutido (para acesso remoto) ---
+      let fsState = { inputId: null, mode: 'folder', currentPath: '', parent: null };
+      async function isLocalAccess() {
+        try {
+          const res = await fetch('/api/fs/detect');
+          const data = await res.json();
+          return !!data.isLocal;
+        } catch {
+          // fallback: hostname localhost/127.0.0.1 => local
+          const h = window.location.hostname;
+          return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+        }
+      }
+      async function browseAuto(inputId, mode, multi = false) {
+        const isLocal = await isLocalAccess();
+        if (isLocal) return nativeBrowse(inputId, mode, multi);
+        return openFsModal(inputId, mode, multi);
+      }
+      function openFsModal(inputId, mode, multi = false) {
+        fsState.inputId = inputId;
+        fsState.mode = mode === 'file' ? 'file' : 'folder';
+        const input = $(inputId);
+        const start = (input && input.value.trim()) || '';
+        $('fs-mode-badge').textContent = fsState.mode === 'file' ? 'arquivo' : 'pasta';
+        $('fs-select').textContent = fsState.mode === 'file' ? 'Selecionar arquivo' : 'Selecionar esta pasta';
+        $('fs-select').style.display = fsState.mode === 'folder' ? '' : 'none';
+        $('fs-modal').classList.remove('hidden');
+        fsLoad(start);
+      }
+      function closeFsModal() {
+        $('fs-modal').classList.add('hidden');
+        fsState.inputId = null;
+      }
+      async function fsLoad(targetPath) {
+        $('fs-list').innerHTML = '<div class="empty">Carregando…</div>';
+        $('fs-current-path').textContent = targetPath || 'Unidades';
+        try {
+          const qs = 'path=' + encodeURIComponent(targetPath || '') + '&mode=' + encodeURIComponent(fsState.mode);
+          const res = await fetch('/api/fs/list?' + qs);
+          const data = await res.json();
+          if (!data.ok) {
+            $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(data.error || 'falha') + '</div>';
+            fsState.currentPath = targetPath || '';
+            fsState.parent = data.parent || null;
+            return;
+          }
+          fsState.currentPath = data.path || targetPath || '';
+          fsState.parent = data.parent || null;
+          $('fs-current-path').textContent = fsState.currentPath || 'Unidades';
+          // breadcrumb
+          const bc = $('fs-breadcrumb');
+          if (fsState.currentPath) {
+            const parts = fsState.currentPath.split('\\').filter(Boolean);
+            let accum = '';
+            // handle drive prefix like C:
+            const isDrive = /^[A-Z]:\\?$/i.test(fsState.currentPath);
+            if (parts.length) {
+              bc.innerHTML = parts.map((p, i) => {
+                // reconstruct path up to i
+                if (i === 0 && /^[A-Z]:$/i.test(p)) accum = p + '\\';
+                else accum = accum ? accum + '\\' + p : p;
+                // keep trailing \ for drive
+                const disp = p || fsState.currentPath;
+                return '<a href="#" data-fs-bc="' + escapeHtml(accum) + '" style="color:var(--accent);text-decoration:none;">' + escapeHtml(disp) + '</a>';
+              }).join(' <span style="color:var(--faint)">›</span> ');
+            } else bc.textContent = fsState.currentPath;
+          } else bc.textContent = 'Unidades disponíveis';
+          $('fs-up').disabled = !fsState.parent;
+          if (!data.entries || !data.entries.length) {
+            $('fs-list').innerHTML = '<div class="empty">' + (fsState.mode === 'file' ? 'Nenhum arquivo/pasta aqui.' : 'Nenhuma pasta aqui.') + '</div>';
+            return;
+          }
+          $('fs-list').innerHTML = data.entries.map((e) => {
+            const icon = e.isDirectory ? '<i class="ph ph-folder" aria-hidden="true"></i>' : '<i class="ph ph-file" aria-hidden="true"></i>';
+            const cls = e.isDirectory ? '' : ' style="color:var(--muted)"';
+            return '<div class="fs-entry" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + (e.isDirectory ? '1' : '0') + '"><span class="fs-icon">' + icon + '</span><span class="fs-name"' + cls + '>' + escapeHtml(e.name) + '</span></div>';
+          }).join('');
+        } catch (e) {
+          $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(e.message || String(e)) + '</div>';
+        }
+      }
+      // --- Fs modal interactions ---
+      (() => {
+        const fsModal = $('fs-modal');
+        if (!fsModal) return;
+        fsModal.addEventListener('click', (e) => { if (e.target === fsModal) closeFsModal(); });
+        $('fs-cancel')?.addEventListener('click', closeFsModal);
+        $('fs-up')?.addEventListener('click', () => { if (fsState.parent) fsLoad(fsState.parent); else fsLoad(''); });
+        $('fs-select')?.addEventListener('click', () => {
+          if (fsState.mode !== 'folder') return;
+          const input = $(fsState.inputId);
+          if (input && fsState.currentPath) {
+            input.value = fsState.currentPath;
+            setStatus('Selecionado: ' + fsState.currentPath, 'ok');
+          }
+          closeFsModal();
+        });
+        $('fs-list')?.addEventListener('click', (e) => {
+          let el = e.target;
+          while (el && el !== $('fs-list') && !el.dataset.fsPath) el = el.parentElement;
+          if (!el || !el.dataset.fsPath) return;
+          const p = el.dataset.fsPath;
+          const isDir = el.dataset.fsDir === '1';
+          if (isDir) {
+            fsLoad(p);
+          } else {
+            if (fsState.mode === 'file') {
+              const input = $(fsState.inputId);
+              if (input) { input.value = p; setStatus('Selecionado: ' + p, 'ok'); }
+              closeFsModal();
+            }
+          }
+        });
+        $('fs-breadcrumb')?.addEventListener('click', (e) => {
+          const a = e.target.closest?.('[data-fs-bc]');
+          if (a && a.dataset.fsBc) { e.preventDefault(); fsLoad(a.dataset.fsBc); }
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && fsModal && !fsModal.classList.contains('hidden')) closeFsModal();
+        });
+      })();
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;');
+      }
+
+       async function scan() {
+        const path = $('path').value.trim();
+        if (!path) {
+          setStatus('Configure a pasta bin do Protheus nas Configurações.', 'error');
+          return;
+        }
+        const _scanBtn = $('scan-btn');
+        if (_scanBtn) _scanBtn.disabled = true;
+        setStatus('Escaneando…', '');
+        showProgress('Escaneando pasta bin...');
+        try {
+          const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
+          let data;
+          try {
+            data = await res.json();
+          } catch {
+            throw new Error('Resposta inválida do servidor (HTTP ' + res.status + ')');
+          }
+          if (data && Array.isArray(data.environments)) {
+            envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+            renderEnvironments();
+            fillScheduleSelect();
+            fillPatchSelect();
+            if (data.ok === false) {
+              setStatus(data.error || 'Falha na varredura.', 'error');
+            } else if (data.environments.length === 0) {
+              const ini = data.diagnostics ? data.diagnostics.iniFiles : 0;
+              setStatus(
+                `Varredura concluída: 0 ambiente(s). Nenhum serviço reconhecido (${ini} arquivo(s) .ini encontrados).`,
+              );
+            } else {
+              setStatus(`Varredura concluída: ${data.environments.length} ambiente(s).`, 'ok');
+            }
+          } else {
+            envGroups.bin = [];
+            renderEnvironments();
+            setStatus('Resposta inesperada do servidor.', 'error');
+          }
+        } catch (e) {
+          setStatus('Erro na varredura: ' + e.message, 'error');
+        } finally {
+          if (_scanBtn) _scanBtn.disabled = false;
+          const _sb2 = $('scan-btn');
+          if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
+          hideProgress();
+          refreshDash();
+        }
+      }
+
+      async function executeAction(serviceName, action) {
+        const card = $('#card-' + serviceName);
+        const buttons = card ? card.querySelectorAll('button') : [];
+        buttons.forEach((b) => (b.disabled = true));
+        const label = ACTION_LABEL[action] || action;
+        setStatus(`${label} de ${decodeURIComponent(serviceName)}...`);
+        showProgress(`${label} ${decodeURIComponent(serviceName)}...`);
+        try {
+          const res = await fetch(
+            `/api/environments/${serviceName}/${action}`,
+            { method: 'POST' },
+          );
+          const data = await res.json();
+          if (data.ok) {
+            setStatus(`${label} concluído: ${decodeURIComponent(serviceName)}  →  ${stateLabel(data.state)}.`, 'ok');
+            const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
+            if (env) {
+              env.state = data.state;
+              // atualização incremental (compat) + re-render garantido se Ambientes visível
+              const pill = $('#state-' + serviceName);
+              if (pill) pill.innerHTML = pillFor(data.state);
+              const actions = card ? card.querySelector('.cell-actions') : null;
+              if (actions) actions.innerHTML = cardActions(env);
+              if (card) {
+                const sev = stateSeverity(data.state);
+                card.className = (sev === 'ok' ? 'row-ok' : sev === 'bad' ? 'row-critical' : sev === 'warn' ? 'row-warn' : '');
+              }
+              // garante que Ambientes reflita imediatamente sem precisar navegar
+              if (!document.getElementById('environments').classList.contains('hidden')) {
+                renderEnvironments();
+              }
+            } else {
+              // env não estava em cache (ex.: navegação direta) — força re-scan leve via re-render
+              try { renderEnvironments(); } catch {}
+            }
+          } else {
+            setStatus('Erro: ' + (data.error || 'falha desconhecida'), 'error');
+          }
+        } catch (e) {
+          setStatus('Erro na ação: ' + e.message, 'error');
+        }
+        hideProgress();
+        refreshDash();
+        // se Ambientes visível, ensure re-render também após refreshDash
+        try {
+          if (!document.getElementById('environments').classList.contains('hidden')) {
+            renderEnvironments();
+          }
+        } catch {}
+      }
+
+      /* ---------- Ações em massa (todos os serviços) ---------- */
+      async function bulkAction(action) {
+        const label = ACTION_LABEL[action] || action;
+        const list = mergedEnvironments().filter((e) => e.serviceFound);
+        if (!list.length) {
+          setStatus('Nenhum serviço encontrado para a ação em massa.', 'error');
+          return;
+        }
+        if (action !== 'start') {
+          const ok = await confirmAction({
+            title: `${label} TODOS os serviços (${list.length})`,
+            body: `Isso vai ${action === 'stop' ? 'parar' : 'reiniciar'} todos os ${list.length} serviço(s) Protheus encontrados.`,
+            detail:
+              action === 'stop'
+                ? 'Usuários conectados serão desconectados.\nTodos os ambientes ficam fora do ar até você iniciar novamente.'
+                : 'Sessões ativas serão encerradas durante o restart.\nOs serviços voltam sozinhos ao ar.',
+            okLabel: `${label} tudo`,
+          });
+          if (!ok) {
+            setStatus('Ação em massa cancelada.');
+            return;
+          }
+        }
+        document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
+        const total = list.length;
+        let done = 0;
+        let failed = 0;
+        showProgress(`Preparando ${label} de ${total} serviço(s)...`, 0);
+        for (const env of list) {
+          const svc = encodeURIComponent(env.serviceName);
+          const name = serviceDisplay(env);
+          showProgress(`${label} ${name} (${done + 1}/${total})...`, (done / total) * 100);
+          setStatus(`${label} ${name} (${done + 1}/${total})...`);
+          try {
+            const res = await fetch(`/api/environments/${svc}/${action}`, {
+              method: 'POST',
+            });
+            const data = await res.json();
+            if (data.ok) {
+              env.state = data.state;
+              const pill = $('#state-' + svc);
+              if (pill) pill.innerHTML = pillFor(data.state);
+            } else {
+              failed++;
+            }
+          } catch (e) {
+            failed++;
+          }
+          done++;
+          showProgress(`${label} ${name} (${done}/${total})...`, (done / total) * 100);
+        }
+        showProgress(`${label} concluído.`, 100);
+        const msg = failed
+          ? `${label} concluído com ${failed} falha(s) de ${total} serviço(s).`
+          : `${label} concluído: ${total} serviço(s).`;
+        setStatus(msg, failed ? 'warn' : 'ok');
+        hideProgress();
+        renderEnvironments();
+        refreshDash();
+        document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
+      }
+
+      /* Parar e Reiniciar são destrutivos: exigem confirmação explícita
+         que repete, em linguagem do operador, o que vai acontecer. */
+      async function runAction(serviceName, action) {
+        if (action !== 'start') {
+          const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
+          const name = env ? (serviceDisplay(env)) : decodeURIComponent(serviceName);
+          const type = env ? ` (${env.type})` : '';
+          let body;
+          let detail = '';
+          if (action === 'stop') {
+            body = `Isso vai parar o serviço ${name}${type}.`;
+            detail = `Usuários conectados ao ${name} serão desconectados.\nO ambiente fica fora do ar até você iniciar o serviço novamente.`;
+          } else {
+            body = `Isso vai reiniciar o serviço ${name}${type}.`;
+            detail = `Sessões ativas serão encerradas durante o restart.\nUsuários reconectam quando o serviço voltar ao ar.`;
+          }
+          if (env && env.type === 'appserver') {
+            try {
+              const res = await fetch('/api/rpo/impact?environmentId=' + encodeURIComponent(env.serviceName));
+              const data = await res.json();
+              const total = Number((data.impact || {}).totalConnections || 0);
+              if (total > 0) {
+                detail = `${total} conexão(ões) ativa(s) em ${name} serão encerradas.\n` + detail;
+              }
+            } catch { /* impacto indisponível: segue com texto padrão */ }
+          }
+          const ok = await confirmAction({
+            title: `${ACTION_LABEL[action]} ${name}`,
+            body,
+            detail,
+            okLabel: action === 'stop' ? 'Parar serviço' : 'Reiniciar serviço',
+          });
+          if (!ok) {
+            setStatus(`${ACTION_LABEL[action]} cancelado.`);
+            return;
+          }
+        }
+        await executeAction(serviceName, action);
+      }
+
+      function fillScheduleSelect() {
+        const sel = $('sched-env');
+        sel.disabled = envCache.length === 0;
+        sel.innerHTML = envCache.length
+          ? envCache
+              .map(
+                (e) =>
+                  `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}</option>`,
+              )
+              .join('')
+          : '<option value="">Nenhum ambiente escaneado</option>';
+      }
+
+      function fillPatchSelect() {
+        const sel = $('patch-env');
+        sel.disabled = envCache.length === 0;
+        sel.innerHTML = envCache.length
+          ? '<option value="">— Selecione o destino do patch —</option>' +
+              envCache
+                .map(
+                  (e) =>
+                    `<option value="${escapeHtml(e.binPath)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
+                )
+                .join('')
+          : '<option value="">Nenhum ambiente escaneado</option>';
+        fillPatchAppServer();
+      }
+
+      function fillPatchAppServer() {
+        const appservers = envCache.filter((e) => e.type === 'appserver');
+        [ $('patch-appserver') ].forEach((sel) => {
+          if (!sel) return;
+          sel.disabled = appservers.length === 0;
+          sel.innerHTML = appservers.length
+            ? '<option value="">— Selecione o AppServer de compilação —</option>' +
+                appservers
+                  .map(
+                    (e) =>
+                      `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))} — ${escapeHtml(e.binPath)}</option>`,
+                  )
+                  .join('')
+            : '<option value="">Nenhum AppServer escaneado</option>';
+          if (patchAppServer && appservers.some((e) => e.serviceName === patchAppServer)) {
+            sel.value = patchAppServer;
+          }
+        });
+        applyPatchAppServerToTarget();
+      }
+
+      function applyPatchAppServerToTarget() {
+        if (!patchAppServer) {
+          $('patch-env').value = '';
+          return;
+        }
+        const env = envCache.find((e) => e.serviceName === patchAppServer);
+        if (env) $('patch-env').value = env.binPath;
+      }
+
+      function setPatchAppServer(serviceName) {
+        patchAppServer = serviceName || '';
+        fillPatchAppServer();
+        try {
+          fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: 'patchAppServer', value: patchAppServer }),
+          });
+        } catch { /* persistência best-effort */ }
+      }
+
+      function fmtBytes(bytes) {
+        const mb = bytes / 1048576;
+        return mb >= 1
+          ? mb.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB'
+          : (bytes / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + ' KB';
+      }
+
+      async function inspectPatch() {
+        const patchPath = $('patch-path').value.trim();
+        const targetPath = $('patch-env').value;
+        const resultEl = $('patch-result');
+        if (!patchPath) {
+          setStatus('Informe a pasta do patch primeiro.', 'error');
+          return;
+        }
+        if (!targetPath) {
+          setStatus('Escanee ambientes e escolha o AppServer de compilação.', 'error');
+          return;
+        }
+        resultEl.className = 'empty';
+        resultEl.textContent = 'Inspecionando…';
+        try {
+          const qs =
+            '?patchPath=' + encodeURIComponent(patchPath) +
+            '&targetPath=' + encodeURIComponent(targetPath);
+          const res = await fetch('/api/patch/inspect' + qs);
+          const data = await res.json();
+          if (!data.ok) {
+            resultEl.className = 'empty';
+            resultEl.textContent = 'Erro: ' + (data.error || 'resposta inválida');
+            return;
+          }
+          const lines = [
+            `Patch: ${data.patchPath}`,
+            `Alvo:  ${data.targetPath}`,
+            `${data.totalFiles} arquivo(s) — ${fmtBytes(data.totalBytes)} — ${data.replacements} será(ão) substituído(s) (backup automático).`,
+            data.note || '',
+            '',
+            ...data.files.map(
+              (f) =>
+                `${f.willReplace ? "substitu\u00ed" : "novo"}   ${f.relative}   (${fmtBytes(f.size)})`,
+            ),
+          ];
+          resultEl.className = '';
+          resultEl.innerHTML = `<div class="patch-summary">${escapeHtml(lines.slice(0, 5).join('\n'))}</div><pre class="log">${escapeHtml(lines.slice(5).join('\n'))}</pre>`;
+          setStatus('Patch inspecionado. Pode aplicar.', 'ok');
+        } catch (e) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Erro na inspeção: ' + e.message;
+        }
+      }
+
+      async function applyPatch() {
+        const patchPath = $('patch-path').value.trim();
+        const targetPath = $('patch-env').value;
+        const resultEl = $('patch-result');
+        if (!patchPath || !targetPath) {
+          setStatus('Informe a pasta do patch e selecione um ambiente.', 'error');
+          return;
+        }
+        // Trava concorrente: verifica se há deploy em andamento
+        try {
+          const busyCheck = await fetch('/api/rpo/deploy/status');
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+            resultEl.className = '';
+            resultEl.innerHTML = `<div class="patch-summary">Bloqueado: já existe uma aplicação em andamento (${(busyData.busyEnvironments||[]).join(', ')}). Aguarde ela terminar.</div>`;
+            return;
+          }
+        } catch {}
+        const ok = await confirmAction({
+          title: `Aplicar patch em ${targetPath}`,
+          body: `Isso vai copiar os arquivos do patch para ${targetPath}.`,
+          detail: 'Arquivos existentes serão copiados para backup antes da substituição.\nOs serviços do ambiente não são reiniciados automaticamente.',
+          okLabel: 'Aplicar patch',
+        });
+        if (!ok) {
+          setStatus('Aplicação cancelada.');
+          return;
+        }
+
+        $('patch-apply').disabled = true;
+        resultEl.className = 'empty';
+        resultEl.textContent = 'Aplicando…';
+        try {
+          const res = await fetch('/api/patch/apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ patchPath, targetPath }),
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            const fails = (data.failed || [])
+              .map((f) => `  - ${f.relative}: ${f.reason}`)
+              .join('\n');
+            resultEl.className = '';
+            resultEl.innerHTML = `<div class="patch-summary">Erro ao aplicar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
+            setStatus('Patch aplicado com falhas — veja os detalhes.', 'error');
+            return;
+          }
+          resultEl.className = '';
+          resultEl.innerHTML =
+            `<div class="patch-summary">Patch aplicado com sucesso.\n` +
+            `Backup: ${escapeHtml(data.backupPath)}\n` +
+            `${data.copied.length} arquivo(s) copiado(s), ${data.replaced.length} substituído(s).\n` +
+            `Reinicie o(s) serviço(s) do ambiente após aplicar.</div>` +
+            `<pre class="log">${escapeHtml(
+              (data.replaced || []).map((r) => "substituído: " + r).join('\n') ||
+                '(nenhum arquivo existente foi substituído)',
+            )}</pre>`;
+          setStatus('Patch aplicado com sucesso.', 'ok');
+          await loadBackups();
+        } catch (e) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Erro ao aplicar: ' + e.message;
+          setStatus('Erro ao aplicar patch.', 'error');
+        } finally {
+          $('patch-apply').disabled = false;
+        }
+      }
+
+      async function schedulePatch() {
+        const patchPath = $('patch-path').value.trim();
+        const targetPath = $('patch-env').value;
+        const when = $('patch-when').value;
+        const resultEl = $('patch-result');
+        if (!patchPath || !targetPath || !when) {
+          setStatus('Informe a pasta do patch, o ambiente e a data/hora.', 'error');
+          return;
+        }
+        const ok = await confirmAction({
+          title: `Agendar aplicação do patch`,
+          body: `Aplicação agendada para ${new Date(when).toLocaleString('pt-BR')} em ${targetPath}.`,
+          detail: `Pasta: ${patchPath}\nArquivos existentes terão backup automático.`,
+          okLabel: 'Agendar aplicação',
+        });
+        if (!ok) {
+          setStatus('Agendamento cancelado.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'patch ' + targetPath,
+              environmentId: targetPath,
+              action: 'patch',
+              scheduledFor: when,
+              payload: { patchPath, targetPath },
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            resultEl.className = 'empty';
+            resultEl.textContent = 'Erro ao agendar: ' + (data.message || data.error || 'falha');
+            setStatus('Erro ao agendar aplicação do patch.', 'error');
+            return;
+          }
+          resultEl.className = '';
+          resultEl.innerHTML =
+            `<div class="patch-summary">Patch agendado para ${escapeHtml(new Date(when).toLocaleString('pt-BR'))}.\n` +
+            `Pasta: ${escapeHtml(patchPath)}\n` +
+            `Alvo: ${escapeHtml(targetPath)}\n` +
+            `O daemon do PACA aplica automaticamente (verifique na aba Agendamentos).</div>`;
+          setStatus(`Aplicação agendada (id ${data.id}).`, 'ok');
+          $('patch-when').value = '';
+        } catch (e) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Erro ao agendar: ' + e.message;
+        }
+      }
+
+      async function loadBackups() {
+        const wrap = $('patch-rollback');
+        const sel = $('patch-backup');
+        try {
+          const res = await fetch('/api/patch/backups');
+          const list = await res.json();
+          if (!Array.isArray(list) || !list.length) {
+            wrap.classList.add('hidden');
+            return;
+          }
+          sel.innerHTML = list
+            .map(
+              (b) =>
+                `<option value="${escapeHtml(b.path)}">${escapeHtml(b.name)} — ${escapeHtml(b.targetPath)} (${b.replacedCount} substituído(s), ${b.fileCount} arquivo(s))</option>`,
+            )
+            .join('');
+          wrap.classList.remove('hidden');
+        } catch {
+          wrap.classList.add('hidden');
+        }
+      }
+
+      async function restoreBackup() {
+        const backupPath = $('patch-backup').value;
+        if (!backupPath) return;
+        const ok = await confirmAction({
+          title: 'Restaurar backup (rollback)',
+          body: 'Isso vai sobrescrever os arquivos atuais do ambiente com o backup selecionado.',
+          detail: 'Arquivos que não existiam no backup serão removidos.',
+          okLabel: 'Restaurar backup',
+        });
+        if (!ok) {
+          setStatus('Rollback cancelado.');
+          return;
+        }
+        const resultEl = $('patch-result');
+        resultEl.className = 'empty';
+        resultEl.textContent = 'Restaurando…';
+        try {
+          const res = await fetch('/api/patch/restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ backupPath }),
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            const fails = (data.failed || [])
+              .map((f) => `  - ${f.relative}: ${f.reason}`)
+              .join('\n');
+            resultEl.className = '';
+            resultEl.innerHTML = `<div class="patch-summary">Falha ao restaurar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
+            setStatus('Rollback com falhas — veja os detalhes.', 'error');
+            return;
+          }
+          resultEl.className = '';
+          resultEl.innerHTML =
+            `<div class="patch-summary">Rollback concluído em ${escapeHtml(data.targetPath)}.\n` +
+            `${data.restored.length} arquivo(s) restaurado(s) do backup, ${data.removed.length} arquivo(s) novo(s) removido(s).\n` +
+            `Reinicie o(s) serviço(s) do ambiente.</div>`;
+          setStatus('Rollback concluído com sucesso.', 'ok');
+          await loadBackups();
+        } catch (e) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Erro ao restaurar: ' + e.message;
+          setStatus('Erro no rollback.', 'error');
+        }
+      }
+
+      async function loadSchedules() {
+        const body = $('sched-body');
+        body.innerHTML = '<div class="empty">Carregando…</div>';
+        try {
+          const res = await fetch('/api/schedules');
+          const rows = await res.json();
+          if (!rows.length) {
+            body.innerHTML = '<div class="empty">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>';
+            return;
+          }
+          const byName = new Map(envCache.map((e) => [e.serviceName, serviceDisplay(e)]));
+          body.innerHTML =
+            '<table class="sched"><thead><tr><th>#</th><th>Nome</th><th>Ambiente</th><th>Ação</th><th>Quando</th><th>Status</th><th>Resultado</th><th></th></tr></thead><tbody>' +
+            rows
+              .map(
+                (r) => `
+            <tr>
+              <td data-label="#">${r.id}</td>
+              <td data-label="Nome">${escapeHtml(String(r.name ?? ''))}</td>
+              <td data-label="Ambiente">${escapeHtml(byName.get(String(r.environment_id)) || String(r.environment_id))}</td>
+              <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
+              <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
+              <td data-label="Status">${statusPill(String(r.status))}</td>
+              <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${escapeHtml(String(r.result ?? ''))}</td>
+              <td data-label=""><button class="small ghost" data-sched-del="${r.id}">Excluir</button></td>
+            </tr>`,
+              )
+              .join('') +
+            '</tbody></table>';
+        } catch (e) {
+          body.innerHTML = `<div class="empty">Erro: ${escapeHtml(String(e.message || e))}</div>`;
+        }
+      }
+
+      async function createSchedule() {
+        const payload = {
+          name: $('sched-name').value.trim() || undefined,
+          environmentId: $('sched-env').value,
+          action: $('sched-action').value,
+          scheduledFor: $('sched-when').value,
+        };
+        if (!payload.environmentId || !payload.scheduledFor) {
+          setStatus('Selecione um ambiente e informe a data/hora.', 'error');
+          return;
+        }
+        let needConfirm = payload.action !== 'start';
+        if (needConfirm) {
+          const env = envCache.find((e) => e.serviceName === payload.environmentId);
+          const name = env ? (serviceDisplay(env)) : payload.environmentId;
+          const actionLabel = ACTION_LABEL[payload.action] || payload.action;
+          const when = new Date(payload.scheduledFor).toLocaleString('pt-BR');
+          const ok = await confirmAction({
+            title: `${actionLabel} ${name}`,
+            body: `Ação agendada para ${when}.`,
+            detail: payload.action === 'stop'
+              ? 'Na execução, o serviço será parado e usuários conectados serão desconectados.'
+              : payload.action === 'restart'
+                ? 'Na execução, o serviço será reiniciado e sessões ativas serão encerradas.'
+                : `O serviço ${name} será iniciado.`,
+            okLabel: 'Agendar',
+          });
+          if (!ok) {
+            setStatus('Agendamento cancelado.');
+            return;
+          }
+        }
+        try {
+          const res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            setStatus('Erro ao agendar: ' + (data.message || data.error || 'falha'), 'error');
+            return;
+          }
+          setStatus(`Agendamento #${data.id} criado.`, 'ok');
+          $('sched-when').value = '';
+          await loadSchedules();
+        } catch (e) {
+          setStatus('Erro ao agendar: ' + e.message, 'error');
+        }
+      }
+
+      async function deleteSchedule(id) {
+        const ok = await confirmAction({
+          title: 'Excluir agendamento',
+          body: `Isso vai remover o agendamento #${id} sem executá-lo.`,
+          detail: '',
+          okLabel: 'Excluir agendamento',
+        });
+        if (!ok) {
+          setStatus('Agendamento cancelado.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/schedules/' + id, { method: 'DELETE' });
+          const data = await res.json();
+          if (data.ok) {
+            setStatus(`Agendamento #${id} excluído.`, 'ok');
+            await loadSchedules();
+          } else {
+            setStatus('Erro ao excluir agendamento.', 'error');
+          }
+        } catch (e) {
+          setStatus('Erro ao excluir: ' + e.message, 'error');
+        }
+      }
+
+      /* ---------- Polling automático de agendamentos e atualização de status ---------- */
+      let _pollSchedTimer = null;
+      let _lastSchedJson = '';
+      async function silentRefreshServices() {
+        const tasks = [];
+        const binPath = $('path').value.trim();
+        if (binPath) {
+          tasks.push(fetch('/api/environments/scan?path=' + encodeURIComponent(binPath)).then(r=>r.json()).then(data=>{
+            if (data && Array.isArray(data.environments)) {
+              envGroups.bin = data.environments.map(e=>({...e, sourceLabel: GROUP_LABEL.bin}));
+            }
+          }).catch(()=>{}));
+        }
+        const dbaPath = $('dba-path').value.trim();
+        if (dbaPath) {
+          tasks.push(fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
+            envGroups.dbaccess = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.dbaccess}));
+          }).catch(()=>{}));
+        }
+        const licPath = $('lic-path').value.trim();
+        if (licPath) {
+          tasks.push(fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath)).then(r=>r.json()).then(data=>{
+            envGroups.license = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.license}));
+          }).catch(()=>{}));
+        }
+        const tssPath = $('tss-path').value.trim();
+        if (tssPath) {
+          tasks.push(fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
+            envGroups.tss = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.tss}));
+          }).catch(()=>{}));
+        }
+        if (tasks.length) {
+          await Promise.all(tasks);
+          try { renderEnvironments(); } catch {}
+          try { fillScheduleSelect(); } catch {}
+          try { fillPatchSelect(); } catch {}
+          try { refreshDash(); } catch {}
+        }
+      }
+      async function pollSchedulesBackground() {
+        try {
+          const res = await fetch('/api/schedules');
+          const rows = await res.json();
+          const json = JSON.stringify(rows);
+          if (json === _lastSchedJson) return;
+          const prev = _lastSchedJson;
+          _lastSchedJson = json;
+          if (!document.getElementById('schedules').classList.contains('hidden')) {
+            await loadSchedules();
+          } else {
+            try { if (!document.getElementById('dashboard').classList.contains('hidden')) renderDashboard(); } catch {}
+          }
+          const hadPending = prev && prev.includes('"status":"pending"');
+          const hasFinished = json.includes('"status":"done"') || json.includes('"status":"failed"');
+          if (prev !== '' && hadPending && hasFinished) {
+            await silentRefreshServices();
+          } else if (prev === '' && hasFinished) {
+            // primeira carga após agendamento já executado
+            await silentRefreshServices();
+          }
+        } catch {}
+      }
+      function startSchedulePolling() {
+        if (_pollSchedTimer) clearInterval(_pollSchedTimer);
+        _pollSchedTimer = setInterval(pollSchedulesBackground, 10000);
+        void pollSchedulesBackground();
+      }
+      let _pollServiceTimer = null;
+      function startServicePolling() {
+        if (_pollServiceTimer) clearInterval(_pollServiceTimer);
+        _pollServiceTimer = setInterval(async () => {
+          const hasPending = mergedEnvironments().some(e => stateSeverity(e.state) === 'warn');
+          const hasPendingSched = _lastSchedJson.includes('"status":"pending"') || _lastSchedJson.includes('"status":"running"');
+          if (hasPending || hasPendingSched) {
+            await silentRefreshServices();
+          }
+        }, 5000);
+      }
+
+      function fmtGb(value) {
+        return typeof value === 'number'
+          ? value.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' GB'
+          : '-';
+      }
+
+      async function loadSystem() {
+        const card = $('system-card');
+        card.className = 'empty';
+        card.textContent = 'Carregando…';
+        try {
+          const res = await fetch('/api/system');
+          const s = await res.json();
+          if (!res.ok || s.ok === false) {
+            card.textContent = 'Erro: ' + (s.error || 'resposta inválida');
+            return;
+          }
+          const diskRows = (s.disks || [])
+            .map(
+              (d) =>
+                `<tr><td>${escapeHtml(d.fs)}</td><td>${escapeHtml(d.mount)}</td><td>${fmtGb(d.sizeGb)}</td><td>${fmtGb(d.usedGb)}</td><td>${d.percentUsed}%</td></tr>`,
+            )
+            .join('');
+          card.className = '';
+          card.innerHTML = `
+            <table class="sched">
+              <tbody>
+                <tr><td>PACA</td><td>v${escapeHtml(s.version)} — porta ${s.port} — serviço: ${pillFor(String((s.serviceState || {}).state))}</td></tr>
+                <tr><td>Servidor</td><td>${escapeHtml(s.hostname)} — ${escapeHtml(s.platform)}</td></tr>
+                <tr><td>No ar desde</td><td>${escapeHtml(new Date(Date.now() - (s.processUptimeSeconds || 0) * 1000).toLocaleString('pt-BR'))}</td></tr>
+                <tr><td>CPU</td><td>${escapeHtml((s.cpu || {}).model)} — ${(s.cpu || {}).cores || '-'} núcleos — carga ${(s.cpu || {}).loadPercent ?? '-'}%</td></tr>
+                <tr><td>Memória</td><td>${fmtGb((s.memory || {}).totalGb)} total — ${fmtGb((s.memory || {}).freeGb)} livre — ${(s.memory || {}).percentUsed ?? '-'}% em uso</td></tr>
+              </tbody>
+            </table>
+            ${diskRows ? `<table class="sched"><thead><tr><th>Disco</th><th>Mount</th><th>Tamanho</th><th>Usado</th><th>Uso</th></tr></thead><tbody>${diskRows}</tbody></table>` : ''}`;
+        } catch (e) {
+          card.textContent = 'Erro: ' + e.message;
+        }
+      }
+
+      async function scanSpecial(kind) {
+        const input = $(SPECIAL_INPUT[kind]);
+        const btn = $(SPECIAL_BTN[kind]);
+        const path = input ? input.value.trim() : '';
+        if (!path) {
+          setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error');
+          return;
+        }
+        if (btn) btn.disabled = true;
+        setStatus('Descobrindo…'  + GROUP_LABEL[kind] + ' em ' + path + '...', '');
+        showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
+        try {
+          const res = await fetch(
+            '/api/environments/discover?kind=' + encodeURIComponent(kind) +
+            '&path=' + encodeURIComponent(path),
+          );
+          const data = await res.json();
+          envGroups[kind] = (data.environments || []).map((e) => ({
+            ...e,
+            sourceLabel: GROUP_LABEL[kind],
+          }));
+          renderEnvironments();
+          fillScheduleSelect();
+          fillPatchSelect();
+          if (!envGroups[kind].length) {
+            const expected =
+              kind === 'dbaccess'
+                ? 'dbaccess.ini na pasta'
+                : 'BIN\\appserver.ini';
+            setStatus(
+              GROUP_LABEL[kind] + ' não encontrado em ' + path + '. Espera-se ' + expected + '.',
+              'error',
+            );
+          } else {
+            setStatus(
+              envGroups[kind][0].serviceName + ' adicionado (' + GROUP_LABEL[kind] + ').',
+              'ok',
+            );
+          }
+        } catch (e) {
+          setStatus('Erro ao descobrir: ' + e.message, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+          hideProgress();
+          refreshDash();
+        }
+      }
+
+       async function savePastasUnificado() {
+        const btn = $('save-pastas-btn');
+        if (btn) btn.disabled = true;
+        const details = [];
+        let attempted = 0;
+        let succeeded = 0;
+        let skipped = 0;
+         showProgress('Salvando pastas…', 0);
+         const totalSteps = 5;
+         let step = 0;
+        function progress(msg) {
+          step++;
+          showProgress(msg, (step / totalSteps) * 100);
+          setStatus(msg, '');
+        }
+        // 1. Bin
+        const binPath = $('path').value.trim();
+        if (binPath) {
+          attempted++;
+          progress('Escaneando bin: ' + binPath + '...');
+          try {
+            const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(binPath));
+            const data = await res.json().catch(() => ({}));
+            if (data && Array.isArray(data.environments)) {
+              envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+              renderEnvironments();
+              fillScheduleSelect();
+              fillPatchSelect();
+              if (data.ok === false) {
+                details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
+              } else {
+                succeeded++;
+                details.push('Bin: ' + data.environments.length + ' ambiente(s) escaneado(s)');
+              }
+            } else {
+              details.push('Bin: resposta inesperada');
+            }
+          } catch (e) {
+            details.push('Bin: erro — ' + (e.message || String(e)));
+          }
+        } else { skipped++; details.push('Bin: pulado (vazio)'); step++; }
+
+        // 2. DBAccess
+        const dbaPath = $('dba-path').value.trim();
+        if (dbaPath) {
+          attempted++;
+          progress('Adicionando DBAccess: ' + dbaPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
+            const data = await res.json();
+            envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
+            else { succeeded++; details.push('DBAccess: ' + envGroups.dbaccess[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('DBAccess: pulado (vazio)'); step++; }
+
+        // 3. License
+        const licPath = $('lic-path').value.trim();
+        if (licPath) {
+          attempted++;
+          progress('Adicionando License: ' + licPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath));
+            const data = await res.json();
+            envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.license.length) details.push('License: não encontrado (espera BIN\\appserver.ini)');
+            else { succeeded++; details.push('License: ' + envGroups.license[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('License: pulado (vazio)'); step++; }
+
+        // 4. TSS
+        const tssPath = $('tss-path').value.trim();
+        if (tssPath) {
+          attempted++;
+          progress('Adicionando TSS: ' + tssPath + '...');
+          try {
+            const res = await fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath));
+            const data = await res.json();
+            envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
+            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+            if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
+            else { succeeded++; details.push('TSS: ' + envGroups.tss[0].serviceName + ' adicionado'); }
+          } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
+         } else { skipped++; details.push('TSS: pulado (vazio)'); step++; }
+
+         // 5. Includes
+        const incPath = $('config-rpo-includes').value.trim();
+        if (incPath) {
+          attempted++;
+          progress('Salvando… Includes: ' + incPath + '...');
+          try {
+            // mantém mesma lógica de salvar/carregar: via rpo config por environmentId
+            let targetEnv = rpoEnv;
+            if (!targetEnv) {
+              const compEl = $('config-rpo-compila');
+              if (compEl && compEl.value) targetEnv = compEl.value;
+              else {
+                const first = envCache.find(e => e.type === 'appserver');
+                if (first) targetEnv = first.serviceName;
+              }
+            }
+            if (!targetEnv) {
+              details.push('Includes: pulado — nenhum AppServer de compilação selecionado (selecione o compila em Pipeline e tente novamente)');
+            } else {
+              collectRpoConfig();
+              rpoConfig.includesDir = incPath;
+              const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
+              const data = await res.json();
+              if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
+              else { succeeded++; details.push('Includes: salvo em ' + targetEnv + ' — ' + incPath); Object.assign(rpoConfig, data.config || {}); }
+            }
+          } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
+        } else { skipped++; details.push('Includes: pulado (vazio)'); step++; }
+
+         hideProgress();
+         refreshDash();
+         let title, body, variant;
+         if (attempted === 0) {
+           title = 'Nada a salvar';
+           body = 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.';
+           variant = 'neutral';
+         } else if (succeeded === attempted) {
+           title = 'Pastas salvas com sucesso';
+           body = `Tudo certo! ${succeeded} pasta(s) validadas e salvas. Os ambientes já aparecem em Início e Ambientes, sem precisar recarregar a página.` + (skipped ? ` ${skipped} campo(s) vazios foram ignorados.` : '');
+           variant = 'ok';
+         } else if (succeeded > 0) {
+           title = 'Salvo com ressalvas';
+           body = `Algumas pastas foram salvas (${succeeded} de ${attempted}), mas outras precisam de atenção. Veja os detalhes abaixo e corrija os caminhos indicados.`;
+           variant = 'warn';
+         } else {
+           title = 'Não foi possível salvar';
+           body = 'Nenhuma pasta foi salva. Verifique os caminhos informados — eles podem não existir ou estar sem permissão — e tente novamente.';
+           variant = 'error';
+         }
+         const detailText = details.map(d => {
+           if (d.includes('escaneado') || d.includes('adicionado') || d.includes('salvo em') || d.includes('salvo —')) return '✓ ' + d;
+           if (d.includes('falha') || d.includes('erro') || d.includes('não encontrado')) return '✗ ' + d;
+           if (d.includes('pulado')) return '– ' + d;
+           return '• ' + d;
+         }).join('\n');
+         await showSaveResult({ title, body, detail: detailText, variant });
+         if (btn) btn.disabled = false;
+       }
+
+      async function scanAll() {
+        setStatus('Escaneando tudo…', '');
+        showProgress('Escaneando tudo…', 0);
+        try {
+          if ($('path').value.trim()) await scan();
+          await scanSpecial('dbaccess');
+          await scanSpecial('license');
+          if ($('tss-path').value.trim()) await scanSpecial('tss');
+        } finally {
+          hideProgress();
+        }
+      }
+
+       /* ---------- Configurações ---------- */
+        async function loadSettingsPaths() {
+          let _settings = null;
+          try {
+            const res = await fetch('/api/settings');
+            _settings = await res.json();
+            // (a) preenchimento dos campos SEMPRE primeiro — antes de qualquer coisa que possa falhar
+            if (_settings.lastDbaPath) $('dba-path').value = _settings.lastDbaPath;
+            if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
+            if (_settings.lastTssPath) $('tss-path').value = _settings.lastTssPath;
+            if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
+            if (_settings.patchAppServer) {
+              patchAppServer = _settings.patchAppServer;
+              fillPatchAppServer();
+            }
+            if (_settings.lastRpoEnv) {
+              rpoEnv = _settings.lastRpoEnv;
+            }
+          } catch { /* servidor indisponível — campos permanecem como estavam */ }
+          // (b) extensão /api/rpo/config isolada em try/catch PRÓPRIO, separado do bloco acima
+          // falha aqui NUNCA impede o preenchimento acima nem aborta init()
+          try {
+            let envToLoad = rpoEnv || (_settings && _settings.lastRpoEnv) || '';
+            if (!envToLoad && _settings) {
+              const rpoKey = Object.keys(_settings).find(k => k.startsWith('rpo.') && !k.startsWith('rpoPath'));
+              if (rpoKey) envToLoad = rpoKey.slice(4);
+            }
+            if (envToLoad) {
+              const rcRes = await fetch('/api/rpo/config?environmentId=' + encodeURIComponent(envToLoad));
+              const rcData = await rcRes.json();
+              if (rcData && rcData.config && rcData.config.includesDir) {
+                const incEl = $('config-rpo-includes');
+                if (incEl) incEl.value = rcData.config.includesDir;
+                try { rpoConfig.includesDir = rcData.config.includesDir; } catch {}
+                if (!rpoEnv) rpoEnv = envToLoad;
+              }
+            }
+          } catch { /* includes opcional — falha isolada, não bloqueia varredura */ }
+        }
+
+      // ---------------------------------------------------- Patch
+
+      let rpoEnv = '';
+      const rpoConfig = {
+        compilaService: '',
+        compilaIni: '',
+        compilaServer: 'localhost',
+        prodServices: [],
+        prodInis: [],
+        iniServices: {},
+        advplsPath: '',
+        advplsArgs: '',
+        validateAction: 'compile',
+        applyAction: 'compile',
+        tdsUser: '',
+        tdsPsw: '',
+        includesDir: '',
+        applyOldProgram: false,
+      };
+      function fillRpoEnvSelect() { return; }
+
+      async function loadRpoConfig(serviceName) {
+        const compEl = $('config-rpo-compila');
+        const chosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
+        if (!chosen) { setStatus('Escanee ambientes primeiro.', 'error'); return; }
+        rpoEnv = chosen;
+        if (compEl && compEl.value !== rpoEnv) compEl.value = rpoEnv;
+        // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
+        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+        try {
+          const res = await fetch(
+            '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
+          );
+          const data = await res.json();
+           Object.assign(rpoConfig, data.config || {});
+           rpoConfig.compilaService = rpoEnv;
+           {
+             const comp = envCache.find(e => e.serviceName === rpoEnv);
+             if (comp) rpoConfig.compilaIni = comp.iniPath;
+           }
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const compSel = $('config-rpo-compila');
+             const compOptions = binAppServers.length
+              ? '<option value="">— Selecione o AppServer de compilação —</option>' +
+                  binAppServers
+                    .map(
+                      (e) =>
+                        `<option value="${escapeHtml(e.serviceName)}" ${
+                          e.serviceName === rpoEnv ? 'selected' : ''
+                        }>${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
+                    )
+                    .join('')
+              : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            if (compSel) compSel.innerHTML = compOptions;
+            rpoConfig.compilaServer = 'localhost';
+            const advplsEl = $('config-rpo-advpls'); if (advplsEl) advplsEl.value = rpoConfig.advplsPath || '';
+            const tdsUserEl = $('config-rpo-tds-user'); if (tdsUserEl) tdsUserEl.value = rpoConfig.tdsUser || '';
+            const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = rpoConfig.tdsPsw || '';
+            const includesEl = $('config-rpo-includes'); if (includesEl) includesEl.value = rpoConfig.includesDir || '';
+            const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
+          const prodSet = new Set(rpoConfig.prodInis || []);
+            const compilaForFilter = rpoConfig.compilaService || rpoEnv;
+            const prodHtml = envCache
+              .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
+             .map(
+                (e) =>
+                  `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
+                    <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
+                    <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(serviceDisplay(e))}</span>
+                  </label>`,
+             )
+             .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
+           const prodList = $('config-rpo-prod-list');
+           if (prodList) prodList.innerHTML = prodHtml;
+           const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
+           const discEl = $('config-rpo-discovery');
+           if (discEl) discEl.innerHTML = discHtml;
+          const actionsEl = $('rpo-actions');
+          if (actionsEl) actionsEl.classList.remove('hidden');
+          setStatus(
+            data.config
+              ? 'Configuração de ' + rpoEnv + ' carregada.'
+              : 'Sem configuração para ' + rpoEnv + '. Defina compila, produção e advpls e salve.',
+            data.config ? 'ok' : 'error',
+          );
+          await loadRpoHistory();
+          await refreshDeployLog();
+        } catch (e) {
+          setStatus('Erro ao carregar config: ' + e.message, 'error');
+        }
+      }
+
+      async function refreshDeployLog() {
+        if (!rpoEnv) return;
+        try {
+          const res = await fetch(
+            '/api/rpo/log?environmentId=' + encodeURIComponent(rpoEnv),
+          );
+          const data = await res.json();
+          const el = $('rpo-deploy-log');
+          if (data && data.ok && data.stamp) {
+            el.textContent = data.lines || '';
+            el.scrollTop = el.scrollHeight;
+          } else {
+            el.textContent = '(nenhum deploy iniciado neste ambiente)';
+          }
+        } catch {
+          /* painel é best-effort */
+        }
+      }
+
+      function collectRpoConfig() {
+        const compilaEl = $('config-rpo-compila');
+        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
+        const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
+        if (compila) rpoConfig.compilaIni = compila.iniPath;
+        rpoConfig.compilaServer = 'localhost';
+        const advplsEl = $('config-rpo-advpls');
+        rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
+        const tdsUserEl = $('config-rpo-tds-user');
+        rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        const tdsPswEl = $('config-rpo-tds-psw');
+        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        const includesEl = $('config-rpo-includes');
+        rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
+        const applyOldEl = $('config-rpo-apply-old') || $('rpo-apply-old-action');
+        rpoConfig.applyOldProgram = applyOldEl ? applyOldEl.checked : false;
+        rpoConfig.prodServices = [];
+        rpoConfig.prodInis = [];
+        rpoConfig.iniServices = {};
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+          if (!cb.checked) return;
+          const ini = cb.dataset.prod;
+          rpoConfig.prodInis.push(ini);
+          const env = envCache.find((e) => e.iniPath === ini);
+          if (env) {
+            rpoConfig.prodServices.push(env.serviceName);
+            rpoConfig.iniServices[ini] = env.serviceName;
+          }
+        });
+      }
+
+      async function saveRpoConfig() {
+        if (!rpoEnv) return;
+        collectRpoConfig();
+        try {
+          const res = await fetch('/api/rpo/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }),
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Erro ao salvar: ' + (data.message || 'falha'), 'error');
+            return;
+          }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Configuração de ' + rpoEnv + ' salva.', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar: ' + e.message, 'error');
+        }
+      }
+
+      async function savePipeline() {
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação no campo acima antes de salvar as Definições de Compilação.', detail: '', variant: 'warn' });
+          return;
+        }
+        const compilaEl = $('config-rpo-compila');
+        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
+        const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
+        if (compila) rpoConfig.compilaIni = compila.iniPath;
+        rpoConfig.prodServices = [];
+        rpoConfig.prodInis = [];
+        rpoConfig.iniServices = {};
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+          if (!cb.checked) return;
+          const ini = cb.dataset.prod;
+          rpoConfig.prodInis.push(ini);
+          const env = envCache.find((e) => e.iniPath === ini);
+          if (env) { rpoConfig.prodServices.push(env.serviceName); rpoConfig.iniServices[ini] = env.serviceName; }
+        });
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Erro ao salvar Definições de Compilação: ' + (data.message || 'falha'), 'error');
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Definições de Compilação: ' + (data.message || 'erro desconhecido') + '. Verifique os campos e tente novamente.', detail: '', variant: 'error' });
+            return;
+          }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
+          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
+          await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + e.message, detail: '', variant: 'error' });
+        }
+      }
+
+      async function saveConexao() {
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
+          return;
+        }
+        rpoConfig.compilaServer = 'localhost';
+        const tdsUserEl = $('config-rpo-tds-user');
+        rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        const tdsPswEl = $('config-rpo-tds-psw');
+        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Erro ao salvar Conexão: ' + (data.message || 'falha'), 'error');
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar a Conexão Protheus: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            return;
+          }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Conexão Protheus de ' + rpoEnv + ' salva.', 'ok');
+          const detail = `Servidor: ${rpoConfig.compilaServer || 'localhost'}\nUsuário: ${rpoConfig.tdsUser || '(não informado)'}\nSenha: ${rpoConfig.tdsPsw ? '••••••••' : '(vazia)'}`;
+          await showSaveResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Conexão: ' + e.message, 'error');
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + e.message, detail: '', variant: 'error' });
+        }
+      }
+
+      async function saveFerramentas() {
+        if (!rpoEnv) {
+          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
+          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
+          return;
+        }
+        const advplsEl = $('config-rpo-advpls');
+        rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
+        try {
+          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error');
+            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
+            return;
+          }
+          Object.assign(rpoConfig, data.config);
+          setStatus('Ferramentas de ' + rpoEnv + ' salvas.', 'ok');
+          const detailF = `advpls: ${rpoConfig.advplsPath || '(vazio — usará o embarcado)'}`;
+          await showSaveResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
+        } catch (e) {
+          setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error');
+          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + e.message, detail: '', variant: 'error' });
+        }
+      }
+
+      async function detectAdvpls() {
+        try {
+          const res = await fetch('/api/rpo/detect');
+          const data = await res.json();
+          const list = data.candidates || [];
+          if (!list.length) {
+            setStatus(
+              'Nenhum advpls.exe encontrado. Deixe o campo vazio para usar o embarcado na instalação.',
+              'error',
+            );
+            return;
+          }
+          const advEl = $('config-rpo-advpls');
+          if (advEl) advEl.value = list[0];
+          setStatus(
+            'advpls encontrado: ' + list[0] + (list.length > 1 ? ` (+${list.length - 1} outro(s))` : ''),
+            'ok',
+          );
+        } catch (e) {
+          setStatus('Erro ao detectar: ' + e.message, 'error');
+        }
+      }
+
+      async function rpoDiscover() {
+        if (!rpoEnv) return;
+        const el = $('config-rpo-discovery');
+        if (el) el.innerHTML = '<span style="color:var(--muted);">Descobrindo RPOs...</span>';
+        try {
+          const res = await fetch(
+            '/api/rpo/discover?environmentId=' + encodeURIComponent(rpoEnv),
+          );
+          const data = await res.json();
+          const d = data.discovery || { distinct: [], divergent: false, items: [] };
+          if (!d.distinct.length) {
+            if (el) el.innerHTML = '<span style="color:var(--bad, #e33);">Nenhum caminho de RPO detectado. Configure os appservers de produção e salve.</span>';
+            setStatus('Nenhum RPO detectado.', 'error');
+            return;
+          }
+          const rows = d.distinct
+            .map(
+              (p) =>
+                `<div style="display:flex;gap:6px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--border);">
+                  <span class="pill ${p.folder ? 'ok' : 'bad'}">${escapeHtml(p.inis.length)} ini(s)</span>
+                  <span style="font-family:var(--font-mono);">${escapeHtml(p.folder)}</span>
+                </div>`,
+            )
+            .join('');
+          const html = rows +
+            `<div style="padding:6px 0;font-size:12px;color:var(--muted);">
+              ${d.divergent
+                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos N�O estão sincronizados — o deploy será recusado até corrigir.'
+                : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
+            </div>`;
+          if (el) el.innerHTML = html;
+          setStatus(
+            d.divergent
+              ? 'RPOs detectados, mas DIVERGENTES — corrija antes de aplicar.'
+              : 'Descoberta concluída: ' + d.distinct.length + ' caminho(s) distinto(s).',
+            d.divergent ? 'error' : 'ok',
+          );
+        } catch (e) {
+          if (el) el.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`;
+        }
+      }
+
+      function rpoCheckItem(item) {
+        const cls = item.level === 'ok' ? 'ok' : item.level === 'warn' ? 'warn' : 'bad';
+        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;">
+          <span class="pill ${cls}">${item.level}</span> ${escapeHtml(item.message)}
+        </div>`;
+      }
+
+      async function rpoCheck() {
+        if (!rpoEnv) return;
+        const el = $('rpo-check-result');
+        el.className = '';
+        el.innerHTML = '<div class="empty">Verificando...</div>';
+        try {
+          const res = await fetch(
+            '/api/rpo/check?environmentId=' + encodeURIComponent(rpoEnv),
+          );
+          const data = await res.json();
+          const check = data.check || { items: [] };
+          const blocks = check.items.filter((i) => i.level === 'block').length;
+          el.className = '';
+          el.innerHTML =
+            `<div class="patch-summary">Pré-condições: ${check.configured ? '' : 'SEM CONFIGURAÇ�O — '}${blocks} bloqueio(s).</div>` +
+            `<pre class="log" style="padding:0;border:none;margin-top:0;">${check.items.map(rpoCheckItem).join('')}</pre>`;
+          setStatus(
+            blocks ? 'Pré-condições com bloqueios — corrija antes de aplicar.' : 'Pré-condições OK.',
+            blocks ? 'error' : 'ok',
+          );
+        } catch (e) {
+          el.className = '';
+          el.innerHTML = `<div class="empty">Erro: ${escapeHtml(e.message)}</div>`;
+        }
+      }
+
+      async function rpoImpactText() {
+        try {
+          const res = await fetch(
+            '/api/rpo/impact?environmentId=' + encodeURIComponent(rpoEnv),
+          );
+          const data = await res.json();
+          const imp = data.impact || {};
+          const lines = [];
+          if (imp.buildKillUsers) {
+            lines.push('BuildKillUsers=1: TODAS as sessões do AppServer serão encerradas, inclusive de ambientes vizinhos.');
+          }
+          (imp.inis || []).forEach((ini) => {
+            const count = ini.connections || 0;
+            lines.push(
+              ini.ini + ': ' + count + ' conexão(ões) ativa(s)' +
+              (ini.environments.length > 1 ? ' — vizinhos: ' + ini.environments.join(', ') : '') +
+              (ini.port ? ' (porta ' + ini.port + ')' : ''),
+            );
+          });
+          return lines.join('\n');
+        } catch {
+          return '';
+        }
+      }
+
+      // Helper: verifica se há deploy em andamento (global)
+      async function isDeployBusy() {
+        try {
+          const qs = rpoEnv ? '?environmentId=' + encodeURIComponent(rpoEnv) : '';
+          const res = await fetch('/api/rpo/deploy/status' + qs);
+          const data = await res.json();
+          return !!(data.busy || data.anyBusy);
+        } catch { return false; }
+      }
+      async function updateDeployButtonState() {
+        const btn = $('rpo-deploy');
+        const patchBtn = $('patch-apply');
+        try {
+          const busy = await isDeployBusy();
+          if (busy) {
+            if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; btn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+            if (patchBtn) { patchBtn.disabled = true; patchBtn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+          } else {
+            if (btn) { btn.disabled = false; btn.textContent = 'Aplicar Agora'; btn.title = ''; }
+            if (patchBtn) { patchBtn.disabled = false; patchBtn.title = ''; }
+          }
+        } catch {}
+      }
+      // Poll periódico do estado do botão (trava concorrente visível) — inclui quando aba Patch está aberta
+      setInterval(() => {
+        const rpoPage = document.getElementById('rpo');
+        if (rpoPage && !rpoPage.classList.contains('hidden')) updateDeployButtonState();
+        else if (!rpoEnv) updateDeployButtonState();
+      }, 3000);
+
+      async function rpoDeploy() {
+        const deployBtn = $('rpo-deploy');
+        if (deployBtn && deployBtn.disabled && deployBtn.textContent === 'Aplicando...') {
+          setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+          return;
+        }
+        const fileInput = $('rpo-patch-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+        
+        if (files.length === 0) {
+          setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
+        
+        // Validate: block mixing patch (.ptm/.upd/.pak) with source (.prw/.tlpp/.prx/.ch/.apo)
+        const patchExts = ['.ptm', '.upd', '.pak'];
+        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+        let hasPatch = false;
+        let hasSource = false;
+        for (const file of files) {
+          const lower = file.name.toLowerCase();
+          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
+          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
+        }
+        if (hasPatch && hasSource) {
+          setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
+          return;
+        }
+        if (!rpoEnv || files.length === 0) {
+          setStatus('Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
+        // Trava concorrente: verifica antes de começar
+        try {
+          const busyCheck = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
+            await updateDeployButtonState();
+            return;
+          }
+        } catch {}
+        const restart = $('rpo-restart') ? $('rpo-restart').checked : false;
+        // Sincroniza flag reutilizada applyOldProgram com checkbox de ação (desmarcado por padrão) — persiste para Config refletir
+        const applyOldActionEl = $('rpo-apply-old-action');
+        if (applyOldActionEl && rpoConfig.applyOldProgram !== applyOldActionEl.checked) {
+          rpoConfig.applyOldProgram = applyOldActionEl.checked;
+          try { await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) }); } catch {}
+          const cfgEl = $('config-rpo-apply-old'); if (cfgEl) cfgEl.checked = rpoConfig.applyOldProgram;
+        }
+        const impactText = await rpoImpactText();
+        const ok = await confirmAction({
+          title: `Aplicar patch (deploy) em ${rpoEnv}`,
+          body: 'Isso vai aplicar o patch no ambiente de compilação e PROMOVER o RPO para a produção.',
+          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'Aplicado sem reinício (hot patch) — a produção já aponta para o novo RPO. Reinicie quando desejar pelo histórico ("Reiniciar agora").\n') +
+            (impactText || '(sem impacto detectado)') +
+            '\n\nFalha após a promoção dispara rollback automático.',
+          okLabel: 'Aplicar patch (deploy)',
+        });
+        if (!ok) {
+          setStatus('Deploy cancelado.');
+          return;
+        }
+        let creds;
+        if (rpoConfig.tdsUser && rpoConfig.tdsPsw) {
+          creds = { tdsUser: rpoConfig.tdsUser, tdsPsw: rpoConfig.tdsPsw, saveCredentials: false };
+        } else {
+          creds = await credsAction({
+            title: `Credenciais TDS para ${rpoEnv}`,
+            body: 'Informe o usuário e a senha do Protheus para autenticar no AppServer de compilação (ação de autenticação do TDS-CLI).',
+            detail: 'Usuário salvo na configuração: ' + (rpoConfig.tdsUser || '(nenhum)') +
+              '\n\nDeixar "Salvar credenciais" marcado grava a senha na configuração — necessário para deploys agendados. Desmarcar usa a senha apenas nesta execução.',
+            okLabel: 'Aplicar patch (deploy)',
+            defaultUser: rpoConfig.tdsUser || '',
+          });
+          if (!creds) {
+            setStatus('Deploy cancelado (sem credenciais).');
+            return;
+          }
+        }
+        // Limpa painel de saída/resultado antes de iniciar novo deploy (Item 3)
+        const logEl = $('rpo-deploy-log');
+        const resultEl = $('rpo-check-result');
+        const detailsEl = $('rpo-details');
+        if (logEl) logEl.textContent = '';
+        if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; }
+        if (detailsEl) detailsEl.open = false;
+        // Upload files
+        setStatus('Enviando arquivos para o servidor...', '');
+        if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
+        let patchPaths = [];
+        try {
+          const formData = new FormData();
+          for (const file of files) {
+            formData.append('files', file);
+          }
+          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (!data.ok || !data.paths) {
+            throw new Error(data.error || 'Falha no upload');
+          }
+          patchPaths = data.paths;
+          setStatus('Arquivos enviados. Iniciando deploy...', '');
+        } catch (e) {
+          setStatus('Erro no upload: ' + e.message, 'error');
+          if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
+          return;
+        }
+        setStatus('Deploy em andamento (pode levar alguns minutos)...', '');
+        if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
+        let seenStamp = null;
+        let seenBytes = 0;
+        async function pollDeployLog() {
+          try {
+            const res = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(rpoEnv));
+            const data = await res.json();
+            if (data && data.ok && data.stamp) {
+              if (data.stamp !== seenStamp) {
+                seenStamp = data.stamp;
+                seenBytes = 0;
+                // Não limpa aqui: já limpo no início; só reseta se stamp mudou
+                if (logEl.textContent !== '') logEl.textContent = '';
+              }
+              if (data.lines && data.lines.length > seenBytes) {
+                // Correção: backend retorna lines como string completa; frontend mostra conteúdo completo
+                // Para exibição incremental, mostra o tail após seenBytes, mas mantém histórico visível
+                const newChunk = data.lines.slice(seenBytes);
+                if (logEl.textContent === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)') {
+                  logEl.textContent = newChunk;
+                } else {
+                  logEl.textContent += newChunk;
+                }
+                seenBytes = data.lines.length;
+                logEl.scrollTop = logEl.scrollHeight;
+              } else if (data.lines && data.lines.length === 0 && seenBytes === 0) {
+                // aguarda log aparecer
+              }
+            }
+          } catch (_) { /* polling best-effort */ }
+        }
+        async function pollBusy() {
+          try {
+            const res = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
+            const data = await res.json();
+            return !!(data.busy || data.anyBusy);
+          } catch { return false; }
+        }
+        const pollTimer = setInterval(pollDeployLog, 1000);
+        await pollDeployLog();
+        let finalStatus = 'unknown';
+        let finalError = '';
+        try {
+          let confirmCloneCompila = false;
+          let deployStarted = false;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            let res;
+            try {
+              res = await fetch('/api/rpo/deploy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  environmentId: rpoEnv,
+                  patchPaths,
+                  restart,
+                  confirmCloneCompila,
+                  ...creds,
+                }),
+              });
+            } catch (e) {
+              setStatus('Erro no deploy: ' + e.message, 'error');
+              renderResult('Erro no deploy: ' + e.message);
+              break;
+            }
+            let data;
+            try { data = await res.json(); } catch { data = { ok: false, error: 'Resposta inválida do servidor' }; }
+            if (data.requireConfirmation && data.requireConfirmation.type === 'cloneCompila') {
+              const yes = await confirmAction({
+                title: 'Atualizar o compila antes de aplicar?',
+                body: 'O RPO do compila está DIFERENTE do principal.',
+                detail:
+                  'Para aplicar o patch com segurança, o compila precisa ser atualizado com uma cópia do RPO principal — isso PARA e REINICIA o serviço do compila.\n\n' +
+                  'Escolha "Não" para cancelar o deploy.',
+                okLabel: 'Sim, atualizar o compila',
+              });
+              if (!yes) {
+                setStatus('Deploy cancelado: compila não atualizado.', 'warn');
+                try {
+                  await fetch('/api/rpo/upload/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ patchPaths }),
+                  });
+                } catch {}
+                clearInterval(pollTimer);
+                if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
+                return;
+              }
+              confirmCloneCompila = true;
+              continue;
+            }
+            if (!data.ok && data.error && data.error.includes('Já existe uma aplicação em andamento')) {
+              setStatus(data.error, 'error');
+              renderResult(data.error);
+              break;
+            }
+            if (data.started) {
+              deployStarted = true;
+              setStatus('Deploy iniciado em background. Acompanhe a saída do deploy (polling)...', '');
+              // Poll atéBusy liberar — inclui restarts de appservers
+              let polls = 0;
+              let lastBusy = true;
+              while (polls < 600) { // até 10 min (600*1s)
+                await new Promise(r => setTimeout(r, 1000));
+                await pollDeployLog();
+                const busy = await pollBusy();
+                if (!busy && lastBusy) {
+                  // espera 2s extras para garantir que manifest/log finalizaram
+                  await new Promise(r => setTimeout(r, 2000));
+                  await pollDeployLog();
+                  const stillBusy = await pollBusy();
+                  if (!stillBusy) break;
+                }
+                lastBusy = busy;
+                if (!busy) break;
+                polls++;
+              }
+              await pollDeployLog();
+              // Infere sucesso/falha via log e histórico
+              const logText = logEl ? logEl.textContent : '';
+              if (logText.includes('Deploy concluído') || logText.includes('Patch aplicado com sucesso no compila') && !logText.includes('ERRO')) {
+                // Tenta confirmar via histórico
+                try {
+                  const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
+                  const hData = await hRes.json();
+                  const latest = (hData.history || [])[0];
+                  if (latest) {
+                    setStatus('Deploy concluído em ' + latest.rpoFolder + (latest.restartPending ? '. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : '. Appservers reapontados e reiniciados.'), 'ok');
+                    renderResult(logText + '\n' + latest.rpoFolder);
+                  } else {
+                    setStatus('Deploy concluído. Verifique a saída do deploy e o histórico.', 'ok');
+                    renderResult(logText);
+                  }
+                } catch {
+                  setStatus('Deploy concluído (verifique saída).', 'ok');
+                  renderResult(logText);
+                }
+                await loadRpoHistory();
+              } else if (logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou')) {
+                setStatus('Deploy falhou — veja a saída do deploy.', 'error');
+                renderResult(logText || 'Falha no deploy — veja a saída.');
+              } else {
+                // Fallback: verifica histórico para saber se manifest foi criado
+                try {
+                  const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
+                  const hData = await hRes.json();
+                  if (hData.history && hData.history.length) {
+                    const latest = hData.history[0];
+                    // Se latest é recente (<2min), considera sucesso
+                    const age = Date.now() - new Date(latest.createdAt).getTime();
+                    if (age < 120000) {
+                      setStatus('Deploy concluído em ' + latest.rpoFolder, 'ok');
+                      renderResult(logText + '\n' + latest.rpoFolder);
+                    } else {
+                      setStatus('Deploy finalizado — verifique saída e histórico.', 'warn');
+                      renderResult(logText || 'Sem log disponível.');
+                    }
+                  } else {
+                    setStatus('Deploy falhou ou foi cancelado — veja a saída.', 'error');
+                    renderResult(logText || 'Falha — sem histórico.');
+                  }
+                } catch {
+                  renderResult(logText || 'Finalizado.');
+                }
+              }
+            } else if (!data.ok) {
+              setStatus(
+                'Deploy falhou' + (data.rolledBack ? ' — rollback automático executado.' : '.') +
+                  ' ' + (data.error || ''),
+                'error',
+              );
+              renderResult(data.log || data.error || 'falha');
+            } else {
+              // Caso legacy: resposta síncrona com folder
+              setStatus(
+                data.restartPending
+                  ? 'Deploy concluído em ' + data.folder + '. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.'
+                  : 'Deploy concluído em ' + data.folder + '. Appservers reapontados e reiniciados.',
+                'ok',
+              );
+              renderResult((data.log || '') + '\n' + data.folder);
+              await loadRpoHistory();
+            }
+            break;
+          }
+          if (!deployStarted) {
+            // Caso não entrou em modo started (erro imediato), nada a polling extra
+          }
+        } catch (e) {
+          setStatus('Erro no deploy: ' + e.message, 'error');
+        } finally {
+          clearInterval(pollTimer);
+          await pollDeployLog();
+          if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
+          await updateDeployButtonState();
+        }
+      }
+
+      function renderResult(text) {
+        const el = $('rpo-check-result');
+        el.className = '';
+        el.innerHTML = `<pre class="log">${escapeHtml(text || '(sem log)')}</pre>`;
+      }
+
+      async function rpoSchedule() {
+        const fileInput = $('rpo-patch-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+        
+        if (files.length === 0) {
+          setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
+        
+        // Validate: block mixing patch with source
+        const patchExts = ['.ptm', '.upd', '.pak'];
+        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+        let hasPatch = false;
+        let hasSource = false;
+        for (const file of files) {
+          const lower = file.name.toLowerCase();
+          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
+          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
+        }
+        if (hasPatch && hasSource) {
+          setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
+          return;
+        }
+        if (!rpoEnv || files.length === 0) {
+          setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
+          return;
+        }
+        if (!rpoConfig.tdsUser || !rpoConfig.tdsPsw) {
+          const creds = await credsAction({
+            title: `Credenciais TDS para ${rpoEnv}`,
+            body: 'O deploy agendado roda pelo daemon, sem tela. As credenciais precisam ficar SALVAS na configuração.',
+            detail: 'Marque "Salvar credenciais" abaixo para que o agendamento consiga autenticar quando for executado.',
+            okLabel: 'Salvar e agendar',
+            defaultUser: rpoConfig.tdsUser || '',
+          });
+          if (!creds) {
+            setStatus('Agendamento cancelado (sem credenciais salvas).');
+            return;
+          }
+          rpoConfig.tdsUser = creds.tdsUser;
+          rpoConfig.tdsPsw = creds.tdsPsw;
+          const sc = await fetch('/api/rpo/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }),
+          });
+          const scData = await sc.json();
+          if (!scData.ok) {
+            setStatus('Erro ao salvar credenciais: ' + (scData.message || 'falha'), 'error');
+            return;
+          }
+        }
+        const when = await openRpoScheduleModal();
+        if (!when) return;
+        const impactText = await rpoImpactText();
+        const ok = await confirmAction({
+          title: 'Agendar deploy de RPO',
+          body: `Deploy agendado para ${new Date(when).toLocaleString('pt-BR')}.`,
+          detail: 'Sessões afetadas no restart:\n' +
+            (impactText || '(sem impacto detectado)') +
+            '\n\nFalha na execução dispara rollback automático e o ambiente é religado.',
+          okLabel: 'Agendar deploy',
+        });
+        if (!ok) {
+          setStatus('Agendamento cancelado.');
+          return;
+        }
+        // Upload files for scheduled deploy
+        setStatus('Enviando arquivos para o servidor...', '');
+        let patchPaths = [];
+        try {
+          const formData = new FormData();
+          for (const file of files) {
+            formData.append('files', file);
+          }
+          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (!data.ok || !data.paths) {
+            throw new Error(data.error || 'Falha no upload');
+          }
+          patchPaths = data.paths;
+          setStatus('Arquivos enviados. Agendando deploy...', '');
+        } catch (e) {
+          setStatus('Erro no upload: ' + e.message, 'error');
+          return;
+        }
+        try {
+          const res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'patch ' + rpoEnv,
+              environmentId: rpoEnv,
+              action: 'rpoDeploy',
+              scheduledFor: when,
+              payload: { environmentId: rpoEnv, patchPaths },
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            setStatus('Erro ao agendar: ' + (data.message || 'falha'), 'error');
+            return;
+          }
+          setStatus('Deploy agendado (id ' + data.id + '). O daemon executa e, em falha, reverte e religa.', 'ok');
+        } catch (e) {
+          setStatus('Erro ao agendar: ' + e.message, 'error');
+        }
+      }
+
+      async function loadRpoHistory() {
+        let env = rpoEnv;
+        if (!env) {
+          try {
+            const s = await fetch('/api/settings').then(r=>r.json());
+            env = s.lastRpoEnv || '';
+            if (env) rpoEnv = env;
+          } catch {}
+          if (!env && envCache.length) {
+            const first = envCache.find(e => e.type === 'appserver');
+            if (first) { env = first.serviceName; rpoEnv = env; }
+          }
+        }
+        if (!env) return;
+        const el = $('rpo-history');
+        // guarda env resolvido para uso no fetch
+        const fetchEnv = env;
+        try {
+          const res = await fetch(
+            '/api/rpo/history?environmentId=' + encodeURIComponent(fetchEnv),
+          );
+          const data = await res.json();
+          const rows = data.history || [];
+          if (!rows.length) {
+            el.className = 'empty';
+            el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(fetchEnv) + '.';
+            return;
+          }
+          el.className = '';
+          el.innerHTML =
+            '<table class="sched"><thead><tr><th>Versão</th><th>Quando</th><th>Patch</th><th>RPO</th><th>Reinício</th><th></th></tr></thead><tbody>' +
+            rows
+              .map(
+                (r) => `<tr>
+                  <td>${escapeHtml(r.stamp)}</td>
+                  <td>${escapeHtml(new Date(r.createdAt).toLocaleString('pt-BR'))}</td>
+                  <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.patchPath)}</td>
+                  <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
+                  <td>${
+                    r.restartPending
+                      ? '<span class="pill neutral">Aplicado (sem reinício)</span>'
+                      : r.restartedAt
+                        ? '<span class="pill ok">reiniciado</span>'
+                        : '<span class="pill ok">reiniciado</span>'
+                  }</td>
+                  <td>${
+                    r.restartPending
+                      ? `<button class="small danger-ghost" data-rpo-restart="${escapeHtml(r.stamp)}">Reiniciar agora</button>`
+                      : ''
+                  }<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}">Rollback</button></td>
+                </tr>`,
+              )
+              .join('') +
+            '</tbody></table>';
+        } catch (e) {
+          el.className = 'empty';
+          el.innerHTML = 'Erro ao carregar histórico: ' + escapeHtml(e.message);
+        }
+      }
+
+      async function rpoRestart(stamp) {
+        const ok = await confirmAction({
+          title: 'Reiniciar produção (' + stamp + ')',
+          body: 'Isso reinicia os appservers de produção para que passem a rodar o novo RPO já aplicado (hot patch).',
+          detail: 'Sessões ativas serão encerradas durante o restart. Use quando desejar, em janela de manutenção.',
+          okLabel: 'Reiniciar agora',
+        });
+        if (!ok) {
+          setStatus('Reinício não executado (nenhuma alteração).');
+          return;
+        }
+        try {
+          const res = await fetch('/api/rpo/restart', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, stamp }),
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Falha no reinício: ' + (data.error || 'falha'), 'error');
+            renderResult(data.log || data.error);
+            return;
+          }
+          setStatus('Reinício de ' + stamp + ' concluído.', 'ok');
+          renderResult(data.log || 'Reinício concluído.');
+          await loadRpoHistory();
+        } catch (e) {
+          setStatus('Erro no reinício: ' + e.message, 'error');
+        }
+      }
+
+      async function rpoRollback(stamp) {
+        const ok = await confirmAction({
+          title: 'Reverter para a versão ' + stamp,
+          body: 'Isso vai reapontar os appservers de produção para a pasta de RPO da versão escolhida e reiniciá-los.',
+          detail: 'Sessões ativas serão encerradas durante o restart.',
+          okLabel: 'Reverter (rollback)',
+        });
+        if (!ok) {
+          setStatus('Rollback cancelado.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/rpo/rollback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, stamp }),
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            setStatus('Rollback falhou: ' + (data.error || 'falha'), 'error');
+            renderResult(data.log || data.error);
+            return;
+          }
+          setStatus('Rollback para ' + stamp + ' concluído.', 'ok');
+          renderResult(data.log || 'Rollback concluído.');
+          await loadRpoHistory();
+        } catch (e) {
+          setStatus('Erro no rollback: ' + e.message, 'error');
+        }
+      }
+
+      async function init() {
+        try {
+          const healthRes = await fetch('/api/health');
+          const health = await healthRes.json();
+          if (health.version) {
+            $('app-version').textContent = 'v' + health.version;
+          }
+        } catch {
+          /* servidor indisponível */
+        }
+        await loadSettingsPaths();
+        if ($('path').value.trim()) {
+          setStatus('Pasta lembrada: ' + $('path').value + '. Varredura automática...');
+          await scan();
+          await scanSpecial('dbaccess');
+          await scanSpecial('license');
+          if ($('tss-path').value.trim()) await scanSpecial('tss');
+        }
+        // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
+        try {
+          fillRpoEnvSelect();
+          const compEl = $('config-rpo-compila');
+          if (compEl && envCache.length && !compEl.options.length) {
+            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            compEl.innerHTML = opts;
+          }
+          if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
+            if (compEl) compEl.value = rpoEnv;
+            await loadRpoConfig(rpoEnv);
+          } else if (rpoEnv) {
+            // Ambiente salvo não existe mais — limpa lastRpoEnv
+            rpoEnv = '';
+            try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
+          }
+        } catch {}
+        // manter página após F5 (hash + localStorage)
+        try {
+          let initial = location.hash.slice(1);
+          if (!initial) {
+            try { initial = localStorage.getItem(PAGE_KEY) || ''; } catch {}
+          }
+          if (VALID_PAGES.has(initial) && initial !== 'dashboard') {
+            goTo(initial);
+          } else if (!location.hash) {
+            try { history.replaceState(null, '', '#dashboard'); } catch {}
+          }
+        } catch {}
+      }
+
+      initTheme();
+
+      /* ---------- Menu mobile (sidebar off-canvas) ---------- */
+      const menuToggle = $('menu-toggle');
+      const sidebar = document.querySelector('.sidebar');
+      const sidebarBackdrop = $('sidebar-backdrop');
+      function toggleSidebar() {
+        const isOpen = sidebar.classList.toggle('open');
+        sidebarBackdrop.classList.toggle('open', isOpen);
+        menuToggle.setAttribute('aria-expanded', isOpen);
+        menuToggle.setAttribute('aria-label', isOpen ? 'Fechar menu' : 'Abrir menu');
+      }
+      function closeSidebar() {
+        sidebar.classList.remove('open');
+        sidebarBackdrop.classList.remove('open');
+        menuToggle.setAttribute('aria-expanded', 'false');
+        menuToggle.setAttribute('aria-label', 'Abrir menu');
+      }
+      menuToggle.addEventListener('click', toggleSidebar);
+      sidebarBackdrop.addEventListener('click', closeSidebar);
+      // Fechar sidebar ao navegar
+      document.querySelectorAll('.nav-item').forEach((item) => {
+        item.addEventListener('click', closeSidebar);
+      });
+      // Fechar sidebar com Escape
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeSidebar();
+      });
+
+      initTheme();
+
+      /* ---------- Navegação ---------- */
+      document.querySelectorAll('.nav-item').forEach((item) => {
+        item.addEventListener('click', () => goTo(item.dataset.page));
+      });
+      document.addEventListener('click', (e) => {
+        const g = e.target.closest('[data-goto]');
+        if (g) {
+          e.preventDefault();
+          goTo(g.dataset.goto);
+        }
+      });
+
+/* ---------- Configurações ---------- */
+        $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
+        $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
+        $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
+        $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
+        $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
+        // Atualiza nome dos arquivos selecionados (patch/fonte via upload real)
+        $('rpo-patch-files')?.addEventListener('change', () => {
+          const fileInput = $('rpo-patch-files');
+          const nameEl = $('rpo-patch-files-name');
+          if (fileInput && nameEl) {
+            const files = Array.from(fileInput.files).map(f => f.name);
+            nameEl.textContent = files.length ? files.join(', ') : 'Nenhum arquivo selecionado';
+          }
+        });
+        // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
+      const savePastasBtn = $('save-pastas-btn');
+      if (savePastasBtn) savePastasBtn.addEventListener('click', () => void savePastasUnificado());
+      // Compat: elementos antigos podem não existir mais
+       const legacyScan = $('scan-btn'); if (legacyScan) legacyScan.addEventListener('click', scan);
+       const legacyDba = $('scan-dba-btn'); if (legacyDba) legacyDba.addEventListener('click', () => void scanSpecial('dbaccess'));
+       const legacyLic = $('scan-lic-btn'); if (legacyLic) legacyLic.addEventListener('click', () => void scanSpecial('license'));
+       const legacyTss = $('scan-tss-btn'); if (legacyTss) legacyTss.addEventListener('click', () => void scanSpecial('tss'));
+       $('path').addEventListener('keydown', (e) => e.key === 'Enter' && scan());
+
+      /* ---------- Ambientes ---------- */
+      $('refresh-btn').addEventListener('click', () => {
+        if ($('path').value.trim()) scan();
+      });
+      $('scan-all-btn').addEventListener('click', () => void scanAll());
+      $('dash-refresh').addEventListener('click', () => {
+        if ($('path').value.trim()) scan();
+      });
+      $('dash-scan').addEventListener('click', () => void scanAll());
+      
+      document.querySelectorAll('.bulk-svc').forEach((btn) => {
+        btn.addEventListener('click', () => void bulkAction(btn.dataset.bulk));
+      });
+      
+      $('env-body').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-service-action]');
+        if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
+        if (e.target.closest('#env-first-scan')) {
+          void scan();
+        }
+      });
+      $('dash-envs').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-service-action]');
+        if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
+      });
+
+      /* ---------- Agendamentos ---------- */
+      $('sched-create').addEventListener('click', () => void createSchedule());
+      $('sched-body').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sched-del]');
+        if (btn) void deleteSchedule(btn.dataset.schedDel);
+      });
+
+      /* ---------- Patch ---------- */
+      $('patch-appserver').addEventListener('change', () => {
+        setPatchAppServer($('patch-appserver').value);
+      });
+      $('patch-inspect').addEventListener('click', () => void inspectPatch());
+      $('patch-apply').addEventListener('click', () => void applyPatch());
+      $('patch-schedule').addEventListener('click', () => void schedulePatch());
+      $('patch-restore').addEventListener('click', () => void restoreBackup());
+      $('patch-path').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') void inspectPatch();
+      });
+
+      /* ---------- Patch ---------- */
+      { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
+      { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
+{ const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
+      $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
+      $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
+      // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
+      const actionApplyOld = $('rpo-apply-old-action');
+      if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
+      /* ---------- Patch Config (Configurações) ---------- */
+      const cfgComp = $('config-rpo-compila');
+      if (cfgComp) cfgComp.addEventListener('change', async () => {
+        const chosen = cfgComp.value;
+        rpoEnv = chosen;
+        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+        await loadRpoConfig(rpoEnv);
+      });
+      const cfgPipelineSave = $('config-pipeline-save');
+      if (cfgPipelineSave) cfgPipelineSave.addEventListener('click', () => void savePipeline());
+      const cfgConexaoSave = $('config-conexao-save');
+      if (cfgConexaoSave) cfgConexaoSave.addEventListener('click', () => void saveConexao());
+      const cfgFerramentasSave = $('config-ferramentas-save');
+      if (cfgFerramentasSave) cfgFerramentasSave.addEventListener('click', () => void saveFerramentas());
+      // compat: botão geral antigo removido
+      const cfgSave = $('config-rpo-save');
+      if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
+      const cfgDiscover = $('config-rpo-discover');
+      if (cfgDiscover) cfgDiscover.addEventListener('click', () => void rpoDiscover());
+      const cfgDetect = $('config-rpo-detect');
+      if (cfgDetect) cfgDetect.addEventListener('click', () => void detectAdvpls());
+      // Sincroniza config checkbox com ação
+      const cfgApplyOld = $('config-rpo-apply-old');
+      if (cfgApplyOld) cfgApplyOld.addEventListener('change', () => { const act = $('rpo-apply-old-action'); if (act) act.checked = cfgApplyOld.checked; });
+      $('rpo-history').addEventListener('click', (e) => {
+        const restartBtn = e.target.closest('[data-rpo-restart]');
+        if (restartBtn) void rpoRestart(restartBtn.dataset.rpoRestart);
+        const btn = e.target.closest('[data-rpo-rollback]');
+        if (btn) void rpoRollback(btn.dataset.rpoRollback);
+      });
+
+      void init().then(()=> { startSchedulePolling(); startServicePolling(); }).catch(()=> { startSchedulePolling(); startServicePolling(); });
+      setTimeout(()=> { startSchedulePolling(); startServicePolling(); }, 5000);
+    
+      // minimalist scroll reveals + stagger
+      (() => {
+        const els = document.querySelectorAll(".hero, .stat-card, .panel, .config-section, .page-head");
+        els.forEach((el, i) => { el.classList.add("reveal"); el.style.setProperty("--index", i); });
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+        }, { threshold: 0.08 });
+        els.forEach(el => io.observe(el));
+        document.querySelectorAll(".stat-grid .stat-card, .quick-grid .quick-card").forEach((el, i) => { el.style.transitionDelay = (i*80)+"ms"; });
+      })();
+
+</script>
+  </body>
+</html>
