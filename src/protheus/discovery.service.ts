@@ -51,11 +51,43 @@ function inferTypeFromIni(file: IniFile): EnvType {
   return 'appserver';
 }
 
+function hasSection(doc: IniFile['document'], name: string): boolean {
+  return Object.keys(doc).some((k) => k.toLowerCase() === name.toLowerCase());
+}
+
+function hasSectionKey(
+  doc: IniFile['document'],
+  section: string,
+  key: string,
+): boolean {
+  const secName = Object.keys(doc).find(
+    (k) => k.toLowerCase() === section.toLowerCase(),
+  );
+  if (!secName) return false;
+  const sec = doc[secName];
+  if (!sec || typeof sec !== 'object') return false;
+  return Object.keys(sec as Record<string, unknown>).some(
+    (k) => k.toLowerCase() === key.toLowerCase() && String((sec as Record<string, unknown>)[k] ?? '').trim() !== '',
+  );
+}
+
 function inferTypeFromDocument(file: IniFile): EnvType {
-  if (file.document['DBAccess']) {
+  const doc = file.document;
+  const hasAppServerMarker =
+    hasSection(doc, 'TCP') ||
+    hasSection(doc, 'LICENSECLIENT') ||
+    hasSectionKey(doc, 'General', 'App_Environment') ||
+    hasSectionKey(doc, 'General', 'InstallPath') ||
+    (hasSection(doc, 'Service') && file.path.toLowerCase().includes('appserver'));
+
+  // Um appserver.ini normalmente tem [DBAccess] embutido só para configurar a
+  // conexão de banco daquele appserver — não significa que o arquivo representa
+  // um serviço DBAccess dedicado. Priorize marcadores de AppServer.
+  if (hasSection(doc, 'DBAccess') && !hasAppServerMarker) {
     return 'dbaccess';
   }
-  if (file.document['License'] || file.document['LSD']) {
+  const hasLicense = hasSection(doc, 'License') || hasSection(doc, 'LSD');
+  if (hasLicense && !hasAppServerMarker) {
     return 'license';
   }
   return 'appserver';
