@@ -411,6 +411,14 @@
         font-size: 10px; font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
         color: var(--muted); background: var(--panel-2); border: 1px solid var(--border);
       }
+      .env-tag-select { min-width: 148px; max-width: 180px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 11.5px; font-family: var(--font-ui); }
+      .env-tag-custom { min-width: 132px; max-width: 160px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 11.5px; font-family: var(--font-ui); }
+      .env-tag-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+      .env-group { margin-bottom: 14px; }
+      .env-group-title { margin: 10px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+      .env-group:first-child .env-group-title { border-top: none; padding-top: 0; margin-top: 0; }
+      .dash-tag-summary { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; font-size: 11.5px; color: var(--muted); }
+      .dash-tag-summary strong { color: var(--text); }
       @media (max-width: 768px) {
         .env-table tbody tr { margin-bottom: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: none; }
         .env-table td { padding: 6px 0; border-color: var(--border); }
@@ -675,6 +683,7 @@
           <div class="stat-card warn"><div class="stat-num" id="stat-pending" aria-live="polite">—</div><div class="stat-label">Com pendência</div></div>
           <div class="stat-card"><div class="stat-num" id="stat-sched" aria-live="polite">—</div><div class="stat-label">Agendamentos</div></div>
         </div>
+        <div id="dash-tag-summary" class="dash-tag-summary hidden" aria-live="polite"></div>
 
         <div class="dash-grid">
           <div class="panel">
@@ -1044,6 +1053,58 @@
       }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
+      /* ---------- Etiqueta de ambiente (Produção/Homologação/Desenvolvimento) ---------- */
+      const ENV_TAG_OPTIONS = ['Produção','Homologação','Desenvolvimento'];
+      const ENV_TAG_PREFIX = 'envTag.';
+      const ENV_TAG_ORDER = { 'Produção': 0, 'Homologação': 1, 'Desenvolvimento': 2 };
+      let envTags = {};
+      function getEnvTag(serviceName) { return envTags[String(serviceName)] || ''; }
+      function getEnvTagDisplay(label) { return label ? String(label) : 'Não classificado'; }
+      function envTagSeverity(label) {
+        if (label === 'Produção') return 'bad';
+        if (label === 'Homologação') return 'warn';
+        if (label === 'Desenvolvimento') return 'ok';
+        return 'neutral';
+      }
+      function envTagSort(a,b) {
+        const ta = getEnvTag(a.serviceName);
+        const tb = getEnvTag(b.serviceName);
+        const oa = ENV_TAG_ORDER.hasOwnProperty(ta) ? ENV_TAG_ORDER[ta] : (ta ? 3 : 99);
+        const ob = ENV_TAG_ORDER.hasOwnProperty(tb) ? ENV_TAG_ORDER[tb] : (tb ? 3 : 99);
+        if (oa !== ob) return oa - ob;
+        if (ta !== tb) return String(ta).localeCompare(String(tb), 'pt-BR');
+        const an = (serviceDisplay(a) || '').toLowerCase();
+        const bn = (serviceDisplay(b) || '').toLowerCase();
+        return an.localeCompare(bn, 'pt-BR');
+      }
+      function refreshEnvTagsFromSettings(allSettings) {
+        const next = {};
+        if (allSettings && typeof allSettings === 'object') {
+          for (const [k,v] of Object.entries(allSettings)) {
+            if (k.startsWith(ENV_TAG_PREFIX)) {
+              const svc = k.slice(ENV_TAG_PREFIX.length);
+              const lab = String(v || '').trim();
+              if (svc) next[svc] = lab;
+            }
+          }
+        }
+        envTags = next;
+      }
+      async function saveEnvTag(serviceName, label) {
+        const svc = String(serviceName);
+        const val = String(label || '').trim();
+        envTags[svc] = val;
+        try {
+          await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: ENV_TAG_PREFIX + svc, value: val }) });
+          if (val) setStatus('Etiqueta de ' + serviceDisplay({serviceName:svc}) + ' → ' + val + '.', 'ok');
+          else setStatus('Etiqueta de ' + serviceDisplay({serviceName:svc}) + ' removida (Não classificado).', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar etiqueta: ' + e.message, 'error');
+        }
+        renderEnvironments();
+        refreshDash();
+      }
+
       /* ---------- Multi-ambiente por INI (SourcePath) ---------- */
       function compilaValue(serviceName, envName) {
         if (!envName) return String(serviceName);
@@ -1397,6 +1458,28 @@
         $('stat-running').textContent = running;
         $('stat-stopped').textContent = stopped;
         $('stat-pending').textContent = pending;
+        // resumo por etiqueta (Produção/Homologação/Desenvolvimento/Não classificado)
+        try {
+          const tagEl = $('dash-tag-summary');
+          if (tagEl) {
+            if (!list.length) { tagEl.classList.add('hidden'); tagEl.innerHTML = ''; }
+            else {
+              const counts = {};
+              for (const e of list) { const t = getEnvTag(e.serviceName) || 'Não classificado'; counts[t] = (counts[t]||0)+1; }
+              const ordered = [];
+              for (const o of ENV_TAG_OPTIONS) if (counts[o]) ordered.push(o);
+              const customs = Object.keys(counts).filter(function(k){return k!=='Não classificado' && !ENV_TAG_OPTIONS.includes(k);}).sort(function(a,b){return String(a).localeCompare(String(b),'pt-BR');});
+              for (const c of customs) ordered.push(c);
+              if (counts['Não classificado']) ordered.push('Não classificado');
+              tagEl.innerHTML = ordered.map(function(l){
+                const sev = envTagSeverity(l==='Não classificado'?'':l);
+                const pillCls = sev==='bad'?'bad':sev==='warn'?'warn':sev==='ok'?'ok':'neutral';
+                return '<span class="pill ' + pillCls + '">' + escapeHtml(l) + '</span><strong>' + counts[l] + '</strong>';
+              }).join('<span style="color:var(--border);">·</span>');
+              tagEl.classList.remove('hidden');
+            }
+          }
+        } catch {}
 
         const envEl = $('dash-envs');
         if (!list.length) {
@@ -1564,15 +1647,23 @@
             '<div class="empty" id="environments-empty" data-empty="env" aria-live="polite">Nenhum ambiente por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
           return;
         }
-el.innerHTML = `
-          <table class="env-table">
-            <thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead>
-            <tbody>
-              ${list.map((env) => {
-                const sev = stateSeverity(env.state);
-                const rowCls =
-                  sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
-                return `
+        const groups = new Map();
+        for (const env of list) {
+          const tag = getEnvTag(env.serviceName) || '';
+          if (!groups.has(tag)) groups.set(tag, []);
+          groups.get(tag).push(env);
+        }
+        const orderedLabels = [];
+        for (const opt of ENV_TAG_OPTIONS) if (groups.has(opt)) orderedLabels.push(opt);
+        const customs = Array.from(groups.keys()).filter(function(k){ return k && !ENV_TAG_OPTIONS.includes(k); }).sort(function(a,b){ return String(a).localeCompare(String(b),'pt-BR'); });
+        for (const c of customs) orderedLabels.push(c);
+        if (groups.has('')) orderedLabels.push('');
+        // fallback if alguma etiqueta não mapeada
+        for (const k of groups.keys()) if (!orderedLabels.includes(k)) orderedLabels.push(k);
+        function rowHtml(env) {
+          const sev = stateSeverity(env.state);
+          const rowCls = sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+          return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
                     <div class="env-name">${escapeHtml(serviceDisplay(env))}</div>
@@ -1580,20 +1671,44 @@ el.innerHTML = `
                   </td>
                   <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
                   <td data-label="Origem">${escapeHtml(env.sourceLabel || '')}</td>
+                  <td data-label="Ambiente">${tagControlHtml(env.serviceName)}</td>
                   <td data-label="Estado"><span id="state-${encodeURIComponent(env.serviceName)}">${pillFor(env.state)}</span></td>
                   <td class="cell-actions" data-label="Ações">${cardActions(env)}</td>
                 </tr>`;
-              }).join('')}
+        }
+        if (orderedLabels.length <= 1) {
+          el.innerHTML = `
+          <table class="env-table">
+            <thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Ambiente</th><th>Estado</th><th>Ações</th></tr></thead>
+            <tbody>
+              ${list.map(rowHtml).join('')}
             </tbody>
           </table>`;
+        } else {
+          el.innerHTML = orderedLabels.map(function(label){
+            const rows = groups.get(label) || [];
+            const title = getEnvTagDisplay(label);
+            const sev = envTagSeverity(label);
+            const pillCls = sev === 'bad' ? 'bad' : sev === 'warn' ? 'warn' : sev === 'ok' ? 'ok' : 'neutral';
+            return '<div class="env-group"><div class="env-group-title"><span class="pill ' + pillCls + '">' + escapeHtml(title) + '</span><span style="color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none;font-size:11px;">' + rows.length + ' serviço(s)</span></div><table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Ambiente</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
+          }).join('');
+        }
 }
       function mergedEnvironments() {
         const list = ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
-        return list.slice().sort(function(a,b){
-          const an = (serviceDisplay(a) || '').toLowerCase();
-          const bn = (serviceDisplay(b) || '').toLowerCase();
-          return an.localeCompare(bn, 'pt-BR');
-        });
+        return list.slice().sort(envTagSort);
+      }
+      function tagControlHtml(serviceName) {
+        const cur = getEnvTag(serviceName);
+        const isCustom = cur && !ENV_TAG_OPTIONS.includes(cur);
+        const selVal = isCustom ? '__custom' : cur;
+        const opts = ['<option value=\"\">Não classificado</option>']
+          .concat(ENV_TAG_OPTIONS.map(function(o){ return '<option value=\"' + escapeHtml(o) + '\"' + (o===cur ? ' selected' : '') + '>' + escapeHtml(o) + '</option>'; }))
+          .concat('<option value=\"__custom\"' + (isCustom ? ' selected' : '') + '>Personalizado…</option>')
+          .join('');
+        const inputVal = isCustom ? escapeHtml(cur) : '';
+        const showInput = isCustom ? '' : ' hidden';
+        return '<div class=\"env-tag-cell\"><select class=\"env-tag-select\" data-tag-service=\"' + escapeHtml(serviceName) + '\" aria-label=\"Ambiente de ' + escapeHtml(serviceName) + '\">' + opts + '</select><input type=\"text\" class=\"env-tag-custom' + showInput + '\" data-tag-custom=\"' + escapeHtml(serviceName) + '\" placeholder=\"Etiqueta\" value=\"' + inputVal + '\" maxlength=\"32\" aria-label=\"Etiqueta personalizada\" /></div>';
       }
 
       function setStatus(msg, cls, opts) {
@@ -2771,6 +2886,7 @@ el.innerHTML = `
           try {
             const res = await fetch('/api/settings');
             _settings = await res.json();
+            try { refreshEnvTagsFromSettings(_settings); } catch {}
             // (a) preenchimento dos campos SEMPRE primeiro — antes de qualquer coisa que possa falhar
             if (_settings.lastDbaPath) $('dba-path').value = _settings.lastDbaPath;
             if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
@@ -2783,6 +2899,8 @@ el.innerHTML = `
             if (_settings.lastRpoEnv) {
               rpoEnv = _settings.lastRpoEnv;
             }
+            try { renderEnvironments(); } catch {}
+            try { refreshDash(); } catch {}
           } catch { /* servidor indisponível — campos permanecem como estavam */ }
           // (b) extensão /api/rpo/config isolada em try/catch PRÓPRIO, separado do bloco acima
           // falha aqui NUNCA impede o preenchimento acima nem aborta init()
@@ -3929,6 +4047,39 @@ el.innerHTML = `
       $('dash-envs').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-service-action]');
         if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
+      });
+      // Etiqueta de ambiente: select + custom input
+      $('env-body').addEventListener('change', (e) => {
+        const sel = e.target.closest('[data-tag-service]');
+        if (sel) {
+          const svc = sel.dataset.tagService;
+          const val = sel.value;
+          if (val === '__custom') {
+            const wrap = sel.parentElement;
+            const inp = wrap ? wrap.querySelector('[data-tag-custom]') : null;
+            if (inp) { inp.classList.remove('hidden'); inp.focus(); inp.select(); }
+            return;
+          }
+          void saveEnvTag(svc, val);
+        }
+        const inp = e.target.closest('[data-tag-custom]');
+        if (inp) {
+          void saveEnvTag(inp.dataset.tagCustom, inp.value.trim());
+        }
+      });
+      $('env-body').addEventListener('keydown', (e) => {
+        const inp = e.target.closest('[data-tag-custom]');
+        if (!inp) return;
+        if (e.key === 'Enter') { e.preventDefault(); void saveEnvTag(inp.dataset.tagCustom, inp.value.trim()); }
+        if (e.key === 'Escape') { inp.value = getEnvTag(inp.dataset.tagCustom); inp.classList.toggle('hidden', !inp.value || ENV_TAG_OPTIONS.includes(inp.value)); }
+      });
+      $('env-body').addEventListener('focusout', (e) => {
+        const inp = e.target.closest('[data-tag-custom]');
+        if (!inp || inp.classList.contains('hidden')) return;
+        // salva ao sair do campo se houver valor custom
+        const cur = getEnvTag(inp.dataset.tagCustom);
+        const val = inp.value.trim();
+        if (val !== cur) void saveEnvTag(inp.dataset.tagCustom, val);
       });
 
       /* ---------- Agendamentos ---------- */
