@@ -2900,12 +2900,7 @@ el.innerHTML = `
            if (discEl) discEl.innerHTML = discHtml;
           const actionsEl = $('rpo-actions');
           if (actionsEl) actionsEl.classList.remove('hidden');
-           setStatus(
-             data.config
-               ? 'Configuração de ' + rpoEnv + ' carregada.'
-               : 'Sem configuração para ' + rpoEnv + '. Defina compila, produção e advpls e salve.',
-             data.config ? 'ok' : 'error', _s,
-           );
+           if (data.config) setStatus('Configuração de ' + rpoEnv + ' carregada.', 'ok', _s);
            await loadRpoHistory();
            await refreshDeployLog();
          } catch (e) {
