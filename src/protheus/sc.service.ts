@@ -26,10 +26,14 @@ export class ScService {
   private readonly logger = new Logger(ScService.name);
 
   async query(serviceName: string): Promise<ScQueryResult> {
+    const normalized = String(serviceName ?? '').trim();
+    if (!normalized) {
+      return { found: false, state: 'UNKNOWN' };
+    }
     try {
       const { stdout } = await execFileAsync(pacaConfig.scExecutable, [
         'query',
-        serviceName,
+        normalized,
       ]);
       return { found: true, state: this.parseState(stdout) };
     } catch (error) {
@@ -38,7 +42,7 @@ export class ScService {
         return { found: false, state: 'UNKNOWN' };
       }
       this.logger.debug(
-        `sc query falhou para "${serviceName}": ${String(error)}`,
+        `sc query falhou para "${normalized}": ${String(error)}`,
       );
       return { found: false, state: 'UNKNOWN' };
     }
@@ -66,12 +70,23 @@ export class ScService {
    * Encontra o nome real de um serviço Windows a partir da pasta onde o
    * executável do componente está instalado (usado quando o nome do serviço
    * no INI não casa com o serviço registrado no Windows).
+   * Lida com:
+   *  - PathName com aspas e argumentos (ex.: "C:\...\appserver.exe" -service)
+   *  - Bin centralizado com arg -config/-ini apontando para a pasta do .ini
+   *    (ex.: C:\...\BIN\appserver.exe -config:C:\...\APPSERVER_X\appserver.ini)
+   *  - Colisão de prefixo (APPSERVER_TESTE vs APPSERVER_TESTE_COMP): exige
+   *    delimitador "\" após o nome da pasta, não substring solta.
    */
   async resolveServiceByPath(folderPath: string): Promise<string | null> {
-    const folder = folderPath.trim().replace(/\\+$/, '').toLowerCase();
+    const folder = folderPath
+      .trim()
+      .replace(/\\+$/, '')
+      .toLowerCase()
+      .replace(/\//g, '\\');
     if (!folder) {
       return null;
     }
+    const folderWithSep = folder + '\\';
     try {
       const { stdout } = await execFileAsync('powershell.exe', [
         '-NoProfile',
@@ -85,8 +100,25 @@ export class ScService {
         if (!item || !item.Name || !item.PathName) {
           continue;
         }
-        const path = String(item.PathName).replace(/"/g, '').toLowerCase();
-        if (path === folder || path.startsWith(folder + '\\')) {
+        const raw = String(item.PathName);
+        const normalized = raw
+          .replace(/"/g, '')
+          .toLowerCase()
+          .replace(/\//g, '\\');
+        // Casos cobertos:
+        // 1) executável direto na pasta: C:\...\APPSERVER_X\appserver.exe [...]
+        // 2) bin compartilhado com arg contendo a pasta: ... -config:C:\...\APPSERVER_X\appserver.ini
+        if (
+          normalized === folder ||
+          normalized.startsWith(folderWithSep) ||
+          normalized.includes(folderWithSep) ||
+          normalized.includes('=' + folder) ||
+          normalized.includes('=' + folderWithSep) ||
+          normalized.includes(':' + folderWithSep)
+        ) {
+          this.logger.log(
+            `Serviço "${item.Name}" casado por caminho: folder="${folder}" PathName="${raw}"`,
+          );
           return String(item.Name);
         }
       }

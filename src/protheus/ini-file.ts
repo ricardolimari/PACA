@@ -52,7 +52,26 @@ export class IniFile {
 
   static async read(path: string): Promise<IniFile> {
     const buffer = await readFile(path);
-    const text = iconv.decode(buffer, 'cp1252');
+    let text: string;
+    // Trata BOM UTF-8 (EF BB BF) que alguns editores gravam mesmo em .ini "CP1252":
+    // se o arquivo começa com BOM, decodifica como UTF-8 sem o BOM; senão CP1252.
+    if (
+      buffer.length >= 3 &&
+      buffer[0] === 0xef &&
+      buffer[1] === 0xbb &&
+      buffer[2] === 0xbf
+    ) {
+      text = buffer.subarray(3).toString('utf8');
+    } else {
+      text = iconv.decode(buffer, 'cp1252');
+      // Quando UTF-8 com BOM foi decodificado como CP1252, vira "ï»¿" no início
+      if (text.startsWith('ï»¿')) {
+        text = text.slice(3);
+      }
+    }
+    if (text.charCodeAt(0) === 0xfeff) {
+      text = text.slice(1);
+    }
     return new IniFile(path, ini.parse(text));
   }
 

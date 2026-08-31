@@ -107,9 +107,21 @@ export class ProtheusDiscoveryService {
       }
 
       const type = inferTypeFromDocument(file);
-      const hasServiceSection =
-        typeof file.document['Service'] === 'object' &&
-        file.document['Service'] !== null;
+      const hasServiceSection = Object.keys(file.document).some(
+        (k) => k.toLowerCase() === 'service',
+      )
+        ? typeof file.document[
+            Object.keys(file.document).find(
+              (k) => k.toLowerCase() === 'service',
+            )!
+          ] ===
+            'object' &&
+          file.document[
+            Object.keys(file.document).find(
+              (k) => k.toLowerCase() === 'service',
+            )!
+          ] !== null
+        : false;
 
       const fileName = iniPath.split(/[\\/]/).pop()?.toLowerCase() ?? '';
       if (
@@ -122,19 +134,30 @@ export class ProtheusDiscoveryService {
         continue;
       }
 
-      // Nome do serviço: tenta o INI primeiro; se não existir no Windows,
-      // resolve pelo caminho do executável na pasta do INI (evita "appserver"
-      // genérico que colapsaria vários AppServers num só).
-      let serviceName =
-        file.get('Service', 'Name') || fileName.replace('.ini', '');
+      // Nome do serviço: tenta o INI primeiro (trim + normaliza); se não
+      // existir no Windows, resolve pelo caminho do executável na pasta do INI
+      // (evita "appserver" genérico que colapsaria vários AppServers num só).
+      // Motivo do fallback ser crítico: alguns .ini têm Name com espaços a mais,
+      // DisplayName copiado no campo Name, ou BOM que quebrou o parse.
+      const rawServiceName = file.get('Service', 'Name');
+      let serviceName = (rawServiceName ?? '').trim() || fileName.replace('.ini', '');
       let query = await this.sc.query(serviceName);
       if (!query.found) {
-        const resolved = await this.sc.resolveServiceByPath(
-          iniPath.split(/[\\/]/).slice(0, -1).join('\\'),
+        const folderForResolve = iniPath.split(/[\\/]/).slice(0, -1).join('\\');
+        this.logger.debug(
+          `sc query não encontrou "${serviceName}" para "${iniPath}", tentando resolveServiceByPath("${folderForResolve}")...`,
         );
+        const resolved = await this.sc.resolveServiceByPath(folderForResolve);
         if (resolved) {
+          this.logger.log(
+            `Fallback por caminho: "${serviceName}" -> "${resolved}" para "${iniPath}"`,
+          );
           serviceName = resolved;
           query = await this.sc.query(resolved);
+        } else {
+          this.logger.debug(
+            `resolveServiceByPath não encontrou serviço para "${folderForResolve}" (ini: "${iniPath}", Name no ini: "${rawServiceName ?? ''}")`,
+          );
         }
       }
 
@@ -204,7 +227,7 @@ export class ProtheusDiscoveryService {
       return null;
     }
 
-    let serviceName = file.get('Service', 'Name') || spec.serviceFallback;
+    let serviceName = (file.get('Service', 'Name') ?? '').trim() || spec.serviceFallback;
     let query = await this.sc.query(serviceName);
     if (!query.found) {
       const resolved = await this.sc.resolveServiceByPath(
