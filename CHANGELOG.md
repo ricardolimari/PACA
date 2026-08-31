@@ -36,6 +36,7 @@
 - fix: selecao de arquivo via upload real, remove dependencia de caminho de disco
 - feat: padroniza feedback em popup nos 4 botões Salvar de Configurações — generaliza showPastasResult para showSaveResult reutilizável (usada pelos 4 botões), mantém setStatus em paralelo e corrige exibição do modal (modal.classList.remove hidden)
 - feat: substitui linha de status fixa por notificações toast — remove #status do topo, cria #toast-stack fixo canto inferior direito (empilhadas, desaparecem sozinhas: 4s neutro/ok, 6s warn, 7s error), cores por severidade, persiste entre páginas sem ficar grudada
+- feat: suporta múltiplos ambientes/RPOs dentro de um único appserver.ini para seleção de compila — descoberta expande seções com SourcePath (`ProtheusEnvironment.rpoEnvironments`), dropdown de compila lista cada combinação serviço×ambiente (`service — Ambiente ENV (RPO: ...)` com flag [padrão]), novo campo `compilaEnvironment` em `RpoConfig` com fallback para `App_Environment`/primeira seção (compatível com configs antigas), `resolveCompila` usa ambiente escolhido para hash/divergência e `advpls` conecta no ambiente certo (`buildScript` com `environment=ENV`)
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

@@ -26,6 +26,8 @@ export interface RpoConfig {
   compilaService: string;
   compilaIni: string;
   compilaServer: string;
+  /** Nome do ambiente (seção com SourcePath) dentro do ini do compila. Vazio = legacy (App_Environment / primeira seção). */
+  compilaEnvironment?: string;
   prodServices: string[];
   prodInis: string[];
   iniServices: Record<string, string>;
@@ -314,6 +316,9 @@ export class RpoDeployService {
         compilaService: String(parsed.compilaService ?? ''),
         compilaIni: String(parsed.compilaIni ?? ''),
         compilaServer: String(parsed.compilaServer ?? 'localhost'),
+        compilaEnvironment: parsed.compilaEnvironment
+          ? String(parsed.compilaEnvironment).trim() || undefined
+          : undefined,
         prodServices: Array.isArray(parsed.prodServices)
           ? parsed.prodServices.map(String)
           : [],
@@ -339,13 +344,16 @@ export class RpoDeployService {
   }
 
   saveConfig(environmentId: string, config: RpoConfig): void {
-    this.settings.set(
-      `rpo.${environmentId}`,
-      JSON.stringify({
-        ...config,
-        advplsArgs: config.advplsArgs?.trim() || DEFAULT_ADVPLS_ARGS,
-      }),
-    );
+    // Normaliza compilaEnvironment vazio -> undefined para compatibilidade
+    const normalized: RpoConfig = {
+      ...config,
+      compilaEnvironment: config.compilaEnvironment?.trim() || undefined,
+      advplsArgs: config.advplsArgs?.trim() || DEFAULT_ADVPLS_ARGS,
+    };
+    if (!normalized.compilaEnvironment)
+      delete (normalized as unknown as Record<string, unknown>)
+        .compilaEnvironment;
+    this.settings.set(`rpo.${environmentId}`, JSON.stringify(normalized));
     this.audit.record({
       actor: 'web-ui',
       action: 'rpo.config',
@@ -354,6 +362,7 @@ export class RpoDeployService {
       detail: {
         compilaService: config.compilaService,
         compilaIni: config.compilaIni,
+        compilaEnvironment: normalized.compilaEnvironment,
         prodServices: config.prodServices,
         prodInis: config.prodInis,
       },
@@ -1232,6 +1241,23 @@ export class RpoDeployService {
     if (sections.length === 0) {
       throw new Error(
         `Nenhuma seção com SourcePath no ini do compila "${cfg.compilaIni}".`,
+      );
+    }
+    // Prioridade 1: ambiente explicitamente escolhido na configuração (novo campo compilaEnvironment)
+    const explicit = cfg.compilaEnvironment?.trim();
+    if (explicit) {
+      const matched = sections.find(
+        (s) => s.name.toLowerCase() === explicit.toLowerCase(),
+      );
+      if (matched) {
+        return {
+          ini: cfg.compilaIni,
+          folder: matched.folder,
+          sectionName: matched.name,
+        };
+      }
+      this.logger.warn(
+        `Ini do compila "${cfg.compilaIni}" não contém a seção ambiente "${explicit}" configurada (${sections.map((s) => s.name).join(', ')}); tentando fallback App_Environment/primeira seção.`,
       );
     }
     if (sections.length === 1) {

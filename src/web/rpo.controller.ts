@@ -46,10 +46,15 @@ export class RpoController {
       throw new BadRequestException('Informe "environmentId".');
     }
     const current = this.rpo.getConfig(environmentId);
+    const rawEnv = body.config?.compilaEnvironment;
     const merged: RpoConfig = {
       compilaService:
         body.config?.compilaService?.trim() ?? current?.compilaService ?? '',
       compilaIni: body.config?.compilaIni?.trim() ?? current?.compilaIni ?? '',
+      compilaEnvironment:
+        typeof rawEnv === 'string'
+          ? rawEnv.trim() || undefined
+          : (current?.compilaEnvironment ?? undefined),
       compilaServer:
         body.config?.compilaServer?.trim() ??
         current?.compilaServer ??
@@ -205,7 +210,6 @@ export class RpoController {
               compilaHash: preview.compilaHash,
             },
           };
-          // eslint-disable-next-line no-empty
         }
       } catch {}
     }
@@ -313,7 +317,6 @@ export class RpoController {
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'files', maxCount: 50 }], {
       storage: diskStorage({
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
         destination: (req: any, file, cb) => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           if (!req.uploadUuid) req.uploadUuid = uuidv4();

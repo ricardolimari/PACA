@@ -1044,6 +1044,46 @@
       }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
+      /* ---------- Multi-ambiente por INI (SourcePath) ---------- */
+      function compilaValue(serviceName, envName) {
+        if (!envName) return String(serviceName);
+        return String(serviceName) + '::' + String(envName);
+      }
+      function parseCompilaValue(val) {
+        const s = String(val || '');
+        const idx = s.indexOf('::');
+        if (idx === -1) return { serviceName: s, envName: '' };
+        return { serviceName: s.slice(0, idx), envName: s.slice(idx + 2) };
+      }
+      function getCompilaOptions() {
+        const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
+        const opts = [];
+        for (const env of binAppServers) {
+          const envs = Array.isArray(env.rpoEnvironments) && env.rpoEnvironments.length ? env.rpoEnvironments : null;
+          const def = env.defaultEnvironment || '';
+          if (envs && envs.length > 1) {
+            for (const re of envs) {
+              const label = serviceDisplay(env) + ' — Ambiente ' + re.name + ' (RPO: ' + re.sourcePath + ')' + (re.isDefault ? ' [padrão]' : '');
+              opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: re.name, sourcePath: re.sourcePath, isDefault: re.isDefault, label, value: compilaValue(env.serviceName, re.name) });
+            }
+          } else if (envs && envs.length === 1) {
+            const re = envs[0];
+            const label = serviceDisplay(env) + '  →  ' + env.binPath + ' — Ambiente ' + re.name + ' (RPO: ' + re.sourcePath + ')';
+            opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: re.name, sourcePath: re.sourcePath, isDefault: re.isDefault, label, value: compilaValue(env.serviceName, re.name) });
+          } else {
+            const envNameFromDef = def || '';
+            const label = serviceDisplay(env) + '  →  ' + env.binPath + (envNameFromDef ? ' — Ambiente ' + envNameFromDef : '');
+            opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: envNameFromDef, sourcePath: '', isDefault: true, label, value: env.serviceName });
+          }
+        }
+        return opts;
+      }
+      function findCompilaEnvOption(value) {
+        if (!value) return null;
+        const opts = getCompilaOptions();
+        return opts.find(o => o.value === value) || opts.find(o => o.serviceName === value) || null;
+      }
+
       /* ---------- Tema claro/escuro ---------- */
       const THEME_KEY = 'paca-theme';
       function applyTheme(theme) {
@@ -1096,13 +1136,17 @@
         if (page === 'dashboard') renderDashboard();
         if (page === 'config') {
           loadSettingsPaths();
-          // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN
+          // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN, expandido por ambiente
           const compEl = $('config-rpo-compila');
           if (compEl && envCache.length && !compEl.options.length) {
-            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+            const copts = getCompilaOptions();
+            const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + copts.map(o => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
             compEl.innerHTML = opts;
-            if (rpoEnv) compEl.value = rpoEnv;
+            if (rpoEnv) {
+              const target = rpoConfig.compilaEnvironment ? compilaValue(rpoEnv, rpoConfig.compilaEnvironment) : rpoEnv;
+              const has = copts.some(o => o.value === target);
+              compEl.value = has ? target : rpoEnv;
+            }
           }
         }
       }
@@ -2767,6 +2811,7 @@ el.innerHTML = `
       const rpoConfig = {
         compilaService: '',
         compilaIni: '',
+        compilaEnvironment: '',
         compilaServer: 'localhost',
         prodServices: [],
         prodInis: [],
@@ -2783,41 +2828,53 @@ el.innerHTML = `
       function fillRpoEnvSelect() { return; }
 
        async function loadRpoConfig(serviceName, opts) {
-         if (serviceName && typeof serviceName === 'object' && serviceName.silent) { opts = serviceName; serviceName = ''; }
-         const _silent = !!(opts && opts.silent);
-         const _s = _silent ? { silent: true } : undefined;
-         const compEl = $('config-rpo-compila');
-         const chosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
-         if (!chosen) { setStatus('Escanee ambientes primeiro.', 'error', _s); return; }
-        rpoEnv = chosen;
-        if (compEl && compEl.value !== rpoEnv) compEl.value = rpoEnv;
-        // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
-        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
-        try {
-          const res = await fetch(
-            '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
-          );
-          const data = await res.json();
-           Object.assign(rpoConfig, data.config || {});
-           rpoConfig.compilaService = rpoEnv;
-           {
-             const comp = envCache.find(e => e.serviceName === rpoEnv);
-             if (comp) rpoConfig.compilaIni = comp.iniPath;
-           }
-            const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-            const compSel = $('config-rpo-compila');
-             const compOptions = binAppServers.length
-              ? '<option value="">— Selecione o AppServer de compilação —</option>' +
-                  binAppServers
-                    .map(
-                      (e) =>
-                        `<option value="${escapeHtml(e.serviceName)}" ${
-                          e.serviceName === rpoEnv ? 'selected' : ''
-                        }>${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
-                    )
-                    .join('')
-              : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
-            if (compSel) compSel.innerHTML = compOptions;
+          if (serviceName && typeof serviceName === 'object' && serviceName.silent) { opts = serviceName; serviceName = ''; }
+          const _silent = !!(opts && opts.silent);
+          const _s = _silent ? { silent: true } : undefined;
+          const compEl = $('config-rpo-compila');
+          const rawChosen = serviceName || (compEl ? compEl.value : '') || rpoEnv;
+          if (!rawChosen) { setStatus('Escanee ambientes primeiro.', 'error', _s); return; }
+          const parsedChosen = parseCompilaValue(rawChosen);
+          const chosenService = parsedChosen.serviceName;
+          const chosenEnv = parsedChosen.envName;
+          rpoEnv = chosenService;
+          // atualiza select para refletir valor composto se houver ambiente
+          if (compEl) {
+            const optsNow = getCompilaOptions();
+            const targetVal = chosenEnv ? compilaValue(chosenService, chosenEnv) : chosenService;
+            const exists = optsNow.some(o => o.value === targetVal);
+            compEl.value = exists ? targetVal : chosenService;
+          }
+         // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
+         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+         try {
+           const res = await fetch(
+             '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
+           );
+           const data = await res.json();
+            Object.assign(rpoConfig, data.config || {});
+            rpoConfig.compilaService = rpoEnv;
+            // Se usuário escolheu ambiente específico, reflete no config; senão mantém o salvo
+            if (chosenEnv) rpoConfig.compilaEnvironment = chosenEnv;
+            {
+              const comp = envCache.find(e => e.serviceName === rpoEnv);
+              if (comp) rpoConfig.compilaIni = comp.iniPath;
+            }
+             const compSel = $('config-rpo-compila');
+             const copts = getCompilaOptions();
+             const savedEnv = rpoConfig.compilaEnvironment || '';
+             const currentSel = savedEnv ? compilaValue(rpoEnv, savedEnv) : rpoEnv;
+             const compOptions = copts.length
+               ? '<option value="">— Selecione o AppServer de compilação —</option>' +
+                   copts.map(o => `<option value="${escapeHtml(o.value)}" ${o.value === currentSel ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')
+               : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+             if (compSel) compSel.innerHTML = compOptions;
+             // garante valor selecionado coerente
+             if (compSel) {
+               const hasSaved = copts.some(o => o.value === currentSel);
+               if (hasSaved) compSel.value = currentSel;
+               else if (chosenEnv) compSel.value = compilaValue(chosenService, chosenEnv);
+             }
             rpoConfig.compilaServer = 'localhost';
             const advplsEl = $('config-rpo-advpls'); if (advplsEl) advplsEl.value = rpoConfig.advplsPath || '';
             const tdsUserEl = $('config-rpo-tds-user'); if (tdsUserEl) tdsUserEl.value = rpoConfig.tdsUser || '';
@@ -2877,7 +2934,10 @@ el.innerHTML = `
 
       function collectRpoConfig() {
         const compilaEl = $('config-rpo-compila');
-        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
+        const raw = compilaEl ? compilaEl.value : '';
+        const parsed = parseCompilaValue(raw);
+        rpoConfig.compilaService = parsed.serviceName;
+        rpoConfig.compilaEnvironment = parsed.envName || '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
         if (compila) rpoConfig.compilaIni = compila.iniPath;
         rpoConfig.compilaServer = 'localhost';
@@ -2934,7 +2994,10 @@ el.innerHTML = `
           return;
         }
         const compilaEl = $('config-rpo-compila');
-        rpoConfig.compilaService = compilaEl ? compilaEl.value : '';
+        const rawPipe = compilaEl ? compilaEl.value : '';
+        const pp = parseCompilaValue(rawPipe);
+        rpoConfig.compilaService = pp.serviceName;
+        rpoConfig.compilaEnvironment = pp.envName || '';
         const compila = envCache.find((e) => e.serviceName === rpoConfig.compilaService);
         if (compila) rpoConfig.compilaIni = compila.iniPath;
         rpoConfig.prodServices = [];
@@ -2957,7 +3020,8 @@ el.innerHTML = `
           }
           Object.assign(rpoConfig, data.config);
           setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
-          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
+          const envSuffix = rpoConfig.compilaEnvironment ? ' — Ambiente ' + rpoConfig.compilaEnvironment : '';
+          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}${envSuffix}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
           await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
         } catch (e) {
           setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');
@@ -3741,17 +3805,23 @@ el.innerHTML = `
            } catch {}
          }
          // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
-         try {
-           fillRpoEnvSelect();
-           const compEl = $('config-rpo-compila');
-           if (compEl && envCache.length && !compEl.options.length) {
-             const binAppServers = envCache.filter(e => e.type === 'appserver' && e.sourceLabel === 'Bin');
-             const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + binAppServers.map(e => `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
-             compEl.innerHTML = opts;
-           }
-           if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
-             if (compEl) compEl.value = rpoEnv;
-             await loadRpoConfig(rpoEnv, _autoSilent);
+          try {
+            fillRpoEnvSelect();
+            const compEl = $('config-rpo-compila');
+            if (compEl && envCache.length && !compEl.options.length) {
+              const copts = getCompilaOptions();
+              const opts = '<option value="">— Selecione o AppServer de compilação —</option>' + copts.map(o => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('') || '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+              compEl.innerHTML = opts;
+            }
+            if (rpoEnv && envCache.some(e => e.serviceName === rpoEnv)) {
+              if (compEl) {
+                const copts2 = getCompilaOptions();
+                const savedEnv = rpoConfig.compilaEnvironment || '';
+                const targetVal = savedEnv ? compilaValue(rpoEnv, savedEnv) : rpoEnv;
+                const has = copts2.some(o => o.value === targetVal);
+                compEl.value = has ? targetVal : rpoEnv;
+              }
+              await loadRpoConfig(compEl ? compEl.value : rpoEnv, _autoSilent);
           } else if (rpoEnv) {
             // Ambiente salvo não existe mais — limpa lastRpoEnv
             rpoEnv = '';
@@ -3897,10 +3967,11 @@ el.innerHTML = `
       /* ---------- Patch Config (Configurações) ---------- */
       const cfgComp = $('config-rpo-compila');
       if (cfgComp) cfgComp.addEventListener('change', async () => {
-        const chosen = cfgComp.value;
-        rpoEnv = chosen;
+        const chosenRaw = cfgComp.value;
+        const parsed = parseCompilaValue(chosenRaw);
+        rpoEnv = parsed.serviceName;
         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
-        await loadRpoConfig(rpoEnv);
+        await loadRpoConfig(chosenRaw);
       });
       const cfgPipelineSave = $('config-pipeline-save');
       if (cfgPipelineSave) cfgPipelineSave.addEventListener('click', () => void savePipeline());

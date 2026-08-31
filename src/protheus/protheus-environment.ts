@@ -72,12 +72,66 @@ export class ProtheusEnvironment {
   }
 
   getConfigValue(section: string, key: string): string | undefined {
-    const s = this.config[section];
-    if (s && typeof s === 'object') {
-      const value = (s as Record<string, unknown>)[key];
-      return typeof value === 'string' ? value : undefined;
+    const lowerSec = section.toLowerCase();
+    const secName = Object.keys(this.config).find(
+      (k) => k.toLowerCase() === lowerSec,
+    );
+    if (!secName) return undefined;
+    const s = this.config[secName];
+    if (!s || typeof s !== 'object') return undefined;
+    const rec = s as Record<string, unknown>;
+    const lowerKey = key.toLowerCase();
+    const keyName = Object.keys(rec).find((k) => k.toLowerCase() === lowerKey);
+    if (!keyName) return undefined;
+    const value = rec[keyName];
+    return typeof value === 'string' ? value : undefined;
+  }
+
+  /**
+   * Todas as seções que representam um ambiente Protheus (heurística: possuem SourcePath).
+   * Cada seção corresponde a um RPO distinto dentro do mesmo appserver.ini.
+   */
+  get rpoEnvironments(): Array<{
+    name: string;
+    sourcePath: string;
+    isDefault: boolean;
+  }> {
+    const result: Array<{
+      name: string;
+      sourcePath: string;
+      isDefault: boolean;
+    }> = [];
+    const defaultEnv = this.getConfigValue(
+      'General',
+      'App_Environment',
+    )?.trim();
+    for (const [sectionName, sectionVal] of Object.entries(this.config)) {
+      if (!sectionVal || typeof sectionVal !== 'object') continue;
+      const rec = sectionVal as Record<string, unknown>;
+      const key = Object.keys(rec).find(
+        (k) => k.toLowerCase() === 'sourcepath',
+      );
+      if (!key) continue;
+      const raw = rec[key];
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      const isDefault = Boolean(
+        defaultEnv && sectionName.toLowerCase() === defaultEnv.toLowerCase(),
+      );
+      result.push({ name: sectionName, sourcePath: raw.trim(), isDefault });
     }
-    return undefined;
+    // Ordena: default primeiro, depois alfabético
+    result.sort((a, b) => {
+      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return result;
+  }
+
+  get defaultEnvironmentName(): string | undefined {
+    const def = this.getConfigValue('General', 'App_Environment')?.trim();
+    if (def) return def;
+    const envs = this.rpoEnvironments;
+    return envs.length ? envs[0].name : undefined;
   }
 
   resolveFromBin(relativeOrAbsolute: string): string {
@@ -100,6 +154,8 @@ export class ProtheusEnvironment {
       serviceDisplayName: this.serviceDisplayName,
       serviceFound: this.serviceFound,
       state: this.stateValue,
+      rpoEnvironments: this.rpoEnvironments,
+      defaultEnvironment: this.defaultEnvironmentName,
     };
   }
 }
