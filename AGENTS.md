@@ -20,6 +20,7 @@ npm run test:e2e       # e2e (test/jest-e2e.json, test/app.e2e-spec.ts)
 - **Config via env** (`src/config/paca.config.ts`): `PACA_PORT` (default 1010), `PACA_DATA_DIR` (default `%PROGRAMDATA%\PACA`), `PACA_DB_PATH`. SQLite (better-sqlite3, WAL) lives at `paca.db` under data dir; tables auto-migrate on startup.
 - Native file picker (`NativePickerService`) spawns `scripts/pick.native.ps1`, which launches a GUI dialog in the **interactive user session** via WTS — fails without an active console session; the panel's browser fallback exists for that case.
 - App serves `src/web/static/index.html`; source fallback path is used if `dist/web/static` is absent.
+- **Limitação de acesso a pastas de perfil de usuário.** O serviço PACA roda como `LocalSystem` e **não tem permissão de leitura** em pastas dentro de perfis de usuário específicos (`C:\Users\<usuario>\OneDrive`, `Documentos`, `Desktop`, etc. daquele perfil). O navegador embutido (`/api/fs/list`) **não tenta contornar** a permissão — pastas sem acesso aparecem na lista com indicação visual de bloqueio (ícone 🔒, texto acinzentado, tooltip "Sem permissão de acesso") em vez de sumirem silenciosamente. Para caminhos que o PACA precisa acessar (ex.: pasta de Includes), use sempre um caminho fora do perfil de usuário (ex.: `C:\TOTVS\...`, `C:\Includes`).
 
 ## Architecture
 

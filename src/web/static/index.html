@@ -501,8 +501,12 @@
       .fs-entry { display:flex;align-items:center;gap:7px;padding:6px 9px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12.5px; }
       .fs-entry:last-child { border-bottom:none; }
       .fs-entry:hover { background: var(--panel-2); }
+      .fs-entry.blocked { opacity:0.55; cursor:not-allowed; }
+      .fs-entry.blocked:hover { background: transparent; }
+      .fs-entry.blocked .fs-name { color: var(--faint); }
       .fs-entry .fs-icon { width:16px;text-align:center;flex:0 0 auto; font-size: 12px; }
       .fs-entry .fs-name { flex:1;word-break:break-all;font-family:var(--font-mono);font-size:11.5px; }
+      .fs-entry .fs-lock { margin-left:6px; color: var(--faint); font-size:11px; flex:0 0 auto; }
       @media (max-width: 900px) {
         body { grid-template-columns: 1fr; }
         .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -1663,10 +1667,14 @@
         function rowHtml(env) {
           const sev = stateSeverity(env.state);
           const rowCls = sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
+          const envList = Array.isArray(env.rpoEnvironments) && env.rpoEnvironments.length
+            ? env.rpoEnvironments.map(function(re){ return re.name; }).join(', ')
+            : '';
+          const envSuffix = envList ? ' - ' + escapeHtml(envList) : '';
           return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
-                    <div class="env-name">${escapeHtml(serviceDisplay(env))}</div>
+                    <div class="env-name">${escapeHtml(serviceDisplay(env))}${envSuffix}</div>
                     <div class="env-meta">${escapeHtml(serviceTechnical(env))} · ${escapeHtml(env.iniPath)}</div>
                   </td>
                   <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
@@ -1868,9 +1876,15 @@
             return;
           }
           $('fs-list').innerHTML = data.entries.map((e) => {
-            const icon = e.isDirectory ? '📁' : '📄';
-            const cls = e.isDirectory ? '' : ' style="color:var(--muted)"';
-            return '<div class="fs-entry" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + (e.isDirectory ? '1' : '0') + '"><span class="fs-icon">' + icon + '</span><span class="fs-name"' + cls + '>' + escapeHtml(e.name) + '</span></div>';
+            const blocked = e.accessible === false;
+            const icon = blocked ? '🔒' : (e.isDirectory ? '📁' : '📄');
+            const cls = blocked ? ' style="color:var(--faint)"' : (e.isDirectory ? '' : ' style="color:var(--muted)"');
+            const blockedCls = blocked ? ' blocked' : '';
+            const title = blocked ? ' title="' + escapeHtml(e.blockedReason || 'Sem permissão de acesso') + '"' : '';
+            const lockExtra = blocked ? '<span class="fs-lock" title="' + escapeHtml(e.blockedReason || 'Sem permissão de acesso') + '">Sem permissão de acesso</span>' : '';
+            const dirFlag = e.isDirectory ? '1' : '0';
+            const blockedFlag = blocked ? '1' : '0';
+            return '<div class="fs-entry' + blockedCls + '" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + dirFlag + '" data-fs-blocked="' + blockedFlag + '"' + title + '><span class="fs-icon">' + icon + '</span><span class="fs-name"' + cls + '>' + escapeHtml(e.name) + '</span>' + lockExtra + '</div>';
           }).join('');
         } catch (e) {
           $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(e.message || String(e)) + '</div>';
@@ -1896,6 +1910,11 @@
           let el = e.target;
           while (el && el !== $('fs-list') && !el.dataset.fsPath) el = el.parentElement;
           if (!el || !el.dataset.fsPath) return;
+          if (el.dataset.fsBlocked === '1') {
+            const reason = el.getAttribute('title') || 'Sem permissão de acesso';
+            setStatus(reason + ': ' + el.dataset.fsPath, 'warn');
+            return;
+          }
           const p = el.dataset.fsPath;
           const isDir = el.dataset.fsDir === '1';
           if (isDir) {

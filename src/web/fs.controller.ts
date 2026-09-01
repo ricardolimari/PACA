@@ -36,7 +36,29 @@ export class FsController {
     if (!target) {
       try {
         const drives = this.listDrives();
-        return { ok: true, path: '', parent: null, drives, entries: drives.map((d) => ({ name: d, isDirectory: true, path: d })) };
+        return {
+          ok: true,
+          path: '',
+          parent: null,
+          drives,
+          entries: drives.map((d) => {
+            let accessible = true;
+            let blockedReason: string | null = null;
+            try {
+              fs.accessSync(d, fs.constants.R_OK);
+            } catch (err: any) {
+              const code = err && err.code ? String(err.code) : '';
+              if (code === 'EACCES' || code === 'EPERM' || /access.*denied/i.test(String(err.message || ''))) {
+                accessible = false;
+                blockedReason = 'Sem permissão de acesso';
+              } else {
+                accessible = false;
+                blockedReason = 'Sem permissão de acesso';
+              }
+            }
+            return { name: d, isDirectory: true, path: d, accessible, blockedReason };
+          }),
+        };
       } catch (e: any) {
         return { ok: false, error: e.message || 'Falha ao listar unidades' };
       }
@@ -58,10 +80,85 @@ export class FsController {
       }
       const parent = path.dirname(dirToList);
       const isRoot = parent === dirToList;
-      const entries = fs.readdirSync(dirToList, { withFileTypes: true }).map((de) => {
+          const rawEntries = fs.readdirSync(dirToList, { withFileTypes: true });
+          const entries = rawEntries.map((de) => {
         const full = path.join(dirToList, de.name);
-        return { name: de.name, isDirectory: de.isDirectory(), path: full };
+        const isDirectory = de.isDirectory();
+        let accessible = true;
+        let blockedReason: string | null = null;
+        if (isDirectory) {
+          try {
+            // Tenta listar a pasta para verificar permissão real de leitura.
+            // accessSync sozinho não detecta EPERM de scandir em alguns ACLs (ex.: deny SYSTEM).
+            fs.readdirSync(full);
+          } catch (err: any) {
+            const code = err && err.code ? String(err.code) : '';
+            if (code === 'EACCES' || code === 'EPERM' || /access.*denied|operation not permitted/i.test(String(err.message || ''))) {
+              accessible = false;
+              blockedReason = 'Sem permissão de acesso';
+            } else {
+              // Qualquer falha de acesso em pasta é tratada como bloqueada para visibilidade,
+              // sem tentar contornar permissão — apenas indica o bloqueio.
+              accessible = false;
+              blockedReason = 'Sem permissão de acesso';
+              this.logger.debug(`Acesso negado para "${full}": ${err.message}`);
+            }
+          }
+        }
+        return { name: de.name, isDirectory, path: full, accessible, blockedReason };
       });
+          // Pastas de perfil de usuário podem ser ocultadas da enumeração quando o serviço
+          // roda como LocalSystem (ex.: OneDrive em C:\Users\<usuario>). Se o diretório
+          // listado é um perfil de usuário, verifica explicitamente por OneDrive e outras
+          // pastas comuns que existam mas foram omitidas pelo readdir, e as adiciona como
+          // bloqueadas/visíveis sem tentar contornar a permissão.
+          try {
+            const lower = dirToList.toLowerCase();
+            const isUserProfile = /^c:\\users\\[^\\]+$/i.test(dirToList) || lower.endsWith('\\users') === false && /^c:\\users\\/i.test(lower) && dirToList.split(path.sep).length === 3;
+            // Heurística simples: se dirToList é C:\Users\<nome>, checa OneDrive
+            if (/^C:\\Users\\[^\\]+$/i.test(dirToList)) {
+              const hiddenCandidates = ['OneDrive', 'OneDrive - TOTVS', 'Documentos', 'Desktop', 'Downloads'];
+              for (const cand of hiddenCandidates) {
+                const candPath = path.join(dirToList, cand);
+                const existing = entries.find((e) => e.name.toLowerCase() === cand.toLowerCase());
+                if (existing) {
+                  // OneDrive pode aparecer como arquivo (isDirectory=false) para LocalSystem devido a reparse point;
+                  // para o navegador em modo pasta, force isDirectory=true para que apareça na lista.
+                  if (!existing.isDirectory) {
+                    existing.isDirectory = true;
+                    // Reavalia acessibilidade já que agora será exibido em modo pasta
+                    try {
+                      fs.readdirSync(candPath);
+                      existing.accessible = true;
+                      existing.blockedReason = null;
+                    } catch {
+                      existing.accessible = false;
+                      existing.blockedReason = 'Sem permissão de acesso';
+                    }
+                  }
+                  continue;
+                }
+                try {
+                  if (fs.existsSync(candPath)) {
+                    // Se existe mas não apareceu no readdir, foi ocultada por permissão/listagem
+                    let candAccessible = true;
+                    try {
+                      fs.readdirSync(candPath);
+                    } catch {
+                      candAccessible = false;
+                    }
+                    entries.push({
+                      name: cand,
+                      isDirectory: true,
+                      path: candPath,
+                      accessible: candAccessible,
+                      blockedReason: candAccessible ? null : 'Sem permissão de acesso',
+                    });
+                  }
+                } catch {}
+              }
+            }
+          } catch {}
       // Filter for mode
       let filtered = entries;
       if (!fileMode) {
