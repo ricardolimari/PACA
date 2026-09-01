@@ -1170,8 +1170,6 @@
         envTags[svc] = val;
         try {
           await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: ENV_TAG_PREFIX + svc, value: val }) });
-          if (val) setStatus('Etiqueta de ' + serviceDisplay({serviceName:svc}) + ' → ' + val + '.', 'ok');
-          else setStatus('Etiqueta de ' + serviceDisplay({serviceName:svc}) + ' removida (Não classificado).', 'ok');
         } catch (e) {
           setStatus('Erro ao salvar etiqueta: ' + e.message, 'error');
         }
@@ -1849,7 +1847,7 @@
         if (mode === 'folder') return openFsModal(inputId, mode, multi);
         const input = $(inputId);
         const startPath = input.value.trim() || '';
-        setStatus('Abrindo seletor do Windows...', '');
+        setStatus('Abrindo seletor do Windows...', '', { silent: true });
         try {
           const res = await fetch('/api/browse', {
             method: 'POST',
@@ -1859,7 +1857,6 @@
           const data = await res.json();
           if (data.ok && data.native && !data.cancelled && data.path) {
             input.value = data.path;
-            setStatus('Selecionado: ' + data.path, 'ok');
             return true;
           }
           // Seletor nativo falhou (ex.: sem sessão interativa no servidor) — usa navegador do painel
@@ -2113,7 +2110,6 @@
           const input = $(fsState.inputId);
           if (input && fsState.currentPath) {
             input.value = fsState.currentPath;
-            setStatus('Selecionado: ' + fsState.currentPath, 'ok');
           }
           closeFsModal();
         });
@@ -2139,7 +2135,7 @@
           } else {
             if (fsState.mode === 'file') {
               const input = $(fsState.inputId);
-              if (input) { input.value = p; setStatus('Selecionado: ' + p, 'ok'); }
+              if (input) { input.value = p; }
               closeFsModal();
             }
           }
@@ -2218,7 +2214,6 @@
         const buttons = card ? card.querySelectorAll('button') : [];
         buttons.forEach((b) => (b.disabled = true));
         const label = ACTION_LABEL[action] || action;
-        setStatus(`${label} de ${decodeURIComponent(serviceName)}...`);
         showProgress(`${label} ${decodeURIComponent(serviceName)}...`);
         try {
           const res = await fetch(
@@ -2296,7 +2291,6 @@
           const svc = encodeURIComponent(env.serviceName);
           const name = serviceDisplay(env);
           showProgress(`${label} ${name} (${done + 1}/${total})...`, (done / total) * 100);
-          setStatus(`${label} ${name} (${done + 1}/${total})...`);
           try {
             const res = await fetch(`/api/environments/${svc}/${action}`, {
               method: 'POST',
@@ -2970,7 +2964,6 @@
         function progress(msg) {
           step++;
           showProgress(msg, (step / totalSteps) * 100);
-          setStatus(msg, '');
         }
         // 1. Bin
         const binPath = $('path').value.trim();
@@ -3104,14 +3097,15 @@
          if (btn) btn.disabled = false;
        }
 
-      async function scanAll() {
-        setStatus('Escaneando tudo…', '');
+       async function scanAll() {
+        const _autoSilent = { silent: true };
         showProgress('Escaneando tudo…', 0);
         try {
-          if ($('path').value.trim()) await scan();
-          await scanSpecial('dbaccess');
-          await scanSpecial('license');
-          if ($('tss-path').value.trim()) await scanSpecial('tss');
+          if ($('path').value.trim()) await scan(_autoSilent);
+          await scanSpecial('dbaccess', _autoSilent);
+          await scanSpecial('license', _autoSilent);
+          if ($('tss-path').value.trim()) await scanSpecial('tss', _autoSilent);
+          setStatus(`Varredura geral concluída: ${mergedEnvironments().length} ambiente(s).`, 'ok');
         } finally {
           hideProgress();
         }
@@ -3395,7 +3389,6 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          setStatus('Definições de Compilação de ' + rpoEnv + ' salvas.', 'ok');
           const envSuffix = rpoConfig.compilaEnvironment ? ' — Ambiente ' + rpoConfig.compilaEnvironment : '';
           const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}${envSuffix}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
           await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
@@ -3425,7 +3418,6 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          setStatus('Conexão Protheus de ' + rpoEnv + ' salva.', 'ok');
           const detail = `Servidor: ${rpoConfig.compilaServer || 'localhost'}\nUsuário: ${rpoConfig.tdsUser || '(não informado)'}\nSenha: ${rpoConfig.tdsPsw ? '••••••••' : '(vazia)'}`;
           await showSaveResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
         } catch (e) {
@@ -3451,7 +3443,6 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          setStatus('Ferramentas de ' + rpoEnv + ' salvas.', 'ok');
           const detailF = `advpls: ${rpoConfig.advplsPath || '(vazio — usará o embarcado)'}`;
           await showSaveResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
         } catch (e) {
@@ -3701,7 +3692,7 @@
         if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; }
         if (detailsEl) detailsEl.open = false;
         // Upload files
-        setStatus('Enviando arquivos para o servidor...', '');
+        setStatus('Enviando arquivos para o servidor...', '', { silent: true });
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let patchPaths = [];
         try {
@@ -3715,13 +3706,13 @@
             throw new Error(data.error || 'Falha no upload');
           }
           patchPaths = data.paths;
-          setStatus('Arquivos enviados. Iniciando deploy...', '');
+          setStatus('Arquivos enviados. Iniciando deploy...', '', { silent: true });
         } catch (e) {
           setStatus('Erro no upload: ' + e.message, 'error');
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
           return;
         }
-        setStatus('Deploy em andamento (pode levar alguns minutos)...', '');
+        setStatus('Deploy em andamento (pode levar alguns minutos)...', '', { silent: true });
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let seenStamp = null;
         let seenBytes = 0;
@@ -3820,7 +3811,7 @@
             }
             if (data.started) {
               deployStarted = true;
-              setStatus('Deploy iniciado em background. Acompanhe a saída do deploy (polling)...', '');
+              setStatus('Deploy iniciado em background. Acompanhe a saída do deploy (polling)...', '', { silent: true });
               // Poll atéBusy liberar — inclui restarts de appservers
               let polls = 0;
               let lastBusy = true;
@@ -3994,7 +3985,7 @@
           return;
         }
         // Upload files for scheduled deploy
-        setStatus('Enviando arquivos para o servidor...', '');
+        setStatus('Enviando arquivos para o servidor...', '', { silent: true });
         let patchPaths = [];
         try {
           const formData = new FormData();
@@ -4007,7 +3998,7 @@
             throw new Error(data.error || 'Falha no upload');
           }
           patchPaths = data.paths;
-          setStatus('Arquivos enviados. Agendando deploy...', '');
+          setStatus('Arquivos enviados. Agendando deploy...', '', { silent: true });
         } catch (e) {
           setStatus('Erro no upload: ' + e.message, 'error');
           return;
@@ -4175,10 +4166,10 @@
            await scanSpecial('dbaccess', _autoSilent);
            await scanSpecial('license', _autoSilent);
            if ($('tss-path').value.trim()) await scanSpecial('tss', _autoSilent);
-           try {
-             const total = mergedEnvironments().length;
-             if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok');
-           } catch {}
+            try {
+              const total = mergedEnvironments().length;
+              if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok', _autoSilent);
+            } catch {}
          }
          // Opção B: após auto-scan, restaura lastRpoEnv via AppServer de compilação único
           try {
