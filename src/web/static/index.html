@@ -1124,16 +1124,16 @@
           const def = env.defaultEnvironment || '';
           if (envs && envs.length > 1) {
             for (const re of envs) {
-              const label = serviceDisplay(env) + ' - Ambiente: ' + re.name + (re.isDefault ? ' [padrão]' : '');
+              const label = serviceDisplay(env) + ' - ' + re.name + (re.isDefault ? ' [padrão]' : '');
               opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: re.name, sourcePath: re.sourcePath, isDefault: re.isDefault, label, value: compilaValue(env.serviceName, re.name) });
             }
           } else if (envs && envs.length === 1) {
             const re = envs[0];
-            const label = serviceDisplay(env) + ' - Ambiente: ' + re.name;
+            const label = serviceDisplay(env) + ' - ' + re.name;
             opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: re.name, sourcePath: re.sourcePath, isDefault: re.isDefault, label, value: compilaValue(env.serviceName, re.name) });
           } else {
             const envNameFromDef = def || '';
-            const label = envNameFromDef ? serviceDisplay(env) + ' - Ambiente: ' + envNameFromDef : serviceDisplay(env);
+            const label = envNameFromDef ? serviceDisplay(env) + ' - ' + envNameFromDef : serviceDisplay(env);
             opts.push({ serviceName: env.serviceName, iniPath: env.iniPath, envName: envNameFromDef, sourcePath: '', isDefault: true, label, value: env.serviceName });
           }
         }
@@ -3003,10 +3003,10 @@
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
             const prodHtml = envCache
               .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
-             .map(
+              .map(
                 (e) => {
                   const envName = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
-                  const label = envName ? serviceDisplay(e) + ' - Ambiente: ' + envName : serviceDisplay(e);
+                  const label = envName ? serviceDisplay(e) + ' - ' + envName : serviceDisplay(e);
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
                     <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
                     <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(label)}</span>
