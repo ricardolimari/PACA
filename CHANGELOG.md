@@ -15,7 +15,7 @@
 - fix: indica pastas sem permissão no navegador embutido (ícone 🔒, texto acinzentado) em vez de sumirem silenciosamente (`src/web/fs.controller.ts`)
 - fix: atualiza dropdown de compila automaticamente após salvar pastas em Configurações — `savePastasUnificado()` agora chama `fillRpoEnvSelect()` com `getCompilaOptions()` preservando seleção existente, sem precisar escanear em outra página (`src/web/static/index.html:3182` / `3076`)
 
-## [não lançado]
+## [0.4.27] - 2026-09-01
 - fix: revisao geral de toasts, aparecem so em acao explicita relevante — remove "Selecionado: ..." (campo ja e confirmacao visual), silencia etapas internas de savePastasUnificado (progress/escaneando/dbaccess adicionado) mantendo so popup final, silencia intermediarios de scanAll/bulk/rpoDeploy e sucessos ja cobertos por popup (Pipeline/Conexao/Ferramentas), mantem todo erro e acoes pontuais (start/stop/restart, patch, rollback, agendamento) — `src/web/static/index.html`
 - fix: silencia toasts da rotina automática de inicialização (init/scan) — setStatus ganha flag {silent:true} (erros ainda aparecem), auto-scan mostra no máximo um resumo único "Ambientes carregados: N encontrado(s)" em vez de 7-8 balões empilhados
 - style: reverte visual para estado pre-skills, preserva funcionalidades — restaura :root (cores #2dd4bf, radius 10/14/20, shadows, espaços) e densidade base (body 14px/236px/radial, main 22/30/40, config-section 28px/16px) mantendo toast, popups dos 4 Salvar, trava concorrente e histórico de RPO
