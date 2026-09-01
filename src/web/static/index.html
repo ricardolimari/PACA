@@ -498,15 +498,60 @@
       .confirm-detail.neutral { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
       .confirm-detail.error { background: var(--danger-bg); border-color: rgba(239,68,68,0.22); color: var(--critical); }
       .confirm-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 2px; }
-      .fs-entry { display:flex;align-items:center;gap:7px;padding:6px 9px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12.5px; }
+      .fs-entry { display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12.5px; }
       .fs-entry:last-child { border-bottom:none; }
       .fs-entry:hover { background: var(--panel-2); }
       .fs-entry.blocked { opacity:0.55; cursor:not-allowed; }
       .fs-entry.blocked:hover { background: transparent; }
       .fs-entry.blocked .fs-name { color: var(--faint); }
-      .fs-entry .fs-icon { width:16px;text-align:center;flex:0 0 auto; font-size: 12px; }
+      .fs-entry .fs-icon { width:18px;height:18px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;color:var(--accent); }
+      .fs-entry .fs-icon svg { width:16px;height:16px; }
+      .fs-entry .fs-icon.folder { color:#eab308; }
+      .fs-entry .fs-icon.file { color:var(--muted); }
+      .fs-entry .fs-icon.blocked { color:var(--faint); }
       .fs-entry .fs-name { flex:1;word-break:break-all;font-family:var(--font-mono);font-size:11.5px; }
       .fs-entry .fs-lock { margin-left:6px; color: var(--faint); font-size:11px; flex:0 0 auto; }
+      /* Explorer — modal naveg. servidor */
+      #fs-modal .modal-box.fs-explorer { width:min(880px,96vw); max-height:88vh; padding:0; overflow:hidden; gap:0; }
+      .fs-explorer-head { display:flex; align-items:center; gap:8px; padding:12px 14px 10px; border-bottom:1px solid var(--border); }
+      .fs-explorer-head h2 { font-size:13.5px; font-weight:650; }
+      .fs-explorer-head .fs-head-badge { margin-left:auto; font-family:var(--font-mono); font-size:10px; color:var(--faint); background:var(--panel-2); border:1px solid var(--border); padding:2px 6px; border-radius:999px; }
+      .fs-toolbar { display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--panel-2); border-bottom:1px solid var(--border); }
+      .fs-nav-btns { display:flex; gap:4px; flex:0 0 auto; }
+      .fs-nav-btn { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; background:var(--panel); border:1px solid var(--border); border-radius:6px; color:var(--text); cursor:pointer; padding:0; }
+      .fs-nav-btn:hover:not(:disabled) { background:var(--panel-2); border-color:var(--border-2); }
+      .fs-nav-btn:disabled { opacity:0.38; cursor:default; }
+      .fs-nav-btn svg { width:14px; height:14px; }
+      .fs-breadcrumb { flex:1; display:flex; align-items:center; gap:2px; background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:3px 6px; min-height:30px; overflow:auto; white-space:nowrap; scrollbar-width:thin; }
+      .fs-breadcrumb::-webkit-scrollbar { height:4px; }
+      .fs-crumb { display:inline-flex; align-items:center; gap:4px; background:transparent; border:1px solid transparent; color:var(--muted); font-family:var(--font-ui); font-size:12px; font-weight:500; padding:3px 7px; border-radius:5px; cursor:pointer; white-space:nowrap; }
+      .fs-crumb:hover { background:var(--panel-2); color:var(--text); border-color:var(--border); }
+      .fs-crumb.active { color:var(--text); font-weight:600; background:var(--panel-2); border-color:var(--border); }
+      .fs-crumb-sep { color:var(--faint); font-size:11px; padding:0 1px; user-select:none; }
+      .fs-explorer-body { display:flex; flex:1; min-height:380px; max-height:56vh; overflow:hidden; }
+      .fs-sidebar { width:200px; flex:0 0 200px; background:var(--panel-2); border-right:1px solid var(--border); padding:8px 6px; display:flex; flex-direction:column; gap:1px; overflow:auto; }
+      .fs-side-section { font-size:10px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:var(--faint); padding:10px 8px 4px; }
+      .fs-side-section:first-child { padding-top:4px; }
+      .fs-side-item { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:6px; font-size:12.5px; color:var(--muted); cursor:pointer; border:1px solid transparent; text-align:left; width:100%; background:transparent; font-family:var(--font-ui); }
+      .fs-side-item:hover { background:var(--panel); color:var(--text); border-color:var(--border); }
+      .fs-side-item.active { background:var(--accent-dim); color:var(--text); border-color:rgba(45,212,191,0.22); }
+      .fs-side-item .side-ico { width:16px; height:16px; flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; }
+      .fs-side-item .side-ico svg { width:14px; height:14px; }
+      .fs-side-item .side-label { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+      .fs-main { flex:1; display:flex; flex-direction:column; overflow:hidden; background:var(--panel); }
+      .fs-list-header { display:grid; grid-template-columns:1fr auto; gap:8px; padding:6px 10px; font-size:10px; font-weight:600; letter-spacing:0.05em; text-transform:uppercase; color:var(--faint); background:var(--panel-2); border-bottom:1px solid var(--border); }
+      .fs-list { flex:1; overflow:auto; }
+      .fs-explorer-foot { display:flex; gap:8px; justify-content:space-between; align-items:center; padding:10px 12px; border-top:1px solid var(--border); background:var(--panel); }
+      .fs-explorer-foot .left { display:flex; gap:6px; align-items:center; }
+      .fs-explorer-foot .right { display:flex; gap:8px; }
+      .fs-empty { padding:18px; text-align:center; color:var(--muted); font-size:12.5px; }
+      @media (max-width: 640px) {
+        #fs-modal .modal-box.fs-explorer { width:100vw; max-width:100vw; border-radius:0; max-height:100vh; height:100vh; }
+        .fs-explorer-body { flex-direction:column; max-height:none; }
+        .fs-sidebar { width:100%; flex:0 0 auto; max-height:140px; border-right:none; border-bottom:1px solid var(--border); flex-direction:row; flex-wrap:wrap; padding:6px; }
+        .fs-side-section { width:100%; }
+        .fs-side-item { width:auto; flex:0 0 auto; }
+      }
       @media (max-width: 900px) {
         body { grid-template-columns: 1fr; }
         .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -1015,16 +1060,41 @@
     </div>
 
      <div id="fs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fs-title">
-       <div class="modal-box" style="width:min(720px,95vw);max-height:85vh;">
-         <h2 class="confirm-title" id="fs-title"><span id="fs-title-text">Navegar no servidor</span><span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--faint)" id="fs-mode-badge"></span></h2>
-         <div id="fs-current-path" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);background:var(--panel-2);padding:6px 8px;border-radius:6px;border:1px solid var(--border);word-break:break-all;"></div>
-         <div id="fs-breadcrumb" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);margin:6px 0;"></div>
-         <div id="fs-list" style="border:1px solid var(--border);border-radius:8px;max-height:50vh;overflow:auto;background:var(--panel);"></div>
-         <div class="confirm-foot" style="margin-top:8px;">
-           <button id="fs-up" class="ghost small" title="Voltar ao diretório pai">⬆ Voltar</button>
-           <div style="flex:1"></div>
-           <button id="fs-cancel" class="ghost">Cancelar</button>
-           <button id="fs-select" class="danger" title="Selecionar a pasta atual">Selecionar esta pasta</button>
+       <div class="modal-box fs-explorer">
+         <div class="fs-explorer-head">
+           <h2 class="confirm-title" id="fs-title"><span id="fs-title-text">Navegar no servidor</span></h2>
+           <span class="fs-head-badge" id="fs-mode-badge"></span>
+         </div>
+         <div class="fs-toolbar">
+           <div class="fs-nav-btns">
+             <button id="fs-back" class="fs-nav-btn" title="Voltar" aria-label="Voltar">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+             </button>
+             <button id="fs-forward" class="fs-nav-btn" title="Avançar" aria-label="Avançar">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+             </button>
+             <button id="fs-up" class="fs-nav-btn" title="Subir um nível" aria-label="Subir um nível">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+             </button>
+           </div>
+           <div id="fs-breadcrumb" class="fs-breadcrumb" aria-label="Barra de endereço"></div>
+         </div>
+         <div class="fs-explorer-body">
+           <nav class="fs-sidebar" id="fs-sidebar" aria-label="Atalhos"></nav>
+           <div class="fs-main">
+             <div class="fs-list-header"><span>Nome</span><span style="text-align:right; font-family:var(--font-mono); font-size:10px;">Tipo</span></div>
+             <div id="fs-list" class="fs-list"></div>
+             <div id="fs-current-path" class="hidden" aria-hidden="true"></div>
+           </div>
+         </div>
+         <div class="fs-explorer-foot">
+           <div class="left">
+             <span id="fs-status" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);"></span>
+           </div>
+           <div class="right">
+             <button id="fs-cancel" class="ghost">Cancelar</button>
+             <button id="fs-select" class="danger" title="Selecionar a pasta atual">Selecionar esta pasta</button>
+           </div>
          </div>
        </div>
      </div>
@@ -1802,15 +1872,23 @@
         }
       }
 
-      // --- Navegador embutido (para acesso remoto) ---
-      let fsState = { inputId: null, mode: 'folder', currentPath: '', parent: null };
+      // --- Navegador embutido (para acesso remoto) — estilo Explorer ---
+      const FS_ICONS = {
+        folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>',
+        file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+        drive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="8" rx="1"/><rect x="3" y="12" width="18" height="8" rx="1"/><path d="M7 8h.01"/><path d="M7 16h.01"/></svg>',
+        computer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M9 20h6"/><path d="M12 16v4"/></svg>',
+        lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+      };
+      let fsState = { inputId: null, mode: 'folder', currentPath: '', parent: null, history: [], historyIndex: -1, drives: [] };
+      let fsShortcuts = [];
+      let fsShortcutsLoaded = false;
       async function isLocalAccess() {
         try {
           const res = await fetch('/api/fs/detect');
           const data = await res.json();
           return !!data.isLocal;
         } catch {
-          // fallback: hostname localhost/127.0.0.1 => local
           const h = window.location.hostname;
           return h === 'localhost' || h === '127.0.0.1' || h === '::1';
         }
@@ -1821,6 +1899,88 @@
         if (isLocal) return nativeBrowse(inputId, mode, multi);
         return openFsModal(inputId, mode, multi);
       }
+      async function loadFsShortcuts() {
+        if (fsShortcutsLoaded) return fsShortcuts;
+        try {
+          const res = await fetch('/api/settings');
+          const s = await res.json();
+          const list = [];
+          if (s.lastBinPath) list.push({ label: 'Pasta bin (Protheus)', path: s.lastBinPath, kind: 'bin' });
+          if (s.lastDbaPath) list.push({ label: 'DBAccess', path: s.lastDbaPath, kind: 'dbaccess' });
+          if (s.lastLicensePath) list.push({ label: 'License Server', path: s.lastLicensePath, kind: 'license' });
+          if (s.lastTssPath) list.push({ label: 'TSS', path: s.lastTssPath, kind: 'tss' });
+          // includes via rpo config of lastRpoEnv
+          if (s.lastRpoEnv) {
+            try {
+              const rc = await fetch('/api/rpo/config?environmentId=' + encodeURIComponent(s.lastRpoEnv)).then(r=>r.json());
+              if (rc && rc.config && rc.config.includesDir) list.push({ label: 'Includes', path: rc.config.includesDir, kind: 'includes' });
+            } catch {}
+          }
+          fsShortcuts = list.filter(x=>x.path);
+          fsShortcutsLoaded = true;
+        } catch { fsShortcuts = []; }
+        return fsShortcuts;
+      }
+      function renderFsSidebar(currentPath) {
+        const nav = $('fs-sidebar');
+        if (!nav) return;
+        const cur = (currentPath || '').toLowerCase();
+        const isRoot = !currentPath;
+        let html = '';
+        html += '<div class="fs-side-section">Acesso rápido</div>';
+        const compActive = isRoot ? ' active' : '';
+        html += '<button class="fs-side-item' + compActive + '" data-fs-side="" title="Este Computador"><span class="side-ico">' + FS_ICONS.computer + '</span><span class="side-label">Este Computador</span></button>';
+        const drivesToShow = (fsState.drives && fsState.drives.length) ? fsState.drives : ['C:\\'];
+        for (const d of drivesToShow) {
+          const dl = d.toLowerCase();
+          const isActive = !isRoot && (cur === dl.slice(0,-1) || cur === dl || cur.startsWith(dl.toLowerCase()));
+          const active = isActive ? ' active' : '';
+          html += '<button class="fs-side-item' + active + '" data-fs-side="' + escapeHtml(d) + '" title="' + escapeHtml(d) + '"><span class="side-ico">' + FS_ICONS.drive + '</span><span class="side-label">' + escapeHtml(d) + '</span></button>';
+        }
+        if (fsShortcuts && fsShortcuts.length) {
+          html += '<div class="fs-side-section">Atalhos PACA</div>';
+          for (const sc of fsShortcuts) {
+            const scLower = String(sc.path).toLowerCase();
+            const active = cur && (cur === scLower || cur.startsWith(scLower + '\\') || cur.startsWith(scLower)) ? ' active' : '';
+            const ico = sc.kind === 'includes' ? FS_ICONS.folder : FS_ICONS.folder;
+            html += '<button class="fs-side-item' + active + '" data-fs-side="' + escapeHtml(sc.path) + '" title="' + escapeHtml(sc.path) + '"><span class="side-ico">' + ico + '</span><span class="side-label">' + escapeHtml(sc.label) + '</span></button>';
+          }
+        }
+        nav.innerHTML = html;
+      }
+      function updateFsNavButtons() {
+        const back = $('fs-back');
+        const fwd = $('fs-forward');
+        const up = $('fs-up');
+        if (back) back.disabled = fsState.historyIndex <= 0;
+        if (fwd) fwd.disabled = fsState.historyIndex < 0 || fsState.historyIndex >= fsState.history.length - 1;
+        if (up) up.disabled = !fsState.parent;
+      }
+      function fsPushHistory(path) {
+        const p = path || '';
+        // evita duplicar consecutivo
+        if (fsState.history[fsState.historyIndex] === p) return;
+        // truncates forward
+        if (fsState.historyIndex < fsState.history.length - 1) {
+          fsState.history = fsState.history.slice(0, fsState.historyIndex + 1);
+        }
+        fsState.history.push(p);
+        fsState.historyIndex = fsState.history.length - 1;
+      }
+      async function loadFsDrives() {
+        if (fsState.drives.length) return fsState.drives;
+        try {
+          const res = await fetch('/api/fs/list?path=');
+          const data = await res.json();
+          if (data && data.drives && Array.isArray(data.drives)) {
+            fsState.drives = data.drives;
+          } else if (data && data.entries) {
+            const ds = data.entries.filter(e=>/^[A-Z]:\\$/i.test(e.path)).map(e=>e.path);
+            if (ds.length) fsState.drives = ds;
+          }
+        } catch {}
+        return fsState.drives;
+      }
       function openFsModal(inputId, mode, multi = false) {
         fsState.inputId = inputId;
         fsState.mode = mode === 'file' ? 'file' : 'folder';
@@ -1829,65 +1989,102 @@
         $('fs-mode-badge').textContent = fsState.mode === 'file' ? 'arquivo' : 'pasta';
         $('fs-select').textContent = fsState.mode === 'file' ? 'Selecionar arquivo' : 'Selecionar esta pasta';
         $('fs-select').style.display = fsState.mode === 'folder' ? '' : 'none';
+        // reset history on open
+        fsState.history = [];
+        fsState.historyIndex = -1;
         $('fs-modal').classList.remove('hidden');
-        fsLoad(start);
+        Promise.all([loadFsShortcuts(), loadFsDrives()]).then(()=> renderFsSidebar(start));
+        fsLoad(start, true);
       }
       function closeFsModal() {
         $('fs-modal').classList.add('hidden');
         fsState.inputId = null;
       }
-      async function fsLoad(targetPath) {
-        $('fs-list').innerHTML = '<div class="empty">Carregando…</div>';
-        $('fs-current-path').textContent = targetPath || 'Unidades';
+      function renderFsBreadcrumb(currentPath) {
+        const bc = $('fs-breadcrumb');
+        if (!bc) return;
+        if (!currentPath) {
+          bc.innerHTML = '<button class="fs-crumb active" data-fs-bc="" title="Este Computador"><span style="display:inline-flex;vertical-align:middle;margin-right:4px;">' + FS_ICONS.computer + '</span>Este Computador</button>';
+          return;
+        }
+        let html = '';
+        html += '<button class="fs-crumb" data-fs-bc="" title="Este Computador">Este Computador</button>';
+        html += '<span class="fs-crumb-sep">›</span>';
+        const parts = currentPath.split('\\').filter(Boolean);
+        let accum = '';
+        parts.forEach((p, i) => {
+          if (i === 0 && /^[A-Z]:$/i.test(p)) accum = p + '\\';
+          else accum = accum ? accum + '\\' + p : p;
+          const isLast = i === parts.length - 1;
+          const cls = isLast ? 'fs-crumb active' : 'fs-crumb';
+          html += '<button class="' + cls + '" data-fs-bc="' + escapeHtml(accum) + '" title="' + escapeHtml(accum) + '">' + escapeHtml(p) + '</button>';
+          if (!isLast) html += '<span class="fs-crumb-sep">›</span>';
+        });
+        bc.innerHTML = html;
+      }
+      async function fsLoad(targetPath, addToHistory = true) {
+        const listEl = $('fs-list');
+        const curEl = $('fs-current-path');
+        const statusEl = $('fs-status');
+        if (listEl) listEl.innerHTML = '<div class="fs-empty">Carregando…</div>';
+        if (curEl) curEl.textContent = targetPath || '';
+        if (statusEl) statusEl.textContent = targetPath ? targetPath : 'Este Computador';
+        renderFsBreadcrumb('');
+        updateFsNavButtons();
         try {
           const qs = 'path=' + encodeURIComponent(targetPath || '') + '&mode=' + encodeURIComponent(fsState.mode);
           const res = await fetch('/api/fs/list?' + qs);
           const data = await res.json();
           if (!data.ok) {
-            $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(data.error || 'falha') + '</div>';
+            if (listEl) listEl.innerHTML = '<div class="fs-empty">Erro: ' + escapeHtml(data.error || 'falha') + '</div>';
             fsState.currentPath = targetPath || '';
             fsState.parent = data.parent || null;
+            if (curEl) curEl.textContent = fsState.currentPath;
+            if (statusEl) statusEl.textContent = fsState.currentPath || 'Este Computador';
+            renderFsBreadcrumb(fsState.currentPath);
+            if (data.drives) fsState.drives = data.drives;
+            renderFsSidebar(fsState.currentPath);
+            updateFsNavButtons();
             return;
           }
           fsState.currentPath = data.path || targetPath || '';
           fsState.parent = data.parent || null;
-          $('fs-current-path').textContent = fsState.currentPath || 'Unidades';
-          // breadcrumb
-          const bc = $('fs-breadcrumb');
-          if (fsState.currentPath) {
-            const parts = fsState.currentPath.split('\\').filter(Boolean);
-            let accum = '';
-            // handle drive prefix like C:
-            const isDrive = /^[A-Z]:\\?$/i.test(fsState.currentPath);
-            if (parts.length) {
-              bc.innerHTML = parts.map((p, i) => {
-                // reconstruct path up to i
-                if (i === 0 && /^[A-Z]:$/i.test(p)) accum = p + '\\';
-                else accum = accum ? accum + '\\' + p : p;
-                // keep trailing \ for drive
-                const disp = p || fsState.currentPath;
-                return '<a href="#" data-fs-bc="' + escapeHtml(accum) + '" style="color:var(--accent);text-decoration:none;">' + escapeHtml(disp) + '</a>';
-              }).join(' <span style="color:var(--faint)">›</span> ');
-            } else bc.textContent = fsState.currentPath;
-          } else bc.textContent = 'Unidades disponíveis';
-          $('fs-up').disabled = !fsState.parent;
+          if (curEl) curEl.textContent = fsState.currentPath || '';
+          if (statusEl) statusEl.textContent = fsState.currentPath || 'Este Computador';
+          if (data.drives) fsState.drives = data.drives;
+          // drives at root are in data.entries when path='' ; also data.drives
+          if (!targetPath && data.drives) fsState.drives = data.drives;
+          else if (data.entries && !fsState.drives.length) {
+            // try to infer drives from entries that look like C:\
+            const maybeDrives = data.entries.filter(e=>/^[A-Z]:\\$/i.test(e.path)).map(e=>e.path);
+            if (maybeDrives.length) fsState.drives = maybeDrives;
+          }
+          renderFsBreadcrumb(fsState.currentPath);
+          renderFsSidebar(fsState.currentPath);
+          if (addToHistory) fsPushHistory(fsState.currentPath);
+          updateFsNavButtons();
           if (!data.entries || !data.entries.length) {
-            $('fs-list').innerHTML = '<div class="empty">' + (fsState.mode === 'file' ? 'Nenhum arquivo/pasta aqui.' : 'Nenhuma pasta aqui.') + '</div>';
+            if (listEl) listEl.innerHTML = '<div class="fs-empty">' + (fsState.mode === 'file' ? 'Nenhum arquivo ou pasta aqui.' : 'Nenhuma pasta aqui.') + '</div>';
             return;
           }
-          $('fs-list').innerHTML = data.entries.map((e) => {
+          if (listEl) listEl.innerHTML = data.entries.map((e) => {
             const blocked = e.accessible === false;
-            const icon = blocked ? '🔒' : (e.isDirectory ? '📁' : '📄');
-            const cls = blocked ? ' style="color:var(--faint)"' : (e.isDirectory ? '' : ' style="color:var(--muted)"');
+            const isDir = !!e.isDirectory;
+            let iconHtml = '';
+            let iconCls = 'fs-icon';
+            if (blocked) { iconHtml = FS_ICONS.lock; iconCls += ' blocked'; }
+            else if (isDir) { iconHtml = FS_ICONS.folder; iconCls += ' folder'; }
+            else { iconHtml = FS_ICONS.file; iconCls += ' file'; }
             const blockedCls = blocked ? ' blocked' : '';
             const title = blocked ? ' title="' + escapeHtml(e.blockedReason || 'Sem permissão de acesso') + '"' : '';
-            const lockExtra = blocked ? '<span class="fs-lock" title="' + escapeHtml(e.blockedReason || 'Sem permissão de acesso') + '">Sem permissão de acesso</span>' : '';
-            const dirFlag = e.isDirectory ? '1' : '0';
+            const lockExtra = blocked ? '<span class="fs-lock" title="' + escapeHtml(e.blockedReason || 'Sem permissão de acesso') + '">🔒 Sem permissão</span>' : '';
+            const dirFlag = isDir ? '1' : '0';
             const blockedFlag = blocked ? '1' : '0';
-            return '<div class="fs-entry' + blockedCls + '" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + dirFlag + '" data-fs-blocked="' + blockedFlag + '"' + title + '><span class="fs-icon">' + icon + '</span><span class="fs-name"' + cls + '>' + escapeHtml(e.name) + '</span>' + lockExtra + '</div>';
+            const typeLabel = isDir ? 'Pasta' : 'Arquivo';
+            return '<div class="fs-entry' + blockedCls + '" data-fs-path="' + escapeHtml(e.path) + '" data-fs-dir="' + dirFlag + '" data-fs-blocked="' + blockedFlag + '"' + title + '><span class="' + iconCls + '">' + iconHtml + '</span><span class="fs-name">' + escapeHtml(e.name) + '</span><span style="font-family:var(--font-mono);font-size:10px;color:var(--faint);margin-left:auto;flex:0 0 auto;">' + typeLabel + '</span>' + lockExtra + '</div>';
           }).join('');
         } catch (e) {
-          $('fs-list').innerHTML = '<div class="empty">Erro: ' + escapeHtml(e.message || String(e)) + '</div>';
+          if (listEl) listEl.innerHTML = '<div class="fs-empty">Erro: ' + escapeHtml(e.message || String(e)) + '</div>';
         }
       }
       // --- Fs modal interactions ---
@@ -1896,7 +2093,21 @@
         if (!fsModal) return;
         fsModal.addEventListener('click', (e) => { if (e.target === fsModal) closeFsModal(); });
         $('fs-cancel')?.addEventListener('click', closeFsModal);
-        $('fs-up')?.addEventListener('click', () => { if (fsState.parent) fsLoad(fsState.parent); else fsLoad(''); });
+        $('fs-back')?.addEventListener('click', () => {
+          if (fsState.historyIndex > 0) {
+            fsState.historyIndex--;
+            const p = fsState.history[fsState.historyIndex];
+            fsLoad(p, false);
+          }
+        });
+        $('fs-forward')?.addEventListener('click', () => {
+          if (fsState.historyIndex < fsState.history.length - 1) {
+            fsState.historyIndex++;
+            const p = fsState.history[fsState.historyIndex];
+            fsLoad(p, false);
+          }
+        });
+        $('fs-up')?.addEventListener('click', () => { if (fsState.parent) fsLoad(fsState.parent, true); else fsLoad('', true); });
         $('fs-select')?.addEventListener('click', () => {
           if (fsState.mode !== 'folder') return;
           const input = $(fsState.inputId);
@@ -1905,6 +2116,12 @@
             setStatus('Selecionado: ' + fsState.currentPath, 'ok');
           }
           closeFsModal();
+        });
+        $('fs-sidebar')?.addEventListener('click', (e) => {
+          const btn = e.target.closest?.('[data-fs-side]');
+          if (!btn) return;
+          const p = btn.dataset.fsSide || '';
+          fsLoad(p, true);
         });
         $('fs-list')?.addEventListener('click', (e) => {
           let el = e.target;
@@ -1918,7 +2135,7 @@
           const p = el.dataset.fsPath;
           const isDir = el.dataset.fsDir === '1';
           if (isDir) {
-            fsLoad(p);
+            fsLoad(p, true);
           } else {
             if (fsState.mode === 'file') {
               const input = $(fsState.inputId);
@@ -1928,8 +2145,8 @@
           }
         });
         $('fs-breadcrumb')?.addEventListener('click', (e) => {
-          const a = e.target.closest?.('[data-fs-bc]');
-          if (a && a.dataset.fsBc) { e.preventDefault(); fsLoad(a.dataset.fsBc); }
+          const btn = e.target.closest?.('[data-fs-bc]');
+          if (btn && btn.dataset.fsBc !== undefined) { e.preventDefault(); fsLoad(btn.dataset.fsBc, true); }
         });
         document.addEventListener('keydown', (e) => {
           if (e.key === 'Escape' && fsModal && !fsModal.classList.contains('hidden')) closeFsModal();
