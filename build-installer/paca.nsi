@@ -224,18 +224,39 @@ Section "Instalar PACA" SEC_MAIN
 SectionEnd
 
 Section "Uninstall"
-  ; Para e remove o serviço primeiro
+  SetRegView 64
+  ; Para e remove o serviço primeiro — falhas aqui NUNCA abortam a desinstalação
   DetailPrint "Removendo serviço Windows 'PACA'..."
   nsExec::ExecToLog '"$INSTDIR\scripts\remove-service.cmd" "$INSTDIR"'
+  Pop $0
+  ; Fallback direto via sc.exe — garante remoção mesmo se nssm.exe/script
+  ; já não existir, foi manipulado manualmente ou o serviço está em estado inesperado
+  nsExec::ExecToLog 'sc.exe stop PACA'
+  Pop $0
+  nsExec::ExecToLog 'sc.exe delete PACA'
+  Pop $0
 
   ; --- Remove regra de firewall (fallback) ---
   DetailPrint "Removendo regra de firewall..."
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PACA Web Panel"'
   Pop $0
 
-  ; Remove registros
+  ; --- Remove registros — SEMPRE executa, independente de falhas anteriores ---
+  ; O instalador grava em 64-bit (SetRegView 64); sem SetRegView o desinstalador
+  ; tentaria apagar em WOW6432Node e deixaria a chave real órfã em
+  ; "Programas e Recursos" (sem ícone). Remove nas duas visões para robustez
+  ; contra resíduos de instalações antigas e garante que a limpeza final ocorra
+  ; mesmo se passos anteriores falharem ou o serviço já não existir.
+  DetailPrint "Removendo registros de desinstalação..."
+  SetRegView 64
   DeleteRegKey HKLM "${UNINST_KEY}"
+  SetRegView 32
+  DeleteRegKey HKLM "${UNINST_KEY}"
+  SetRegView 64
   DeleteRegKey HKLM "Software\PACA"
+  SetRegView 32
+  DeleteRegKey HKLM "Software\PACA"
+  SetRegView 64
 
   ; Remove arquivos
   RMDir /r "$INSTDIR\app"

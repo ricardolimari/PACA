@@ -5,6 +5,9 @@
 - fix: remove palavra `Ambiente:` do rótulo de compila/produção — troca ` - Ambiente: ENV` por ` - ENV` (`src/web/static/index.html:1127`)
 - feat: adiciona etiqueta de ambiente (Produção/Homologação/Desenvolvimento) por serviço — `ENV_TAG_OPTIONS`, `envTagSort`, ordenação Produção → Homologação → Desenvolvimento, pills coloridas e `dash-tag-summary` no dashboard (`src/web/static/index.html`)
 
+## [0.4.26] - 2026-09-01
+- fix: garante remoção completa da entrada em "Programas e Recursos" ao desinstalar — `Section "Uninstall"` agora usa `SetRegView 64` + `DeleteRegKey` nas duas visões (64/32), corrige `Pop $0` faltante após `nsExec` do `remove-service.cmd`, adiciona fallback `sc.exe stop/delete PACA` e garante que `DeleteRegKey HKLM "...\Uninstall\PACA"` sempre execute mesmo se serviço já não existir ou `nssm.exe` estiver ausente (`build-installer/paca.nsi:226`)
+
 ## [não lançado]
 - fix: adiciona espaço após vírgula na lista de ambientes múltiplos — `App_Environment` com `LIMA_EXCLUSIVO,COMPILA` agora exibido como `LIMA_EXCLUSIVO, COMPILA` (backend `defaultEnvironmentName` normaliza com `split(',').join(', ')` e frontend de produção com fallback defensivo) (`src/protheus/protheus-environment.ts:132` / `src/web/static/index.html:3244`)
 - fix: corrige classificação appserver vs dbaccess quando ini tem seção DBAccess embutida — `inferTypeFromDocument()` agora só classifica como `dbaccess`/`license` quando não há marcadores de AppServer (`[TCP]`, `[General] App_Environment/InstallPath`, `[LICENSECLIENT]` ou `[Service]` em caminho appserver), evitando que `appserver.ini` com `[DBAccess]` seja filtrado do dropdown de compilação (`src/protheus/discovery.service.ts:54`)
