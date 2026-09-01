@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.25] - 2026-09-01
+- fix: simplifica rótulos do AppServer de compilação e lista de produção — remove caminho bin e RPO do texto visível, formato agora `serviceDisplay - nomeDoAmbiente` (ex.: `02 - TOTVS | Appserver Compila - LIMA_COMP`) (`src/web/static/index.html:1119` `getCompilaOptions` / produção)
+- fix: remove palavra `Ambiente:` do rótulo de compila/produção — troca ` - Ambiente: ENV` por ` - ENV` (`src/web/static/index.html:1127`)
+- feat: adiciona etiqueta de ambiente (Produção/Homologação/Desenvolvimento) por serviço — `ENV_TAG_OPTIONS`, `envTagSort`, ordenação Produção → Homologação → Desenvolvimento, pills coloridas e `dash-tag-summary` no dashboard (`src/web/static/index.html`)
+
 ## [não lançado]
 - fix: corrige classificação appserver vs dbaccess quando ini tem seção DBAccess embutida — `inferTypeFromDocument()` agora só classifica como `dbaccess`/`license` quando não há marcadores de AppServer (`[TCP]`, `[General] App_Environment/InstallPath`, `[LICENSECLIENT]` ou `[Service]` em caminho appserver), evitando que `appserver.ini` com `[DBAccess]` seja filtrado do dropdown de compilação (`src/protheus/discovery.service.ts:54`)
 - fix: diagnóstico e correção de AppServer não detectado na varredura — trata BOM UTF-8 em `appserver.ini` (`src/protheus/ini-file.ts:53`), normaliza `Service Name` com `trim()` e detecção case-insensitive de `[Service]` (`src/protheus/discovery.service.ts:110`), e robustece `resolveServiceByPath` para `PathName` com argumentos `-config:` e bin compartilhado com checagem por delimitador `\` evitando colisão `APPSERVER_TESTE` vs `APPSERVER_TESTE_COMP` (`src/protheus/sc.service.ts:70`)
