@@ -3241,7 +3241,8 @@
               .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
               .map(
                 (e) => {
-                  const envName = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
+                  const envNameRaw = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
+                  const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
                   const label = envName ? serviceDisplay(e) + ' - ' + envName : serviceDisplay(e);
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
                     <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />

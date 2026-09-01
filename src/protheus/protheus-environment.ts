@@ -129,7 +129,7 @@ export class ProtheusEnvironment {
 
   get defaultEnvironmentName(): string | undefined {
     const def = this.getConfigValue('General', 'App_Environment')?.trim();
-    if (def) return def;
+    if (def) return def.split(',').map((s) => s.trim()).filter(Boolean).join(', ');
     const envs = this.rpoEnvironments;
     return envs.length ? envs[0].name : undefined;
   }
