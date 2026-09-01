@@ -3073,8 +3073,9 @@
           } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
         } else { skipped++; details.push('Includes: pulado (vazio)'); step++; }
 
-         hideProgress();
-         refreshDash();
+          try { fillRpoEnvSelect(); } catch {}
+          hideProgress();
+          refreshDash();
          let title, body, variant;
          if (attempted === 0) {
            title = 'Nada a salvar';
@@ -3179,7 +3180,29 @@
         includesDir: '',
         applyOldProgram: false,
       };
-      function fillRpoEnvSelect() { return; }
+      function fillRpoEnvSelect() {
+        const sel = $('config-rpo-compila');
+        if (!sel) return;
+        const prev = sel.value;
+        const copts = getCompilaOptions();
+        sel.innerHTML = copts.length
+          ? '<option value="">— Selecione o AppServer de compilação —</option>' +
+              copts.map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('')
+          : '<option value="">Nenhum AppServer na pasta BIN escaneado</option>';
+        sel.disabled = false;
+        if (prev && copts.some((o) => o.value === prev)) {
+          sel.value = prev;
+          return;
+        }
+        if (rpoEnv) {
+          const target = rpoConfig.compilaEnvironment ? compilaValue(rpoEnv, rpoConfig.compilaEnvironment) : rpoEnv;
+          if (copts.some((o) => o.value === target)) { sel.value = target; return; }
+          if (copts.some((o) => o.serviceName === rpoEnv)) { sel.value = rpoEnv; return; }
+        }
+        if (prev && copts.some((o) => o.serviceName === parseCompilaValue(prev).serviceName)) {
+          sel.value = copts.find((o) => o.serviceName === parseCompilaValue(prev).serviceName).value;
+        }
+      }
 
        async function loadRpoConfig(serviceName, opts) {
           if (serviceName && typeof serviceName === 'object' && serviceName.silent) { opts = serviceName; serviceName = ''; }
