@@ -3255,7 +3255,7 @@
           const prodSet = new Set(rpoConfig.prodInis || []);
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
             const prodHtml = envCache
-              .filter((e) => e.type === 'appserver' && e.serviceName !== compilaForFilter)
+              .filter((e) => e.serviceName !== compilaForFilter && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0)
               .map(
                 (e) => {
                   const envNameRaw = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
