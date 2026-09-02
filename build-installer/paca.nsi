@@ -1,7 +1,7 @@
+﻿Unicode true
 ; PACA - Protheus Administration & Control Agent
 ; Instalador NSIS (GUI, sem console, requer admin)
 
-Unicode true
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
@@ -10,7 +10,7 @@ Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "out\PACA-Setup-0.4.27.exe"
+OutFile "out\PACA-Setup-0.4.28.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -192,7 +192,7 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.27"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.28"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'

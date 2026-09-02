@@ -15,6 +15,10 @@
 - fix: indica pastas sem permissão no navegador embutido (ícone 🔒, texto acinzentado) em vez de sumirem silenciosamente (`src/web/fs.controller.ts`)
 - fix: atualiza dropdown de compila automaticamente após salvar pastas em Configurações — `savePastasUnificado()` agora chama `fillRpoEnvSelect()` com `getCompilaOptions()` preservando seleção existente, sem precisar escanear em outra página (`src/web/static/index.html:3182` / `3076`)
 
+## [0.4.28] - 2026-09-02
+- fix: lista de produção inclui qualquer ambiente com RPO, não só type=appserver — critério trocado de `type === 'appserver'` para presença de `rpoEnvironments.length > 0` (SourcePath), inclui REST/portal/etc. com RPO próprio e exclui License/DBAccess/TSS sem RPO (`src/web/static/index.html:3258`)
+- fix: corrige mojibake no instalador NSIS ("instalaÃ§Ã£o" / "serÃ¡") — regrava `build-installer/paca.nsi` como UTF-8 com BOM com `Unicode true` na primeira linha, para que o `makensis` interprete acentos diretamente no script sem correções string-por-string; `makensis` agora loga `(UTF8)` e todas as telas (boas-vindas, licença, escolha de pasta, porta, instalação) exibem acentos corretos (`build-installer/paca.nsi:1`)
+
 ## [0.4.27] - 2026-09-01
 - fix: revisao geral de toasts, aparecem so em acao explicita relevante — remove "Selecionado: ..." (campo ja e confirmacao visual), silencia etapas internas de savePastasUnificado (progress/escaneando/dbaccess adicionado) mantendo so popup final, silencia intermediarios de scanAll/bulk/rpoDeploy e sucessos ja cobertos por popup (Pipeline/Conexao/Ferramentas), mantem todo erro e acoes pontuais (start/stop/restart, patch, rollback, agendamento) — `src/web/static/index.html`
 - fix: silencia toasts da rotina automática de inicialização (init/scan) — setStatus ganha flag {silent:true} (erros ainda aparecem), auto-scan mostra no máximo um resumo único "Ambientes carregados: N encontrado(s)" em vez de 7-8 balões empilhados
