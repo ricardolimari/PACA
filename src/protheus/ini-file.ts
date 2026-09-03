@@ -94,4 +94,61 @@ export class IniFile {
     }
     return undefined;
   }
+
+  /** Busca uma chave em qualquer seção (case-insensitive para seção e chave). */
+  getFromAnySection(key: string): string | undefined {
+    const lowerKey = key.toLowerCase();
+    for (const secName of Object.keys(this.document)) {
+      const sec = this.document[secName];
+      if (!sec || typeof sec !== 'object') continue;
+      for (const k of Object.keys(sec as Record<string, unknown>)) {
+        if (k.toLowerCase() === lowerKey) {
+          const v = (sec as Record<string, unknown>)[k];
+          if (v !== undefined && v !== null) return String(v);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private static stripOuterQuotes(value: string): string {
+    let v = value.trim();
+    if (
+      (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+      (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+    ) {
+      v = v.slice(1, -1).trim();
+    }
+    return v;
+  }
+
+  /** Nome do serviço: prioridade para [Service] Name, fallback SERVICE_NAME em qualquer seção. */
+  getServiceName(): string | undefined {
+    const direct = this.get('Service', 'Name');
+    if (direct !== undefined && direct.trim() !== '') {
+      return IniFile.stripOuterQuotes(direct);
+    }
+    const alt = this.getFromAnySection('SERVICE_NAME');
+    if (alt !== undefined && alt.trim() !== '') {
+      return IniFile.stripOuterQuotes(alt);
+    }
+    return undefined;
+  }
+
+  /** DisplayName do serviço: prioridade para [Service] DisplayName, fallback SERVICE_DISPLAY_NAME em qualquer seção. */
+  getServiceDisplayName(): string | undefined {
+    const direct = this.get('Service', 'DisplayName');
+    if (direct !== undefined && direct.trim() !== '') {
+      return IniFile.stripOuterQuotes(direct);
+    }
+    const alt = this.getFromAnySection('SERVICE_DISPLAY_NAME');
+    if (alt !== undefined && alt.trim() !== '') {
+      return IniFile.stripOuterQuotes(alt);
+    }
+    return undefined;
+  }
+
+  hasService(): boolean {
+    return this.getServiceName() !== undefined;
+  }
 }

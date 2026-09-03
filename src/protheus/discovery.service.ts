@@ -139,29 +139,15 @@ export class ProtheusDiscoveryService {
       }
 
       const type = inferTypeFromDocument(file);
-      const hasServiceSection = Object.keys(file.document).some(
-        (k) => k.toLowerCase() === 'service',
-      )
-        ? typeof file.document[
-            Object.keys(file.document).find(
-              (k) => k.toLowerCase() === 'service',
-            )!
-          ] ===
-            'object' &&
-          file.document[
-            Object.keys(file.document).find(
-              (k) => k.toLowerCase() === 'service',
-            )!
-          ] !== null
-        : false;
+      const hasServiceInfo = file.hasService();
 
       const fileName = iniPath.split(/[\\/]/).pop()?.toLowerCase() ?? '';
       if (
-        !hasServiceSection &&
+        !hasServiceInfo &&
         !KNOWN_INI_NAMES.includes(fileName.replace('.ini', ''))
       ) {
         this.logger.debug(
-          `Ignorando "${iniPath}": sem seção [Service] e nome fora da lista conhecida.`,
+          `Ignorando "${iniPath}": sem seção [Service]/SERVICE_NAME e nome fora da lista conhecida.`,
         );
         continue;
       }
@@ -171,7 +157,8 @@ export class ProtheusDiscoveryService {
       // (evita "appserver" genérico que colapsaria vários AppServers num só).
       // Motivo do fallback ser crítico: alguns .ini têm Name com espaços a mais,
       // DisplayName copiado no campo Name, ou BOM que quebrou o parse.
-      const rawServiceName = file.get('Service', 'Name');
+      // Prioridade: [Service] Name/DisplayName, fallback SERVICE_NAME/SERVICE_DISPLAY_NAME em qualquer seção.
+      const rawServiceName = file.getServiceName();
       let serviceName = (rawServiceName ?? '').trim() || fileName.replace('.ini', '');
       let query = await this.sc.query(serviceName);
       if (!query.found) {
@@ -212,7 +199,7 @@ export class ProtheusDiscoveryService {
       usedNames.add(uniqueName);
       serviceName = uniqueName;
 
-      const displayName = file.get('Service', 'DisplayName');
+      const displayName = file.getServiceDisplayName();
       const environment = new ProtheusEnvironment({
         iniPath,
         serviceName,
@@ -259,7 +246,7 @@ export class ProtheusDiscoveryService {
       return null;
     }
 
-    let serviceName = (file.get('Service', 'Name') ?? '').trim() || spec.serviceFallback;
+    let serviceName = (file.getServiceName() ?? '').trim() || spec.serviceFallback;
     let query = await this.sc.query(serviceName);
     if (!query.found) {
       const resolved = await this.sc.resolveServiceByPath(
@@ -274,7 +261,7 @@ export class ProtheusDiscoveryService {
     const environment = new ProtheusEnvironment({
       iniPath,
       serviceName,
-      serviceDisplayName: file.get('Service', 'DisplayName'),
+      serviceDisplayName: file.getServiceDisplayName(),
       type: spec.type,
       config: file.document,
     });
