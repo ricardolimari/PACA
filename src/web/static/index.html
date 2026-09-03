@@ -3254,22 +3254,56 @@
             const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
-            const prodHtml = envCache
+            let prodHtml = envCache
               .filter((e) => e.serviceName !== compilaForFilter && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0)
               .map(
                 (e) => {
                   const envNameRaw = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
                   const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
                   const label = envName ? serviceDisplay(e) + ' - ' + envName : serviceDisplay(e);
+                  const isChecked = prodSet.has(e.iniPath) || [...prodSet].some(function(p){ return p === e.iniPath || p.startsWith(e.iniPath + '::'); });
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
-                    <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${prodSet.has(e.iniPath) ? 'checked' : ''} />
+                    <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${isChecked ? 'checked' : ''} />
                     <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(label)}</span>
                   </label>`;
                 }
-             )
-              .join('') || '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
-           const prodList = $('config-rpo-prod-list');
-           if (prodList) prodList.innerHTML = prodHtml;
+              )
+              .join('');
+            // Ambientes irmãos no mesmo .ini do compila (mesmo serviço, SourcePath distinto)
+            const compilaObj = envCache.find(function(e){ return e.serviceName === compilaForFilter; });
+            if (compilaObj && Array.isArray(compilaObj.rpoEnvironments) && compilaObj.rpoEnvironments.length > 1) {
+              let chosenName = (rpoConfig.compilaEnvironment || '').trim();
+              if (!chosenName) {
+                const defRaw = compilaObj.defaultEnvironment || '';
+                chosenName = defRaw ? defRaw.split(',')[0].trim() : (compilaObj.rpoEnvironments[0] ? compilaObj.rpoEnvironments[0].name : '');
+              }
+              const chosenLower = chosenName.toLowerCase();
+              const chosenRe = compilaObj.rpoEnvironments.find(function(r){ return r.name.toLowerCase() === chosenLower; });
+              const siblings = compilaObj.rpoEnvironments.filter(function(r){
+                if (r.name.toLowerCase() === chosenLower) return false;
+                if (chosenRe && r.sourcePath.trim().toLowerCase() === chosenRe.sourcePath.trim().toLowerCase()) return false;
+                return true;
+              });
+              if (siblings.length) {
+                const siblingHtml = siblings.map(function(re){
+                  const suffixKey = compilaObj.iniPath + '::' + re.name;
+                  const isCheckedSibling = prodSet.has(suffixKey) || prodSet.has(compilaObj.iniPath);
+                  const label = serviceDisplay(compilaObj) + ' \u2014 Ambiente: ' + re.name + ' (mesmo servi\u00e7o do compila)';
+                  return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);border:1px dashed var(--border);padding:6px 8px;border-radius:6px;background:var(--panel-2);">
+                    <input type="checkbox" data-prod="${escapeHtml(suffixKey)}" data-sibling-env="${escapeHtml(re.name)}" ${isCheckedSibling ? 'checked' : ''} />
+                    <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(label)}</span>
+                    <span style="font-size:11px;color:var(--faint);font-family:var(--font-mono);">RPO: ${escapeHtml(re.sourcePath)}</span>
+                  </label>`;
+                }).join('');
+                if (siblingHtml) {
+                  const prefix = prodHtml ? prodHtml : '';
+                  prodHtml = prefix + `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);"><div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Ambientes no mesmo servi\u00e7o do compila:</div>${siblingHtml}</div>`;
+                }
+              }
+            }
+            if (!prodHtml) prodHtml = '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
+            const prodList = $('config-rpo-prod-list');
+            if (prodList) prodList.innerHTML = prodHtml;
            const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
            const discEl = $('config-rpo-discovery');
            if (discEl) discEl.innerHTML = discHtml;
@@ -3324,14 +3358,19 @@
         rpoConfig.prodServices = [];
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
+        const seenIni = new Set();
         document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
           if (!cb.checked) return;
-          const ini = cb.dataset.prod;
-          rpoConfig.prodInis.push(ini);
-          const env = envCache.find((e) => e.iniPath === ini);
+          const raw = cb.dataset.prod;
+          if (!raw) return;
+          if (seenIni.has(raw)) return;
+          seenIni.add(raw);
+          rpoConfig.prodInis.push(raw);
+          const baseIni = raw.includes('::') ? raw.slice(0, raw.lastIndexOf('::')) : raw;
+          const env = envCache.find((e) => e.iniPath === baseIni);
           if (env) {
-            rpoConfig.prodServices.push(env.serviceName);
-            rpoConfig.iniServices[ini] = env.serviceName;
+            if (!rpoConfig.prodServices.includes(env.serviceName)) rpoConfig.prodServices.push(env.serviceName);
+            if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName;
           }
         });
       }
@@ -3373,12 +3412,16 @@
         rpoConfig.prodServices = [];
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
+        const seen2 = new Set();
         document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
           if (!cb.checked) return;
-          const ini = cb.dataset.prod;
-          rpoConfig.prodInis.push(ini);
-          const env = envCache.find((e) => e.iniPath === ini);
-          if (env) { rpoConfig.prodServices.push(env.serviceName); rpoConfig.iniServices[ini] = env.serviceName; }
+          const raw = cb.dataset.prod;
+          if (!raw || seen2.has(raw)) return;
+          seen2.add(raw);
+          rpoConfig.prodInis.push(raw);
+          const baseIni = raw.includes('::') ? raw.slice(0, raw.lastIndexOf('::')) : raw;
+          const env = envCache.find((e) => e.iniPath === baseIni);
+          if (env) { if (!rpoConfig.prodServices.includes(env.serviceName)) rpoConfig.prodServices.push(env.serviceName); if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName; }
         });
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });

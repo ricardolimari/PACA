@@ -703,12 +703,21 @@ export class RpoDeployService {
     const cfg = this.getConfig(environmentId);
     if (!cfg || !cfg.prodInis.length) return map;
     const anchors = new Set<string>();
-    for (const iniPath of cfg.prodInis) {
+    for (const rawIni of cfg.prodInis) {
       try {
+        const { ini: iniPath, env } = parseProdIniEntry(rawIni);
         const doc = (await IniFile.read(iniPath)).document;
         const sections = this.sectionsWithFolder(doc);
-        const selected = this.selectSections(sections, environmentId);
-        // se não houver seção com nome exato, usa todas (mesmo fallback do deploy)
+        // Se entrada tem ::ENV (irmão no mesmo .ini), filtra para esse ambiente; senão usa seleção por environmentId
+        let selected: RpoSectionRef[];
+        if (env) {
+          const exact = sections.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          selected = exact.length ? exact : sections;
+        } else {
+          selected = this.selectSections(sections, environmentId);
+        }
         const use = selected.length ? selected : sections;
         for (const s of use) {
           anchors.add(rpoAnchorFolder(s.folder));
@@ -908,7 +917,8 @@ export class RpoDeployService {
     }
     const inis: RpoImpactIni[] = [];
     let total = 0;
-    for (const iniPath of cfg.prodInis) {
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath } = parseProdIniEntry(rawIni);
       let doc: IniDocument | null = null;
       try {
         doc = (await IniFile.read(iniPath)).document;
@@ -931,7 +941,8 @@ export class RpoDeployService {
     let buildKillUsers = false;
     if (cfg.prodInis.length > 0) {
       try {
-        const doc = (await IniFile.read(cfg.prodInis[0])).document;
+        const { ini: firstIni } = parseProdIniEntry(cfg.prodInis[0]);
+        const doc = (await IniFile.read(firstIni)).document;
         const general = doc['General'] as Record<string, unknown> | undefined;
         if (general && typeof general === 'object') {
           const key = Object.keys(general).find(
@@ -1010,14 +1021,21 @@ export class RpoDeployService {
       }
     }
 
-    for (const iniPath of cfg.prodInis) {
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       try {
         const doc = (await IniFile.read(iniPath)).document;
-        const sections = this.sectionsWithFolder(doc);
+        let sections = this.sectionsWithFolder(doc);
+        if (env) {
+          const exact = sections.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          if (exact.length) sections = exact;
+        }
         if (sections.length === 0) {
           items.push({
             level: 'block',
-            message: `Nenhuma seção com SourcePath em "${iniPath}".`,
+            message: `Nenhuma seção com SourcePath em "${iniPath}"${env ? ` (ambiente ${env})` : ''}.`,
           });
         }
       } catch {
@@ -1158,17 +1176,24 @@ export class RpoDeployService {
 
     const items: RpoCheckItem[] = [];
     const byFolder = new Map<string, Set<string>>();
-    for (const iniPath of cfg.prodInis) {
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       try {
         const doc = (await IniFile.read(iniPath)).document;
-        const sections = this.selectSections(
-          this.sectionsWithFolder(doc),
-          environmentId,
-        );
+        const all = this.sectionsWithFolder(doc);
+        let sections: RpoSectionRef[];
+        if (env) {
+          const exact = all.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          sections = exact.length ? exact : all;
+        } else {
+          sections = this.selectSections(all, environmentId);
+        }
         if (sections.length === 0) {
           items.push({
             level: 'warn',
-            message: `Nenhuma seção com SourcePath em "${iniPath}".`,
+            message: `Nenhuma seção com SourcePath em "${iniPath}"${env ? ` (ambiente ${env})` : ''}.`,
           });
           continue;
         }
@@ -1176,7 +1201,7 @@ export class RpoDeployService {
           if (!byFolder.has(s.folder)) {
             byFolder.set(s.folder, new Set());
           }
-          byFolder.get(s.folder)!.add(iniPath);
+          byFolder.get(s.folder)!.add(iniPath + (env ? `::${env}` : ''));
         }
       } catch {
         items.push({
@@ -1299,11 +1324,19 @@ export class RpoDeployService {
     cfg: RpoConfig,
   ): Promise<Array<{ ini: string; sections: RpoSectionRef[] }>> {
     const results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
-    for (const iniPath of cfg.prodInis) {
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       const file = await IniFile.read(iniPath);
+      let sections = this.sectionsWithFolder(file.document);
+      if (env) {
+        const exact = sections.filter(
+          (s) => s.name.toLowerCase() === env.toLowerCase(),
+        );
+        if (exact.length) sections = exact;
+      }
       results.push({
         ini: iniPath,
-        sections: this.sectionsWithFolder(file.document),
+        sections,
       });
     }
     if (results.length === 0 || results[0].sections.length === 0) {
@@ -2420,20 +2453,32 @@ export class RpoDeployService {
           iniPath: string;
           rewriteTargets: RpoSectionRef[];
         }> = [];
-        for (const iniPath of cfg.prodInis) {
+        for (const rawIni of cfg.prodInis) {
+          const { ini: iniPath, env } = parseProdIniEntry(rawIni);
           let doc: IniDocument;
           try {
             doc = (await IniFile.read(iniPath)).document;
           } catch {
             throw new Error(`Não foi possível ler "${iniPath}".`);
           }
-          const sections = this.selectSections(
-            this.sectionsWithFolder(doc),
-            environmentId,
-          );
+          let sections: RpoSectionRef[];
+          if (env) {
+            const all = this.sectionsWithFolder(doc);
+            const exact = all.filter(
+              (s) => s.name.toLowerCase() === env.toLowerCase(),
+            );
+            sections = exact.length ? exact : all;
+          } else {
+            sections = this.selectSections(
+              this.sectionsWithFolder(doc),
+              environmentId,
+            );
+          }
           const use = sections.length ? sections : this.sectionsWithFolder(doc);
           if (!use.length)
-            throw new Error(`Nenhuma seção com SourcePath em "${iniPath}".`);
+            throw new Error(
+              `Nenhuma seção com SourcePath em "${iniPath}"${env ? ` (ambiente ${env})` : ''}.`,
+            );
           const rewriteTargets: RpoSectionRef[] = [];
           for (const sec of use) {
             const anchor = rpoAnchorFolder(sec.folder);
@@ -2773,6 +2818,21 @@ export function rpoFolderNameFor(oldFolder: string, stamp: string): string {
 }
 
 const DEPLOY_FOLDER_RE = /_\d{4}-\d{2}-\d{2}_\d{4}$/;
+
+// Parse de prodIni com sufixo opcional "::ENV" para ambiente irmão no mesmo .ini.
+// Ex.: "P:\\TOTVS\\apo\\appserver.ini::P12_PROD_EXCLUSIVO" → {ini:"P:\\...\\appserver.ini", env:"P12_PROD_EXCLUSIVO"}
+export function parseProdIniEntry(entry: string): {
+  ini: string;
+  env?: string;
+} {
+  const idx = entry.lastIndexOf('::');
+  if (idx > 0) {
+    const ini = entry.slice(0, idx);
+    const env = entry.slice(idx + 2).trim();
+    if (ini && env) return { ini, env };
+  }
+  return { ini: entry };
+}
 
 // Pasta onde a pasta nova deve nascer: se a pasta antiga (ou qualquer
 // ancestral imediato dela) JÁ é uma pasta de deploy (nome com timestamp), a
