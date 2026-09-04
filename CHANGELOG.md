@@ -30,8 +30,9 @@
  ## [0.4.31] - 2026-09-04
 - fix: remove License Server da lista de produção, mantém Rest — filtro de "Produção (appservers)" agora exige `sourceLabel === 'Bin'` e `rpoEnvironments.some(r=>r.sourcePath.trim()!=='')`, excluindo License/DBAccess/TSS mesmo quando têm SourcePath (caso real: `C:\TOTVS\License\data\apo\`) e mantendo Rest/portal com RPO próprio (corrige regressão do fix 0.4.28) (`src/web/static/index.html:3286`)
 
- ## [0.4.32] - 2026-09-04
- - fix: centraliza textos verticalmente e melhora contraste de texto secundário — `.field-hint-row` ganha `align-items: center` para alinhar "Marque aqui os RPOs de destino..." (1 linha) com "Marque qual é o RPO Principal..." (2 linhas); `--muted`/`--faint`/`--neutral` ajustados nos dois temas via variáveis centralizadas (`:root` escuro `#cbd5e1`/`#94a3b8`, claro `#475569`/`#64748b`) para contraste WCAG AA confortável sem tocar `--accent`/`--warn`/`--critical`/`--ok` (`src/web/static/index.html:32` / `89` / `327`)
+  ## [0.4.32] - 2026-09-04
+  - fix: centraliza textos verticalmente e melhora contraste de texto secundário — `.field-hint-row` ganha `align-items: center` para alinhar "Marque aqui os RPOs de destino..." (1 linha) com "Marque qual é o RPO Principal..." (2 linhas); `--muted`/`--faint`/`--neutral` ajustados nos dois temas via variáveis centralizadas (`:root` escuro `#cbd5e1`/`#94a3b8`, claro `#475569`/`#64748b`) para contraste WCAG AA confortável sem tocar `--accent`/`--warn`/`--critical`/`--ok` (`src/web/static/index.html:32` / `89` / `327`)
+  - fix: remove caixa-alta do subtítulo da logo e destaca iniciais em negrito — `.brand .tag` perde `text-transform: uppercase`/`letter-spacing 0.04em`, passa a `none`/`0.02em`, e cada inicial de "Protheus Administration & Control Agent" ganha `<strong>` com `font-weight:700` e `color:var(--text)` (`src/web/static/index.html:156` / `681`)
 
 ## [0.4.27] - 2026-09-01
 - fix: revisao geral de toasts, aparecem so em acao explicita relevante — remove "Selecionado: ..." (campo ja e confirmacao visual), silencia etapas internas de savePastasUnificado (progress/escaneando/dbaccess adicionado) mantendo so popup final, silencia intermediarios de scanAll/bulk/rpoDeploy e sucessos ja cobertos por popup (Pipeline/Conexao/Ferramentas), mantem todo erro e acoes pontuais (start/stop/restart, patch, rollback, agendamento) — `src/web/static/index.html`
