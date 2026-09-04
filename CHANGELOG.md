@@ -80,5 +80,8 @@
 ## [0.4.35] - 2026-09-04
 - fix: corrige falha silenciosa no deploy apos resolucao de ambiente, adiciona log de erro detalhado — `RpoDeployService.deployLocked` agora detecta fallback ambiguo (environmentId sem correspondencia exata e multiplas secoes com RPO) e aborta com mensagem explicita `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: X, Y` em vez de adivinhar e falhar silenziosamente; blocos `discover`/`divergencia`/`check` agora escrevem `ERRO:` no log de deploy (`progress`) e `logger.error` com stack, `catch` final loga `ERRO inesperado` com stacktrace e escreve no arquivo de log, e `cleanupUpload`/`status` preservam motivo; `src/web/static/index.html` fallback `Deploy cancelado` agora inclui motivo extraido do log (`ERRO:`) em vez de generico, garantindo que a tela sempre mostre a causa quando o deploy falha apos os warnings `Nenhuma seção com o nome do ambiente...` (`src/protheus/rpo-deploy.service.ts:1915`/`1937`/`1953`/`2300`/`2567` `src/web/static/index.html:4121`)
 
+## [0.4.36] - 2026-09-04
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.36.exe` com todo o acumulado até 0.4.35 (inclui fix de falha silenciosa pós-resolução de ambiente)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
