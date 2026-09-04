@@ -58,13 +58,13 @@ export interface RpoCheck {
 export interface RpoImpactIni {
   ini: string;
   port?: number;
-  connections: number;
+  connections: number | null;
   environments: string[];
 }
 
 export interface RpoImpact {
   buildKillUsers: boolean;
-  totalConnections: number;
+  totalConnections: number | null;
   inis: RpoImpactIni[];
 }
 
@@ -96,7 +96,7 @@ export interface RpoManifest {
   newFolders: Array<{ oldFolder: string; newFolder: string }>;
   inis: RpoIniRewrite[];
   buildKillUsers: boolean;
-  connectionsKilled: number;
+  connectionsKilled: number | null;
   restartPending: boolean;
   restartedAt?: string;
   /** Principal no momento do deploy (para rollback diferenciar cenários). */
@@ -913,9 +913,9 @@ export class RpoDeployService {
     return total;
   }
 
-  private async connectionsOn(port?: number): Promise<number> {
+  private async connectionsOn(port?: number): Promise<number | null> {
     if (!port) {
-      return 0;
+      return null;
     }
     try {
       const stdout = await new Promise<string>((resolve, reject) => {
@@ -933,7 +933,7 @@ export class RpoDeployService {
         .filter((line) => line.includes(needle) && line.includes('ESTABLISHED'))
         .length;
     } catch {
-      return 0;
+      return null;
     }
   }
 
@@ -942,10 +942,11 @@ export class RpoDeployService {
   async impact(environmentId: string): Promise<RpoImpact> {
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
-      return { buildKillUsers: false, totalConnections: 0, inis: [] };
+      return { buildKillUsers: false, totalConnections: null, inis: [] };
     }
     const inis: RpoImpactIni[] = [];
-    let total = 0;
+    let total: number | null = 0;
+    let anyUnavailable = false;
     for (const rawIni of cfg.prodInis) {
       const { ini: iniPath } = parseProdIniEntry(rawIni);
       let doc: IniDocument | null = null;
@@ -964,9 +965,24 @@ export class RpoDeployService {
         }
       }
       const connections = await this.connectionsOn(port);
-      total += connections;
+      if (connections === null) {
+        anyUnavailable = true;
+      } else if (total !== null) {
+        total += connections;
+      }
       inis.push({ ini: iniPath, port, connections, environments });
     }
+    // Se algum ini não pôde ser verificado, total fica null para sinalizar incerteza
+    // (mostrar "não foi possível verificar" em vez de 0 falso)
+    if (anyUnavailable) total = null;
+    // Nota Ponto 1 — investigação License Server / advpls:
+    // - License Server descoberto via ProtheusDiscoveryService.discoverSpecial('license', …)
+    //   não expõe contagem de licenças em uso via HTTP/API consumível pelo PACA;
+    //   seria necessário protocolo proprietário Totvs (não documentado).
+    // - TDS-CLI (advpls): ações suportadas são validate/compile e patchValidate/patchApply
+    //   — não há ação oficial de consulta de conexões/sessões ativas.
+    //   Por isso mantém-se netstat como fonte principal; quando indisponível,
+    //   retorna null para exibir "não foi possível verificar" em vez de 0 falso.
     let buildKillUsers = false;
     if (cfg.prodInis.length > 0) {
       try {
@@ -1111,7 +1127,7 @@ export class RpoDeployService {
           'BuildKillUsers=1 no [General]: o restart encerra TODAS as sessões do AppServer, inclusive de ambientes vizinhos.',
       });
     }
-    if (impact.totalConnections > 0) {
+    if (impact.totalConnections !== null && impact.totalConnections > 0) {
       items.push({
         level: 'warn',
         message: `${impact.totalConnections} conexão(ões) ativa(s) nos appservers de produção — serão encerradas no restart.`,

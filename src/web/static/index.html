@@ -1355,14 +1355,29 @@
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
-      function confirmAction({ title, body, detail = '', okLabel = 'Confirmar' }) {
+      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar' }) {
         return new Promise((resolve) => {
           const modal = $('confirm-modal');
           $('confirm-title-text').textContent = title;
           $('confirm-body').textContent = body;
           const detailEl = $('confirm-detail');
-          detailEl.textContent = detail;
-          detailEl.classList.toggle('hidden', !detail);
+          const hasDetail = !!(detail || detailHtml);
+          if (detailHtml) {
+            detailEl.innerHTML = detailHtml;
+          } else {
+            detailEl.textContent = detail;
+          }
+          detailEl.classList.toggle('hidden', !hasDetail);
+          // variant: neutral / warn / error — neutro por padrão (Ponto 5)
+          const vMap = { neutral:'neutral', info:'neutral', warn:'warn', warning:'warn', error:'error', danger:'error', ok:'ok' };
+          const cls = vMap[variant] || (hasDetail ? 'neutral' : 'neutral');
+          detailEl.className = 'confirm-detail ' + cls;
+          if (!hasDetail) detailEl.classList.add('hidden');
+          const sev = modal.querySelector('.severity');
+          if (sev) {
+            const c = cls === 'error' ? 'var(--danger)' : cls === 'warn' ? 'var(--warn)' : cls === 'ok' ? 'var(--ok)' : 'var(--muted)';
+            sev.style.background = c;
+          }
           const okBtn = $('confirm-ok');
           okBtn.textContent = okLabel;
           modal.classList.remove('hidden');
@@ -3715,29 +3730,44 @@
         }
       }
 
-      async function rpoImpactText() {
+      async function rpoImpactData() {
         try {
-          const res = await fetch(
-            '/api/rpo/impact?environmentId=' + encodeURIComponent(rpoEnv),
-          );
+          const res = await fetch('/api/rpo/impact?environmentId=' + encodeURIComponent(rpoEnv));
           const data = await res.json();
-          const imp = data.impact || {};
-          const lines = [];
-          if (imp.buildKillUsers) {
-            lines.push('BuildKillUsers=1: TODAS as sessões do AppServer serão encerradas, inclusive de ambientes vizinhos.');
-          }
-          (imp.inis || []).forEach((ini) => {
-            const count = ini.connections || 0;
-            lines.push(
-              ini.ini + ': ' + count + ' conexão(ões) ativa(s)' +
-              (ini.environments.length > 1 ? ' — vizinhos: ' + ini.environments.join(', ') : '') +
-              (ini.port ? ' (porta ' + ini.port + ')' : ''),
-            );
-          });
-          return lines.join('\n');
-        } catch {
-          return '';
+          return data.impact || null;
+        } catch { return null; }
+      }
+      // Legado: mantém assinatura para compat, mas agora delega para rpoImpactData
+      async function rpoImpactText() {
+        const imp = await rpoImpactData();
+        if (!imp) return '';
+        const lines = [];
+        if (imp.buildKillUsers) {
+          lines.push('BuildKillUsers=1: TODAS as sessões do AppServer serão encerradas, inclusive de ambientes vizinhos.');
         }
+        (imp.inis || []).forEach((ini) => {
+          const c = ini.connections;
+          const countTxt = c === null || c === undefined ? 'não foi possível verificar conexões ativas' : c + ' conexão(ões) ativa(s)';
+          lines.push(ini.ini + ': ' + countTxt + (ini.environments.length > 1 ? ' — vizinhos: ' + ini.environments.join(', ') : '') + (ini.port ? ' (porta ' + ini.port + ')' : ''));
+        });
+        return lines.join('\n');
+      }
+      function buildDeployDestinations() {
+        const out = [];
+        for (const raw of (rpoConfig.prodInis || [])) {
+          const sep = String(raw).indexOf('::');
+          const iniPath = sep >= 0 ? String(raw).slice(0, sep) : String(raw);
+          const envSuffix = sep >= 0 ? String(raw).slice(sep + 2) : '';
+          const envObj = envCache.find(function(e){ return e.iniPath === iniPath; });
+          const svc = envObj ? serviceDisplay(envObj) : iniPath.split(/[\\/]/).pop() || iniPath;
+          let amb = envSuffix;
+          if (!amb && envObj) {
+            const def = envObj.defaultEnvironment || '';
+            amb = def ? def.split(',')[0].trim() : (envObj.rpoEnvironments && envObj.rpoEnvironments[0] ? envObj.rpoEnvironments[0].name : '');
+          }
+          out.push({ service: svc, ambiente: amb || '—' });
+        }
+        return out;
       }
 
       // Helper: verifica se há deploy em andamento (global)
@@ -3820,19 +3850,68 @@
           try { await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) }); } catch {}
           const cfgEl = $('config-rpo-apply-old'); if (cfgEl) cfgEl.checked = rpoConfig.applyOldProgram;
         }
-        const impactText = await rpoImpactText();
+        // Ponto 2: checagem de divergência ANTES da confirmação — unifica avisos na mesma mensagem
+        let needsClone = false;
+        try {
+          const cr = await fetch('/api/rpo/clone-preview?environmentId=' + encodeURIComponent(rpoEnv));
+          const cj = await cr.json();
+          if (cj && cj.preview && cj.preview.needsConfirmation) needsClone = true;
+        } catch {}
+        // Ponto 1: contagem real (netstat) — só mostra se restart marcado; se unavailable mostra aviso em vez de 0 falso
+        const impact = await rpoImpactData();
+        // Ponto 3: tabela de destinos
+        const dests = buildDeployDestinations();
+        let tableHtml = '';
+        if (dests.length) {
+          const rows = dests.map(function(d){ return '<tr><td>' + escapeHtml(d.service) + '</td><td>' + escapeHtml(d.ambiente) + '</td></tr>'; }).join('');
+          tableHtml = '<div style="margin-top:8px;"><table class="env-table sched" style="width:100%;margin-top:6px;"><thead><tr><th>Serviço</th><th>Ambiente</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        } else {
+          tableHtml = '<div style="margin-top:6px;color:var(--muted);font-family:var(--font-mono);font-size:11.5px;">Nenhum appserver de produção configurado — configure em Configurações.</div>';
+        }
+        let connHtml = '';
+        if (restart && impact) {
+          if (impact.inis && impact.inis.length) {
+            const anyUnavailable = impact.inis.some(function(i){ return i.connections === null || i.connections === undefined; });
+            const total = impact.totalConnections;
+            if (anyUnavailable || total === null || total === undefined) {
+              connHtml = '<div style="margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--muted);font-size:11.5px;">Não foi possível verificar conexões ativas — prossiga com atenção, sessões poderão ser encerradas no restart.</div>';
+            } else if (total > 0) {
+              connHtml = '<div style="margin-top:8px;padding:6px 8px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ ' + total + ' conexão(ões) ativa(s) serão encerradas no restart.</div>';
+            } else {
+              connHtml = '<div style="margin-top:8px;color:var(--muted);font-size:11.5px;">Nenhuma conexão ativa detectada no momento.</div>';
+            }
+            if (impact.buildKillUsers) {
+              connHtml += '<div style="margin-top:6px;color:var(--critical);font-size:11.5px;">BuildKillUsers=1: TODAS as sessões do AppServer serão encerradas, inclusive de ambientes vizinhos.</div>';
+            }
+          } else {
+            connHtml = '<div style="margin-top:8px;color:var(--muted);font-size:11.5px;">Não foi possível verificar conexões ativas.</div>';
+          }
+        }
+        let divergeHtml = '';
+        if (needsClone) {
+          divergeHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(220,38,38,0.22);border-radius:6px;background:var(--danger-bg);color:var(--critical);font-size:11.5px;">⚠️ O RPO do compila está diferente do principal. Ao confirmar, o compila será atualizado com uma cópia do RPO principal — isso irá parar e reiniciar o serviço do compila. Deseja atualizar e prosseguir?</div>';
+        }
+        const restartNote = restart
+          ? '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Com reinício: os appservers de produção serão reiniciados após a promoção.</div>'
+          : '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Sem reinício agora (hot patch) — a produção já apontará para o novo RPO. Reinicie quando desejar pelo histórico (“Reiniciar agora”).</div>';
+        const detailHtml = '<div style="font-size:12.5px;color:var(--text);line-height:1.45;">O fonte/patch será aplicado no ambiente de compilação e replicado para os ambientes abaixo:</div>' + tableHtml + restartNote + connHtml + divergeHtml;
+        const bodyText = needsClone
+          ? 'O compila será sincronizado com o RPO principal e o patch será promovido para a produção.'
+          : 'O patch será aplicado no compila e promovido para a produção.';
+        const okLabelDeploy = needsClone ? 'Sim, atualizar o compila e aplicar' : 'Aplicar patch (deploy)';
+        const variant = (needsClone || (restart && impact && (impact.totalConnections === null || (impact.totalConnections !== null && impact.totalConnections > 0)))) ? 'warn' : 'neutral';
         const ok = await confirmAction({
-          title: `Aplicar patch (deploy) em ${rpoEnv}`,
-          body: 'Isso vai aplicar o patch no ambiente de compilação e PROMOVER o RPO para a produção.',
-          detail: (restart ? 'O restart da produção encerra sessões ativas:\n' : 'Aplicado sem reinício (hot patch) — a produção já aponta para o novo RPO. Reinicie quando desejar pelo histórico ("Reiniciar agora").\n') +
-            (impactText || '(sem impacto detectado)') +
-            '\n\nFalha após a promoção dispara rollback automático.',
-          okLabel: 'Aplicar patch (deploy)',
+          title: 'Aplicar patch (deploy) — ' + rpoEnv,
+          body: bodyText,
+          detailHtml: detailHtml,
+          variant: variant,
+          okLabel: okLabelDeploy,
         });
         if (!ok) {
           setStatus('Deploy cancelado.');
           return;
         }
+        const confirmCloneCompilaInitial = needsClone;
         let creds;
         if (rpoConfig.tdsUser && rpoConfig.tdsPsw) {
           creds = { tdsUser: rpoConfig.tdsUser, tdsPsw: rpoConfig.tdsPsw, saveCredentials: false };
@@ -3922,7 +4001,7 @@
         let finalStatus = 'unknown';
         let finalError = '';
         try {
-          let confirmCloneCompila = false;
+          let confirmCloneCompila = confirmCloneCompilaInitial;
           let deployStarted = false;
           for (let attempt = 0; attempt < 2; attempt++) {
             let res;
@@ -4018,8 +4097,11 @@
                 }
                 await loadRpoHistory();
               } else if (logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou')) {
-                setStatus('Deploy falhou — veja a saída do deploy.', 'error');
-                renderResult(logText || 'Falha no deploy — veja a saída.');
+                // Ponto 4: só após falha mencionar rollback, com motivo claro
+                const hasRollback = logText.includes('rollback automático') || logText.includes('Rollback automático');
+                setStatus('Deploy falhou — ' + (hasRollback ? 'rollback automático está sendo executado. Verifique a saída para o motivo.' : 'verifique a saída para o motivo.'), 'error');
+                let extra = hasRollback ? '\n\nRollback automático em execução — os appservers serão restaurados para o estado anterior.' : '\n\nSe a falha ocorreu após a promoção, o rollback automático será executado.';
+                renderResult((logText || 'Falha no deploy — veja a saída.') + extra);
               } else {
                 // Fallback: verifica histórico para saber se manifest foi criado
                 try {
@@ -4045,12 +4127,10 @@
                 }
               }
             } else if (!data.ok) {
-              setStatus(
-                'Deploy falhou' + (data.rolledBack ? ' — rollback automático executado.' : '.') +
-                  ' ' + (data.error || ''),
-                'error',
-              );
-              renderResult(data.log || data.error || 'falha');
+              const motivo = data.error || 'falha não especificada';
+              const rb = data.rolledBack ? ' Rollback automático está sendo executado — os appservers serão restaurados.' : '';
+              setStatus('Deploy falhou: ' + motivo + '.' + rb, 'error');
+              renderResult((data.log || motivo) + (rb ? '\n\n' + rb : ''));
             } else {
               // Caso legacy: resposta síncrona com folder
               setStatus(
@@ -4137,13 +4217,18 @@
         }
         const when = await openRpoScheduleModal();
         if (!when) return;
-        const impactText = await rpoImpactText();
+        const impactSched = await rpoImpactData();
+        let detailSched = '';
+        if (impactSched) {
+          if (impactSched.totalConnections === null) detailSched = 'Não foi possível verificar conexões ativas — sessões poderão ser encerradas no restart.';
+          else if (impactSched.totalConnections > 0) detailSched = impactSched.totalConnections + ' conexão(ões) ativa(s) serão encerradas no restart.';
+          else detailSched = 'Nenhuma conexão ativa detectada no momento.';
+        }
         const ok = await confirmAction({
           title: 'Agendar deploy de RPO',
-          body: `Deploy agendado para ${new Date(when).toLocaleString('pt-BR')}.`,
-          detail: 'Sessões afetadas no restart:\n' +
-            (impactText || '(sem impacto detectado)') +
-            '\n\nFalha na execução dispara rollback automático e o ambiente é religado.',
+          body: `O deploy será executado em ${new Date(when).toLocaleString('pt-BR')}.`,
+          detail: detailSched,
+          variant: 'neutral',
           okLabel: 'Agendar deploy',
         });
         if (!ok) {

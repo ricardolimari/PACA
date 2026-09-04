@@ -135,6 +135,18 @@ export class RpoController {
     };
   }
 
+  @Get('clone-preview')
+  async clonePreview(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      preview: await this.rpo.getClonePreview(environmentId),
+    };
+  }
+
   @Get('deploy/status')
   deployStatus(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
