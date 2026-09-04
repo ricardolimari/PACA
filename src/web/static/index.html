@@ -324,6 +324,9 @@
       .config-tabs a { text-decoration: none; padding: 5px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; font-weight: 500; }
       .config-tabs a:hover { color: var(--text); border-color: var(--border-2); background: var(--panel); }
       .field-hint code { font-family: var(--font-mono); background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border); }
+      .field-hint-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0 0 8px; }
+      .field-hint-row .field-hint { margin: 0; max-width: none; }
+      @media (max-width: 640px) { .field-hint-row { grid-template-columns: 1fr; } }
       /* Toggle switch exclusivo para RPO Principal — reaproveita paleta do PACA */
       .paca-toggle {
         appearance: none; -webkit-appearance: none;
@@ -985,8 +988,10 @@
             <label class="path-label" for="config-rpo-compila">AppServer de compilação</label>
             <select id="config-rpo-compila" class="rpo-select"></select>
           </div>
-          <p class="field-hint">Marque aqui os RPOs de destino que serão atualizados ao compilar e aplicar um patch.</p>
-          <p class="field-hint" style="margin-top:4px;">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> — o ambiente onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados são atualizados diretamente, sem histórico próprio.</p>
+          <div class="field-hint-row">
+            <p class="field-hint">Marque aqui os RPOs de destino que serão atualizados ao compilar e aplicar um patch.</p>
+            <p class="field-hint">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> — o ambiente onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados são atualizados diretamente, sem histórico próprio.</p>
+          </div>
           <div class="form-row" style="align-items:flex-start;">
             <span class="path-label">Produção (appservers)</span>
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
