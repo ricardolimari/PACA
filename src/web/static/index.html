@@ -3283,7 +3283,7 @@
             const primaryVal = (rpoConfig.primaryProdIni && prodSet.has(rpoConfig.primaryProdIni)) ? rpoConfig.primaryProdIni : (prodSet.size ? [...prodSet][0] : '');
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
             let prodHtml = envCache
-              .filter((e) => e.serviceName !== compilaForFilter && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0)
+              .filter((e) => e.serviceName !== compilaForFilter && e.sourceLabel === 'Bin' && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.some(function(re){ return re.sourcePath && String(re.sourcePath).trim() !== ''; }))
               .map(
                 (e) => {
                   const envNameRaw = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
