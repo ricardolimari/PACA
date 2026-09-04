@@ -3889,19 +3889,19 @@
         }
         let divergeHtml = '';
         if (needsClone) {
-          divergeHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(220,38,38,0.22);border-radius:6px;background:var(--danger-bg);color:var(--critical);font-size:11.5px;">⚠️ O RPO do compila está diferente do principal. Ao confirmar, o compila será atualizado com uma cópia do RPO principal — isso irá parar e reiniciar o serviço do compila. Deseja atualizar e prosseguir?</div>';
+          divergeHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ O RPO do compila está diferente do principal. Ao confirmar, o compila será atualizado com uma cópia do RPO principal — isso irá parar e reiniciar o serviço do compila. Deseja atualizar e prosseguir?</div>';
         }
         const restartNote = restart
           ? '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Com reinício: os appservers de produção serão reiniciados após a promoção.</div>'
-          : '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Sem reinício agora (hot patch) — a produção já apontará para o novo RPO. Reinicie quando desejar pelo histórico (“Reiniciar agora”).</div>';
+          : '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Troca a quente, sem reinício dos serviços.</div>';
         const detailHtml = '<div style="font-size:12.5px;color:var(--text);line-height:1.45;">O fonte/patch será aplicado no ambiente de compilação e replicado para os ambientes abaixo:</div>' + tableHtml + restartNote + connHtml + divergeHtml;
         const bodyText = needsClone
           ? 'O compila será sincronizado com o RPO principal e o patch será promovido para a produção.'
           : 'O patch será aplicado no compila e promovido para a produção.';
         const okLabelDeploy = needsClone ? 'Sim, atualizar o compila e aplicar' : 'Aplicar patch (deploy)';
-        const variant = (needsClone || (restart && impact && (impact.totalConnections === null || (impact.totalConnections !== null && impact.totalConnections > 0)))) ? 'warn' : 'neutral';
+        const variant = 'neutral';
         const ok = await confirmAction({
-          title: 'Aplicar patch (deploy) — ' + rpoEnv,
+          title: 'Aplicar patch (deploy)',
           body: bodyText,
           detailHtml: detailHtml,
           variant: variant,
