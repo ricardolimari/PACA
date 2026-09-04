@@ -1387,37 +1387,38 @@
       }
 
        /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
-       function showSaveResult({ title, body, detail = '', variant = 'neutral' }) {
-         return new Promise((resolve) => {
-           const modal = $('pastas-result-modal');
-           $('pastas-result-title-text').textContent = title;
-           $('pastas-result-body').textContent = body;
-           const severity = $('pastas-result-severity');
-           const detailEl = $('pastas-result-detail');
-           detailEl.textContent = detail;
-           detailEl.classList.toggle('hidden', !detail);
-           const variantMap = { success:'ok', ok:'ok', error:'error', warn:'warn', warning:'warn', neutral:'neutral', info:'neutral' };
-           const cls = variantMap[variant] || 'neutral';
-           detailEl.className = 'confirm-detail ' + cls;
-           if (!detail) detailEl.classList.add('hidden');
-           const sevColor = cls === 'ok' ? 'var(--ok)' : cls === 'warn' ? 'var(--warn)' : cls === 'error' ? 'var(--danger)' : 'var(--muted)';
-           if (severity) severity.style.background = sevColor;
-           const okBtn = $('pastas-result-ok');
-           const finish = () => {
-             modal.classList.add('hidden');
-             okBtn.removeEventListener('click', onOk);
-             modal.removeEventListener('click', onOverlay);
-             document.removeEventListener('keydown', onKey);
-             resolve();
-           };
-           const onOk = () => finish();
-           const onOverlay = (e) => { if (e.target === modal) finish(); };
-           const onKey = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); finish(); } };
-           okBtn.addEventListener('click', onOk);
-           modal.addEventListener('click', onOverlay);
-           document.addEventListener('keydown', onKey);
-           okBtn.focus();
-         });
+        function showSaveResult({ title, body, detail = '', variant = 'neutral' }) {
+          return new Promise((resolve) => {
+            const modal = $('pastas-result-modal');
+            $('pastas-result-title-text').textContent = title;
+            $('pastas-result-body').textContent = body;
+            const severity = $('pastas-result-severity');
+            const detailEl = $('pastas-result-detail');
+            detailEl.textContent = detail;
+            detailEl.classList.toggle('hidden', !detail);
+            const variantMap = { success:'ok', ok:'ok', error:'error', warn:'warn', warning:'warn', neutral:'neutral', info:'neutral' };
+            const cls = variantMap[variant] || 'neutral';
+            detailEl.className = 'confirm-detail ' + cls;
+            if (!detail) detailEl.classList.add('hidden');
+            const sevColor = cls === 'ok' ? 'var(--ok)' : cls === 'warn' ? 'var(--warn)' : cls === 'error' ? 'var(--danger)' : 'var(--muted)';
+            if (severity) severity.style.background = sevColor;
+            const okBtn = $('pastas-result-ok');
+            modal.classList.remove('hidden');
+            const finish = () => {
+              modal.classList.add('hidden');
+              okBtn.removeEventListener('click', onOk);
+              modal.removeEventListener('click', onOverlay);
+              document.removeEventListener('keydown', onKey);
+              resolve();
+            };
+            const onOk = () => finish();
+            const onOverlay = (e) => { if (e.target === modal) finish(); };
+            const onKey = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); finish(); } };
+            okBtn.addEventListener('click', onOk);
+            modal.addEventListener('click', onOverlay);
+            document.addEventListener('keydown', onKey);
+            okBtn.focus();
+          });
         }
 
       // Compat: nome legado da tarefa anterior — delega para a genérica
@@ -2978,151 +2979,149 @@
         }
       }
 
-       async function savePastasUnificado() {
-        const btn = $('save-pastas-btn');
-        if (btn) btn.disabled = true;
-        const details = [];
-        let attempted = 0;
-        let succeeded = 0;
-        let skipped = 0;
+        async function savePastasUnificado() {
+         const btn = $('save-pastas-btn');
+         if (btn) btn.disabled = true;
          showProgress('Salvando pastas…', 0);
+         const details = [];
+         let attempted = 0;
+         let succeeded = 0;
          const totalSteps = 5;
          let step = 0;
-        function progress(msg) {
-          step++;
-          showProgress(msg, (step / totalSteps) * 100);
-        }
-        // 1. Bin
-        const binPath = $('path').value.trim();
-        if (binPath) {
-          attempted++;
-          progress('Escaneando bin: ' + binPath + '...');
-          try {
-            const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(binPath));
-            const data = await res.json().catch(() => ({}));
-            if (data && Array.isArray(data.environments)) {
-              envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
-              renderEnvironments();
-              fillScheduleSelect();
-              fillPatchSelect();
-              if (data.ok === false) {
-                details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
-              } else {
-                succeeded++;
-                details.push('Bin: ' + data.environments.length + ' ambiente(s) escaneado(s)');
-              }
-            } else {
-              details.push('Bin: resposta inesperada');
-            }
-          } catch (e) {
-            details.push('Bin: erro — ' + (e.message || String(e)));
-          }
-        } else { skipped++; details.push('Bin: pulado (vazio)'); step++; }
-
-        // 2. DBAccess
-        const dbaPath = $('dba-path').value.trim();
-        if (dbaPath) {
-          attempted++;
-          progress('Adicionando DBAccess: ' + dbaPath + '...');
-          try {
-            const res = await fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
-            const data = await res.json();
-            envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
-            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
-            if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
-            else { succeeded++; details.push('DBAccess: ' + envGroups.dbaccess[0].serviceName + ' adicionado'); }
-          } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
-        } else { skipped++; details.push('DBAccess: pulado (vazio)'); step++; }
-
-        // 3. License
-        const licPath = $('lic-path').value.trim();
-        if (licPath) {
-          attempted++;
-          progress('Adicionando License: ' + licPath + '...');
-          try {
-            const res = await fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath));
-            const data = await res.json();
-            envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
-            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
-            if (!envGroups.license.length) details.push('License: não encontrado (espera BIN\\appserver.ini)');
-            else { succeeded++; details.push('License: ' + envGroups.license[0].serviceName + ' adicionado'); }
-          } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
-        } else { skipped++; details.push('License: pulado (vazio)'); step++; }
-
-        // 4. TSS
-        const tssPath = $('tss-path').value.trim();
-        if (tssPath) {
-          attempted++;
-          progress('Adicionando TSS: ' + tssPath + '...');
-          try {
-            const res = await fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath));
-            const data = await res.json();
-            envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
-            renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
-            if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
-            else { succeeded++; details.push('TSS: ' + envGroups.tss[0].serviceName + ' adicionado'); }
-          } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
-         } else { skipped++; details.push('TSS: pulado (vazio)'); step++; }
-
-         // 5. Includes
-        const incPath = $('config-rpo-includes').value.trim();
-        if (incPath) {
-          attempted++;
-          progress('Salvando… Includes: ' + incPath + '...');
-          try {
-            // mantém mesma lógica de salvar/carregar: via rpo config por environmentId
-            let targetEnv = rpoEnv;
-            if (!targetEnv) {
-              const compEl = $('config-rpo-compila');
-              if (compEl && compEl.value) targetEnv = compEl.value;
-              else {
-                const first = envCache.find(e => e.type === 'appserver');
-                if (first) targetEnv = first.serviceName;
-              }
-            }
-            if (!targetEnv) {
-              details.push('Includes: pulado — nenhum AppServer de compilação selecionado (selecione o compila em Pipeline e tente novamente)');
-            } else {
-              collectRpoConfig();
-              rpoConfig.includesDir = incPath;
-              const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
-              const data = await res.json();
-              if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
-              else { succeeded++; details.push('Includes: salvo em ' + targetEnv + ' — ' + incPath); Object.assign(rpoConfig, data.config || {}); }
-            }
-          } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
-        } else { skipped++; details.push('Includes: pulado (vazio)'); step++; }
-
-          try { fillRpoEnvSelect(); } catch {}
-          hideProgress();
-          refreshDash();
-         let title, body, variant;
-         if (attempted === 0) {
-           title = 'Nada a salvar';
-           body = 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.';
-           variant = 'neutral';
-         } else if (succeeded === attempted) {
-           title = 'Pastas salvas com sucesso';
-           body = `Tudo certo! ${succeeded} pasta(s) validadas e salvas. Os ambientes já aparecem em Início e Ambientes, sem precisar recarregar a página.` + (skipped ? ` ${skipped} campo(s) vazios foram ignorados.` : '');
-           variant = 'ok';
-         } else if (succeeded > 0) {
-           title = 'Salvo com ressalvas';
-           body = `Algumas pastas foram salvas (${succeeded} de ${attempted}), mas outras precisam de atenção. Veja os detalhes abaixo e corrija os caminhos indicados.`;
-           variant = 'warn';
-         } else {
-           title = 'Não foi possível salvar';
-           body = 'Nenhuma pasta foi salva. Verifique os caminhos informados — eles podem não existir ou estar sem permissão — e tente novamente.';
-           variant = 'error';
+         function progress(msg) {
+           step++;
+           showProgress(msg, (step / totalSteps) * 100);
          }
-         const detailText = details.map(d => {
-           if (d.includes('escaneado') || d.includes('adicionado') || d.includes('salvo em') || d.includes('salvo —')) return '✓ ' + d;
-           if (d.includes('falha') || d.includes('erro') || d.includes('não encontrado')) return '✗ ' + d;
-           if (d.includes('pulado')) return '– ' + d;
-           return '• ' + d;
-         }).join('\n');
-         await showSaveResult({ title, body, detail: detailText, variant });
-         if (btn) btn.disabled = false;
-       }
+         try {
+         // 1. Bin
+         const binPath = $('path').value.trim();
+         if (binPath) {
+           attempted++;
+           progress('Escaneando bin: ' + binPath + '...');
+           try {
+             const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(binPath));
+             const data = await res.json().catch(() => ({}));
+             if (data && Array.isArray(data.environments)) {
+               envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+               renderEnvironments();
+               fillScheduleSelect();
+               fillPatchSelect();
+               if (data.ok === false) {
+                 details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
+               } else {
+                 succeeded++;
+               }
+             } else {
+               details.push('Bin: resposta inesperada');
+             }
+           } catch (e) {
+             details.push('Bin: erro — ' + (e.message || String(e)));
+           }
+         } else { step++; }
+
+         // 2. DBAccess
+         const dbaPath = $('dba-path').value.trim();
+         if (dbaPath) {
+           attempted++;
+           progress('Adicionando DBAccess: ' + dbaPath + '...');
+           try {
+             const res = await fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
+             const data = await res.json();
+             envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
+             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
+             else { succeeded++; }
+           } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
+         } else { step++; }
+
+         // 3. License
+         const licPath = $('lic-path').value.trim();
+         if (licPath) {
+           attempted++;
+           progress('Adicionando License: ' + licPath + '...');
+           try {
+             const res = await fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath));
+             const data = await res.json();
+             envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
+             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             if (!envGroups.license.length) details.push('License: não encontrado (espera BIN\\appserver.ini)');
+             else { succeeded++; }
+           } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
+         } else { step++; }
+
+         // 4. TSS
+         const tssPath = $('tss-path').value.trim();
+         if (tssPath) {
+           attempted++;
+           progress('Adicionando TSS: ' + tssPath + '...');
+           try {
+             const res = await fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath));
+             const data = await res.json();
+             envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
+             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
+             else { succeeded++; }
+           } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
+          } else { step++; }
+
+          // 5. Includes
+         const incPath = $('config-rpo-includes').value.trim();
+         if (incPath) {
+           attempted++;
+           progress('Salvando… Includes: ' + incPath + '...');
+           try {
+             let targetEnv = rpoEnv;
+             if (!targetEnv) {
+               const compEl = $('config-rpo-compila');
+               if (compEl && compEl.value) targetEnv = compEl.value;
+               else {
+                 const first = envCache.find(e => e.type === 'appserver');
+                 if (first) targetEnv = first.serviceName;
+               }
+             }
+             if (!targetEnv) {
+               details.push('Includes: falha — nenhum AppServer de compilação selecionado');
+             } else {
+               collectRpoConfig();
+               rpoConfig.includesDir = incPath;
+               const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
+               const data = await res.json();
+               if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
+               else { succeeded++; Object.assign(rpoConfig, data.config || {}); }
+             }
+           } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
+         } else { step++; }
+
+           try { fillRpoEnvSelect(); } catch {}
+           if (attempted === 0) {
+             setStatus('Nada a salvar: preencha pelo menos uma pasta.', 'warn');
+             await showSaveResult({ title: 'Nada a salvar', body: 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.', detail: '', variant: 'neutral' });
+           } else if (succeeded === attempted) {
+             setStatus('Pastas salvas com sucesso.', 'ok');
+           } else if (details.length) {
+             const detailText = details.map(d => {
+               if (d.includes('falha') || d.includes('erro') || d.includes('não encontrado')) return '✗ ' + d;
+               return '• ' + d;
+             }).join('\n');
+             const title = succeeded > 0 ? 'Salvo com ressalvas' : 'Não foi possível salvar';
+             const body = succeeded > 0
+               ? `Algumas pastas foram salvas (${succeeded} de ${attempted}), mas outras precisam de atenção.`
+               : 'Nenhuma pasta foi salva. Verifique os caminhos informados.';
+             const variant = succeeded > 0 ? 'warn' : 'error';
+             setStatus(body, variant === 'warn' ? 'warn' : 'error');
+             await showSaveResult({ title, body, detail: detailText, variant });
+           } else {
+             setStatus('Pastas salvas com sucesso.', 'ok');
+           }
+         } catch (e) {
+           setStatus('Erro ao salvar pastas: ' + (e.message || String(e)), 'error');
+           try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as pastas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
+         } finally {
+           hideProgress();
+           refreshDash();
+           if (btn) btn.disabled = false;
+         }
+        }
 
        async function scanAll() {
         const _autoSilent = { silent: true };
@@ -3509,6 +3508,9 @@
       }
 
       async function savePipeline() {
+        const btn = $('config-pipeline-save');
+        if (btn) btn.disabled = true;
+        try {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
           await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação no campo acima antes de salvar as Definições de Compilação.', detail: '', variant: 'warn' });
@@ -3540,7 +3542,6 @@
         if (!primaryVal2 && rpoConfig.prodInis.length) primaryVal2 = rpoConfig.prodInis[0];
         if (primaryVal2 && !rpoConfig.prodInis.includes(primaryVal2)) primaryVal2 = rpoConfig.prodInis[0] || '';
         rpoConfig.primaryProdIni = primaryVal2 || '';
-        try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
           if (!data.ok) {
@@ -3549,17 +3550,19 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          const envSuffix = rpoConfig.compilaEnvironment ? ' — Ambiente ' + rpoConfig.compilaEnvironment : '';
-          const isPrimaryDetail = rpoConfig.primaryProdIni ? '\nPrincipal: ' + rpoConfig.primaryProdIni : '';
-          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}${envSuffix}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)${isPrimaryDetail}`;
-          await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+          setStatus('Definições de Compilação salvas com sucesso.', 'ok');
         } catch (e) {
-          setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');
-          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + e.message, detail: '', variant: 'error' });
+          setStatus('Erro ao salvar Definições de Compilação: ' + (e.message || String(e)), 'error');
+          try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
 
       async function saveConexao() {
+        const btn = $('config-conexao-save');
+        if (btn) btn.disabled = true;
+        try {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
           await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar a Conexão Protheus.', detail: '', variant: 'warn' });
@@ -3570,7 +3573,6 @@
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
         const tdsPswEl = $('config-rpo-tds-psw');
         rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
-        try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
           if (!data.ok) {
@@ -3579,15 +3581,19 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          const detail = `Servidor: ${rpoConfig.compilaServer || 'localhost'}\nUsuário: ${rpoConfig.tdsUser || '(não informado)'}\nSenha: ${rpoConfig.tdsPsw ? '••••••••' : '(vazia)'}`;
-          await showSaveResult({ title: 'Conexão salva', body: `A Conexão Protheus do ambiente ${rpoEnv} foi salva com sucesso. O endereço e as credenciais já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
+          setStatus('Conexão Protheus salva com sucesso.', 'ok');
         } catch (e) {
-          setStatus('Erro ao salvar Conexão: ' + e.message, 'error');
-          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + e.message, detail: '', variant: 'error' });
+          setStatus('Erro ao salvar Conexão: ' + (e.message || String(e)), 'error');
+          try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
 
       async function saveFerramentas() {
+        const btn = $('config-ferramentas-save');
+        if (btn) btn.disabled = true;
+        try {
         if (!rpoEnv) {
           setStatus('Selecione o AppServer de compilação primeiro.', 'error');
           await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
@@ -3595,7 +3601,6 @@
         }
         const advplsEl = $('config-rpo-advpls');
         rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
-        try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
           if (!data.ok) {
@@ -3604,11 +3609,12 @@
             return;
           }
           Object.assign(rpoConfig, data.config);
-          const detailF = `advpls: ${rpoConfig.advplsPath || '(vazio — usará o embarcado)'}`;
-          await showSaveResult({ title: 'Ferramentas salvas', body: `As Ferramentas do ambiente ${rpoEnv} foram salvas com sucesso. O caminho do advpls já está valendo para o próximo deploy.`, detail: detailF, variant: 'ok' });
+          setStatus('Ferramentas salvas com sucesso.', 'ok');
         } catch (e) {
-          setStatus('Erro ao salvar Ferramentas: ' + e.message, 'error');
-          await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + e.message, detail: '', variant: 'error' });
+          setStatus('Erro ao salvar Ferramentas: ' + (e.message || String(e)), 'error');
+          try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
 
