@@ -324,6 +324,27 @@
       .config-tabs a { text-decoration: none; padding: 5px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; font-weight: 500; }
       .config-tabs a:hover { color: var(--text); border-color: var(--border-2); background: var(--panel); }
       .field-hint code { font-family: var(--font-mono); background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border); }
+      /* Toggle switch exclusivo para RPO Principal — reaproveita paleta do PACA */
+      .paca-toggle {
+        appearance: none; -webkit-appearance: none;
+        width: 36px; height: 20px; flex: 0 0 36px;
+        border-radius: 999px; border: 1px solid var(--border);
+        background: var(--panel-2);
+        position: relative; cursor: pointer;
+        transition: background 0.18s ease, border-color 0.18s ease;
+        vertical-align: middle;
+      }
+      .paca-toggle::after {
+        content: ''; position: absolute;
+        top: 2px; left: 2px; width: 14px; height: 14px;
+        border-radius: 50%; background: var(--muted);
+        transition: transform 0.18s ease, background 0.18s ease;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+      }
+      .paca-toggle:checked { background: var(--accent); border-color: var(--accent); }
+      .paca-toggle:checked::after { transform: translateX(16px); background: var(--accent-contrast); }
+      .paca-toggle:disabled { opacity: 0.38; cursor: not-allowed; }
+      .paca-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       details.adv { margin: 0 0 10px; }
       details.adv > summary { cursor: pointer; color: var(--muted); font-size: 11.5px; list-style: none; font-weight: 500; }
       details.adv > summary::-webkit-details-marker { display: none; }
@@ -964,7 +985,8 @@
             <label class="path-label" for="config-rpo-compila">AppServer de compilação</label>
             <select id="config-rpo-compila" class="rpo-select"></select>
           </div>
-          <p class="field-hint">Destino — os arquivos <code>appserver.ini</code> destes AppServers serão alterados para apontar para o novo RPO.</p>
+          <p class="field-hint">Marque aqui os RPOs de destino que serão atualizados ao compilar e aplicar um patch.</p>
+          <p class="field-hint" style="margin-top:4px;">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> — o ambiente onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados são atualizados diretamente, sem histórico próprio.</p>
           <div class="form-row" style="align-items:flex-start;">
             <span class="path-label">Produção (appservers)</span>
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
@@ -3269,7 +3291,7 @@
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
                     <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${isChecked ? 'checked' : ''} />
                     <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
-                    <input type="radio" name="prod-primary" data-prod="${escapeHtml(e.iniPath)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal" style="accent-color:var(--accent);"/>
+                    <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(e.iniPath)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal"/>
                     <span style="font-size:11px;color:${primaryChecked ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                   </label>`;
                 }
@@ -3300,7 +3322,7 @@
                     <input type="checkbox" data-prod="${escapeHtml(suffixKey)}" data-sibling-env="${escapeHtml(re.name)}" ${isCheckedSibling ? 'checked' : ''} />
                     <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
                     <span style="font-size:11px;color:var(--faint);font-family:var(--font-mono);">RPO: ${escapeHtml(re.sourcePath)}</span>
-                    <input type="radio" name="prod-primary" data-prod="${escapeHtml(suffixKey)}" ${isPrimarySibling ? 'checked' : ''} ${isCheckedSibling ? '' : 'disabled'} title="RPO principal" style="accent-color:var(--accent);"/>
+                    <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(suffixKey)}" ${isPrimarySibling ? 'checked' : ''} ${isCheckedSibling ? '' : 'disabled'} title="RPO principal"/>
                     <span style="font-size:11px;color:${isPrimarySibling ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                   </label>`;
                 }).join('');
@@ -3315,49 +3337,73 @@
             if (prodList) {
               prodList.innerHTML = prodHtml;
               try {
+                const refreshPrincipalLabels = () => {
+                  prodList.querySelectorAll('label').forEach(function(lbl){
+                    const tog = lbl.querySelector('input.paca-toggle[data-prod]');
+                    const txt = lbl.querySelector('span:last-child');
+                    if (tog && txt && txt.textContent.trim() === 'Principal') {
+                      txt.style.color = tog.checked ? 'var(--accent)' : 'var(--faint)';
+                    }
+                  });
+                };
                 const syncPrimary = () => {
-                  const checkedRadio = prodList.querySelector('input[type=radio][data-prod]:checked');
-                  if (checkedRadio) rpoConfig.primaryProdIni = checkedRadio.dataset.prod || '';
+                  const checkedToggle = prodList.querySelector('input.paca-toggle[data-prod]:checked');
+                  if (checkedToggle) rpoConfig.primaryProdIni = checkedToggle.dataset.prod || '';
                   else {
-                    const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                    const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:not(.paca-toggle):checked');
                     if (firstChecked) {
-                      const r = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
-                      if (r) { r.checked = true; rpoConfig.primaryProdIni = r.dataset.prod || ''; }
+                      const t = prodList.querySelector('input.paca-toggle[data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
+                      if (t) { t.disabled = false; t.checked = true; rpoConfig.primaryProdIni = t.dataset.prod || ''; }
                     }
                   }
+                  refreshPrincipalLabels();
                 };
-                prodList.querySelectorAll('input[type=checkbox][data-prod]').forEach(function(cb){
+                prodList.querySelectorAll('input[type=checkbox][data-prod]:not(.paca-toggle)').forEach(function(cb){
                   cb.addEventListener('change', function(){
-                    const sel = 'input[type=radio][data-prod="' + CSS.escape(cb.dataset.prod) + '"]';
-                    const radio = prodList.querySelector(sel);
-                    if (radio) {
-                      radio.disabled = !cb.checked;
-                      if (!cb.checked && radio.checked) {
-                        radio.checked = false;
-                        const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                    const sel = 'input.paca-toggle[data-prod="' + CSS.escape(cb.dataset.prod) + '"]';
+                    const tog = prodList.querySelector(sel);
+                    if (tog) {
+                      tog.disabled = !cb.checked;
+                      if (!cb.checked && tog.checked) {
+                        tog.checked = false;
+                        const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:not(.paca-toggle):checked');
                         if (firstChecked) {
-                          const r2 = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
-                          if (r2) { r2.disabled = false; r2.checked = true; }
+                          const t2 = prodList.querySelector('input.paca-toggle[data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
+                          if (t2) { t2.disabled = false; t2.checked = true; }
                         }
-                      } else if (cb.checked && !prodList.querySelector('input[type=radio][data-prod]:checked')) {
-                        radio.checked = true;
+                      } else if (cb.checked && !prodList.querySelector('input.paca-toggle[data-prod]:checked')) {
+                        tog.checked = true;
                       }
                     }
                     syncPrimary();
                   });
                 });
-                prodList.querySelectorAll('input[type=radio][data-prod]').forEach(function(rb){
-                  rb.addEventListener('change', syncPrimary);
+                prodList.querySelectorAll('input.paca-toggle[data-prod]').forEach(function(tog){
+                  tog.addEventListener('change', function(){
+                    if (tog.checked) {
+                      prodList.querySelectorAll('input.paca-toggle[data-prod]').forEach(function(other){
+                        if (other !== tog) other.checked = false;
+                      });
+                    } else {
+                      const anyChecked = prodList.querySelector('input.paca-toggle[data-prod]:checked');
+                      if (!anyChecked) {
+                        tog.checked = true;
+                        return;
+                      }
+                    }
+                    syncPrimary();
+                  });
                 });
-                if (!prodList.querySelector('input[type=radio][data-prod]:checked')) {
-                  const first = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                if (!prodList.querySelector('input.paca-toggle[data-prod]:checked')) {
+                  const first = prodList.querySelector('input[type=checkbox][data-prod]:not(.paca-toggle):checked');
                   if (first) {
-                    const r = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(first.dataset.prod) + '"]');
-                    if (r) { r.disabled = false; r.checked = true; syncPrimary(); }
+                    const t = prodList.querySelector('input.paca-toggle[data-prod="' + CSS.escape(first.dataset.prod) + '"]');
+                    if (t) { t.disabled = false; t.checked = true; syncPrimary(); }
                   }
                 } else {
                   syncPrimary();
                 }
+                refreshPrincipalLabels();
               } catch {}
             }
            const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
@@ -3415,7 +3461,7 @@
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
         const seenIni = new Set();
-        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]:not(.paca-toggle)').forEach((cb) => {
           if (!cb.checked) return;
           const raw = cb.dataset.prod;
           if (!raw) return;
@@ -3429,8 +3475,8 @@
             if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName;
           }
         });
-        const primaryRadio = document.querySelector('#config-rpo-prod-list input[type=radio][data-prod]:checked');
-        let primaryVal = primaryRadio ? primaryRadio.dataset.prod : '';
+        const primaryToggle = document.querySelector('#config-rpo-prod-list input.paca-toggle[data-prod]:checked');
+        let primaryVal = primaryToggle ? primaryToggle.dataset.prod : '';
         if (!primaryVal && rpoConfig.prodInis.length) primaryVal = rpoConfig.prodInis[0];
         if (primaryVal && !rpoConfig.prodInis.includes(primaryVal)) primaryVal = rpoConfig.prodInis[0] || '';
         rpoConfig.primaryProdIni = primaryVal || '';
@@ -3474,7 +3520,7 @@
         rpoConfig.prodInis = [];
         rpoConfig.iniServices = {};
         const seen2 = new Set();
-        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]').forEach((cb) => {
+        document.querySelectorAll('#config-rpo-prod-list input[type=checkbox]:not(.paca-toggle)').forEach((cb) => {
           if (!cb.checked) return;
           const raw = cb.dataset.prod;
           if (!raw || seen2.has(raw)) return;
@@ -3484,8 +3530,8 @@
           const env = envCache.find((e) => e.iniPath === baseIni);
           if (env) { if (!rpoConfig.prodServices.includes(env.serviceName)) rpoConfig.prodServices.push(env.serviceName); if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName; }
         });
-        const primaryRadio2 = document.querySelector('#config-rpo-prod-list input[type=radio][data-prod]:checked');
-        let primaryVal2 = primaryRadio2 ? primaryRadio2.dataset.prod : '';
+        const primaryToggle2 = document.querySelector('#config-rpo-prod-list input.paca-toggle[data-prod]:checked');
+        let primaryVal2 = primaryToggle2 ? primaryToggle2.dataset.prod : '';
         if (!primaryVal2 && rpoConfig.prodInis.length) primaryVal2 = rpoConfig.prodInis[0];
         if (primaryVal2 && !rpoConfig.prodInis.includes(primaryVal2)) primaryVal2 = rpoConfig.prodInis[0] || '';
         rpoConfig.primaryProdIni = primaryVal2 || '';
