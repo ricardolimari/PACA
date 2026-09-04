@@ -85,6 +85,10 @@ export class RpoController {
         typeof body.config?.applyOldProgram === 'boolean'
           ? body.config.applyOldProgram
           : (current?.applyOldProgram ?? false),
+      primaryProdIni:
+        typeof body.config?.primaryProdIni === 'string'
+          ? body.config.primaryProdIni.trim() || undefined
+          : (current?.primaryProdIni ?? undefined),
     };
     this.rpo.saveConfig(environmentId, merged);
     return { ok: true, environmentId, config: merged };

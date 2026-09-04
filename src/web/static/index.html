@@ -3173,6 +3173,7 @@
         tdsPsw: '',
         includesDir: '',
         applyOldProgram: false,
+        primaryProdIni: '',
       };
       function fillRpoEnvSelect() {
         const sel = $('config-rpo-compila');
@@ -3253,6 +3254,7 @@
             const includesEl = $('config-rpo-includes'); if (includesEl) includesEl.value = rpoConfig.includesDir || '';
             const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
+            const primaryVal = (rpoConfig.primaryProdIni && prodSet.has(rpoConfig.primaryProdIni)) ? rpoConfig.primaryProdIni : (prodSet.size ? [...prodSet][0] : '');
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
             let prodHtml = envCache
               .filter((e) => e.serviceName !== compilaForFilter && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0)
@@ -3262,9 +3264,13 @@
                   const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
                   const label = envName ? serviceDisplay(e) + ' - ' + envName : serviceDisplay(e);
                   const isChecked = prodSet.has(e.iniPath) || [...prodSet].some(function(p){ return p === e.iniPath || p.startsWith(e.iniPath + '::'); });
+                  const isPrimary = primaryVal === e.iniPath || primaryVal === e.iniPath + '::' + (e.rpoEnvironments[0]?.name || '') || [...prodSet].some(function(p){ return p === e.iniPath && primaryVal === e.iniPath; });
+                  const primaryChecked = primaryVal === e.iniPath;
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
                     <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${isChecked ? 'checked' : ''} />
-                    <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(label)}</span>
+                    <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
+                    <input type="radio" name="prod-primary" data-prod="${escapeHtml(e.iniPath)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal" style="accent-color:var(--accent);"/>
+                    <span style="font-size:11px;color:${primaryChecked ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                   </label>`;
                 }
               )
@@ -3288,11 +3294,14 @@
                 const siblingHtml = siblings.map(function(re){
                   const suffixKey = compilaObj.iniPath + '::' + re.name;
                   const isCheckedSibling = prodSet.has(suffixKey) || prodSet.has(compilaObj.iniPath);
+                  const isPrimarySibling = primaryVal === suffixKey;
                   const label = serviceDisplay(compilaObj) + ' \u2014 Ambiente: ' + re.name + ' (mesmo servi\u00e7o do compila)';
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);border:1px dashed var(--border);padding:6px 8px;border-radius:6px;background:var(--panel-2);">
                     <input type="checkbox" data-prod="${escapeHtml(suffixKey)}" data-sibling-env="${escapeHtml(re.name)}" ${isCheckedSibling ? 'checked' : ''} />
-                    <span style="font-weight:600;color:var(--text);font-size:13px;">${escapeHtml(label)}</span>
+                    <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
                     <span style="font-size:11px;color:var(--faint);font-family:var(--font-mono);">RPO: ${escapeHtml(re.sourcePath)}</span>
+                    <input type="radio" name="prod-primary" data-prod="${escapeHtml(suffixKey)}" ${isPrimarySibling ? 'checked' : ''} ${isCheckedSibling ? '' : 'disabled'} title="RPO principal" style="accent-color:var(--accent);"/>
+                    <span style="font-size:11px;color:${isPrimarySibling ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                   </label>`;
                 }).join('');
                 if (siblingHtml) {
@@ -3303,7 +3312,54 @@
             }
             if (!prodHtml) prodHtml = '<span style="color:var(--muted);">Nenhum AppServer escaneado.</span>';
             const prodList = $('config-rpo-prod-list');
-            if (prodList) prodList.innerHTML = prodHtml;
+            if (prodList) {
+              prodList.innerHTML = prodHtml;
+              try {
+                const syncPrimary = () => {
+                  const checkedRadio = prodList.querySelector('input[type=radio][data-prod]:checked');
+                  if (checkedRadio) rpoConfig.primaryProdIni = checkedRadio.dataset.prod || '';
+                  else {
+                    const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                    if (firstChecked) {
+                      const r = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
+                      if (r) { r.checked = true; rpoConfig.primaryProdIni = r.dataset.prod || ''; }
+                    }
+                  }
+                };
+                prodList.querySelectorAll('input[type=checkbox][data-prod]').forEach(function(cb){
+                  cb.addEventListener('change', function(){
+                    const sel = 'input[type=radio][data-prod="' + CSS.escape(cb.dataset.prod) + '"]';
+                    const radio = prodList.querySelector(sel);
+                    if (radio) {
+                      radio.disabled = !cb.checked;
+                      if (!cb.checked && radio.checked) {
+                        radio.checked = false;
+                        const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                        if (firstChecked) {
+                          const r2 = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
+                          if (r2) { r2.disabled = false; r2.checked = true; }
+                        }
+                      } else if (cb.checked && !prodList.querySelector('input[type=radio][data-prod]:checked')) {
+                        radio.checked = true;
+                      }
+                    }
+                    syncPrimary();
+                  });
+                });
+                prodList.querySelectorAll('input[type=radio][data-prod]').forEach(function(rb){
+                  rb.addEventListener('change', syncPrimary);
+                });
+                if (!prodList.querySelector('input[type=radio][data-prod]:checked')) {
+                  const first = prodList.querySelector('input[type=checkbox][data-prod]:checked');
+                  if (first) {
+                    const r = prodList.querySelector('input[type=radio][data-prod="' + CSS.escape(first.dataset.prod) + '"]');
+                    if (r) { r.disabled = false; r.checked = true; syncPrimary(); }
+                  }
+                } else {
+                  syncPrimary();
+                }
+              } catch {}
+            }
            const discHtml = '<span style="color:var(--muted);">Clique em "Descobrir RPOs" para ver os caminhos distintos de RPO deste ambiente.</span>';
            const discEl = $('config-rpo-discovery');
            if (discEl) discEl.innerHTML = discHtml;
@@ -3373,6 +3429,11 @@
             if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName;
           }
         });
+        const primaryRadio = document.querySelector('#config-rpo-prod-list input[type=radio][data-prod]:checked');
+        let primaryVal = primaryRadio ? primaryRadio.dataset.prod : '';
+        if (!primaryVal && rpoConfig.prodInis.length) primaryVal = rpoConfig.prodInis[0];
+        if (primaryVal && !rpoConfig.prodInis.includes(primaryVal)) primaryVal = rpoConfig.prodInis[0] || '';
+        rpoConfig.primaryProdIni = primaryVal || '';
       }
 
       async function saveRpoConfig() {
@@ -3423,6 +3484,11 @@
           const env = envCache.find((e) => e.iniPath === baseIni);
           if (env) { if (!rpoConfig.prodServices.includes(env.serviceName)) rpoConfig.prodServices.push(env.serviceName); if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName; }
         });
+        const primaryRadio2 = document.querySelector('#config-rpo-prod-list input[type=radio][data-prod]:checked');
+        let primaryVal2 = primaryRadio2 ? primaryRadio2.dataset.prod : '';
+        if (!primaryVal2 && rpoConfig.prodInis.length) primaryVal2 = rpoConfig.prodInis[0];
+        if (primaryVal2 && !rpoConfig.prodInis.includes(primaryVal2)) primaryVal2 = rpoConfig.prodInis[0] || '';
+        rpoConfig.primaryProdIni = primaryVal2 || '';
         try {
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
@@ -3433,7 +3499,8 @@
           }
           Object.assign(rpoConfig, data.config);
           const envSuffix = rpoConfig.compilaEnvironment ? ' — Ambiente ' + rpoConfig.compilaEnvironment : '';
-          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}${envSuffix}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)`;
+          const isPrimaryDetail = rpoConfig.primaryProdIni ? '\nPrincipal: ' + rpoConfig.primaryProdIni : '';
+          const detail = `Compilação: ${rpoConfig.compilaService || '(nenhum selecionado)'}${envSuffix}\nProdução: ${rpoConfig.prodInis.length} appserver(s) selecionado(s)${isPrimaryDetail}`;
           await showSaveResult({ title: 'Definições salvas', body: `As Definições de Compilação do ambiente ${rpoEnv} foram salvas com sucesso. O AppServer de compilação e a lista de produção já estão valendo para o próximo deploy.`, detail, variant: 'ok' });
         } catch (e) {
           setStatus('Erro ao salvar Definições de Compilação: ' + e.message, 'error');

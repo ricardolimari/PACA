@@ -40,6 +40,8 @@ export interface RpoConfig {
   includesDir: string;
   /** Aplica patch mesmo com fontes/recursos mais antigos que o RPO (applyOldProgram=True). */
   applyOldProgram?: boolean;
+  /** Appserver principal entre os de produção (SourcePath com histórico versionado). Seleção única tipo rádio. */
+  primaryProdIni?: string;
 }
 
 export interface RpoCheckItem {
@@ -97,6 +99,10 @@ export interface RpoManifest {
   connectionsKilled: number;
   restartPending: boolean;
   restartedAt?: string;
+  /** Principal no momento do deploy (para rollback diferenciar cenários). */
+  primaryProdIni?: string;
+  /** Secundários com SourcePath diferente do principal que foram sobrescritos diretamente (sem pasta versionada). */
+  secondaryOverwrites?: Array<{ ini: string; folder: string }>;
 }
 
 export interface RpoDeployOptions {
@@ -337,6 +343,9 @@ export class RpoDeployService {
         tdsPsw: String(parsed.tdsPsw ?? ''),
         includesDir: String(parsed.includesDir ?? ''),
         applyOldProgram: parsed.applyOldProgram === true,
+        primaryProdIni: parsed.primaryProdIni
+          ? String(parsed.primaryProdIni).trim() || undefined
+          : undefined,
       };
     } catch {
       return null;
@@ -349,10 +358,21 @@ export class RpoDeployService {
       ...config,
       compilaEnvironment: config.compilaEnvironment?.trim() || undefined,
       advplsArgs: config.advplsArgs?.trim() || DEFAULT_ADVPLS_ARGS,
+      primaryProdIni: config.primaryProdIni?.trim() || undefined,
     };
     if (!normalized.compilaEnvironment)
       delete (normalized as unknown as Record<string, unknown>)
         .compilaEnvironment;
+    if (!normalized.primaryProdIni)
+      delete (normalized as unknown as Record<string, unknown>).primaryProdIni;
+    // Normaliza primaryProdIni só se constar na lista; senão ignora
+    if (
+      normalized.primaryProdIni &&
+      normalized.prodInis.length > 0 &&
+      !normalized.prodInis.includes(normalized.primaryProdIni)
+    ) {
+      delete (normalized as unknown as Record<string, unknown>).primaryProdIni;
+    }
     this.settings.set(`rpo.${environmentId}`, JSON.stringify(normalized));
     this.audit.record({
       actor: 'web-ui',
@@ -365,8 +385,17 @@ export class RpoDeployService {
         compilaEnvironment: normalized.compilaEnvironment,
         prodServices: config.prodServices,
         prodInis: config.prodInis,
+        primaryProdIni: normalized.primaryProdIni,
       },
     });
+  }
+
+  /** Retorna o prodIni principal (seleção rádio) ou o primeiro da lista como fallback. */
+  getPrimaryProdIni(cfg: RpoConfig): string | undefined {
+    if (cfg.primaryProdIni && cfg.prodInis.includes(cfg.primaryProdIni)) {
+      return cfg.primaryProdIni;
+    }
+    return cfg.prodInis[0];
   }
 
   async detectAdvpls(): Promise<string[]> {
@@ -1898,8 +1927,32 @@ export class RpoDeployService {
         return { ok: false, error: message, check };
       }
 
-      const prodPrimary = prod[0].sections[0];
-      const productionHash = await this.hashFolder(prodPrimary.folder);
+      // Principal entre os appservers de produção (seleção rádio). Fallback = primeiro da lista.
+      const primaryProdIni = this.getPrimaryProdIni(cfg);
+      // prodPrimary como referência para hash da produção (conteúdo do principal)
+      let prodPrimaryFolder = prod[0]?.sections[0]?.folder;
+      if (primaryProdIni) {
+        const { ini: primIni, env: primEnv } =
+          parseProdIniEntry(primaryProdIni);
+        const primEntry = prod.find((p) => p.ini === primIni);
+        if (primEntry) {
+          let primSections = primEntry.sections;
+          if (primEnv) {
+            const exact = primSections.filter(
+              (s) => s.name.toLowerCase() === primEnv.toLowerCase(),
+            );
+            if (exact.length) primSections = exact;
+          } else {
+            const sel = this.selectSections(primSections, environmentId);
+            if (sel.length) primSections = sel;
+          }
+          if (primSections.length) prodPrimaryFolder = primSections[0].folder;
+        }
+      }
+      if (!prodPrimaryFolder) {
+        throw new Error('Nenhum appserver principal com RPO configurado.');
+      }
+      const productionHash = await this.hashFolder(prodPrimaryFolder);
       const server = await this.resolveCompilaServer(cfg);
       const actions = this.resolvePatchActions(cfg, patchPaths);
 
@@ -1987,14 +2040,14 @@ export class RpoDeployService {
           'Compila já sincronizado com a produção — pulando clonagem e reinício do compila.',
         );
         this.logger.log(
-          `Compila (${compilaSection.folder}) idêntico à produção (${prodPrimary.folder}): clonagem dispensada.`,
+          `Compila (${compilaSection.folder}) idêntico à produção (${prodPrimaryFolder}): clonagem dispensada.`,
         );
       } else if (options.confirmCloneCompila !== true) {
         const message =
           'O RPO do compila está diferente do principal. Deseja atualizar o compila antes de aplicar?';
         await progress(`AVISO: ${message}`);
         this.logger.warn(
-          `Compila (${compilaSection.folder}) divergente da produção (${prodPrimary.folder}): aguardando confirmação para clonar.`,
+          `Compila (${compilaSection.folder}) divergente da produção (${prodPrimaryFolder}): aguardando confirmação para clonar.`,
         );
         return {
           ok: false,
@@ -2023,12 +2076,12 @@ export class RpoDeployService {
           }
         }
         await progress(
-          `Clonando produção (${prodPrimary.folder}) sobre o compila...`,
+          `Clonando produção (${prodPrimaryFolder}) sobre o compila...`,
         );
         this.logger.log(
-          `Clonando produção (${prodPrimary.folder}) sobre o compila (${compilaSection.folder}).`,
+          `Clonando produção (${prodPrimaryFolder}) sobre o compila (${compilaSection.folder}).`,
         );
-        await this.cloneFolder(prodPrimary.folder, compilaSection.folder);
+        await this.cloneFolder(prodPrimaryFolder, compilaSection.folder);
         if (compilaServiceName) {
           await progress(
             `Subindo o compila "${compilaServiceName}" antes de aplicar o patch...`,
@@ -2131,16 +2184,17 @@ export class RpoDeployService {
 
       const compilaHashAfter = await this.hashFolder(compilaSection.folder);
 
-      // Uma pasta nova por caminho distinto de RPO: appservers com folders em
-      // discos/hosts diferentes não podem compartilhar uma única pasta nova.
-      // A pasta nova nasce no "anchor": dentro da pasta antiga, ou — se a
-      // antiga já for uma pasta de deploy (timestamp) — ao lado dela, no pai.
-      // O nome herda o prefixo da pasta antiga antes do "_" + timestamp.
+      // Diferenciação Principal / Secundários:
+      // - Principal: pasta nova versionada com timestamp (histórico).
+      // - Secundário compartilhado (mesmo SourcePath físico do principal): reaponta para a MESMA pasta nova do principal, sem cópia extra.
+      // - Secundário separado (SourcePath diferente): sobrescreve diretamente a pasta existente com o RPO recém-compilado (sem pasta versionada própria).
+      const normalizeForCompare = (p: string): string =>
+        p.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
       const newFolderByOldFolder = new Map<string, string>();
       const newFolders: Array<{ oldFolder: string; newFolder: string }> = [];
       let primaryNewFolder: string | undefined;
       const cloneNewFolderFor = async (oldFolder: string): Promise<string> => {
-        let target = newFolderByOldFolder.get(oldFolder);
+        let target = newFolderByOldFolder.get(normalizeForCompare(oldFolder));
         if (!target) {
           target = join(
             rpoAnchorFolder(oldFolder),
@@ -2148,6 +2202,7 @@ export class RpoDeployService {
           );
           await mkdir(target, { recursive: true });
           await this.cloneFolder(compilaSection.folder, target);
+          newFolderByOldFolder.set(normalizeForCompare(oldFolder), target);
           newFolderByOldFolder.set(oldFolder, target);
           newFolders.push({ oldFolder, newFolder: target });
           primaryNewFolder ??= target;
@@ -2155,7 +2210,57 @@ export class RpoDeployService {
         return target;
       };
 
+      // Identifica pastas do principal para classificação de secundários
+      const primaryEntryForFolders = primaryProdIni ?? cfg.prodInis[0];
+      const primaryFoldersSet = new Set<string>();
+      const primarySectionsForFolders: RpoSectionRef[] = [];
+      {
+        const { ini: pIni, env: pEnv } = parseProdIniEntry(
+          primaryEntryForFolders ?? '',
+        );
+        const pProd = prod.find((p) => p.ini === pIni);
+        if (pProd) {
+          let pSecs = pProd.sections;
+          if (pEnv) {
+            const exact = pSecs.filter(
+              (s) => s.name.toLowerCase() === pEnv.toLowerCase(),
+            );
+            if (exact.length) pSecs = exact;
+          } else {
+            const sel = this.selectSections(pSecs, environmentId);
+            if (sel.length) pSecs = sel;
+          }
+          for (const s of pSecs) {
+            primaryFoldersSet.add(normalizeForCompare(s.folder));
+            primarySectionsForFolders.push(s);
+          }
+        } else if (primarySectionsForFolders.length === 0 && prod[0]) {
+          // fallback: usa primeira entrada
+          for (const s of this.selectSections(
+            prod[0].sections,
+            environmentId,
+          )) {
+            primaryFoldersSet.add(normalizeForCompare(s.folder));
+            primarySectionsForFolders.push(s);
+          }
+        }
+      }
+      // Fallback: se ainda vazio, usa productionHash folder
+      if (primaryFoldersSet.size === 0 && prodPrimaryFolder) {
+        primaryFoldersSet.add(normalizeForCompare(prodPrimaryFolder));
+      }
+
       const inis: RpoIniRewrite[] = [];
+      const secondaryOverwrites: Array<{ ini: string; folder: string }> = [];
+      // Para rollback de sobrescrita e para restart: coleta todos os serviços
+      const allServicesToRestart = new Set<string>();
+
+      // Primeiro: cria pastas novas e reaponta o PRINCIPAL (+ compartilhados)
+      const primaryRawSet = new Set<string>(
+        [primaryEntryForFolders].filter(Boolean) as string[],
+      );
+      // Se primaryProdIni contém ::ENV, só a seção daquele env é principal; demais seções do mesmo ini são secundárias
+      // Itera sobre todos os prod e classifica cada section individualmente.
       for (const entry of prod) {
         const sections = this.selectSections(entry.sections, environmentId);
         if (sections.length === 0) {
@@ -2178,41 +2283,152 @@ export class RpoDeployService {
           return { ok: false, error: message, rolledBack: true, check };
         }
 
+        // Classifica seções desta entrada: principal vs secundário
+        const isPrimaryIni =
+          primaryRawSet.has(entry.ini) ||
+          (primaryEntryForFolders &&
+            parseProdIniEntry(primaryEntryForFolders).ini === entry.ini);
+        const primaryEnv = primaryEntryForFolders
+          ? parseProdIniEntry(primaryEntryForFolders).env
+          : undefined;
         const rewriteTargets: Array<{ name: string; folder: string }> = [];
         const iniSections: RpoIniRewrite['sections'] = [];
+        let hasRewrite = false;
+        let hasOverwrite = false;
+        const overwriteTargets: RpoSectionRef[] = [];
+
         for (const s of sections) {
-          const target = await cloneNewFolderFor(s.folder);
-          rewriteTargets.push({ name: s.name, folder: target });
-          iniSections.push({
-            name: s.name,
-            oldFolder: s.folder,
-            newFolder: target,
-          });
+          const isShared = primaryFoldersSet.has(normalizeForCompare(s.folder));
+          const isPrimarySection =
+            isPrimaryIni &&
+            (!primaryEnv || s.name.toLowerCase() === primaryEnv.toLowerCase());
+          if (isPrimarySection) {
+            // Principal: pasta nova versionada
+            const target = await cloneNewFolderFor(s.folder);
+            rewriteTargets.push({ name: s.name, folder: target });
+            iniSections.push({
+              name: s.name,
+              oldFolder: s.folder,
+              newFolder: target,
+            });
+            hasRewrite = true;
+          } else if (isShared) {
+            // Secundário compartilhado: reaponta para MESMA pasta nova do principal (sem cópia extra)
+            let target = newFolderByOldFolder.get(
+              normalizeForCompare(s.folder),
+            );
+            if (!target) {
+              // Principal ainda não criou para este folder (ordem): cria agora e reaproveita
+              target = await cloneNewFolderFor(s.folder);
+            }
+            rewriteTargets.push({ name: s.name, folder: target });
+            iniSections.push({
+              name: s.name,
+              oldFolder: s.folder,
+              newFolder: target,
+            });
+            hasRewrite = true;
+          } else {
+            // Secundário separado: sobrescrita direta (sem pasta nova, sem rewrite de ini)
+            overwriteTargets.push(s);
+            hasOverwrite = true;
+          }
         }
 
-        const iniState: RpoIniRewrite = {
-          ini: entry.ini,
-          serviceName: cfg.iniServices[entry.ini] ?? '',
-          sections: iniSections,
-        };
-        try {
-          await progress(
-            `Criando pasta nova de RPO e reapontando "${entry.ini}"...`,
-          );
-          const rewritten = await this.rewriteIniAtomic(
-            entry.ini,
-            rewriteTargets,
-          );
-          if (!rewritten) {
-            throw new Error(
-              `Nenhuma linha sourcepath= encontrada nas seções alvo de "${entry.ini}".`,
+        if (hasRewrite) {
+          const iniState: RpoIniRewrite = {
+            ini: entry.ini,
+            serviceName: cfg.iniServices[entry.ini] ?? '',
+            sections: iniSections,
+          };
+          try {
+            await progress(
+              `Criando pasta nova de RPO e reapontando "${entry.ini}"...`,
             );
+            const rewritten = await this.rewriteIniAtomic(
+              entry.ini,
+              rewriteTargets,
+            );
+            if (!rewritten) {
+              throw new Error(
+                `Nenhuma linha sourcepath= encontrada nas seções alvo de "${entry.ini}".`,
+              );
+            }
+            inis.push(iniState);
+            capturedInis.push(iniState);
+            if (iniState.serviceName)
+              allServicesToRestart.add(iniState.serviceName);
+          } catch (error) {
+            await this.autoRollback(cfg, capturedInis);
+            const message = `Falha ao reescrever "${entry.ini}": ${String(error)}`;
+            await progress(`ERRO: ${message} Rollback automático executado.`);
+            this.audit.record({
+              actor,
+              action: 'rpo.deploy',
+              target: environmentId,
+              result: 'failure',
+              detail: { reason: message, rolledBack: true },
+            });
+            await this.notify.notify(
+              environmentId,
+              'rpo.deploy',
+              false,
+              `${message} Rollback automático executado.`,
+            );
+            return { ok: false, error: message, rolledBack: true, check };
           }
-          inis.push(iniState);
-          capturedInis.push(iniState);
-        } catch (error) {
+        }
+        if (hasOverwrite) {
+          // Checagem de divergência antes de sobrescrever cada secundário separado
+          for (const s of overwriteTargets) {
+            const currentHash = await this.hashFolder(s.folder);
+            if (currentHash !== productionHash) {
+              await this.autoRollback(cfg, capturedInis);
+              const message = `Divergência detectada antes de sobrescrever o secundário "${entry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar.`;
+              await progress(`ERRO: ${message} Rollback automático executado.`);
+              this.audit.record({
+                actor,
+                action: 'rpo.deploy',
+                target: environmentId,
+                result: 'failure',
+                detail: { reason: message, rolledBack: true },
+              });
+              await this.notify.notify(
+                environmentId,
+                'rpo.deploy',
+                false,
+                `Deploy abortado: ${message}`,
+              );
+              return { ok: false, error: message, rolledBack: true, check };
+            }
+          }
+          // Sobrescreve diretamente
+          for (const s of overwriteTargets) {
+            await progress(
+              `Sobrescrevendo RPO secundário "${entry.ini}" [${s.name}] (${s.folder}) com o conteúdo do principal...`,
+            );
+            this.logger.log(
+              `Sobrescrevendo secundário ${entry.ini} [${s.name}] ${s.folder} com ${compilaSection.folder}`,
+            );
+            try {
+              await rm(s.folder, { recursive: true, force: true });
+            } catch {}
+            await mkdir(dirname(s.folder), { recursive: true });
+            await this.cloneFolder(compilaSection.folder, s.folder);
+            secondaryOverwrites.push({ ini: entry.ini, folder: s.folder });
+          }
+          const svc = cfg.iniServices[entry.ini] ?? '';
+          if (svc) allServicesToRestart.add(svc);
+          else {
+            // fallback: tenta achar por prodServices
+            for (const svcName of cfg.prodServices)
+              allServicesToRestart.add(svcName);
+          }
+        }
+        if (!hasRewrite && !hasOverwrite) {
+          // Nenhuma seção classificada (não deveria ocorrer)
           await this.autoRollback(cfg, capturedInis);
-          const message = `Falha ao reescrever "${entry.ini}": ${String(error)}`;
+          const message = `Nenhuma seção com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
           await progress(`ERRO: ${message} Rollback automático executado.`);
           this.audit.record({
             actor,
@@ -2234,22 +2450,30 @@ export class RpoDeployService {
       const newFolder =
         primaryNewFolder ??
         join(
-          rpoAnchorFolder(prodPrimary.folder),
-          rpoFolderNameFor(prodPrimary.folder, stamp),
+          rpoAnchorFolder(prodPrimaryFolder),
+          rpoFolderNameFor(prodPrimaryFolder, stamp),
         );
 
       // Reinício opcional: manual pode aplicar sem reiniciar (hot patch suportado pela TOTVS).
-      // O RPO já está promovido; restartPending apenas registra que o conteúdo foi
-      // aplicado sem reinício — o usuário reinicia quando desejar (estado neutro, não pendência).
-      // O restart SÓ acontece aqui — depois do patch validado, aplicado e dos
-      // inis reescritos com sucesso.
+      // O restart SÓ acontece aqui — depois do patch validado, aplicado, inis reescritos e secundários sobrescritos com sucesso.
       const restart = options.restart !== false;
       if (restart) {
+        const services = [...allServicesToRestart].filter(Boolean);
+        // Se não há serviços mapeados (iniServices vazio), fallback para inis
+        const fallback = services.length
+          ? services
+          : inis.map((i) => i.serviceName).filter(Boolean);
+        // Dedup
+        const dedup = [...new Set(fallback)];
         await progress(
-          `Patch promovido. Reiniciando ${inis.length} appserver(s) de produção...`,
+          `Patch promovido. Reiniciando ${dedup.length || inis.length} appserver(s) de produção...`,
         );
+        for (const svc of dedup) {
+          await this.restartService(svc);
+        }
+        // Caso ainda haja inis não cobertos (ex.: secundário sem iniServices), garante restart desses também
         for (const iniState of inis) {
-          if (iniState.serviceName) {
+          if (iniState.serviceName && !dedup.includes(iniState.serviceName)) {
             await this.restartService(iniState.serviceName);
           }
         }
@@ -2283,6 +2507,10 @@ export class RpoDeployService {
         buildKillUsers: impact.buildKillUsers,
         connectionsKilled: impact.totalConnections,
         restartPending: !restart,
+        primaryProdIni: primaryProdIni,
+        secondaryOverwrites: secondaryOverwrites.length
+          ? secondaryOverwrites
+          : undefined,
       };
       await this.saveManifest(manifest);
       this.audit.record({
@@ -2615,6 +2843,105 @@ export class RpoDeployService {
           await this.restartService(iniState.serviceName);
         }
       }
+      // Secundários separados: sobrescreve o conteúdo com a versão histórica do principal
+      const secondaryTargets: Array<{ ini: string; folder: string }> =
+        manifest.secondaryOverwrites ??
+        // compat: se manifest antigo não tem secondaryOverwrites, tenta derivar da config atual (secundários com SourcePath distinto)
+        [];
+      // Compat: se manifest não tem secondaryOverwrites mas a config atual tem secundários distintos, deriva-os para rollback
+      const effectiveSecondaries = secondaryTargets;
+      if (
+        effectiveSecondaries.length === 0 &&
+        manifest.primaryProdIni &&
+        cfg.prodInis.length > 1
+      ) {
+        // Deriva secundários separados da config atual que NÃO compartilham SourcePath com o principal naquele stamp
+        try {
+          // Usa distinção atual: verifica quais prodInis atuais têm SourcePath distinto do principal
+          for (const rawIni of cfg.prodInis) {
+            if (rawIni === manifest.primaryProdIni) continue;
+            const { ini: iniPath, env } = parseProdIniEntry(rawIni);
+            try {
+              const doc = (await IniFile.read(iniPath)).document;
+              let secs = this.sectionsWithFolder(doc);
+              if (env) {
+                const exact = secs.filter(
+                  (s) => s.name.toLowerCase() === env.toLowerCase(),
+                );
+                if (exact.length) secs = exact;
+              } else {
+                secs = this.selectSections(secs, environmentId);
+              }
+              for (const s of secs) {
+                const norm = s.folder.toLowerCase();
+                const isPrimary = manifest.newFolders.some(
+                  (n) => n.oldFolder.toLowerCase() === norm,
+                );
+                if (!isPrimary) {
+                  // Secundário separado: será sobrescrito
+                  if (
+                    !effectiveSecondaries.some(
+                      (e) => e.folder.toLowerCase() === norm,
+                    )
+                  ) {
+                    effectiveSecondaries.push({
+                      ini: iniPath,
+                      folder: s.folder,
+                    });
+                  }
+                }
+              }
+            } catch {}
+          }
+        } catch {}
+      }
+      // Determina fonte histórica (pasta do principal naquele stamp)
+      let sourceFolderForSecondaries = manifest.rpoFolder;
+      if (
+        !existsSync(sourceFolderForSecondaries) &&
+        manifest.newFolders.length
+      ) {
+        sourceFolderForSecondaries = manifest.newFolders[0].newFolder;
+      }
+      for (const sec of effectiveSecondaries) {
+        if (
+          !sourceFolderForSecondaries ||
+          !existsSync(sourceFolderForSecondaries)
+        ) {
+          throw new Error(
+            `Pasta de RPO histórica "${sourceFolderForSecondaries}" não existe mais (rollback de secundários indisponível).`,
+          );
+        }
+        // Validação leve: garante que a pasta alvo existe (cria se necessário)
+        try {
+          await rm(sec.folder, { recursive: true, force: true });
+        } catch {}
+        await mkdir(dirname(sec.folder), { recursive: true });
+        await this.cloneFolder(sourceFolderForSecondaries, sec.folder);
+        logs.push(
+          `${sec.ini} [${sec.folder}] ← ${sourceFolderForSecondaries} (secundário sobrescrito)`,
+        );
+        const svc = cfg.iniServices[sec.ini];
+        if (svc) {
+          try {
+            await this.restartService(svc);
+          } catch {}
+        }
+      }
+      // Se houve secundários sobrescritos mas seus serviços não estavam em manifest.inis, garante restart
+      if (effectiveSecondaries.length) {
+        const inisServices = new Set(
+          manifest.inis.map((i) => i.serviceName).filter(Boolean),
+        );
+        for (const sec of effectiveSecondaries) {
+          const svc = cfg.iniServices[sec.ini];
+          if (svc && !inisServices.has(svc)) {
+            try {
+              await this.restartService(svc);
+            } catch {}
+          }
+        }
+      }
       this.audit.record({
         actor,
         action: 'rpo.rollback',
@@ -2624,13 +2951,14 @@ export class RpoDeployService {
           stamp,
           folder: manifest.rpoFolder,
           inis: manifest.inis.length,
+          secondaries: effectiveSecondaries.length,
         },
       });
       await this.notify.notify(
         environmentId,
         'rpo.rollback',
         true,
-        `Rollback para ${manifest.rpoFolder} concluído.`,
+        `Rollback para ${manifest.rpoFolder} concluído${effectiveSecondaries.length ? ` + ${effectiveSecondaries.length} secundário(s) sobrescrito(s)` : ''}.`,
       );
       return { ok: true, manifest, log: logs.join('\n') };
     } catch (error) {
@@ -2688,9 +3016,12 @@ export class RpoDeployService {
           error: `O deploy "${stamp}" não está marcado como aplicado sem reinício (restartPending=false).`,
         };
       }
-      const serviceNames = [
-        ...new Set(manifest.inis.map((i) => i.serviceName).filter(Boolean)),
-      ];
+      const cfgForRestart = this.getConfig(environmentId);
+      const fromInis = manifest.inis.map((i) => i.serviceName).filter(Boolean);
+      const fromSecondaries = (manifest.secondaryOverwrites ?? [])
+        .map((s) => cfgForRestart?.iniServices[s.ini] ?? '')
+        .filter(Boolean);
+      const serviceNames = [...new Set([...fromInis, ...fromSecondaries])];
       if (serviceNames.length === 0) {
         return {
           ok: false,

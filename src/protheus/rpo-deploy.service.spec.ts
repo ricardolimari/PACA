@@ -10,7 +10,12 @@ import {
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as iconv from 'iconv-lite';
-import { RpoDeployService, rpoFolderNameFor, stampNow, type RpoConfig } from './rpo-deploy.service';
+import {
+  RpoDeployService,
+  rpoFolderNameFor,
+  stampNow,
+  type RpoConfig,
+} from './rpo-deploy.service';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -143,19 +148,27 @@ describe('RpoDeployService', () => {
       };
       expect(service.resolveAdvplsPath(cfg)).toBe(embedded);
 
-      settings.set('rpo.ENV1', cfgJson(realBase).replace(/"advplsPath":"[^"]*"/, '"advplsPath":""'));
+      settings.set(
+        'rpo.ENV1',
+        cfgJson(realBase).replace(/"advplsPath":"[^"]*"/, '"advplsPath":""'),
+      );
       const check = await service.check('ENV1');
       const block = check.items.filter(
         (i) => i.level === 'block' && i.message.includes('advpls'),
       );
       expect(block).toHaveLength(0);
-      expect(
-        check.items.some((i) => i.message.includes('embarcado')),
-      ).toBe(true);
+      expect(check.items.some((i) => i.message.includes('embarcado'))).toBe(
+        true,
+      );
 
-      const result = await service.deploy('ENV1', join(realBase, 'patch'), 'web-ui', {
-      confirmCloneCompila: true,
-    });
+      const result = await service.deploy(
+        'ENV1',
+        join(realBase, 'patch'),
+        'web-ui',
+        {
+          confirmCloneCompila: true,
+        },
+      );
       expect(result.ok).toBe(true);
       expect(advplsRuns[0].command).toBe(embedded);
     } finally {
@@ -183,7 +196,9 @@ describe('RpoDeployService', () => {
       expect(bytes[1]).not.toBe(0xbb);
     }
     // 1º: autenticação prévia (só a seção [authentication]); 2º: validate; 3º: apply
-    expect(scriptsSeen[0].toString('latin1')).toContain('action=authentication');
+    expect(scriptsSeen[0].toString('latin1')).toContain(
+      'action=authentication',
+    );
     expect(scriptsSeen[0].toString('latin1')).not.toContain('patchValidate');
     expect(scriptsSeen[1].toString('latin1')).toContain('patchValidate');
     expect(scriptsSeen[2].toString('latin1')).toContain('patchApply');
@@ -322,7 +337,9 @@ describe('RpoDeployService', () => {
     const ptm = join(patchDir, 'PACOTE_DE_CORRECAO_000000_DSERTSS1.ptm');
     writeFileSync(ptm, 'dummy-patch');
 
-    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+    const result = await service.deploy('ENV1', ptm, 'web-ui', {
+      confirmCloneCompila: true,
+    });
 
     expect(result.ok).toBe(true);
     expect(scriptsSeen.length).toBe(3);
@@ -351,11 +368,16 @@ describe('RpoDeployService', () => {
     // apontando para o arquivo de patch, não a ação compile.
     const packageDir = join(base, 'protheus-test', 'MATA103');
     mkdirSync(packageDir, { recursive: true });
-    const ptm = join(packageDir, '30152014_dmanmat02-57485_12_1_2510_tttm120_op.ptm');
+    const ptm = join(
+      packageDir,
+      '30152014_dmanmat02-57485_12_1_2510_tttm120_op.ptm',
+    );
     writeFileSync(ptm, 'dummy-patch');
     writeFileSync(join(packageDir, 'leiame.txt'), 'pacote');
 
-    const result = await service.deploy('ENV1', packageDir, 'web-ui', { confirmCloneCompila: true });
+    const result = await service.deploy('ENV1', packageDir, 'web-ui', {
+      confirmCloneCompila: true,
+    });
 
     expect(result.ok).toBe(true);
     expect(scriptsSeen.length).toBe(3);
@@ -366,7 +388,7 @@ describe('RpoDeployService', () => {
     expect(validate).not.toContain('program=');
     expect(apply).toContain('action=patchApply');
     expect(apply).toContain(`patchFile=${ptm}`);
-// sem fontes e sem patch deve falhar com mensagem clara
+    // sem fontes e sem patch deve falhar com mensagem clara
     // (config real do usuário: validateAction/applyAction = 'compile')
     service.saveConfig('ENV1', {
       ...buildConfigObject(join(base, 'protheus-test')),
@@ -379,7 +401,9 @@ describe('RpoDeployService', () => {
     const emptyDir = join(base, 'protheus-test', 'pasta-vazia');
     mkdirSync(emptyDir, { recursive: true });
     writeFileSync(join(emptyDir, 'nada.txt'), 'x');
-    const bad = await service.deploy('ENV1', emptyDir, 'web-ui', { confirmCloneCompila: true });
+    const bad = await service.deploy('ENV1', emptyDir, 'web-ui', {
+      confirmCloneCompila: true,
+    });
     expect(bad.ok).toBe(false);
     expect(bad.error).toContain('Nenhum fonte');
   });
@@ -416,7 +440,9 @@ describe('RpoDeployService', () => {
       });
     };
 
-    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+    const result = await service.deploy('ENV1', ptm, 'web-ui', {
+      confirmCloneCompila: true,
+    });
 
     expect(result.ok).toBe(true);
     const apply = scriptsSeen[2].toString('latin1');
@@ -456,7 +482,9 @@ describe('RpoDeployService', () => {
       });
     };
 
-    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+    const result = await service.deploy('ENV1', ptm, 'web-ui', {
+      confirmCloneCompila: true,
+    });
 
     expect(result.ok).toBe(true);
     const apply = scriptsSeen[2].toString('latin1');
@@ -486,7 +514,9 @@ describe('RpoDeployService', () => {
       });
     };
 
-    const result = await service.deploy('ENV1', ptm, 'web-ui', { confirmCloneCompila: true });
+    const result = await service.deploy('ENV1', ptm, 'web-ui', {
+      confirmCloneCompila: true,
+    });
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain('patchValidate falhou');
@@ -506,7 +536,8 @@ describe('RpoDeployService', () => {
         stops.push(name);
         return Promise.resolve({ found: true, state: 'STOPPED' as const });
       },
-      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      restart: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
     } as unknown as ScService;
     service = new RpoDeployService(
       spySc,
@@ -617,7 +648,9 @@ describe('RpoDeployService', () => {
     const content = readFileSync(absProdIni4, 'utf8');
     expect(content).toContain(`SourcePath=${result.folder}`);
     // o deploy anterior NÃO virou pai do novo
-    expect(content).not.toMatch(/apo_\d{4}-\d{2}-\d{2}_\d{4}.{0,80}apo_\d{4}-\d{2}-\d{2}_\d{4}/);
+    expect(content).not.toMatch(
+      /apo_\d{4}-\d{2}-\d{2}_\d{4}.{0,80}apo_\d{4}-\d{2}-\d{2}_\d{4}/,
+    );
   });
 
   it('aborta quando os RPOs dos caminhos distintos já estão divergentes', async () => {
@@ -735,12 +768,15 @@ describe('RpoDeployService', () => {
   });
 
   it('rpoFolderNameFor herda o prefixo da pasta antiga antes do "_"', () => {
-    expect(rpoFolderNameFor('C:\\TOTVS\\Protheus\\apo\\apo_exclusivo', '2026-08-19_0506')).toBe(
-      'apo_2026-08-19_0506',
-    );
-    expect(rpoFolderNameFor('C:\\TOTVS\\Protheus\\apo', '2026-08-19_0506')).toBe(
-      'apo_2026-08-19_0506',
-    );
+    expect(
+      rpoFolderNameFor(
+        'C:\\TOTVS\\Protheus\\apo\\apo_exclusivo',
+        '2026-08-19_0506',
+      ),
+    ).toBe('apo_2026-08-19_0506');
+    expect(
+      rpoFolderNameFor('C:\\TOTVS\\Protheus\\apo', '2026-08-19_0506'),
+    ).toBe('apo_2026-08-19_0506');
     expect(rpoFolderNameFor('C:\\rpo', '2026-08-19_0506')).toBe(
       'rpo_2026-08-19_0506',
     );
@@ -826,16 +862,36 @@ describe('RpoDeployService', () => {
     const m1 = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content1);
     const m2 = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content2);
     expect(m1).not.toBeNull();
-    expect(m2).not.toBeNull();
+    // Secundário separado: sobrescrita direta, sem pasta versionada própria — SourcePath permanece o original
+    expect(m2).toBeNull();
     const folder1 = m1![1];
-    const folder2 = m2![1];
-
-    expect(folder1).not.toBe(folder2);
     expect(dirname(folder1)).toBe(join(base, 'protheus-test', 'prod', 'rpo'));
-    expect(dirname(folder2)).toBe(join(realBase2, 'prod', 'rpo'));
-    // folder2 recebe uma cópia do compila (patchado), não do RPO original
-    // do 2º prodIni — o compila só é sincronizado a partir do prod[0].
-    expect(readFileSync(join(folder2, 'dominio.rpo'), 'utf8')).toBe('RPO-PROD');
+    expect(content2).toContain(`SourcePath=${absProdRpo2}`);
+    // secundário foi sobrescrito diretamente com conteúdo do compila (que é RPO-PROD)
+    expect(readFileSync(join(absProdRpo2, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+    // não foi criada pasta versionada para o secundário separado
+    const entries2 = readdirSync(absProdRpo2, { withFileTypes: true });
+    const versioned2 = entries2.filter(
+      (e) => e.isDirectory() && /rpo_\d{4}-\d{2}-\d{2}_\d{4}/.test(e.name),
+    );
+    expect(versioned2).toHaveLength(0);
+    // manifest registra sobrescrita de secundário
+    const manifestPath = join(
+      base,
+      'data',
+      'rpo',
+      'ENV1',
+      `rpo_${result.stamp}.json`,
+    );
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      secondaryOverwrites?: Array<{ ini: string; folder: string }>;
+    };
+    expect(manifest.secondaryOverwrites).toBeDefined();
+    expect(
+      manifest.secondaryOverwrites!.some((s) => s.folder === absProdRpo2),
+    ).toBe(true);
   });
 
   it('cria a pasta nova DENTRO do RPO antigo herdando o nome dele', async () => {
@@ -849,9 +905,7 @@ describe('RpoDeployService', () => {
     writeFileSync(join(absProdRpo3, 'dominio.rpo'), 'RPO-PROD');
     writeFileSync(
       absProdIni3,
-      '[General]\r\nPort=9005\r\n[ENV1]\r\nSourcePath=' +
-        absProdRpo3 +
-        '\r\n',
+      '[General]\r\nPort=9005\r\n[ENV1]\r\nSourcePath=' + absProdRpo3 + '\r\n',
     );
 
     const cfgObj = buildConfigObject(join(base, 'protheus-test'));
@@ -1005,8 +1059,7 @@ describe('RpoDeployService', () => {
     // fakeSc local registra paradas/subidas
     const calls: string[] = [];
     const trackedSc = {
-      query: () =>
-        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
       start: () => {
         calls.push('start');
         return Promise.resolve({ found: true, state: 'RUNNING' as const });
@@ -1015,7 +1068,8 @@ describe('RpoDeployService', () => {
         calls.push('stop');
         return Promise.resolve({ found: true, state: 'STOPPED' as const });
       },
-      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      restart: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
     } as unknown as ScService;
     const svc = new RpoDeployService(
       trackedSc,
@@ -1024,8 +1078,7 @@ describe('RpoDeployService', () => {
       notify as unknown as NotifyService,
     );
     pacaConfig.dataDir = join(base, 'data');
-    svc.runner = () =>
-      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+    svc.runner = () => Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
 
     const result = await svc.deploy('ENV1', patch, 'web-ui', {});
 
@@ -1053,8 +1106,7 @@ describe('RpoDeployService', () => {
     // fakeSc local registra paradas/subidas do compila
     const calls: string[] = [];
     const trackedSc = {
-      query: () =>
-        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
       start: () => {
         calls.push('start');
         return Promise.resolve({ found: true, state: 'RUNNING' as const });
@@ -1063,7 +1115,8 @@ describe('RpoDeployService', () => {
         calls.push('stop');
         return Promise.resolve({ found: true, state: 'STOPPED' as const });
       },
-      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      restart: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
     } as unknown as ScService;
     const svc = new RpoDeployService(
       trackedSc,
@@ -1101,8 +1154,7 @@ describe('RpoDeployService', () => {
     // fakeSc local registra paradas/subidas do compila
     const calls: string[] = [];
     const trackedSc = {
-      query: () =>
-        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
       start: () => {
         calls.push('start');
         return Promise.resolve({ found: true, state: 'RUNNING' as const });
@@ -1111,7 +1163,8 @@ describe('RpoDeployService', () => {
         calls.push('stop');
         return Promise.resolve({ found: true, state: 'STOPPED' as const });
       },
-      restart: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      restart: () =>
+        Promise.resolve({ found: true, state: 'RUNNING' as const }),
     } as unknown as ScService;
     const svc = new RpoDeployService(
       trackedSc,
