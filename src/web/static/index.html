@@ -1595,7 +1595,7 @@
                 const rowCls =
                   sev === 'ok' ? ' row-ok' : sev === 'bad' ? ' row-critical' : sev === 'warn' ? ' row-warn' : '';
                 return `<tr class="${rowCls}">
-                  <td><div class="env-name">${escapeHtml(serviceDisplay(env))}</div><div class="env-meta">${escapeHtml(serviceTechnical(env))}</div></td>
+                  <td><div class="env-name">${escapeHtml(serviceDisplay(env))}</div></td>
                   <td><span class="type-tag">${escapeHtml(env.type)}</span></td>
                   <td>${pillFor(env.state)}</td>
                   <td class="cell-actions">${dashActions(env)}</td>
@@ -1771,7 +1771,6 @@
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
                     <div class="env-name">${escapeHtml(serviceDisplay(env))}${envSuffix}</div>
-                    <div class="env-meta">${escapeHtml(serviceTechnical(env))} · ${escapeHtml(env.iniPath)}</div>
                   </td>
                   <td data-label="Tipo"><span class="type-tag">${escapeHtml(env.type)}</span></td>
                   <td data-label="Origem">${escapeHtml(env.sourceLabel || '')}</td>
