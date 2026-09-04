@@ -4119,7 +4119,8 @@
                       renderResult(logText || 'Sem log disponível.');
                     }
                   } else {
-                    setStatus('Deploy falhou ou foi cancelado — veja a saída.', 'error');
+                    const motivo = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || (logText.split('\n').find(l=>l.trim()) || '').trim();
+                    setStatus('Deploy cancelado: ' + (motivo || 'falha não especificada — veja a saída.'), 'error');
                     renderResult(logText || 'Falha — sem histórico.');
                   }
                 } catch {

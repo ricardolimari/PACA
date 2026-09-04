@@ -77,5 +77,8 @@
 ## [0.4.34] - 2026-09-04
 - fix: ajusta titulo, texto e cores do modal de confirmacao de deploy — titulo sem nome tecnico, hot patch simplificado para "Troca a quente, sem reinício dos serviços.", caixa principal neutra (`--panel`/`--panel-2`) e aviso de divergência em âmbar (`--warn`/`--warn-bg`) reservando vermelho só para falha real (`src/web/static/index.html:3892`/`3896`/`3902`/`3904`)
 
+## [0.4.35] - 2026-09-04
+- fix: corrige falha silenciosa no deploy apos resolucao de ambiente, adiciona log de erro detalhado — `RpoDeployService.deployLocked` agora detecta fallback ambiguo (environmentId sem correspondencia exata e multiplas secoes com RPO) e aborta com mensagem explicita `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: X, Y` em vez de adivinhar e falhar silenziosamente; blocos `discover`/`divergencia`/`check` agora escrevem `ERRO:` no log de deploy (`progress`) e `logger.error` com stack, `catch` final loga `ERRO inesperado` com stacktrace e escreve no arquivo de log, e `cleanupUpload`/`status` preservam motivo; `src/web/static/index.html` fallback `Deploy cancelado` agora inclui motivo extraido do log (`ERRO:`) em vez de generico, garantindo que a tela sempre mostre a causa quando o deploy falha apos os warnings `Nenhuma seção com o nome do ambiente...` (`src/protheus/rpo-deploy.service.ts:1915`/`1937`/`1953`/`2300`/`2567` `src/web/static/index.html:4121`)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

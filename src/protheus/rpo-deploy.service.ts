@@ -1780,13 +1780,15 @@ export class RpoDeployService {
       return result;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(
+      const stack = e instanceof Error ? e.stack : undefined;
+      this.logger.error(
         `Deploy de "${normalizedPaths.join(', ')}" rejeitado: ${message}`,
+        stack ?? message,
       );
       result = {
         ok: false,
         error: message,
-        log: '',
+        log: stack ? `${message}\n${stack}` : message,
       };
       return result;
     } finally {
@@ -1879,20 +1881,6 @@ export class RpoDeployService {
       );
     }
 
-    const check = await this.check(environmentId);
-    if (!check.ok) {
-      return {
-        ok: false,
-        error:
-          'Pré-condições bloqueiam a aplicação: ' +
-          check.items
-            .filter((i) => i.level === 'block')
-            .map((i) => i.message)
-            .join(' '),
-        check,
-      };
-    }
-
     const stamp = stampNow();
     const capturedInis: RpoIniRewrite[] = [];
     const progress = (line: string) =>
@@ -1900,6 +1888,23 @@ export class RpoDeployService {
     // Saída do advpls aparece na tela em tempo real (estilo "Saída" do VS Code).
     const live = (chunk: string) =>
       this.appendDeployLogRaw(environmentId, stamp, chunk);
+
+    const check = await this.check(environmentId);
+    if (!check.ok) {
+      const msg =
+        'Pré-condições bloqueiam a aplicação: ' +
+        check.items
+          .filter((i) => i.level === 'block')
+          .map((i) => i.message)
+          .join(' ');
+      await progress(`ERRO: ${msg}`);
+      this.logger.error(`Deploy de "${environmentId}" bloqueado por pré-condições: ${msg}`);
+      return {
+        ok: false,
+        error: msg,
+        check,
+      };
+    }
 
     try {
       await progress(
@@ -1915,6 +1920,8 @@ export class RpoDeployService {
       if (distinctFolders.length === 0) {
         const message =
           'Nenhum caminho de RPO detectado nos appservers de produção.';
+        await progress(`ERRO: ${message}`);
+        this.logger.error(`Deploy de "${environmentId}" abortado: ${message}`);
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1922,11 +1929,19 @@ export class RpoDeployService {
           result: 'failure',
           detail: { reason: message, rolledBack: false },
         });
+        await this.notify.notify(
+          environmentId,
+          'rpo.deploy',
+          false,
+          `Deploy abortado: ${message}`,
+        );
         return { ok: false, error: message, check };
       }
       if (discovery.divergent) {
         const message =
           'Divergência detectada: os RPOs ativos nos caminhos distintos N�O estão sincronizados entre si. Corrija antes de aplicar.';
+        await progress(`ERRO: ${message}`);
+        this.logger.error(`Deploy de "${environmentId}" abortado (divergência): ${message}`);
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1959,6 +1974,16 @@ export class RpoDeployService {
             );
             if (exact.length) primSections = exact;
           } else {
+            // Fallback ambíguo: se environmentId não corresponde a nenhuma seção e há múltiplas candidatas, aborta explicitamente
+            const exact = primSections.filter(
+              (s) => s.name.toLowerCase() === environmentId.toLowerCase(),
+            );
+            if (exact.length === 0 && primSections.length > 1) {
+              const candidatos = primSections.map((s) => s.name).join(', ');
+              throw new Error(
+                `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: ${candidatos} (ambiente "${environmentId}" não corresponde a nenhuma delas). Ajuste o .ini ou selecione o ambiente explicitamente via "::ENV".`,
+              );
+            }
             const sel = this.selectSections(primSections, environmentId);
             if (sel.length) primSections = sel;
           }
@@ -2278,6 +2303,22 @@ export class RpoDeployService {
       // Se primaryProdIni contém ::ENV, só a seção daquele env é principal; demais seções do mesmo ini são secundárias
       // Itera sobre todos os prod e classifica cada section individualmente.
       for (const entry of prod) {
+        // Aborta com mensagem explícita se fallback for ambíguo (múltiplas seções sem correspondência exata)
+        {
+          const exact = entry.sections.filter(
+            (s) => s.name.toLowerCase() === environmentId.toLowerCase(),
+          );
+          const envFromEntry = parseProdIniEntry(
+            cfg.prodInis.find((p) => parseProdIniEntry(p).ini === entry.ini) ??
+              entry.ini,
+          ).env;
+          if (!envFromEntry && exact.length === 0 && entry.sections.length > 1) {
+            const candidatos = entry.sections.map((s) => s.name).join(', ');
+            throw new Error(
+              `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: ${candidatos} (ambiente "${environmentId}" não corresponde a nenhuma delas). Ajuste o .ini ou use o formato "caminho.ini::NOME_DO_AMBIENTE".`,
+            );
+          }
+        }
         const sections = this.selectSections(entry.sections, environmentId);
         if (sections.length === 0) {
           await this.autoRollback(cfg, capturedInis);
@@ -2565,8 +2606,14 @@ export class RpoDeployService {
         check,
       };
     } catch (error) {
-      const message = String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      this.logger.error(
+        `ERRO inesperado no deploy de "${environmentId}": ${message}`,
+        stack ?? message,
+      );
       await progress(`ERRO inesperado: ${message}`);
+      if (stack) await progress(stack);
       if (capturedInis.length > 0) {
         await this.autoRollback(cfg, capturedInis);
       }
