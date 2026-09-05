@@ -4180,7 +4180,7 @@
               const msg = 'Erro no deploy: ' + e.message;
               setStatus(msg, 'error');
               showDeployErrorBanner(msg);
-              renderResult(msg);
+              renderResultSummary({ ok: false, error: msg });
               break;
             }
             let data;
@@ -4213,7 +4213,7 @@
             if (!data.ok && data.error && data.error.includes('Já existe uma aplicação em andamento')) {
               setStatus(data.error, 'error');
               showDeployErrorBanner(data.error);
-              renderResult(data.error);
+              renderResultSummary({ ok: false, error: data.error });
               break;
             }
             if (data.started) {
@@ -4254,7 +4254,7 @@
               const isLogError = logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou');
               const hasError = isLogError || lastResultHasError;
               if ((logText.includes('Deploy concluído') || logText.includes('Patch aplicado com sucesso no compila')) && !hasError) {
-                // Tenta confirmar via histórico
+                // Tenta confirmar via histórico — Resultado mostra só resumo, log completo fica em "Saída do deploy"
                 clearDeployErrorBanner();
                 try {
                   const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
@@ -4262,30 +4262,28 @@
                   const latest = (hData.history || [])[0];
                   if (latest) {
                     setStatus('Deploy concluído em ' + latest.rpoFolder + (latest.restartPending ? '. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : '. Appservers reapontados e reiniciados.'), 'ok');
-                    renderResult(logText + '\n' + latest.rpoFolder);
+                    renderResultSummary({ ok: true, folder: latest.rpoFolder, summaryLine: extractDeploySummary(logText), note: latest.restartPending ? 'Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : 'Appservers reapontados e reiniciados.' });
                   } else {
                     setStatus('Deploy concluído. Verifique a saída do deploy e o histórico.', 'ok');
-                    renderResult(logText);
+                    renderResultSummary({ ok: true, summaryLine: extractDeploySummary(logText) });
                   }
                 } catch {
                   setStatus('Deploy concluído (verifique saída).', 'ok');
-                  renderResult(logText);
+                  renderResultSummary({ ok: true, summaryLine: extractDeploySummary(logText) });
                 }
                 await loadRpoHistory();
               } else if (hasError) {
-                // Ponto 4: só após falha mencionar rollback, com motivo claro
+                // Ponto 4: só após falha mencionar rollback, com motivo claro — Resultado mostra só resumo curto
                 const hasRollback = logText.includes('rollback automático') || logText.includes('Rollback automático');
                 const motivoLog = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || '';
                 const motivo = motivoLog || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim() || 'falha não especificada';
                 const bannerMsg = 'Deploy falhou: ' + motivo + (hasRollback ? ' — rollback automático em execução.' : '');
                 setStatus(bannerMsg, 'error');
                 showDeployErrorBanner(bannerMsg);
-                let extra = hasRollback ? '\n\nRollback automático em execução — os appservers serão restaurados para o estado anterior.' : '\n\nSe a falha ocorreu após a promoção, o rollback automático será executado.';
-                // Prioriza logText se tiver conteúdo, senão usa lastResultError
-                const displayText = (logText && logText.trim() ? logText : lastResultError) || 'Falha no deploy — veja a saída.';
-                renderResult(displayText + extra);
+                const extra = hasRollback ? 'Rollback automático em execução — os appservers serão restaurados para o estado anterior.' : 'Se a falha ocorreu após a promoção, o rollback automático será executado.';
+                renderResultSummary({ ok: false, error: bannerMsg, note: extra });
               } else {
-                // Fallback: verifica histórico para saber se manifest foi criado
+                // Fallback: verifica histórico para saber se manifest foi criado — Resultado sempre resumo curto
                 try {
                   const hRes = await fetch('/api/rpo/history?environmentId=' + encodeURIComponent(rpoEnv));
                   const hData = await hRes.json();
@@ -4296,23 +4294,25 @@
                     if (age < 120000) {
                       clearDeployErrorBanner();
                       setStatus('Deploy concluído em ' + latest.rpoFolder, 'ok');
-                      renderResult(logText + '\n' + latest.rpoFolder);
+                      renderResultSummary({ ok: true, folder: latest.rpoFolder, summaryLine: extractDeploySummary(logText) });
                     } else {
                       const fallbackMsg = 'Deploy finalizado — verifique saída e histórico. ' + (lastResultError ? lastResultError : '');
                       setStatus(fallbackMsg, 'warn');
                       showDeployErrorBanner(lastResultError || 'Deploy finalizado sem log — verifique histórico.');
-                      renderResult(logText || 'Sem log disponível.');
+                      const sum = extractDeploySummary(logText) || lastResultError || 'Sem log disponível.';
+                      renderResultSummary({ ok: false, error: sum, note: 'Verifique a Saída do deploy e o histórico.' });
                     }
                   } else {
                     const motivo = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim();
                     const bannerMsg = 'Deploy cancelado: ' + (motivo || 'falha não especificada — veja a saída.');
                     setStatus(bannerMsg, 'error');
                     showDeployErrorBanner(bannerMsg);
-                    renderResult(logText || lastResultError || 'Falha — sem histórico.');
+                    renderResultSummary({ ok: false, error: bannerMsg });
                   }
                 } catch {
                   if (lastResultError) { setStatus('Deploy falhou: ' + lastResultError, 'error'); showDeployErrorBanner('Deploy falhou: ' + lastResultError); }
-                  renderResult(logText || lastResultError || 'Finalizado.');
+                  const sum2 = extractDeploySummary(logText) || lastResultError || 'Finalizado.';
+                  renderResultSummary({ ok: false, error: sum2 });
                 }
               }
             } else if (!data.ok) {
@@ -4321,13 +4321,14 @@
               const fullMsg = 'Deploy falhou: ' + motivo + '.' + rb;
               setStatus(fullMsg, 'error');
               showDeployErrorBanner(fullMsg);
-              renderResult((data.log || motivo) + (rb ? '\n\n' + rb : ''));
+              const summaryFromLog = data.log ? extractDeploySummary(data.log) : '';
+              renderResultSummary({ ok: false, error: fullMsg, note: summaryFromLog || '' });
               // Também reflete no log se veio só via resposta síncrona (sem arquivo ainda)
               if (logEl && (!logEl.textContent || logEl.textContent.trim() === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)')) {
                 logEl.textContent = 'ERRO: ' + motivo;
               }
             } else {
-              // Caso legacy: resposta síncrona com folder
+              // Caso legacy: resposta síncrona com folder — Resultado só resumo
               clearDeployErrorBanner();
               setStatus(
                 data.restartPending
@@ -4335,7 +4336,8 @@
                   : 'Deploy concluído em ' + data.folder + '. Appservers reapontados e reiniciados.',
                 'ok',
               );
-              renderResult((data.log || '') + '\n' + data.folder);
+              const summaryLegacy = data.log ? extractDeploySummary(data.log) : '';
+              renderResultSummary({ ok: true, folder: data.folder, summaryLine: summaryLegacy || ('Deploy concluído em ' + data.folder), note: data.restartPending ? 'Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : 'Appservers reapontados e reiniciados.' });
               await loadRpoHistory();
             }
             break;
@@ -4347,7 +4349,7 @@
           const msg = 'Erro no deploy: ' + e.message;
           setStatus(msg, 'error');
           showDeployErrorBanner(msg);
-          renderResult(msg);
+          renderResultSummary({ ok: false, error: msg });
         } finally {
           clearInterval(pollTimer);
           await pollDeployLog();
@@ -4362,9 +4364,54 @@
         }
       }
 
+      function extractDeploySummary(logText) {
+        if (!logText) return '';
+        const lines = String(logText).split('\n');
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const l = lines[i].trim();
+          if (l.includes('Deploy concluído')) return l;
+        }
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const l = lines[i].trim();
+          if (l.includes('Patch aplicado com sucesso no compila')) return l;
+        }
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const l = lines[i].trim();
+          if (l) return l;
+        }
+        return '';
+      }
+      function renderResultSummary(opts) {
+        const el = $('rpo-check-result');
+        el.className = '';
+        if (!opts) opts = {};
+        if (opts.ok) {
+          const summary = opts.summaryLine || (opts.folder ? 'Deploy concluído em ' + opts.folder : 'Deploy concluído');
+          const folderHtml = opts.folder ? `<div style="margin-top:6px;font-family:var(--font-mono);font-size:11.5px;color:var(--muted);word-break:break-all;">Pasta: ${escapeHtml(opts.folder)}</div>` : '';
+          const lineHtml = opts.summaryLine ? `<div style="margin-top:6px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);">${escapeHtml(opts.summaryLine)}</div>` : '';
+          const noteHtml = opts.note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">${escapeHtml(opts.note)}</div>` : '';
+          el.innerHTML = `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill ok">sucesso</span><span style="font-weight:600;color:var(--ok);">Deploy concluído</span></div>${lineHtml}${folderHtml}${noteHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Veja a “Saída do deploy” acima para o log técnico completo.</div></div>`;
+        } else {
+          const msg = opts.error || opts.summaryLine || 'Falha no deploy';
+          const extraHtml = opts.note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;white-space:pre-wrap;">${escapeHtml(opts.note)}</div>` : '';
+          el.innerHTML = `<div style="padding:8px 10px;border:1px solid rgba(239,68,68,0.22);border-radius:8px;background:var(--danger-bg);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill bad">falha</span><span style="font-weight:600;color:var(--critical);">${escapeHtml(msg)}</span></div>${extraHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Veja a “Saída do deploy” acima para o log técnico completo.</div></div>`;
+        }
+      }
       function renderResult(text) {
         const el = $('rpo-check-result');
         el.className = '';
+        // Legado: se texto parece log completo, extrai só resumo para não duplicar com "Saída do deploy"
+        if (text && typeof text === 'string' && text.includes('\n') && (text.includes('Deploy concluído') || text.includes('ERRO') || text.includes('Deploy falhou'))) {
+          const summary = extractDeploySummary(text);
+          const isOk = summary.includes('Deploy concluído') || text.includes('Deploy concluído');
+          if (isOk) {
+            renderResultSummary({ ok: true, summaryLine: summary });
+            return;
+          }
+          const m = text.match(/ERRO[^:\n]*:\s*(.+)/);
+          renderResultSummary({ ok: false, error: m ? ('Deploy falhou: ' + m[1].trim()) : summary });
+          return;
+        }
         el.innerHTML = `<pre class="log">${escapeHtml(text || '(sem log)')}</pre>`;
       }
 
