@@ -183,6 +183,14 @@ export class RpoDeployService {
   // clique manual) reaproveite o mesmo stamp (granularidade de minuto) e
   // mescle/sobrescreva a pasta e o manifest de um deploy já em curso.
   private readonly busyEnvironments = new Set<string>();
+  // Último resultado de deploy por ambiente (sucesso ou falha) — usado para
+  // expor via /api/rpo/deploy/last-result mesmo quando o deploy roda em
+  // background (fire-and-forget). Garante que nenhum motivo de falha fique
+  // invisível para quem só usa o navegador (sem console).
+  private readonly lastDeployResult = new Map<
+    string,
+    { result: RpoDeployResult; at: string; stamp: string | null }
+  >();
 
   // Diretório base para uploads temporários
   private get uploadsBaseDir(): string {
@@ -270,6 +278,14 @@ export class RpoDeployService {
       anyBusy: this.busyEnvironments.size > 0,
       busyEnvironments: [...this.busyEnvironments],
     };
+  }
+
+  getLastDeployResult(environmentId: string): {
+    result: RpoDeployResult;
+    at: string;
+    stamp: string | null;
+  } | null {
+    return this.lastDeployResult.get(environmentId) ?? null;
   }
 
   async getClonePreview(environmentId: string): Promise<
@@ -1770,6 +1786,7 @@ export class RpoDeployService {
       };
     }
     let result: RpoDeployResult | undefined;
+    let lockStamp: string | null = null;
     try {
       result = await this.deployLocked(
         environmentId,
@@ -1777,6 +1794,24 @@ export class RpoDeployService {
         actor,
         options,
       );
+      // deployLocked já definiu stamp interno quando possível; para casos de
+      // falha antes de criar stamp, lockStamp permanece null — ainda armazena.
+      lockStamp = (result as unknown as { stamp?: string })?.stamp ?? null;
+      // Se deployLocked retornou erro com check mas sem log de arquivo (fallback),
+      // tenta inferir stamp do último log criado.
+      if (!lockStamp && result && !result.ok && result.error) {
+        try {
+          const last = await this.deployLog(environmentId);
+          lockStamp = last.stamp;
+        } catch {
+          /* ignore */
+        }
+      }
+      this.lastDeployResult.set(environmentId, {
+        result,
+        at: new Date().toISOString(),
+        stamp: lockStamp,
+      });
       return result;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -1790,6 +1825,25 @@ export class RpoDeployService {
         error: message,
         log: stack ? `${message}\n${stack}` : message,
       };
+      // Tenta gravar no log de deploy mesmo para falhas fora do deployLocked
+      try {
+        const fallbackStamp = stampNow();
+        await this.appendDeployLog(
+          environmentId,
+          fallbackStamp,
+          `ERRO: ${message}`,
+        );
+        if (stack)
+          await this.appendDeployLog(environmentId, fallbackStamp, stack);
+        lockStamp = fallbackStamp;
+      } catch {
+        /* ignore */
+      }
+      this.lastDeployResult.set(environmentId, {
+        result,
+        at: new Date().toISOString(),
+        stamp: lockStamp,
+      });
       return result;
     } finally {
       this.releaseLock(environmentId);
@@ -1836,25 +1890,48 @@ export class RpoDeployService {
         ? [patchPaths]
         : [];
     patchPaths = paths;
+    // Stamp e helpers de log criados ANTES de qualquer validação — garante que
+    // TODO motivo de falha gere um arquivo de log consultável via /api/rpo/log
+    // e apareça na tela (requisito: nunca só no console).
+    const stamp = stampNow();
+    const capturedInis: RpoIniRewrite[] = [];
+    const progress = (line: string) =>
+      this.appendDeployLog(environmentId, stamp, line);
+    // Saída do advpls aparece na tela em tempo real (estilo "Saída" do VS Code).
+    const live = (chunk: string) =>
+      this.appendDeployLogRaw(environmentId, stamp, chunk);
+
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
+      const msg =
+        'Configure o ambiente de compilação (compila, produção e RPO alvo) antes de aplicar.';
+      await progress(`ERRO: ${msg}`);
+      this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
       return {
         ok: false,
-        error:
-          'Configure o ambiente de compilação (compila, produção e RPO alvo) antes de aplicar.',
+        error: msg,
+        stamp,
       };
     }
     if (!patchPaths || patchPaths.length === 0) {
+      const msg = `Nenhum arquivo informado.`;
+      await progress(`ERRO: ${msg}`);
+      this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
       return {
         ok: false,
-        error: `Nenhum arquivo informado.`,
+        error: msg,
+        stamp,
       };
     }
     for (const p of patchPaths) {
       if (!existsSync(p)) {
+        const msg = `Arquivo não encontrado: "${p}"`;
+        await progress(`ERRO: ${msg}`);
+        this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
         return {
           ok: false,
-          error: `Arquivo não encontrado: "${p}"`,
+          error: msg,
+          stamp,
         };
       }
     }
@@ -1881,14 +1958,6 @@ export class RpoDeployService {
       );
     }
 
-    const stamp = stampNow();
-    const capturedInis: RpoIniRewrite[] = [];
-    const progress = (line: string) =>
-      this.appendDeployLog(environmentId, stamp, line);
-    // Saída do advpls aparece na tela em tempo real (estilo "Saída" do VS Code).
-    const live = (chunk: string) =>
-      this.appendDeployLogRaw(environmentId, stamp, chunk);
-
     const check = await this.check(environmentId);
     if (!check.ok) {
       const msg =
@@ -1898,11 +1967,14 @@ export class RpoDeployService {
           .map((i) => i.message)
           .join(' ');
       await progress(`ERRO: ${msg}`);
-      this.logger.error(`Deploy de "${environmentId}" bloqueado por pré-condições: ${msg}`);
+      this.logger.error(
+        `Deploy de "${environmentId}" bloqueado por pré-condições: ${msg}`,
+      );
       return {
         ok: false,
         error: msg,
         check,
+        stamp,
       };
     }
 
@@ -1935,13 +2007,15 @@ export class RpoDeployService {
           false,
           `Deploy abortado: ${message}`,
         );
-        return { ok: false, error: message, check };
+        return { ok: false, error: message, check, stamp };
       }
       if (discovery.divergent) {
         const message =
           'Divergência detectada: os RPOs ativos nos caminhos distintos N�O estão sincronizados entre si. Corrija antes de aplicar.';
         await progress(`ERRO: ${message}`);
-        this.logger.error(`Deploy de "${environmentId}" abortado (divergência): ${message}`);
+        this.logger.error(
+          `Deploy de "${environmentId}" abortado (divergência): ${message}`,
+        );
         this.audit.record({
           actor,
           action: 'rpo.deploy',
@@ -1955,7 +2029,7 @@ export class RpoDeployService {
           false,
           `Deploy abortado: ${message}`,
         );
-        return { ok: false, error: message, check };
+        return { ok: false, error: message, check, stamp };
       }
 
       // Principal entre os appservers de produção (seleção rádio). Fallback = primeiro da lista.
@@ -2064,6 +2138,7 @@ export class RpoDeployService {
           error: message,
           log: auth ? `${auth.stdout}\n${auth.stderr}` : '',
           check,
+          stamp,
         };
       }
 
@@ -2094,6 +2169,7 @@ export class RpoDeployService {
           ok: false,
           error: message,
           check,
+          stamp,
           requireConfirmation: {
             type: 'cloneCompila',
             productionHash,
@@ -2172,6 +2248,7 @@ export class RpoDeployService {
             error: `patchValidate falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
             log: validateOutput,
             check,
+            stamp,
           };
         }
       } else {
@@ -2200,6 +2277,7 @@ export class RpoDeployService {
           error: `Aplicação do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
           log: `${applied.stdout}\n${applied.stderr}`,
           check,
+          stamp,
         };
       }
       await progress('Patch aplicado com sucesso no compila.');
@@ -2298,7 +2376,7 @@ export class RpoDeployService {
 
       // Primeiro: cria pastas novas e reaponta o PRINCIPAL (+ compartilhados)
       const primaryRawSet = new Set<string>(
-        [primaryEntryForFolders].filter(Boolean) as string[],
+        [primaryEntryForFolders].filter(Boolean),
       );
       // Se primaryProdIni contém ::ENV, só a seção daquele env é principal; demais seções do mesmo ini são secundárias
       // Itera sobre todos os prod e classifica cada section individualmente.
@@ -2312,7 +2390,11 @@ export class RpoDeployService {
             cfg.prodInis.find((p) => parseProdIniEntry(p).ini === entry.ini) ??
               entry.ini,
           ).env;
-          if (!envFromEntry && exact.length === 0 && entry.sections.length > 1) {
+          if (
+            !envFromEntry &&
+            exact.length === 0 &&
+            entry.sections.length > 1
+          ) {
             const candidatos = entry.sections.map((s) => s.name).join(', ');
             throw new Error(
               `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: ${candidatos} (ambiente "${environmentId}" não corresponde a nenhuma delas). Ajuste o .ini ou use o formato "caminho.ini::NOME_DO_AMBIENTE".`,
@@ -2337,7 +2419,13 @@ export class RpoDeployService {
             false,
             `${message} Rollback automático executado.`,
           );
-          return { ok: false, error: message, rolledBack: true, check };
+          return {
+            ok: false,
+            error: message,
+            rolledBack: true,
+            check,
+            stamp,
+          };
         }
 
         // Classifica seções desta entrada: principal vs secundário
@@ -2432,7 +2520,13 @@ export class RpoDeployService {
               false,
               `${message} Rollback automático executado.`,
             );
-            return { ok: false, error: message, rolledBack: true, check };
+            return {
+              ok: false,
+              error: message,
+              rolledBack: true,
+              check,
+              stamp,
+            };
           }
         }
         if (hasOverwrite) {
@@ -2456,7 +2550,13 @@ export class RpoDeployService {
                 false,
                 `Deploy abortado: ${message}`,
               );
-              return { ok: false, error: message, rolledBack: true, check };
+              return {
+                ok: false,
+                error: message,
+                rolledBack: true,
+                check,
+                stamp,
+              };
             }
           }
           // Sobrescreve diretamente
@@ -2500,7 +2600,13 @@ export class RpoDeployService {
             false,
             `${message} Rollback automático executado.`,
           );
-          return { ok: false, error: message, rolledBack: true, check };
+          return {
+            ok: false,
+            error: message,
+            rolledBack: true,
+            check,
+            stamp,
+          };
         }
       }
 
@@ -2640,6 +2746,7 @@ export class RpoDeployService {
         error: message,
         rolledBack: capturedInis.length > 0,
         check,
+        stamp,
       };
     }
   }

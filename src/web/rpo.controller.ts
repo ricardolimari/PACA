@@ -161,6 +161,18 @@ export class RpoController {
     return { ok: true, environmentId, ...s };
   }
 
+  @Get('deploy/last-result')
+  deployLastResult(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const last = this.rpo.getLastDeployResult(environmentId);
+    if (!last) {
+      return { ok: true, environmentId, last: null };
+    }
+    return { ok: true, environmentId, last };
+  }
+
   @Post('deploy')
   async deploy(
     @Body()
@@ -227,23 +239,80 @@ export class RpoController {
             },
           };
         }
-      } catch {}
+      } catch {
+        /* preview unavailable — ignora */
+      }
     }
     this.logger.log(
       `Deploy de RPO solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
     );
-    // Dispara em background e responde imediatamente (evita Failed to fetch por timeout de minutos)
-    void this.rpo
-      .deploy(environmentId, patchPaths, 'web-ui', {
-        restart: body.restart,
-        tdsUser: body.tdsUser,
-        tdsPsw: body.tdsPsw,
-        saveCredentials: body.saveCredentials,
-        confirmCloneCompila: body.confirmCloneCompila,
-      })
-      .catch((e) =>
-        this.logger.error(`Deploy background falhou: ${String(e)}`),
-      );
+    // Tenta executar com timeout curto para capturar falhas rápidas (pré-condições,
+    // autenticação rápida, etc.) e devolvê-las diretamente na resposta HTTP
+    // (requisito: todo motivo de falha deve aparecer na tela, não só no console,
+    // e estar no `error` da resposta). Se não concluir em 8s, considera que o
+    // deploy entrou em fase longa (clone, advpls, restart) e retorna started:true
+    // para o frontend acompanhar via polling de log/last-result.
+    const deployPromise = this.rpo.deploy(environmentId, patchPaths, 'web-ui', {
+      restart: body.restart,
+      tdsUser: body.tdsUser,
+      tdsPsw: body.tdsPsw,
+      saveCredentials: body.saveCredentials,
+      confirmCloneCompila: body.confirmCloneCompila,
+    });
+    // Evita unhandledRejection quando o timeout vence antes do deploy terminar
+    deployPromise.catch((e) =>
+      this.logger.error(`Deploy background falhou: ${String(e)}`),
+    );
+    const timeoutMs = 8000;
+    const timeoutPromise = new Promise<{ timeout: true }>((resolve) =>
+      setTimeout(() => resolve({ timeout: true }), timeoutMs),
+    );
+    const raced = await Promise.race([deployPromise, timeoutPromise]);
+    if (raced && typeof raced === 'object' && 'timeout' in raced) {
+      // Deploy ainda em andamento após timeout → modo background
+      return {
+        ok: true,
+        started: true,
+        environmentId,
+        message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
+      };
+    }
+    // Deploy terminou rapidamente (sucesso, falha de pré-condição, auth, etc.)
+    const result = raced;
+    // Se pediu confirmação de clone, devolve requireConfirmation (frontend trata)
+    if (result && result.requireConfirmation) {
+      return {
+        ok: false,
+        error: result.error,
+        requireConfirmation: result.requireConfirmation,
+        check: result.check,
+        stamp: (result as unknown as { stamp?: string }).stamp,
+      };
+    }
+    if (result && !result.ok) {
+      return {
+        ok: false,
+        error: result.error || 'Falha no deploy',
+        check: result.check,
+        rolledBack: result.rolledBack,
+        log: result.log,
+        stamp: (result as unknown as { stamp?: string }).stamp,
+      };
+    }
+    // Sucesso rápido (ex.: hot patch pequeno) — devolve ok direto para feedback imediato
+    if (result && result.ok) {
+      return {
+        ok: true,
+        environmentId,
+        folder: result.folder,
+        stamp: result.stamp,
+        restartPending: result.restartPending,
+        log: result.log,
+        check: result.check,
+        message: 'Deploy concluído.',
+      };
+    }
+    // Fallback: deveria ter sido timeout, mas se chegou aqui retorna started
     return {
       ok: true,
       started: true,
