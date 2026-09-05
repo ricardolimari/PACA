@@ -2576,32 +2576,11 @@ export class RpoDeployService {
             return await failAtomic(message);
           }
         }
-        if (secondarySvc) {
-          try {
-            const st = await this.sc.query(secondarySvc);
-            if (st.found && st.state === 'RUNNING') {
-              await progress(
-                `Parando serviço do RPO secundário "${secondarySvc}" para liberar o RPO...`,
-              );
-              this.logger.log(
-                `Parando secundário "${secondarySvc}" para liberar RPO antes de sobrescrever ${pEntry.ini}`,
-              );
-              await this.sc.stop(secondarySvc);
-            } else if (st.found) {
-              this.logger.log(
-                `Serviço secundário "${secondarySvc}" já está ${st.state}, prosseguindo com sobrescrita.`,
-              );
-            } else {
-              this.logger.warn(
-                `Serviço secundário "${secondarySvc}" não encontrado, tentando sobrescrever mesmo assim.`,
-              );
-            }
-          } catch (e) {
-            this.logger.warn(
-              `Falha ao parar serviço secundário "${secondarySvc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
-            );
-          }
-        }
+        await this.stopServiceForRpoOverwrite(
+          secondarySvc,
+          pEntry.ini,
+          progress,
+        );
         for (const s of targets) {
           const norm = s.folder
             .replace(/\/+/g, '\\')
@@ -3053,6 +3032,45 @@ export class RpoDeployService {
     }
   }
 
+  /**
+   * Helper compartilhado entre deploy e rollback: para o serviço Windows do
+   * RPO secundário antes de sobrescrever o conteúdo do disco (evita EBUSY).
+   * Mesma lógica nos dois fluxos — evita que correção em um esqueça o outro.
+   */
+  private async stopServiceForRpoOverwrite(
+    serviceName: string,
+    iniPath: string,
+    progress?: (msg: string) => Promise<void>,
+  ): Promise<void> {
+    const svc = serviceName.trim();
+    if (!svc) return;
+    try {
+      const st = await this.sc.query(svc);
+      if (st.found && st.state === 'RUNNING') {
+        if (progress)
+          await progress(
+            `Parando serviço do RPO secundário "${svc}" para liberar o RPO...`,
+          );
+        this.logger.log(
+          `Parando secundário "${svc}" para liberar RPO antes de sobrescrever ${iniPath}`,
+        );
+        await this.sc.stop(svc);
+      } else if (st.found) {
+        this.logger.log(
+          `Serviço secundário "${svc}" já está ${st.state}, prosseguindo com sobrescrita.`,
+        );
+      } else {
+        this.logger.warn(
+          `Serviço secundário "${svc}" não encontrado, tentando sobrescrever mesmo assim.`,
+        );
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Falha ao parar serviço secundário "${svc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
+      );
+    }
+  }
+
   private async saveManifest(manifest: RpoManifest): Promise<void> {
     const path = this.manifestPath(manifest.environmentId, manifest.stamp);
     await mkdir(dirname(path), { recursive: true });
@@ -3329,6 +3347,9 @@ export class RpoDeployService {
       ) {
         sourceFolderForSecondaries = manifest.newFolders[0].newFolder;
       }
+      // Para EBUSY: parar secundário antes de sobrescrever (mesmo helper do deploy)
+      const stoppedForRollback = new Set<string>();
+      const succeededSecondaries: string[] = [];
       for (const sec of effectiveSecondaries) {
         if (
           !sourceFolderForSecondaries ||
@@ -3338,19 +3359,34 @@ export class RpoDeployService {
             `Pasta de RPO histórica "${sourceFolderForSecondaries}" não existe mais (rollback de secundários indisponível).`,
           );
         }
-        // Validação leve: garante que a pasta alvo existe (cria se necessário)
+        const svcForSec = cfg.iniServices[sec.ini]?.trim() ?? '';
+        if (svcForSec && !stoppedForRollback.has(svcForSec)) {
+          await this.stopServiceForRpoOverwrite(svcForSec, sec.ini);
+          stoppedForRollback.add(svcForSec);
+        }
         try {
-          await rm(sec.folder, { recursive: true, force: true });
-        } catch {}
-        await mkdir(dirname(sec.folder), { recursive: true });
-        await this.cloneFolder(sourceFolderForSecondaries, sec.folder);
+          try {
+            await rm(sec.folder, { recursive: true, force: true });
+          } catch {}
+          await mkdir(dirname(sec.folder), { recursive: true });
+          await this.cloneFolder(sourceFolderForSecondaries, sec.folder);
+        } catch (e) {
+          const succeeded = succeededSecondaries.join(', ') || 'nenhum';
+          const principalDone = logs.join(' | ') || 'nenhum';
+          logs.push(
+            `FALHA: ${sec.ini} [${sec.folder}] — ${String(e)} (principal já revertido: ${principalDone}; secundários revertidos: ${succeeded})`,
+          );
+          throw new Error(
+            `Falha ao sobrescrever secundário "${sec.folder}" (EBUSY?): ${String(e)} — principal já revertido [${principalDone}], secundários com sucesso: [${succeeded}]`,
+          );
+        }
         logs.push(
           `${sec.ini} [${sec.folder}] ← ${sourceFolderForSecondaries} (secundário sobrescrito)`,
         );
-        const svc = cfg.iniServices[sec.ini];
-        if (svc) {
+        succeededSecondaries.push(sec.folder);
+        if (svcForSec) {
           try {
-            await this.restartService(svc);
+            await this.restartService(svcForSec);
           } catch {}
         }
       }
