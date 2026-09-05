@@ -4631,6 +4631,61 @@
           setStatus('Rollback cancelado.');
           return;
         }
+        // Reaproveita exatamente o mesmo componente showProgress() já usado no deploy
+        let rbProgressTotal = null;
+        let rbSecondaryCount = 0;
+        try {
+          const prodInis = (rpoConfig.prodInis || []);
+          const primary = rpoConfig.primaryProdIni || (prodInis[0] || '');
+          if (prodInis.length > 0) {
+            rbSecondaryCount = Math.max(0, prodInis.length - 1);
+            if (primary && prodInis.includes(primary)) rbSecondaryCount = prodInis.length - 1;
+          }
+          if (prodInis.length > 0) {
+            const FIXED_RB = 2; // reverter principal + conclusão
+            rbProgressTotal = FIXED_RB + rbSecondaryCount;
+          }
+        } catch { rbProgressTotal = null; }
+        function updateRollbackProgress(logText) {
+          const text = logText != null ? logText : '';
+          if (!rbProgressTotal || rbProgressTotal <= 0) { showProgress('Rollback em andamento...'); return; }
+          const checks = [
+            /→/,
+            /Rollback .*concluído/i,
+          ];
+          let fixedDone = 0;
+          for (const re of checks) if (re.test(text)) fixedDone++;
+          let secondaryDone = 0;
+          if (rbSecondaryCount > 0) {
+            const matches = text.match(/secundário sobrescrito/g);
+            secondaryDone = matches ? Math.min(matches.length, rbSecondaryCount) : 0;
+          }
+          let done = fixedDone + secondaryDone;
+          // Também conta reinício como etapa intermediária se não tem conclusão ainda
+          if (/Reiniciando produção/.test(text) && !/Rollback .*concluído/i.test(text)) {
+            if (done < rbProgressTotal) done = Math.min(rbProgressTotal - 1, done + 1);
+          }
+          let pct = Math.round((done / rbProgressTotal) * 100);
+          if (pct > 99 && !/Rollback .*concluído/i.test(text)) pct = 99;
+          if (pct < 0) pct = 0;
+          if (pct > 100) pct = 100;
+          const label = pct >= 100 ? 'Rollback concluído' : (pct > 0 ? 'Rollback em andamento — ' + pct + '% — ' + done + '/' + rbProgressTotal + ' etapas' : 'Rollback em andamento...');
+          if (!text || done === 0) showProgress('Rollback em andamento...', null);
+          else showProgress(label, pct);
+        }
+        if (rbProgressTotal) showProgress('Rollback em andamento — 0% — 0/' + rbProgressTotal + ' etapas', 0);
+        else showProgress('Rollback em andamento...', null);
+        // avanço fake enquanto aguarda resposta (mesmo componente, fallback indeterminado se não calculou)
+        let rbFakeDone = 0;
+        const rbFakeTimer = setInterval(function() {
+          if (!rbProgressTotal) return;
+          if (rbFakeDone < rbProgressTotal - 1) {
+            rbFakeDone++;
+            let pct = Math.round((rbFakeDone / rbProgressTotal) * 100);
+            if (pct > 90) pct = 90;
+            showProgress('Rollback em andamento — ' + pct + '% — ' + rbFakeDone + '/' + rbProgressTotal + ' etapas', pct);
+          }
+        }, 800);
         try {
           const res = await fetch('/api/rpo/rollback', {
             method: 'POST',
@@ -4638,16 +4693,30 @@
             body: JSON.stringify({ environmentId: rpoEnv, stamp }),
           });
           const data = await res.json();
+          clearInterval(rbFakeTimer);
+          const logText = (data.log || '') + ' ' + (data.error || '');
+          // atualiza com log real (avança conforme etapa aparece no log)
+          if (rbProgressTotal) {
+            updateRollbackProgress(logText + ' ' + (data.ok ? 'Rollback concluído' : ''));
+            if (data.ok) showProgress('Rollback concluído — 100% — ' + rbProgressTotal + '/' + rbProgressTotal + ' etapas', 100);
+          } else {
+            showProgress(data.ok ? 'Rollback concluído' : 'Rollback falhou', data.ok ? 100 : null);
+          }
           if (!data.ok) {
             setStatus('Rollback falhou: ' + (data.error || 'falha'), 'error');
             renderResult(data.log || data.error);
+            setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
             return;
           }
           setStatus('Rollback para ' + stamp + ' concluído.', 'ok');
           renderResult(data.log || 'Rollback concluído.');
           await loadRpoHistory();
+          setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
         } catch (e) {
+          clearInterval(rbFakeTimer);
           setStatus('Erro no rollback: ' + e.message, 'error');
+          showProgress('Rollback falhou', null);
+          setTimeout(function(){ try{ hideProgress(); }catch{} }, 3000);
         }
       }
 
