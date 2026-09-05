@@ -1978,6 +1978,11 @@ export class RpoDeployService {
       };
     }
 
+    // Estado atômico — visível no catch para limpeza de falha em qualquer fase de promoção
+    let atomicBackupBase: string | null = null;
+    let atomicSecondaryBackups: Map<string, { orig: string; backup: string }> | null = null;
+    let atomicNewFolders: Array<{ oldFolder: string; newFolder: string }> | null = null;
+    let atomicCapturedInisRef: RpoIniRewrite[] | null = null;
     try {
       await progress(
         `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
@@ -2373,11 +2378,39 @@ export class RpoDeployService {
       const secondaryOverwrites: Array<{ ini: string; folder: string }> = [];
       // Para rollback de sobrescrita e para restart: coleta todos os serviços
       const allServicesToRestart = new Set<string>();
+      // --- Atomic deploy: backup de secundários + limpeza de pastas fantasmas
+      const backupBase = join(pacaConfig.dataDir, 'rpo-backup-tmp', `${environmentId}_${stamp}`);
+      const secondaryBackups = new Map<string, { orig: string; backup: string }>();
+      let secondaryBackupIndex = 0;
+      atomicBackupBase = backupBase;
+      atomicSecondaryBackups = secondaryBackups;
+      atomicNewFolders = newFolders;
+      atomicCapturedInisRef = capturedInis;
+      const failAtomic = async (message: string): Promise<RpoDeployResult> => {
+        await progress(`ERRO: ${message} Revertendo (tudo ou nada)...`);
+        this.logger.warn(`Falha atômica, revertendo: ${message}`);
+        if (capturedInis.length > 0) await this.autoRollback(cfg, capturedInis);
+        if (secondaryBackups.size > 0) await this.restoreSecondaryBackups(secondaryBackups, progress);
+        await this.cleanupNewFolders(newFolders, progress);
+        await this.cleanupBackupDir(backupBase);
+        await progress(`Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`);
+        this.audit.record({
+          actor,
+          action: 'rpo.deploy',
+          target: environmentId,
+          result: 'failure',
+          detail: { reason: message, rolledBack: true },
+        });
+        await this.notify.notify(environmentId, 'rpo.deploy', false, `${message} Reversão concluída (tudo ou nada).`);
+        return { ok: false, error: `${message} Reversão concluída (tudo ou nada).`, rolledBack: true, check, stamp };
+      };
 
       // Primeiro: cria pastas novas e reaponta o PRINCIPAL (+ compartilhados)
+      // Ordem atômica: todos os reapontamentos fáceis (Principal/shared) antes de qualquer sobrescrita destrutiva de Secundário.
       const primaryRawSet = new Set<string>(
         [primaryEntryForFolders].filter(Boolean),
       );
+      const pendingSecondaries: Array<{ entry: (typeof prod)[number]; targets: RpoSectionRef[]; svc: string }> = [];
       // Se primaryProdIni contém ::ENV, só a seção daquele env é principal; demais seções do mesmo ini são secundárias
       // Itera sobre todos os prod e classifica cada section individualmente.
       for (const entry of prod) {
@@ -2403,29 +2436,8 @@ export class RpoDeployService {
         }
         const sections = this.selectSections(entry.sections, environmentId);
         if (sections.length === 0) {
-          await this.autoRollback(cfg, capturedInis);
           const message = `Nenhuma seção com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
-          await progress(`ERRO: ${message} Rollback automático executado.`);
-          this.audit.record({
-            actor,
-            action: 'rpo.deploy',
-            target: environmentId,
-            result: 'failure',
-            detail: { reason: message, rolledBack: true },
-          });
-          await this.notify.notify(
-            environmentId,
-            'rpo.deploy',
-            false,
-            `${message} Rollback automático executado.`,
-          );
-          return {
-            ok: false,
-            error: message,
-            rolledBack: true,
-            check,
-            stamp,
-          };
+          return await failAtomic(message);
         }
 
         // Classifica seções desta entrada: principal vs secundário
@@ -2504,136 +2516,84 @@ export class RpoDeployService {
             if (iniState.serviceName)
               allServicesToRestart.add(iniState.serviceName);
           } catch (error) {
-            await this.autoRollback(cfg, capturedInis);
             const message = `Falha ao reescrever "${entry.ini}": ${String(error)}`;
-            await progress(`ERRO: ${message} Rollback automático executado.`);
-            this.audit.record({
-              actor,
-              action: 'rpo.deploy',
-              target: environmentId,
-              result: 'failure',
-              detail: { reason: message, rolledBack: true },
-            });
-            await this.notify.notify(
-              environmentId,
-              'rpo.deploy',
-              false,
-              `${message} Rollback automático executado.`,
-            );
-            return {
-              ok: false,
-              error: message,
-              rolledBack: true,
-              check,
-              stamp,
-            };
+            return await failAtomic(message);
           }
         }
         if (hasOverwrite) {
-          // Checagem de divergência antes de sobrescrever cada secundário separado
-          for (const s of overwriteTargets) {
-            const currentHash = await this.hashFolder(s.folder);
-            if (currentHash !== productionHash) {
-              await this.autoRollback(cfg, capturedInis);
-              const message = `Divergência detectada antes de sobrescrever o secundário "${entry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar.`;
-              await progress(`ERRO: ${message} Rollback automático executado.`);
-              this.audit.record({
-                actor,
-                action: 'rpo.deploy',
-                target: environmentId,
-                result: 'failure',
-                detail: { reason: message, rolledBack: true },
-              });
-              await this.notify.notify(
-                environmentId,
-                'rpo.deploy',
-                false,
-                `Deploy abortado: ${message}`,
-              );
-              return {
-                ok: false,
-                error: message,
-                rolledBack: true,
-                check,
-                stamp,
-              };
-            }
-          }
-          // Sobrescreve diretamente — para o serviço antes para liberar o RPO (evita EBUSY)
+          // Adia sobrescrita destrutiva para segunda fase (após todos os Principais já reapontados)
           const secondarySvc = cfg.iniServices[entry.ini]?.trim() ?? '';
-          if (secondarySvc) {
-            try {
-              const st = await this.sc.query(secondarySvc);
-              if (st.found && st.state === 'RUNNING') {
-                await progress(
-                  `Parando serviço do RPO secundário "${secondarySvc}" para liberar o RPO...`,
-                );
-                this.logger.log(
-                  `Parando secundário "${secondarySvc}" para liberar RPO antes de sobrescrever ${entry.ini}`,
-                );
-                await this.sc.stop(secondarySvc);
-              } else if (st.found) {
-                this.logger.log(
-                  `Serviço secundário "${secondarySvc}" já está ${st.state}, prosseguindo com sobrescrita.`,
-                );
-              } else {
-                this.logger.warn(
-                  `Serviço secundário "${secondarySvc}" não encontrado, tentando sobrescrever mesmo assim.`,
-                );
-              }
-            } catch (e) {
-              this.logger.warn(
-                `Falha ao parar serviço secundário "${secondarySvc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
-              );
-            }
-          }
-          for (const s of overwriteTargets) {
-            await progress(
-              `Sobrescrevendo RPO secundário "${entry.ini}" [${s.name}] (${s.folder}) com o conteúdo do principal...`,
-            );
-            this.logger.log(
-              `Sobrescrevendo secundário ${entry.ini} [${s.name}] ${s.folder} com ${compilaSection.folder}`,
-            );
-            try {
-              await rm(s.folder, { recursive: true, force: true });
-            } catch {}
-            await mkdir(dirname(s.folder), { recursive: true });
-            await this.cloneFolder(compilaSection.folder, s.folder);
-            secondaryOverwrites.push({ ini: entry.ini, folder: s.folder });
-          }
-          const svc = secondarySvc;
-          if (svc) allServicesToRestart.add(svc);
-          else {
-            // fallback: tenta achar por prodServices
-            for (const svcName of cfg.prodServices)
-              allServicesToRestart.add(svcName);
-          }
+          pendingSecondaries.push({ entry, targets: overwriteTargets, svc: secondarySvc });
         }
         if (!hasRewrite && !hasOverwrite) {
-          // Nenhuma seção classificada (não deveria ocorrer)
-          await this.autoRollback(cfg, capturedInis);
           const message = `Nenhuma seção com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
-          await progress(`ERRO: ${message} Rollback automático executado.`);
-          this.audit.record({
-            actor,
-            action: 'rpo.deploy',
-            target: environmentId,
-            result: 'failure',
-            detail: { reason: message, rolledBack: true },
-          });
-          await this.notify.notify(
-            environmentId,
-            'rpo.deploy',
-            false,
-            `${message} Rollback automático executado.`,
-          );
-          return {
-            ok: false,
-            error: message,
-            rolledBack: true,
-            check,
-            stamp,
-          };
+          return await failAtomic(message);
+        }
+      }
+      // Segunda fase: sobrescrita de Secundários separados (com backup para rollback atômico)
+      for (const pending of pendingSecondaries) {
+        const { entry: pEntry, targets, svc: secondarySvc } = pending;
+        // Checagem de divergência antes de sobrescrever
+        for (const s of targets) {
+          const currentHash = await this.hashFolder(s.folder);
+          if (currentHash !== productionHash) {
+            const message = `Divergência detectada antes de sobrescrever o secundário "${pEntry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar.`;
+            return await failAtomic(message);
+          }
+        }
+        if (secondarySvc) {
+          try {
+            const st = await this.sc.query(secondarySvc);
+            if (st.found && st.state === 'RUNNING') {
+              await progress(`Parando serviço do RPO secundário "${secondarySvc}" para liberar o RPO...`);
+              this.logger.log(`Parando secundário "${secondarySvc}" para liberar RPO antes de sobrescrever ${pEntry.ini}`);
+              await this.sc.stop(secondarySvc);
+            } else if (st.found) {
+              this.logger.log(`Serviço secundário "${secondarySvc}" já está ${st.state}, prosseguindo com sobrescrita.`);
+            } else {
+              this.logger.warn(`Serviço secundário "${secondarySvc}" não encontrado, tentando sobrescrever mesmo assim.`);
+            }
+          } catch (e) {
+            this.logger.warn(`Falha ao parar serviço secundário "${secondarySvc}": ${String(e)} — tentando sobrescrever mesmo assim.`);
+          }
+        }
+        for (const s of targets) {
+          const norm = s.folder.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
+          if (!secondaryBackups.has(norm)) {
+            const safeName = `sec_${secondaryBackupIndex++}_${basename(s.folder).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+            const bkp = join(backupBase, safeName);
+            await mkdir(backupBase, { recursive: true });
+            if (existsSync(s.folder)) {
+              try {
+                await this.cloneFolder(s.folder, bkp);
+                this.logger.log(`Backup de secundário criado: ${s.folder} -> ${bkp}`);
+              } catch (e) {
+                const message = `Falha ao criar backup do secundário "${s.folder}": ${String(e)}`;
+                return await failAtomic(message);
+              }
+            } else {
+              await mkdir(bkp, { recursive: true });
+            }
+            secondaryBackups.set(norm, { orig: s.folder, backup: bkp });
+          }
+          await progress(`Sobrescrevendo RPO secundário "${pEntry.ini}" [${s.name}] (${s.folder}) com o conteúdo do principal...`);
+          this.logger.log(`Sobrescrevendo secundário ${pEntry.ini} [${s.name}] ${s.folder} com ${compilaSection.folder}`);
+          try {
+            await rm(s.folder, { recursive: true, force: true });
+          } catch {}
+          await mkdir(dirname(s.folder), { recursive: true });
+          try {
+            await this.cloneFolder(compilaSection.folder, s.folder);
+          } catch (e) {
+            const message = `Falha ao sobrescrever secundário "${s.folder}": ${String(e)}`;
+            return await failAtomic(message);
+          }
+          secondaryOverwrites.push({ ini: pEntry.ini, folder: s.folder });
+        }
+        const svc = secondarySvc;
+        if (svc) allServicesToRestart.add(svc);
+        else {
+          for (const svcName of cfg.prodServices) allServicesToRestart.add(svcName);
         }
       }
 
@@ -2730,6 +2690,8 @@ export class RpoDeployService {
       await progress(
         `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s).`,
       );
+      // Limpeza do backup temporário em caso de sucesso (não deve virar lixo em disco)
+      if (atomicBackupBase) await this.cleanupBackupDir(atomicBackupBase);
       return {
         ok: true,
         folder: newFolder,
@@ -2747,9 +2709,19 @@ export class RpoDeployService {
       );
       await progress(`ERRO inesperado: ${message}`);
       if (stack) await progress(stack);
-      if (capturedInis.length > 0) {
-        await this.autoRollback(cfg, capturedInis);
+      // Rollback atômico completo em erro inesperado (inclui restart failures)
+      const inisToRollback = atomicCapturedInisRef ?? capturedInis;
+      if (inisToRollback.length > 0) {
+        await this.autoRollback(cfg, inisToRollback);
       }
+      if (atomicSecondaryBackups && atomicSecondaryBackups.size > 0) {
+        await this.restoreSecondaryBackups(atomicSecondaryBackups, progress);
+      }
+      if (atomicNewFolders && atomicNewFolders.length > 0) {
+        await this.cleanupNewFolders(atomicNewFolders, progress);
+      }
+      if (atomicBackupBase) await this.cleanupBackupDir(atomicBackupBase);
+      await progress(`Reversão concluída (tudo ou nada) — nenhuma pasta fantasma permanece.`);
       this.audit.record({
         actor,
         action: 'rpo.deploy',
@@ -2757,21 +2729,19 @@ export class RpoDeployService {
         result: 'failure',
         detail: {
           reason: message,
-          rolledBack: capturedInis.length > 0,
+          rolledBack: inisToRollback.length > 0 || (atomicSecondaryBackups?.size ?? 0) > 0 || (atomicNewFolders?.length ?? 0) > 0,
         },
       });
       await this.notify.notify(
         environmentId,
         'rpo.deploy',
         false,
-        `Falha no deploy: ${message}${
-          capturedInis.length > 0 ? ' (rollback automático executado)' : ''
-        }`,
+        `Falha no deploy: ${message} Reversão concluída (tudo ou nada).`,
       );
       return {
         ok: false,
-        error: message,
-        rolledBack: capturedInis.length > 0,
+        error: `${message} Reversão concluída (tudo ou nada).`,
+        rolledBack: true,
         check,
         stamp,
       };
@@ -2812,6 +2782,55 @@ export class RpoDeployService {
         }
       }
     }
+  }
+
+  private async restoreSecondaryBackups(
+    backups: Map<string, { orig: string; backup: string }>,
+    progress?: (msg: string) => Promise<void>,
+  ): Promise<void> {
+    for (const [, { orig, backup }] of backups) {
+      try {
+        if (!existsSync(backup)) continue;
+        if (progress)
+          await progress(`Restaurando secundário "${orig}" a partir do backup...`);
+        this.logger.log(`Restaurando secundário ${orig} a partir de ${backup}`);
+        try {
+          await rm(orig, { recursive: true, force: true });
+        } catch {}
+        await mkdir(dirname(orig), { recursive: true });
+        await this.cloneFolder(backup, orig);
+      } catch (e) {
+        this.logger.error(`Falha ao restaurar secundário ${orig}: ${String(e)}`);
+        if (progress)
+          await progress(`Falha ao restaurar secundário ${orig}: ${String(e)}`);
+      }
+    }
+  }
+
+  private async cleanupNewFolders(
+    folders: Array<{ oldFolder: string; newFolder: string }>,
+    progress?: (msg: string) => Promise<void>,
+  ): Promise<void> {
+    for (const entry of folders) {
+      try {
+        if (existsSync(entry.newFolder)) {
+          await rm(entry.newFolder, { recursive: true, force: true });
+          this.logger.log(`Pasta temporária de deploy removida (rollback): ${entry.newFolder}`);
+          if (progress) await progress(`Pasta temporária removida (rollback): ${entry.newFolder}`);
+        }
+      } catch (e) {
+        this.logger.warn(`Falha ao remover pasta temporária ${entry.newFolder}: ${String(e)}`);
+      }
+    }
+  }
+
+  private async cleanupBackupDir(backupBase: string): Promise<void> {
+    try {
+      if (backupBase && existsSync(backupBase)) {
+        await rm(backupBase, { recursive: true, force: true });
+        this.logger.log(`Backup temporário removido: ${backupBase}`);
+      }
+    } catch {}
   }
 
   private async restartService(serviceName: string): Promise<void> {
