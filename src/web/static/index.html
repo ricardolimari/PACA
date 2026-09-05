@@ -354,12 +354,12 @@
       details.adv > summary::before { content: '▸ '; color: var(--faint); font-size: 10px; }
       details.adv[open] > summary::before { content: '▾ '; }
       details.adv > .form-row { margin-top: 8px; }
-      input[type='text'], input[type='password'], input[type='datetime-local'], select {
+      input[type='text'], input[type='password'], input[type='datetime-local'], input[type='number'], select {
         background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
         border-radius: 6px; padding: 7px 9px; font-size: 12.5px; font-family: var(--font-ui);
       }
-      input[type='text']:focus, input[type='password']:focus, input[type='datetime-local']:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
-      html[data-theme='light'] input[type='text'], html[data-theme='light'] input[type='password'], html[data-theme='light'] input[type='datetime-local'], html[data-theme='light'] select { background: #ffffff; }
+      input[type='text']:focus, input[type='password']:focus, input[type='datetime-local']:focus, input[type='number']:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+      html[data-theme='light'] input[type='text'], html[data-theme='light'] input[type='password'], html[data-theme='light'] input[type='datetime-local'], html[data-theme='light'] input[type='number'], html[data-theme='light'] select { background: #ffffff; }
       input[type='text'], input[type='password'] { flex: 1; min-width: 240px; }
       .path-group { display: flex; gap: 6px; flex: 1; min-width: 300px; }
       .path-group input[type='text'] { min-width: 0; }
@@ -389,6 +389,16 @@
       label.ghost { display: inline-flex; align-items: center; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 12px; font-size: 12.5px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
       label.ghost:hover { border-color: var(--border-2); background: var(--panel-2); }
       .file-name { color: var(--muted); font-size: 11.5px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+      .dropzone { border: 1.5px dashed var(--border-2); border-radius: 10px; padding: 22px 16px; text-align: center; cursor: pointer; background: var(--panel-2); transition: border-color 0.14s ease, background 0.14s ease; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 88px; }
+      .dropzone:hover { border-color: var(--accent); background: var(--panel); }
+      .dropzone.dragover { border-color: var(--accent); background: var(--accent-dim); }
+      .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .dropzone-content { display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
+      .dropzone-text { color: var(--muted); font-size: 13px; font-weight: 500; }
+      .dropzone.has-files .dropzone-text { color: var(--text); }
+      .dropzone-hint { color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
+      .dropzone-files { max-width: 100%; white-space: normal; word-break: break-all; text-align: center; font-size: 12px; }
+      .dropzone.has-files { border-style: solid; border-color: var(--accent); background: var(--accent-dim); }
       /* ============================================================
          Severidade — pills mono uppercase
          ============================================================ */
@@ -867,15 +877,16 @@
         <div id="rpo-actions" class="hidden">
           <div class="config-section">
             <h3>Aplicar patch / fonte</h3>
-            <div class="form-row">
-              <div class="path-group" style="align-items:center;">
-                <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
-                <label for="rpo-patch-files" class="ghost">Escolher arquivos</label>
-                <span id="rpo-patch-files-name" class="file-name">Nenhum arquivo selecionado</span>
+            <div id="rpo-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste o arquivo aqui ou clique para selecionar">
+              <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+              <div class="dropzone-content" aria-hidden="true">
+                <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
+                <span class="dropzone-hint">.ptm .upd .pak .prw .tlpp .prx .ch .apo — um patch ou vários fontes</span>
               </div>
+              <span id="rpo-patch-files-name" class="file-name dropzone-files">Nenhum arquivo selecionado</span>
             </div>
             <div class="form-row">
-              <button id="rpo-deploy" class="danger-ghost">Aplicar Agora</button>
+              <button id="rpo-deploy">Aplicar Agora</button>
               <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
@@ -1029,6 +1040,19 @@
           <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-ferramentas-save">Salvar</button>
+          </div>
+        </div>
+
+        <div class="config-section" id="cfg-retencao">
+          <h3>Retenção de backups</h3>
+          <p class="field-hint">Quantidade de versões de RPO a manter para rollback. Depois de um deploy concluído com sucesso, versões mais antigas são apagadas do disco e do histórico (nunca apaga a pasta ativa).</p>
+          <div class="form-row">
+            <label class="path-label" for="config-rpo-retention">Versões a manter</label>
+            <input type="number" id="config-rpo-retention" min="1" max="100" step="1" placeholder="10" aria-label="Quantidade de versões a manter" style="flex:0 0 100px;" />
+            <span class="field-hint" style="margin:0;max-width:none;">padrão: 10 (deixe vazio para usar o padrão)</span>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-retencao-save">Salvar</button>
           </div>
         </div>
       </section>
@@ -3172,6 +3196,14 @@
             if (_settings.lastRpoEnv) {
               rpoEnv = _settings.lastRpoEnv;
             }
+            // Retenção de backups (Item 4)
+            try {
+              const retEl = $('config-rpo-retention');
+              if (retEl) {
+                const raw = _settings['rpo.retention'] ?? _settings['rpoRetention'] ?? '';
+                if (raw !== '' && raw != null) retEl.value = String(raw).trim();
+              }
+            } catch {}
             try { renderEnvironments(); } catch {}
             try { refreshDash(); } catch {}
           } catch { /* servidor indisponível — campos permanecem como estavam */ }
@@ -3634,6 +3666,31 @@
         }
       }
 
+      async function saveRetencao() {
+        const btn = $('config-retencao-save');
+        const el = $('config-rpo-retention');
+        if (btn) btn.disabled = true;
+        try {
+          const raw = el ? String(el.value || '').trim() : '';
+          let toSave = raw;
+          if (raw !== '') {
+            const n = Number(raw);
+            if (!Number.isFinite(n) || n < 1 || n > 100 || Math.floor(n) !== n) {
+              setStatus('Retenção: informe um número inteiro entre 1 e 100.', 'error');
+              await showSaveResult({ title: 'Valor inválido', body: 'Informe um número inteiro entre 1 e 100 para "Versões a manter". Deixe vazio para usar o padrão (10).', detail: '', variant: 'warn' });
+              return;
+            }
+            toSave = String(Math.floor(n));
+          }
+          const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'rpo.retention', value: toSave }) });
+          const data = await res.json();
+          if (!data.ok && data.ok !== undefined) throw new Error(data.message || 'falha');
+          setStatus(toSave ? 'Retenção salva: manter últimas ' + toSave + ' versões.' : 'Retenção restaurada para padrão (10).', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar retenção: ' + (e.message || String(e)), 'error');
+        } finally { if (btn) btn.disabled = false; }
+      }
+
       async function detectAdvpls() {
         try {
           const res = await fetch('/api/rpo/detect');
@@ -3997,6 +4054,69 @@
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let seenStamp = null;
         let seenBytes = 0;
+        // Item 3 — barra de progresso determinada por etapas (reaproveita pollDeployLog). Fallback para indeterminado se não calcular.
+        let progressTotal = null;
+        let progressSecondaryCount = 0;
+        try {
+          const prodInis = (rpoConfig.prodInis || []);
+          const primary = rpoConfig.primaryProdIni || (prodInis[0] || '');
+          if (prodInis.length > 0) {
+            progressSecondaryCount = Math.max(0, prodInis.length - 1);
+            // Se primary não está na lista ou lista tem ::ENV suffixes, fallback simples
+            if (primary && prodInis.includes(primary)) progressSecondaryCount = prodInis.length - 1;
+          } else {
+            progressTotal = null;
+          }
+          if (prodInis.length > 0) {
+            const FIXED_STEPS = 9; // Autent, Clone, Validar, ValOk, Aplicar, Aplicado, Criar pasta, Promover, Concluído
+            progressTotal = FIXED_STEPS + progressSecondaryCount;
+          }
+        } catch { progressTotal = null; }
+        function updateDeployProgress(logText, seenBytesFallback) {
+          const text = logText != null ? logText : (logEl ? logEl.textContent : '');
+          if (!progressTotal || progressTotal <= 0) { showProgress('Deploy em andamento...'); return; }
+          const checks = [
+            /Autenticando no compila/,
+            /(Clonando produção|Compila já sincronizado)/,
+            /Validando\/compilando no compila/,
+            /(Validação OK\.|AVISO: o patch contém)/,
+            /Aplicando patch no compila/,
+            /Patch aplicado com sucesso no compila/,
+            /Criando pasta nova de RPO/,
+            /Patch promovido/,
+            /Deploy concluído/
+          ];
+          let fixedDone = 0;
+          for (const re of checks) if (re.test(text)) fixedDone++;
+          let secondaryDone = 0;
+          if (progressSecondaryCount > 0) {
+            const matches = text.match(/Sobrescrevendo RPO secundário/g);
+            secondaryDone = matches ? Math.min(matches.length, progressSecondaryCount) : 0;
+            if (text.includes('Sobrescrevendo RPO secundário')) {
+              // conta pelo menos 1 se aparece
+            }
+          } else {
+            // se não há secundários, ignora esse step
+            if (progressSecondaryCount === 0) secondaryDone = 0;
+          }
+          let done = fixedDone + secondaryDone;
+          // Também conta "Produção reiniciada" como concluído se não tem Deploy concluído ainda
+          if (/Produção reiniciada/.test(text) && !/Deploy concluído/.test(text)) {
+            if (done < progressTotal) done = Math.min(progressTotal - 1, done + 1);
+          }
+          let pct = Math.round((done / progressTotal) * 100);
+          if (pct > 99 && !/Deploy concluído/.test(text)) pct = 99;
+          if (pct < 0) pct = 0;
+          if (pct > 100) pct = 100;
+          const label = pct >= 100 ? 'Deploy concluído' : (pct > 0 ? 'Deploy em andamento — ' + pct + '% — ' + done + '/' + progressTotal + ' etapas' : 'Deploy em andamento...');
+          showProgress(label, pct);
+          // Se log ainda vazio e nenhuma etapa detectada, mostra indeterminado
+          if (!text || done === 0) showProgress('Deploy em andamento...', null);
+          else showProgress(label, pct);
+        }
+        // mostra progresso inicial determinado (0%) ou indeterminado
+        if (progressTotal) showProgress('Deploy em andamento — 0% — 0/' + progressTotal + ' etapas', 0);
+        else showProgress('Deploy em andamento...', null);
         async function pollDeployLog() {
           try {
             const res = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(rpoEnv));
@@ -4005,12 +4125,9 @@
               if (data.stamp !== seenStamp) {
                 seenStamp = data.stamp;
                 seenBytes = 0;
-                // Não limpa aqui: já limpo no início; só reseta se stamp mudou
                 if (logEl.textContent !== '') logEl.textContent = '';
               }
               if (data.lines && data.lines.length > seenBytes) {
-                // Correção: backend retorna lines como string completa; frontend mostra conteúdo completo
-                // Para exibição incremental, mostra o tail após seenBytes, mas mantém histórico visível
                 const newChunk = data.lines.slice(seenBytes);
                 if (logEl.textContent === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)') {
                   logEl.textContent = newChunk;
@@ -4019,9 +4136,15 @@
                 }
                 seenBytes = data.lines.length;
                 logEl.scrollTop = logEl.scrollHeight;
+                updateDeployProgress(data.lines);
               } else if (data.lines && data.lines.length === 0 && seenBytes === 0) {
-                // aguarda log aparecer
+                updateDeployProgress('');
+              } else {
+                // mesmo sem novo bytes, atualiza progresso baseado no texto atual
+                updateDeployProgress(logEl.textContent || '');
               }
+            } else {
+              updateDeployProgress(logEl.textContent || '');
             }
           } catch (_) { /* polling best-effort */ }
         }
@@ -4228,6 +4351,12 @@
         } finally {
           clearInterval(pollTimer);
           await pollDeployLog();
+          // garante barra em 100% se sucesso, ou mantém último estado com erro
+          try {
+            const t = logEl ? logEl.textContent : '';
+            if (/Deploy concluído/.test(t) && progressTotal) showProgress('Deploy concluído — 100% — ' + progressTotal + '/' + progressTotal + ' etapas', 100);
+          } catch {}
+          setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
           await updateDeployButtonState();
         }
@@ -4585,15 +4714,57 @@
         $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
         $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
         $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
-        // Atualiza nome dos arquivos selecionados (patch/fonte via upload real)
-        $('rpo-patch-files')?.addEventListener('change', () => {
+        // Dropzone de arquivo — arrastar ou clicar (Item 1). Mantém multipart/form-data, só muda gatilho visual.
+        (() => {
+          const dz = $('rpo-dropzone');
           const fileInput = $('rpo-patch-files');
           const nameEl = $('rpo-patch-files-name');
-          if (fileInput && nameEl) {
-            const files = Array.from(fileInput.files).map(f => f.name);
-            nameEl.textContent = files.length ? files.join(', ') : 'Nenhum arquivo selecionado';
+          function refreshName() {
+            if (!fileInput || !nameEl) return;
+            const files = Array.from(fileInput.files || []).map(function(f){ return f.name; });
+            if (files.length) {
+              nameEl.textContent = files.join(', ');
+              if (dz) dz.classList.add('has-files');
+            } else {
+              nameEl.textContent = 'Nenhum arquivo selecionado';
+              if (dz) dz.classList.remove('has-files');
+            }
           }
-        });
+          if (fileInput) fileInput.addEventListener('change', refreshName);
+          if (!dz || !fileInput) return;
+          dz.addEventListener('click', function(e) {
+            if (e.target === fileInput) return;
+            fileInput.click();
+          });
+          dz.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+          });
+          ['dragenter','dragover'].forEach(function(evt){
+            dz.addEventListener(evt, function(e){ e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
+          });
+          ['dragleave','drop'].forEach(function(evt){
+            dz.addEventListener(evt, function(e){
+              if (evt === 'dragleave' && e.target !== dz && !dz.contains(e.relatedTarget)) return;
+            });
+          });
+          dz.addEventListener('dragleave', function(e){ if (!dz.contains(e.relatedTarget)) dz.classList.remove('dragover'); });
+          dz.addEventListener('drop', function(e){
+            e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
+            const dt = e.dataTransfer;
+            if (!dt || !dt.files || !dt.files.length) return;
+            try {
+              const transfer = new DataTransfer();
+              for (let i=0;i<dt.files.length;i++) transfer.items.add(dt.files[i]);
+              fileInput.files = transfer.files;
+              fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch {
+              // Fallback: se DataTransfer não permitido, só mostra nomes (upload não funcionará sem files, mas exibe feedback)
+              const names = Array.from(dt.files).map(function(f){ return f.name; });
+              if (nameEl) nameEl.textContent = names.join(', ');
+              if (dz) dz.classList.add('has-files');
+            }
+          });
+        })();
         // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
       const savePastasBtn = $('save-pastas-btn');
       if (savePastasBtn) savePastasBtn.addEventListener('click', () => void savePastasUnificado());
@@ -4706,6 +4877,8 @@
       if (cfgConexaoSave) cfgConexaoSave.addEventListener('click', () => void saveConexao());
       const cfgFerramentasSave = $('config-ferramentas-save');
       if (cfgFerramentasSave) cfgFerramentasSave.addEventListener('click', () => void saveFerramentas());
+      const cfgRetencaoSave = $('config-retencao-save');
+      if (cfgRetencaoSave) cfgRetencaoSave.addEventListener('click', () => void saveRetencao());
       // compat: botão geral antigo removido
       const cfgSave = $('config-rpo-save');
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
