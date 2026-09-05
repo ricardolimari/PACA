@@ -2559,7 +2559,34 @@ export class RpoDeployService {
               };
             }
           }
-          // Sobrescreve diretamente
+          // Sobrescreve diretamente — para o serviço antes para liberar o RPO (evita EBUSY)
+          const secondarySvc = cfg.iniServices[entry.ini]?.trim() ?? '';
+          if (secondarySvc) {
+            try {
+              const st = await this.sc.query(secondarySvc);
+              if (st.found && st.state === 'RUNNING') {
+                await progress(
+                  `Parando serviço do RPO secundário "${secondarySvc}" para liberar o RPO...`,
+                );
+                this.logger.log(
+                  `Parando secundário "${secondarySvc}" para liberar RPO antes de sobrescrever ${entry.ini}`,
+                );
+                await this.sc.stop(secondarySvc);
+              } else if (st.found) {
+                this.logger.log(
+                  `Serviço secundário "${secondarySvc}" já está ${st.state}, prosseguindo com sobrescrita.`,
+                );
+              } else {
+                this.logger.warn(
+                  `Serviço secundário "${secondarySvc}" não encontrado, tentando sobrescrever mesmo assim.`,
+                );
+              }
+            } catch (e) {
+              this.logger.warn(
+                `Falha ao parar serviço secundário "${secondarySvc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
+              );
+            }
+          }
           for (const s of overwriteTargets) {
             await progress(
               `Sobrescrevendo RPO secundário "${entry.ini}" [${s.name}] (${s.folder}) com o conteúdo do principal...`,
@@ -2574,7 +2601,7 @@ export class RpoDeployService {
             await this.cloneFolder(compilaSection.folder, s.folder);
             secondaryOverwrites.push({ ini: entry.ini, folder: s.folder });
           }
-          const svc = cfg.iniServices[entry.ini] ?? '';
+          const svc = secondarySvc;
           if (svc) allServicesToRestart.add(svc);
           else {
             // fallback: tenta achar por prodServices
