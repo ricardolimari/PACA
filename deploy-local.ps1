@@ -9,7 +9,7 @@
        — são DUAS cópias independentes, corrigir uma não corrige a outra
        — ambas agora ocorrem com serviço parado para evitar robocopy código 9
     4. Apagar C:\Program Files\PACA\app\dist por completo
-    5. Copiar dist\ novo para lá
+    5. Copiar dist\ novo para lá (+ verificação de integridade pós-cópia)
     6. sc.exe start PACA + verificar RUNNING via sc.exe query
 #>
 # --- Encoding: força UTF-8 no console (corrige "SincronizandÃ¡/cÃ³digo" no PowerShell 5.1) ---
@@ -110,6 +110,42 @@ if (Test-Path $installerNodeModules) {
   $rc = $LASTEXITCODE
   if ($rc -ge 8) { throw "robocopy node_modules falhou com código $rc" }
   Write-Host "[3/6] Instalação viva node_modules sincronizada (robocopy código $rc)" -ForegroundColor Green
+
+  # --- Verificação de integridade de node_modules na instalação viva ---
+  Write-Host "  Verificando integridade de node_modules na instalação viva..." -ForegroundColor Cyan
+  $prodDeps = (Get-Content (Join-Path $projectRoot "package.json") -Encoding UTF8 | ConvertFrom-Json).dependencies
+  if (-not $prodDeps) { Write-Host "ERRO DE INTEGRIDADE: nenhuma dependencies encontrada em package.json" -ForegroundColor Red; exit 1 }
+  $missingDeps = @()
+  foreach ($dep in $prodDeps.PSObject.Properties.Name) {
+    $depPath = Join-Path $liveNodeModules $dep
+    if (-not (Test-Path $depPath)) {
+      $missingDeps += $dep
+      Write-Host "  ERRO DE INTEGRIDADE: módulo essencial '$dep' não encontrado em $liveNodeModules" -ForegroundColor Red
+    } else {
+      # Verifica se há ao menos um package.json dentro do módulo (conteúdo não vazio)
+      $pkgJson = Join-Path $depPath "package.json"
+      if (-not (Test-Path $pkgJson)) {
+        # Para pacotes scoped, o check acima já é direto; para módulos nativos verifica .node
+        # Se nem package.json existe, considera faltante
+        $hasFiles = (Get-ChildItem -LiteralPath $depPath -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+        if (-not $hasFiles) {
+          $missingDeps += $dep
+          Write-Host "  ERRO DE INTEGRIDADE: módulo essencial '$dep' está vazio em $liveNodeModules" -ForegroundColor Red
+        } else {
+          Write-Host "  OK: $dep (sem package.json, mas com arquivos)" -ForegroundColor Yellow
+        }
+      } else {
+        Write-Host "  OK: $dep" -ForegroundColor Green
+      }
+    }
+  }
+  if ($missingDeps.Count -gt 0) {
+    Write-Host "ERRO DE INTEGRIDADE: node_modules incompleto na instalação viva — faltando: $($missingDeps -join ', ')" -ForegroundColor Red
+    Write-Host "  O deploy foi interrompido para evitar iniciar o serviço com instalação incompleta." -ForegroundColor Red
+    Write-Host "  Verifique o log do robocopy acima e rode o deploy novamente." -ForegroundColor Yellow
+    exit 1
+  }
+  Write-Host "  Verificação de integridade de node_modules OK" -ForegroundColor Green
 } else {
   Write-Host "  Aviso: $installerNodeModules não existe, não foi possível sincronizar instalação viva." -ForegroundColor Yellow
 }
@@ -132,11 +168,60 @@ Write-Host "[4/6] apagado" -ForegroundColor Green
 
 # 5. Copiar dist\ novo
 Write-Host "[5/6] Copiando $distSrc -> $distDst ..." -ForegroundColor Cyan
-& robocopy $distSrc $distDst /E /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
+& robocopy $distSrc $distDst /MIR /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
 $rc = $LASTEXITCODE
 if ($rc -ge 8) { throw "robocopy falhou com código $rc" }
-if (-not (Test-Path (Join-Path $distDst "web\static\index.html"))) { throw "index.html não encontrado no destino após cópia" }
-Write-Host "[5/6] cópia OK (robocopy código $rc)" -ForegroundColor Green
+Write-Host "[5/6] cópia concluída (robocopy código $rc), verificando integridade..." -ForegroundColor Cyan
+
+# --- Verificação de integridade de dist/ no destino ---
+# Nota: robocopy pode retornar código de sucesso mesmo quando arquivos individuais são pulados
+# (ex.: arquivo travado). Esta verificação garante que os arquivos-chave chegaram com conteúdo idêntico.
+$distIntegrityFiles = @("main.js", "app.module.js", "web\static\index.html")
+$distIntegrityFailed = $false
+foreach ($relPath in $distIntegrityFiles) {
+  $srcFile = Join-Path $distSrc $relPath
+  $dstFile = Join-Path $distDst $relPath
+  if (-not (Test-Path $srcFile)) {
+    Write-Host "  AVISO: arquivo de origem não encontrado, pulando verificação: $srcFile" -ForegroundColor Yellow
+    continue
+  }
+  if (-not (Test-Path $dstFile)) {
+    Write-Host "ERRO DE INTEGRIDADE: arquivo essencial não encontrado no destino após cópia: $relPath" -ForegroundColor Red
+    Write-Host "  Esperado em: $dstFile" -ForegroundColor Red
+    $distIntegrityFailed = $true
+    continue
+  }
+  $srcLen = (Get-Item -LiteralPath $srcFile).Length
+  $dstLen = (Get-Item -LiteralPath $dstFile).Length
+  if ($srcLen -ne $dstLen) {
+    Write-Host "ERRO DE INTEGRIDADE: tamanho divergente para $relPath — origem $srcLen bytes, destino $dstLen bytes" -ForegroundColor Red
+    $distIntegrityFailed = $true
+    continue
+  }
+  try {
+    $srcHash = (Get-FileHash -LiteralPath $srcFile -Algorithm SHA256).Hash
+    $dstHash = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash
+  } catch {
+    Write-Host "ERRO DE INTEGRIDADE: falha ao calcular hash de $relPath — $($_.Exception.Message)" -ForegroundColor Red
+    $distIntegrityFailed = $true
+    continue
+  }
+  if ($srcHash -ne $dstHash) {
+    Write-Host "ERRO DE INTEGRIDADE: hash SHA256 divergente para $relPath" -ForegroundColor Red
+    Write-Host "  Origem : $srcHash" -ForegroundColor Red
+    Write-Host "  Destino: $dstHash" -ForegroundColor Red
+    $distIntegrityFailed = $true
+    continue
+  }
+  Write-Host "  OK: $relPath ($srcLen bytes, SHA256 $srcHash)" -ForegroundColor Green
+}
+if ($distIntegrityFailed) {
+  Write-Host "ERRO DE INTEGRIDADE: verificação de dist\ falhou — deploy interrompido antes de iniciar o serviço." -ForegroundColor Red
+  Write-Host "  O robocopy reportou código $rc (sucesso aparente), mas nem todos os arquivos chegaram corretamente." -ForegroundColor Yellow
+  Write-Host "  Não foi iniciado o serviço para evitar estado PAUSED (NSSM pausa quando o processo cai repetidamente)." -ForegroundColor Yellow
+  exit 1
+}
+Write-Host "[5/6] cópia OK e integridade verificada (robocopy código $rc)" -ForegroundColor Green
 
 # 6. Iniciar serviço
 Write-Host "[6/6] Iniciando serviço PACA (sc.exe start PACA) ..." -ForegroundColor Cyan

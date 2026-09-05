@@ -62,6 +62,7 @@ npm run build:installer      # build + sync + makensis
   - **Instalação viva** → `deploy-local.ps1` já faz isso automaticamente (roda `sync-installer-deps.ps1` e espelha para `Program Files` via robocopy).
   - **Fonte do instalador** → `sync-installer-deps.ps1` copia `package.json`/`package-lock.json` para `build-installer/content/app/` e roda `npm ci --omit=dev` ali. Nunca copie uma dependência manualmente — use o script. Valide com `Test-Path build-installer/content/app/node_modules/<nova-dep>` antes de `makensis`.
 - **`deploy-local.ps1` também deve parar o serviço PACA antes de qualquer cópia de arquivo** (tanto `dist/` quanto `node_modules/`) — copiar com o serviço rodando pode falhar em arquivos travados (módulos nativos como `better-sqlite3`), causando robocopy código 9 (falha parcial). Serviço só reinicia no final, depois de tudo copiado com sucesso.
+- **Recuperação manual / cópia de `dist\` — nunca usar `Copy-Item -Recurse` para copiar `dist\` inteiro por cima de um destino que já existe ou existiu parcialmente** — isso pode aninhar pastas (`dist\dist\...`) de forma confusa quando o cmdlet interpreta o destino como subpasta em vez de espelho. Usar sempre `robocopy "<origem>" "<destino>" /MIR` (espelhamento completo, remove qualquer resíduo do destino que não exista mais na origem) para esse tipo de cópia, tanto no script automático (`deploy-local.ps1` usa `/MIR` no passo 5) quanto em qualquer correção manual. `Copy-Item -Recurse` só é seguro para arquivos individuais isolados, nunca para espelhar `dist\` inteiro.
 
 ## Testing quirks
 
