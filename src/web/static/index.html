@@ -4567,7 +4567,7 @@
                 (r) => `<tr>
                   <td>${escapeHtml(r.stamp)}</td>
                   <td>${escapeHtml(new Date(r.createdAt).toLocaleString('pt-BR'))}</td>
-                  <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.patchPath)}</td>
+                  <td style="color:var(--muted);font-size:11px;" title="${escapeHtml(r.patchPath)}">${escapeHtml((r.patchPath || '').split(',').map(s => s.trim().split(/[\\/]/).pop()).filter(Boolean).join(', ') || r.patchPath)}</td>
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
                   <td>${
                     r.restartPending
@@ -4576,11 +4576,7 @@
                         ? '<span class="pill ok">reiniciado</span>'
                         : '<span class="pill ok">reiniciado</span>'
                   }</td>
-                  <td>${
-                    r.restartPending
-                      ? `<button class="small danger-ghost" data-rpo-restart="${escapeHtml(r.stamp)}">Reiniciar agora</button>`
-                      : ''
-                  }<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}">Rollback</button></td>
+                  <td><button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}">Rollback</button></td>
                 </tr>`,
               )
               .join('') +
