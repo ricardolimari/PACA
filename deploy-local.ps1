@@ -105,18 +105,22 @@ if (Test-Path $installerNodeModules) {
   if (Test-Path (Join-Path $projectRoot "package-lock.json")) {
     Copy-Item -LiteralPath (Join-Path $projectRoot "package-lock.json") -Destination (Join-Path $liveAppDir "package-lock.json") -Force
   }
-  # Robocopy espelha node_modules de produção (validado) para a instalação viva
-  & robocopy $installerNodeModules $liveNodeModules /E /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
+  # Robocopy espelha node_modules de produção (validado) para a instalação viva — /MIR espelha de verdade
+  & robocopy $installerNodeModules $liveNodeModules /MIR /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
   $rc = $LASTEXITCODE
   if ($rc -ge 8) { throw "robocopy node_modules falhou com código $rc" }
-  Write-Host "[3/6] Instalação viva node_modules sincronizada (robocopy código $rc)" -ForegroundColor Green
+  Write-Host "[3/6] Instalação viva node_modules sincronizada (robocopy /MIR código $rc)" -ForegroundColor Green
 
   # --- Verificação de integridade de node_modules na instalação viva ---
+  # Confere existência de TODAS as dependencies + garante que os 5 essenciais nunca passem despercebidos
   Write-Host "  Verificando integridade de node_modules na instalação viva..." -ForegroundColor Cyan
   $prodDeps = (Get-Content (Join-Path $projectRoot "package.json") -Encoding UTF8 | ConvertFrom-Json).dependencies
   if (-not $prodDeps) { Write-Host "ERRO DE INTEGRIDADE: nenhuma dependencies encontrada em package.json" -ForegroundColor Red; exit 1 }
+  $essentialPkgs = @("better-sqlite3", "uuid", "iconv-lite", "ini", "systeminformation")
+  $allDepsToCheck = @($prodDeps.PSObject.Properties.Name) + $essentialPkgs | Sort-Object -Unique
   $missingDeps = @()
-  foreach ($dep in $prodDeps.PSObject.Properties.Name) {
+  $verifiedNodeModulesCount = 0
+  foreach ($dep in $allDepsToCheck) {
     $depPath = Join-Path $liveNodeModules $dep
     if (-not (Test-Path $depPath)) {
       $missingDeps += $dep
@@ -125,18 +129,25 @@ if (Test-Path $installerNodeModules) {
       # Verifica se há ao menos um package.json dentro do módulo (conteúdo não vazio)
       $pkgJson = Join-Path $depPath "package.json"
       if (-not (Test-Path $pkgJson)) {
-        # Para pacotes scoped, o check acima já é direto; para módulos nativos verifica .node
-        # Se nem package.json existe, considera faltante
         $hasFiles = (Get-ChildItem -LiteralPath $depPath -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
         if (-not $hasFiles) {
           $missingDeps += $dep
           Write-Host "  ERRO DE INTEGRIDADE: módulo essencial '$dep' está vazio em $liveNodeModules" -ForegroundColor Red
         } else {
           Write-Host "  OK: $dep (sem package.json, mas com arquivos)" -ForegroundColor Yellow
+          $verifiedNodeModulesCount++
         }
       } else {
         Write-Host "  OK: $dep" -ForegroundColor Green
+        $verifiedNodeModulesCount++
       }
+    }
+  }
+  # Garante que os 5 essenciais foram explicitamente confirmados
+  foreach ($ess in $essentialPkgs) {
+    if ($ess -notin $allDepsToCheck) { continue }
+    if ($missingDeps -contains $ess) {
+      Write-Host "ERRO DE INTEGRIDADE: pacote essencial '$ess' falhou na verificação" -ForegroundColor Red
     }
   }
   if ($missingDeps.Count -gt 0) {
@@ -145,7 +156,7 @@ if (Test-Path $installerNodeModules) {
     Write-Host "  Verifique o log do robocopy acima e rode o deploy novamente." -ForegroundColor Yellow
     exit 1
   }
-  Write-Host "  Verificação de integridade de node_modules OK" -ForegroundColor Green
+  Write-Host "  Verificação de integridade de node_modules OK — $verifiedNodeModulesCount pacotes confirmados" -ForegroundColor Green
 } else {
   Write-Host "  Aviso: $installerNodeModules não existe, não foi possível sincronizar instalação viva." -ForegroundColor Yellow
 }
@@ -178,6 +189,7 @@ Write-Host "[5/6] cópia concluída (robocopy código $rc), verificando integrid
 # (ex.: arquivo travado). Esta verificação garante que os arquivos-chave chegaram com conteúdo idêntico.
 $distIntegrityFiles = @("main.js", "app.module.js", "web\static\index.html")
 $distIntegrityFailed = $false
+$verifiedDistCount = 0
 foreach ($relPath in $distIntegrityFiles) {
   $srcFile = Join-Path $distSrc $relPath
   $dstFile = Join-Path $distDst $relPath
@@ -188,6 +200,7 @@ foreach ($relPath in $distIntegrityFiles) {
   if (-not (Test-Path $dstFile)) {
     Write-Host "ERRO DE INTEGRIDADE: arquivo essencial não encontrado no destino após cópia: $relPath" -ForegroundColor Red
     Write-Host "  Esperado em: $dstFile" -ForegroundColor Red
+    Write-Host "  Tamanho esperado: $((Get-Item -LiteralPath $srcFile).Length) bytes, encontrado: ausente" -ForegroundColor Red
     $distIntegrityFailed = $true
     continue
   }
@@ -214,6 +227,7 @@ foreach ($relPath in $distIntegrityFiles) {
     continue
   }
   Write-Host "  OK: $relPath ($srcLen bytes, SHA256 $srcHash)" -ForegroundColor Green
+  $verifiedDistCount++
 }
 if ($distIntegrityFailed) {
   Write-Host "ERRO DE INTEGRIDADE: verificação de dist\ falhou — deploy interrompido antes de iniciar o serviço." -ForegroundColor Red
@@ -221,7 +235,7 @@ if ($distIntegrityFailed) {
   Write-Host "  Não foi iniciado o serviço para evitar estado PAUSED (NSSM pausa quando o processo cai repetidamente)." -ForegroundColor Yellow
   exit 1
 }
-Write-Host "[5/6] cópia OK e integridade verificada (robocopy código $rc)" -ForegroundColor Green
+Write-Host "[5/6] cópia OK e integridade verificada (robocopy código $rc) — $verifiedDistCount arquivos confirmados" -ForegroundColor Green
 
 # 6. Iniciar serviço
 Write-Host "[6/6] Iniciando serviço PACA (sc.exe start PACA) ..." -ForegroundColor Cyan
@@ -243,5 +257,10 @@ if (-not $running) {
   Write-Host "ERRO: serviço PACA não está RUNNING após deploy." -ForegroundColor Red
   exit 1
 }
+# Resumo final de integridade — só chega aqui se tudo passou
+$totalVerified = 0
+if (Get-Variable -Name verifiedDistCount -ErrorAction SilentlyContinue) { $totalVerified += $verifiedDistCount }
+if (Get-Variable -Name verifiedNodeModulesCount -ErrorAction SilentlyContinue) { $totalVerified += $verifiedNodeModulesCount }
+Write-Host "Verificação de integridade: OK — $totalVerified arquivos-chave confirmados." -ForegroundColor Green
 Write-Host "== deploy-local concluído: PACA RUNNING ==" -ForegroundColor Green
 Write-Host "Teste em: http://127.0.0.1:1010/?v=$(Get-Date -Format 'HHmmss')  (Ctrl+F5 para hard refresh)" -ForegroundColor Cyan

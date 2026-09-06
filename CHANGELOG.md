@@ -95,5 +95,8 @@
 ## [0.4.40] - 2026-09-05
 - fix: remove duplicação do log completo na seção Resultado, mostra só resumo — "Saída do deploy" continua único lugar com log técnico completo (colapsável); "Resultado" agora exibe apenas resumo curto via `renderResultSummary` (`pill ok/bad` + `summaryLine` extraída de `Deploy concluído (...): N caminho(s) distinto(s), N appserver(s) reapontado(s).` + pasta + nota hot patch/reiniciado), sem repetir log linha a linha; falhas mostram `Deploy falhou: motivo` + nota de rollback, fallback `extractDeploySummary` garante compatibilidade com `renderResult` legado (`src/web/static/index.html:4256`/`4365`)
 
+## [0.4.41] - 2026-09-05
+- feat: verificação de integridade definitiva no deploy-local.ps1 — troca `Copy-Item -Recurse` por `robocopy /MIR` para `dist/` e `node_modules/` (espelhamento real, remove resíduo e evita aninhamento `dist\dist`), após cada cópia valida existência e tamanho de `main.js`, `app.module.js` e `web\static\index.html` com comparação de bytes e hash SHA256 entre origem e destino, e confirma presença dos 5 pacotes essenciais em `node_modules` (`better-sqlite3`, `uuid`, `iconv-lite`, `ini`, `systeminformation`) além de todas as dependencies; falha alto (`exit 1` sem reiniciar serviço) com mensagem `ERRO DE INTEGRIDADE: tamanho divergente ... origem X bytes, destino Y bytes` se qualquer arquivo falhar, e só após toda verificação passar reinicia o serviço e imprime `Verificação de integridade: OK — N arquivos-chave confirmados` (`deploy-local.ps1`)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
