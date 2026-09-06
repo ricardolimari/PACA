@@ -389,15 +389,16 @@
       label.ghost { display: inline-flex; align-items: center; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 12px; font-size: 12.5px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
       label.ghost:hover { border-color: var(--border-2); background: var(--panel-2); }
       .file-name { color: var(--muted); font-size: 11.5px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
-      .dropzone { border: 1.5px dashed var(--border-2); border-radius: 10px; padding: 22px 16px; text-align: center; cursor: pointer; background: var(--panel-2); transition: border-color 0.14s ease, background 0.14s ease; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 88px; }
-      .dropzone:hover { border-color: var(--accent); background: var(--panel); }
-      .dropzone.dragover { border-color: var(--accent); background: var(--accent-dim); }
+      .dropzone { border: 1.5px dashed var(--accent); border-radius: 10px; padding: 20px 16px; text-align: center; cursor: pointer; background: var(--panel); transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 96px; }
+      .dropzone:hover { border-color: var(--accent); background: var(--panel-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+      .dropzone.dragover { border-color: var(--accent); background: var(--accent-dim); box-shadow: 0 0 0 3px var(--accent-dim); border-style: solid; }
       .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-      .dropzone-content { display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
-      .dropzone-text { color: var(--muted); font-size: 13px; font-weight: 500; }
+      .dropzone-icon { width: 28px; height: 28px; color: var(--accent); flex: 0 0 auto; opacity: 0.95; }
+      .dropzone-content { display: flex; flex-direction: column; gap: 5px; align-items: center; pointer-events: none; }
+      .dropzone-text { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.3; }
       .dropzone.has-files .dropzone-text { color: var(--text); }
-      .dropzone-hint { color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
-      .dropzone-files { max-width: 100%; white-space: normal; word-break: break-all; text-align: center; font-size: 12px; }
+      .dropzone-hint { color: var(--faint); font-size: 11px; font-family: var(--font-mono); line-height: 1.4; }
+      .dropzone-files { max-width: 100%; white-space: normal; word-break: break-all; text-align: center; font-size: 11.5px; font-family: var(--font-mono); color: var(--muted); }
       .dropzone.has-files { border-style: solid; border-color: var(--accent); background: var(--accent-dim); }
       /* ============================================================
          Severidade — pills mono uppercase
@@ -880,6 +881,7 @@
             <div id="rpo-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste o arquivo aqui ou clique para selecionar">
               <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
               <div class="dropzone-content" aria-hidden="true">
+                <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
                 <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
                 <span class="dropzone-hint">.ptm .upd .pak .prw .tlpp .prx .ch .apo — um patch ou vários fontes</span>
               </div>
@@ -1311,11 +1313,11 @@
         if (page === 'rpo') {
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
           void loadRpoHistory();
-          if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv);
+          if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv, { silent: true });
           else if (!rpoEnv) {
             fetch('/api/settings').then(r=>r.json()).then(s=>{
               const env = s.lastRpoEnv;
-              if (env) { rpoEnv = env; void loadRpoConfig(env); void loadRpoHistory(); }
+              if (env) { rpoEnv = env; void loadRpoConfig(env, { silent: true }); void loadRpoHistory(); }
             }).catch(()=>{});
           }
         }
