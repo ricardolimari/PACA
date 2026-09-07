@@ -173,6 +173,20 @@ const DEFAULT_ADVPLS_ARGS = 'cli {script}';
 const SCRIPT_EXT = '.ini';
 const MANIFEST_DIR = 'rpo';
 const DEPLOY_LOG_DIR = 'rpo-logs';
+const ADVPLS_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Converte código de saída possivelmente lido como DWORD sem sinal para valor com sinal. */
+function toSignedExitCode(code: number): number {
+  return code > 0x7fffffff ? code - 0x100000000 : code;
+}
+
+function formatExitCode(code: number): string {
+  return String(toSignedExitCode(code));
+}
+
+function isTimeoutOutput(output: string): boolean {
+  return /tempo limite/i.test(output);
+}
 
 @Injectable()
 export class RpoDeployService {
@@ -1496,13 +1510,17 @@ export class RpoDeployService {
             error: warnMsg,
           } as unknown as typeof patchValidate;
         } else {
-          const msg = `patchValidate falhou (exit code ${result.exitCode}): ${output.trim().slice(0, 800) || 'sem saída'}`;
+          const timedOut = isTimeoutOutput(output);
+          const codeStr = formatExitCode(result.exitCode);
+          const msg = timedOut
+            ? `patchValidate interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`
+            : `patchValidate falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`;
           const blockItem: RpoCheckItem = { level: 'block', message: msg };
           blocks.push(blockItem);
           combinedItems.push(blockItem);
           patchValidate = {
             ok: false,
-            exitCode: result.exitCode,
+            exitCode: toSignedExitCode(result.exitCode),
             stdout: result.stdout,
             stderr: result.stderr,
             isOutdatedWarn: false,
@@ -2365,7 +2383,7 @@ export class RpoDeployService {
         if (!isConnError || authAttempts >= maxAuthAttempts) break;
         const delayMs = 3000;
         this.logger.warn(
-          `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${auth.exitCode}), aguardando ${delayMs}ms antes de tentar novamente...`,
+          `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), aguardando ${delayMs}ms antes de tentar novamente...`,
         );
         await progress(
           `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`,
@@ -2375,7 +2393,22 @@ export class RpoDeployService {
         await this.waitForCompilaReady(cfg, progress);
       }
       if (!auth || auth.exitCode !== 0) {
-        const exitCode = auth?.exitCode ?? 1;
+        const rawOut = auth ? `${auth.stdout}\n${auth.stderr}` : '';
+        if (auth && isTimeoutOutput(rawOut)) {
+          const message = `Autenticação no compila interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Verifique se o AppServer do compila está respondendo. Nenhum serviço foi parado ou reiniciado.`;
+          await progress(`ERRO: ${message}`);
+          if (auth) await progress(rawOut.trim());
+          this.audit.record({
+            actor,
+            action: 'rpo.deploy',
+            target: environmentId,
+            result: 'failure',
+            detail: { reason: message, rolledBack: false },
+          });
+          await this.notify.notify(environmentId, 'rpo.deploy', false, `Falha no deploy: ${message}`);
+          return { ok: false, error: message, log: rawOut, check, stamp };
+        }
+        const exitCode = formatExitCode(auth?.exitCode ?? 1);
         const message = `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
         await progress(`ERRO: ${message}`);
         if (auth) await progress(`${auth.stdout}\n${auth.stderr}`.trim());
@@ -2498,13 +2531,25 @@ export class RpoDeployService {
             'AVISO: o patch contém fontes/recursos mais antigos que o RPO. A validação não é bloqueante nesse caso — aplicando via patchApply.',
           );
         } else {
+          if (isTimeoutOutput(validateOutput)) {
+            const tMsg = `validação/compilação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+            await progress(`ERRO: ${tMsg}`);
+            await progress(validateOutput.trim());
+            return {
+              ok: false,
+              error: tMsg,
+              log: validateOutput,
+              check,
+              stamp,
+            };
+          }
           await progress(
-            `ERRO: validação/compilação falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
+            `ERRO: validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
           );
           await progress(validateOutput.trim());
           return {
             ok: false,
-            error: `patchValidate falhou (exit code ${validate.exitCode}). Nada foi promovido.`,
+            error: `patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
             log: validateOutput,
             check,
             stamp,
@@ -2527,13 +2572,26 @@ export class RpoDeployService {
         live,
       );
       if (applied.exitCode !== 0) {
+        const appliedOutput = `${applied.stdout}\n${applied.stderr}`;
+        if (isTimeoutOutput(appliedOutput)) {
+          const tMsg = `aplicação do patch interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+          await progress(`ERRO: ${tMsg}`);
+          await progress(appliedOutput.trim());
+          return {
+            ok: false,
+            error: tMsg,
+            log: appliedOutput,
+            check,
+            stamp,
+          };
+        }
         await progress(
-          `ERRO: aplicação do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+          `ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
         );
         await progress(`${applied.stdout}\n${applied.stderr}`.trim());
         return {
           ok: false,
-          error: `Aplicação do patch falhou no compila (exit code ${applied.exitCode}). Nada foi promovido.`,
+          error: `Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
           log: `${applied.stdout}\n${applied.stderr}`,
           check,
           stamp,
@@ -3797,7 +3855,7 @@ function defaultAdvplsRunner(
         killedByTimeout = true;
         child.kill();
       },
-      10 * 60 * 1000,
+      ADVPLS_TIMEOUT_MS,
     );
     const child = spawn(command, args, {
       windowsHide: true,
@@ -3832,8 +3890,28 @@ function defaultAdvplsRunner(
       }
       settled = true;
       clearTimeout(timer);
+      if (killedByTimeout) {
+        const msg = `processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min)`;
+        if (!stderr.includes('tempo limite')) {
+          stderr = stderr ? `${stderr}\n[ERRO] ${msg}` : `[ERRO] ${msg}`;
+        }
+        resolve({
+          exitCode: -1,
+          stdout,
+          stderr,
+        });
+        return;
+      }
+      if (typeof code !== 'number') {
+        resolve({
+          exitCode: 1,
+          stdout,
+          stderr,
+        });
+        return;
+      }
       resolve({
-        exitCode: killedByTimeout || typeof code !== 'number' ? 1 : code,
+        exitCode: toSignedExitCode(code),
         stdout,
         stderr,
       });

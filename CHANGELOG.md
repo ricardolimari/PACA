@@ -103,5 +103,8 @@
 - fix: silencia toast automático de Configurações ao navegar, melhora dropzone — navegação entre páginas não dispara "Configuração carregada" (valor já visível nos campos), dropzone ganha borda sólida e feedback visual ao arrastar (`src/web/static/index.html`)
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.42.exe` com todo o acumulado até 0.4.42
 
+## [0.4.43] - 2026-09-07
+- fix: corrige timeout da validação prévia (dry-run) e exibição de exit code — `ADVPLS_TIMEOUT_MS` (10 min) extraído como constante única e usado por `defaultAdvplsRunner` tanto no dry-run quanto no deploy real, eliminando timeout curto que matava o advpls no meio da negociação (20-30s) e gerava exit code 4294967295 (-1 como uint32) com log cortado em "[INFO] Co"; `defaultAdvplsRunner` agora converte DWORD sem sinal para signed via `toSignedExitCode` e, em timeout, resolve com `exitCode -1` + `stderr` "processo interrompido por tempo limite (após 10 min)" em vez de 4294967295/1; mensagens de falha do dry-run/deploy (`patchValidate`, autenticação, validação, apply) usam `formatExitCode` e detectam `tempo limite` para mostrar mensagem legível em vez de número gigante (`src/protheus/rpo-deploy.service.ts:172`/`3800`/`3843`)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
