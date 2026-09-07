@@ -430,6 +430,32 @@ export class RpoController {
     return { ok: true, paths };
   }
 
+  @Post('dry-run')
+  async dryRun(
+    @Body()
+    body: {
+      environmentId?: string;
+      patchPath?: string;
+      patchPaths?: string[];
+    },
+  ) {
+    const environmentId = body.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const patchPaths: string[] =
+      Array.isArray(body.patchPaths) && body.patchPaths.length > 0
+        ? body.patchPaths
+        : body.patchPath?.trim()
+          ? [body.patchPath.trim()]
+          : [];
+    this.logger.log(
+      `Dry-run solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}".`,
+    );
+    const result = await this.rpo.dryRun(environmentId, patchPaths);
+    return { ok: true, environmentId, dryRun: result };
+  }
+
   @Post('upload/cleanup')
   // eslint-disable-next-line @typescript-eslint/require-await
   async cleanupUpload(

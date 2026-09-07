@@ -4471,26 +4471,9 @@
         }
         const when = await openRpoScheduleModal();
         if (!when) return;
-        const impactSched = await rpoImpactData();
-        let detailSched = '';
-        if (impactSched) {
-          if (impactSched.totalConnections === null) detailSched = 'Não foi possível verificar conexões ativas — sessões poderão ser encerradas no restart.';
-          else if (impactSched.totalConnections > 0) detailSched = impactSched.totalConnections + ' conexão(ões) ativa(s) serão encerradas no restart.';
-          else detailSched = 'Nenhuma conexão ativa detectada no momento.';
-        }
-        const ok = await confirmAction({
-          title: 'Agendar deploy de RPO',
-          body: `O deploy será executado em ${new Date(when).toLocaleString('pt-BR')}.`,
-          detail: detailSched,
-          variant: 'neutral',
-          okLabel: 'Agendar deploy',
-        });
-        if (!ok) {
-          setStatus('Agendamento cancelado.');
-          return;
-        }
-        // Upload files for scheduled deploy
+        // Upload files for scheduled deploy (precisa do caminho no servidor para validar)
         setStatus('Enviando arquivos para o servidor...', '', { silent: true });
+        showProgress('Enviando arquivos...');
         let patchPaths = [];
         try {
           const formData = new FormData();
@@ -4503,9 +4486,75 @@
             throw new Error(data.error || 'Falha no upload');
           }
           patchPaths = data.paths;
-          setStatus('Arquivos enviados. Agendando deploy...', '', { silent: true });
+          setStatus('Arquivos enviados. Validando pré-condições (dry-run)...', '', { silent: true });
         } catch (e) {
+          hideProgress();
           setStatus('Erro no upload: ' + e.message, 'error');
+          return;
+        }
+        // Validação prévia (dry-run): checagem + patchValidate real contra o compila
+        showProgress('Validando pré-condições e patch (dry-run)...');
+        let dry = null;
+        try {
+          const drRes = await fetch('/api/rpo/dry-run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnv, patchPaths }),
+          });
+          const wrapper = await drRes.json();
+          if (!drRes.ok) {
+            throw new Error((wrapper && (wrapper.message || wrapper.error)) || 'Falha na validação');
+          }
+          dry = wrapper.dryRun || wrapper;
+        } catch (e) {
+          hideProgress();
+          await showSaveResult({ title: 'Falha na validação prévia', body: 'Não foi possível validar o agendamento: ' + (e.message || String(e)), detail: '', variant: 'error' });
+          setStatus('Falha na validação prévia: ' + (e.message || String(e)), 'error');
+          return;
+        }
+        hideProgress();
+        const blocks = (dry && dry.blocks) || [];
+        const warns = (dry && dry.warns) || [];
+        const patchValidate = dry && dry.patchValidate;
+        const hasBlockingPatch = !!(patchValidate && !patchValidate.ok && !patchValidate.isOutdatedWarn);
+        if (blocks.length > 0 || hasBlockingPatch) {
+          const lines = [];
+          blocks.forEach(function(b){ lines.push('• ' + b.message); });
+          if (hasBlockingPatch && patchValidate.error) {
+            const msg = String(patchValidate.error);
+            if (!lines.some(function(l){ return l.includes(msg.slice(0,40)); })) lines.push('• ' + msg);
+          }
+          const detail = lines.join('\n') || 'Validação bloqueou sem detalhe.';
+          await showSaveResult({ title: 'Validação bloqueou o agendamento', body: 'O agendamento NÃO foi criado — corrija os problemas abaixo antes de tentar novamente. Esta é uma validação prévia (limite conhecido: reflete as condições agora, não garante que nada mude até a execução).', detail: detail, variant: 'error' });
+          setStatus('Validação bloqueou o agendamento — corrija os problemas e tente novamente.', 'error');
+          return;
+        }
+        // Sem bloqueios: monta aviso não-bloqueante + disclaimer para confirmação final
+        const impactSched = await rpoImpactData();
+        let impactDetail = '';
+        if (impactSched) {
+          if (impactSched.totalConnections === null) impactDetail = 'Não foi possível verificar conexões ativas — sessões poderão ser encerradas no restart.';
+          else if (impactSched.totalConnections > 0) impactDetail = impactSched.totalConnections + ' conexão(ões) ativa(s) serão encerradas no restart.';
+          else impactDetail = 'Nenhuma conexão ativa detectada no momento.';
+        }
+        let warnsHtml = '';
+        if (warns.length > 0) {
+          warnsHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;"><strong>Avisos da validação prévia (não bloqueantes):</strong><ul style="margin:6px 0 0 16px;padding:0;">' + warns.map(function(w){ return '<li>' + escapeHtml(w.message) + '</li>'; }).join('') + '</ul></div>';
+        }
+        const disclaimer = '<div style="margin-top:8px;padding:6px 8px;border:1px dashed var(--border);border-radius:6px;background:var(--panel-2);color:var(--faint);font-size:11px;">Esta é uma validação <strong style="color:var(--text);">prévia</strong> — reflete as condições no momento de agendar, não uma garantia absoluta de que nada vai mudar até a hora de execução (limite conhecido, não é um bug).</div>';
+        const impactHtml = impactDetail ? '<div style="margin-top:8px;font-size:11.5px;color:var(--muted);">' + escapeHtml(impactDetail) + '</div>' : '';
+        const detailHtml = warnsHtml + impactHtml + disclaimer;
+        const variant = warns.length > 0 ? 'warn' : 'neutral';
+        const bodyTxt = 'O deploy será executado em ' + new Date(when).toLocaleString('pt-BR') + '.' + (warns.length ? ' Há avisos não bloqueantes — confirme ciente do aviso para prosseguir.' : '');
+        const ok = await confirmAction({
+          title: 'Agendar deploy de RPO',
+          body: bodyTxt,
+          detailHtml: detailHtml,
+          variant: variant,
+          okLabel: 'Agendar deploy',
+        });
+        if (!ok) {
+          setStatus('Agendamento cancelado.');
           return;
         }
         try {

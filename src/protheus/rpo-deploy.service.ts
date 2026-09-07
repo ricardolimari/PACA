@@ -1309,6 +1309,213 @@ export class RpoDeployService {
     };
   }
 
+  // ------------------------------------------------------- dry-run validation
+
+  async dryRun(
+    environmentId: string,
+    patchPaths: string[],
+  ): Promise<{
+    ok: boolean;
+    configured: boolean;
+    items: RpoCheckItem[];
+    blocks: RpoCheckItem[];
+    warns: RpoCheckItem[];
+    check: RpoCheck;
+    discovery: RpoDiscovery;
+    patchValidate?: {
+      ok: boolean;
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+      isOutdatedWarn: boolean;
+      error?: string;
+    };
+  }> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      const items: RpoCheckItem[] = [
+        {
+          level: 'block',
+          message:
+            'Configure o ambiente de compilação (compila, produção, RPO alvo) primeiro.',
+        },
+      ];
+      return {
+        ok: false,
+        configured: false,
+        items,
+        blocks: items,
+        warns: [],
+        check: { ok: false, configured: false, items },
+        discovery: {
+          ok: false,
+          configured: false,
+          distinct: [],
+          divergent: false,
+          items,
+        },
+      };
+    }
+
+    const check = await this.check(environmentId);
+    const discovery = await this.discover(environmentId);
+    const combinedItems: RpoCheckItem[] = [
+      ...check.items,
+      ...discovery.items.filter(
+        (d) => !check.items.some((c) => c.message === d.message),
+      ),
+    ];
+    const blocks: RpoCheckItem[] = combinedItems.filter(
+      (i) => i.level === 'block',
+    );
+    const warns: RpoCheckItem[] = combinedItems.filter(
+      (i) => i.level === 'warn',
+    );
+
+    let patchValidate: RpoDeployService['dryRun'] extends (
+      ...args: unknown[]
+    ) => Promise<infer R>
+      ? R extends { patchValidate?: infer P }
+        ? P
+        : never
+      : never = undefined as unknown as never;
+
+    const normalizedPaths: string[] = Array.isArray(patchPaths)
+      ? patchPaths.filter((p) => p?.trim())
+      : [];
+
+    if (normalizedPaths.length > 0) {
+      for (const p of normalizedPaths) {
+        if (!existsSync(p)) {
+          const msg = `Arquivo não encontrado: "${p}"`;
+          const item: RpoCheckItem = { level: 'block', message: msg };
+          blocks.push(item);
+          combinedItems.push(item);
+          patchValidate = {
+            ok: false,
+            exitCode: -1,
+            stdout: '',
+            stderr: msg,
+            isOutdatedWarn: false,
+            error: msg,
+          } as unknown as typeof patchValidate;
+          return {
+            ok: false,
+            configured: true,
+            items: combinedItems,
+            blocks,
+            warns,
+            check,
+            discovery,
+            patchValidate: patchValidate as unknown as {
+              ok: boolean;
+              exitCode: number;
+              stdout: string;
+              stderr: string;
+              isOutdatedWarn: boolean;
+              error?: string;
+            },
+          };
+        }
+      }
+      try {
+        const actions = this.resolvePatchActions(cfg, normalizedPaths);
+        const compila = await this.resolveCompila(cfg);
+        const server = await this.resolveCompilaServer(cfg);
+        const script = this.buildScript(
+          cfg,
+          actions.validate,
+          server,
+          compila.sectionName,
+          normalizedPaths,
+        );
+        const result = await this.runAdvpls(cfg, script);
+        const output = `${result.stdout}\n${result.stderr}`;
+        const isOutdated = /older than RPO|outdated sources/i.test(output);
+        if (result.exitCode === 0) {
+          patchValidate = {
+            ok: true,
+            exitCode: 0,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            isOutdatedWarn: false,
+          } as unknown as typeof patchValidate;
+        } else if (isOutdated) {
+          const warnMsg =
+            'O patch contém fontes/recursos mais antigos que o RPO (outdated/older than RPO). A validação não é bloqueante nesse caso — o patchApply aplicará apenas os recursos novos ou todos se "Aplicar fontes antigas" estiver marcado.';
+          const warnItem: RpoCheckItem = { level: 'warn', message: warnMsg };
+          warns.push(warnItem);
+          combinedItems.push(warnItem);
+          patchValidate = {
+            ok: false,
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            isOutdatedWarn: true,
+            error: warnMsg,
+          } as unknown as typeof patchValidate;
+        } else {
+          const msg = `patchValidate falhou (exit code ${result.exitCode}): ${output.trim().slice(0, 800) || 'sem saída'}`;
+          const blockItem: RpoCheckItem = { level: 'block', message: msg };
+          blocks.push(blockItem);
+          combinedItems.push(blockItem);
+          patchValidate = {
+            ok: false,
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            isOutdatedWarn: false,
+            error: msg,
+          } as unknown as typeof patchValidate;
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const blockItem: RpoCheckItem = { level: 'block', message: msg };
+        blocks.push(blockItem);
+        combinedItems.push(blockItem);
+        patchValidate = {
+          ok: false,
+          exitCode: -1,
+          stdout: '',
+          stderr: msg,
+          isOutdatedWarn: false,
+          error: msg,
+        } as unknown as typeof patchValidate;
+      }
+    }
+
+    const isOutdatedOnly =
+      patchValidate &&
+      (patchValidate as unknown as { isOutdatedWarn: boolean })
+        .isOutdatedWarn === true;
+    const hasBlockingPatchError =
+      patchValidate &&
+      !(patchValidate as unknown as { ok: boolean }).ok &&
+      !isOutdatedOnly;
+
+    const ok = blocks.length === 0 && !hasBlockingPatchError;
+
+    return {
+      ok,
+      configured: true,
+      items: combinedItems,
+      blocks,
+      warns,
+      check,
+      discovery,
+      patchValidate: patchValidate as unknown as
+        | {
+            ok: boolean;
+            exitCode: number;
+            stdout: string;
+            stderr: string;
+            isOutdatedWarn: boolean;
+            error?: string;
+          }
+        | undefined,
+    };
+  }
+
   // ------------------------------------------------------------ resolution
 
   private async resolveCompila(cfg: RpoConfig): Promise<{
