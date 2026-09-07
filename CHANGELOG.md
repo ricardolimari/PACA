@@ -98,5 +98,10 @@
 ## [0.4.41] - 2026-09-05
 - feat: verificação de integridade definitiva no deploy-local.ps1 — troca `Copy-Item -Recurse` por `robocopy /MIR` para `dist/` e `node_modules/` (espelhamento real, remove resíduo e evita aninhamento `dist\dist`), após cada cópia valida existência e tamanho de `main.js`, `app.module.js` e `web\static\index.html` com comparação de bytes e hash SHA256 entre origem e destino, e confirma presença dos 5 pacotes essenciais em `node_modules` (`better-sqlite3`, `uuid`, `iconv-lite`, `ini`, `systeminformation`) além de todas as dependencies; falha alto (`exit 1` sem reiniciar serviço) com mensagem `ERRO DE INTEGRIDADE: tamanho divergente ... origem X bytes, destino Y bytes` se qualquer arquivo falhar, e só após toda verificação passar reinicia o serviço e imprime `Verificação de integridade: OK — N arquivos-chave confirmados` (`deploy-local.ps1`)
 
+## [0.4.42] - 2026-09-06
+- fix: remove botão "Reiniciar agora" do Histórico de deploys e exibe só nome do arquivo na coluna Patch — `loadRpoHistory()` agora extrai basename via `split(',').map(s=>s.trim().split(/[\\/]/).pop())` com `title` preservando caminho completo para tooltip; ação restrita a Rollback, status "Aplicado (sem reinício)" mantido, reinício pendente continua via tela Ambientes (botões por serviço / Reiniciar tudo) confirmado com usuário (`src/web/static/index.html:4570`/`4579`)
+- fix: silencia toast automático de Configurações ao navegar, melhora dropzone — navegação entre páginas não dispara "Configuração carregada" (valor já visível nos campos), dropzone ganha borda sólida e feedback visual ao arrastar (`src/web/static/index.html`)
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.42.exe` com todo o acumulado até 0.4.42
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
