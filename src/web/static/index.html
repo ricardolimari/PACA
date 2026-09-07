@@ -435,10 +435,16 @@
       .env-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
       .env-table tbody tr:last-child td { border-bottom: none; }
       .env-table tbody tr { border-left: 2px solid transparent; }
-      .env-table tbody tr.row-ok { border-left-color: var(--ok); }
-      .env-table tbody tr.row-critical { border-left-color: var(--critical); }
-      .env-table tbody tr.row-warn { border-left-color: var(--warn); }
-      .env-table tbody tr:hover { background: var(--panel-2); }
+       .env-table tbody tr.row-ok { border-left-color: var(--ok); }
+       .env-table tbody tr.row-critical { border-left-color: var(--critical); }
+       .env-table tbody tr.row-warn { border-left-color: var(--warn); }
+       .env-table tbody tr.row-active { border-left-color: var(--ok); background: var(--ok-bg); }
+       .env-table tbody tr.row-active:hover { background: var(--ok-bg); filter: brightness(1.02); }
+       table.sched tbody tr.row-active { border-left: 2px solid var(--ok); background: var(--ok-bg); }
+       table.sched tbody tr.row-active:hover { background: var(--ok-bg); filter: brightness(1.02); }
+       table.sched tbody tr td { border-left: 2px solid transparent; }
+       table.sched tbody tr.row-active td:first-child { border-left-color: var(--ok); }
+       .env-table tbody tr:hover { background: var(--panel-2); }
       .env-name { font-weight: 600; font-size: 12.5px; line-height: 1.2; }
       .env-meta { color: var(--muted); font-family: var(--font-mono); font-size: 10.5px; word-break: break-all; line-height: 1.35; }
       .type-tag {
@@ -4612,9 +4618,12 @@
           el.innerHTML =
             '<table class="sched"><thead><tr><th>Versão</th><th>Quando</th><th>Patch</th><th>RPO</th><th>Reinício</th><th></th></tr></thead><tbody>' +
             rows
-              .map(
-                (r) => `<tr>
-                  <td>${escapeHtml(r.stamp)}</td>
+              .map((r) => {
+                const isActive = !!r.isActive;
+                const rowCls = isActive ? ' class="row-active"' : '';
+                const activePill = isActive ? ' <span class="pill ok">Ativa agora</span>' : '';
+                return `<tr${rowCls}>
+                  <td>${escapeHtml(r.stamp)}${activePill}</td>
                   <td>${escapeHtml(new Date(r.createdAt).toLocaleString('pt-BR'))}</td>
                   <td style="color:var(--muted);font-size:11px;" title="${escapeHtml(r.patchPath)}">${escapeHtml((r.patchPath || '').split(',').map(s => s.trim().split(/[\\/]/).pop()).filter(Boolean).join(', ') || r.patchPath)}</td>
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
@@ -4626,8 +4635,8 @@
                         : '<span class="pill ok">reiniciado</span>'
                   }</td>
                   <td><button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}">Rollback</button></td>
-                </tr>`,
-              )
+                </tr>`;
+              })
               .join('') +
             '</tbody></table>';
         } catch (e) {

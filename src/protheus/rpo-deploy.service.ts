@@ -414,6 +414,47 @@ export class RpoDeployService {
     return cfg.prodInis[0];
   }
 
+  private normalizeRpoPath(p: string): string {
+    return p.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
+  }
+
+  /**
+   * Pastas atualmente ativas do Principal (SourcePath lido do .ini de produção
+   * principal). Normalizadas para comparação case-insensitive. Usado para
+   * marcar qual versão do histórico está ativa agora.
+   */
+  async getPrincipalActiveFolders(
+    environmentId: string,
+  ): Promise<Set<string>> {
+    const out = new Set<string>();
+    const cfg = this.getConfig(environmentId);
+    if (!cfg || !cfg.prodInis.length) return out;
+    const primaryRaw = this.getPrimaryProdIni(cfg);
+    if (!primaryRaw) return out;
+    const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
+    try {
+      const doc = (await IniFile.read(iniPath)).document;
+      let sections = this.sectionsWithFolder(doc);
+      if (env) {
+        const exact = sections.filter(
+          (s) => s.name.toLowerCase() === env.toLowerCase(),
+        );
+        if (exact.length) sections = exact;
+      } else {
+        const sel = this.selectSections(sections, environmentId);
+        if (sel.length) sections = sel;
+      }
+      for (const s of sections) {
+        if (s.folder) out.add(this.normalizeRpoPath(s.folder));
+      }
+    } catch {
+      /* ini ilegível */
+    }
+    // Fallback: se não conseguiu resolver seções mas há histórico, o caller
+    // decide fallback para history[0].distinctPaths; aqui retorna vazio.
+    return out;
+  }
+
   async detectAdvpls(): Promise<string[]> {
     const candidates = new Set<string>();
     const addIfExists = (p: string) => {

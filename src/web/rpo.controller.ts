@@ -377,24 +377,48 @@ export class RpoController {
       throw new BadRequestException('Informe "environmentId".');
     }
     const entries = await this.rpo.listHistory(environmentId);
+    // Determina qual versão está ativa agora comparando SourcePath do Principal
+    const normalize = (p: string) =>
+      p.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
+    let activeSet = new Set<string>();
+    try {
+      activeSet = await this.rpo.getPrincipalActiveFolders(environmentId);
+    } catch {
+      /* best-effort */
+    }
+    // Fallback: se não há config mas há histórico, considera pasta da versão mais recente como ativa
+    // (evita nenhuma marcada em ambientes legados)
+    if (activeSet.size === 0 && entries.length) {
+      const fallback = entries[0]?.manifest?.rpoFolder;
+      if (fallback) activeSet.add(normalize(fallback));
+    }
     return {
       ok: true,
       environmentId,
-      history: entries.map((e) => ({
-        stamp: e.stamp,
-        createdAt: e.manifest.createdAt,
-        actor: e.manifest.actor,
-        patchPath: e.manifest.patchPath,
-        rpoFolder: e.manifest.rpoFolder,
-        distinctPaths: e.manifest.distinctPaths?.length ?? 0,
-        inis: e.manifest.inis.length,
-        restartPending: e.manifest.restartPending ?? false,
-        restartedAt: e.manifest.restartedAt,
-        buildKillUsers: e.manifest.buildKillUsers,
-        connectionsKilled: e.manifest.connectionsKilled,
-        validateExit: e.manifest.validateExit,
-        applyExit: e.manifest.applyExit,
-      })),
+      history: entries.map((e) => {
+        const norm = e.manifest.rpoFolder
+          ? normalize(e.manifest.rpoFolder)
+          : '';
+        const isActive = !!norm && activeSet.has(norm);
+        // Dessincronia secundária: se houver secundários distintos, indica no payload
+        // mas o destaque principal permanece no Principal (critério simples do requisito)
+        return {
+          stamp: e.stamp,
+          createdAt: e.manifest.createdAt,
+          actor: e.manifest.actor,
+          patchPath: e.manifest.patchPath,
+          rpoFolder: e.manifest.rpoFolder,
+          distinctPaths: e.manifest.distinctPaths?.length ?? 0,
+          inis: e.manifest.inis.length,
+          restartPending: e.manifest.restartPending ?? false,
+          restartedAt: e.manifest.restartedAt,
+          buildKillUsers: e.manifest.buildKillUsers,
+          connectionsKilled: e.manifest.connectionsKilled,
+          validateExit: e.manifest.validateExit,
+          applyExit: e.manifest.applyExit,
+          isActive,
+        };
+      }),
     };
   }
 
