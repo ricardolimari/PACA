@@ -188,6 +188,37 @@ function isTimeoutOutput(output: string): boolean {
   return /tempo limite/i.test(output);
 }
 
+const FRIENDLY_CONNECTION_MSG =
+  'Não foi possível conectar ao AppServer de compilação — verifique se o serviço está em execução.';
+
+function isConnectionFailureOutput(output: string): boolean {
+  const lower = output.toLowerCase();
+  return (
+    lower.includes('could not connect') ||
+    lower.includes('unable to connect') ||
+    lower.includes('server returned a non numeric') ||
+    lower.includes('non numeric value')
+  );
+}
+
+function isAllConnectionAttemptsFailed(output: string): boolean {
+  return (
+    output.includes('Trying to connect to server using the build') &&
+    (output.includes('Unable to connect') ||
+      output.includes('Could not connect to the server'))
+  );
+}
+
+function parseDetectedBuild(output: string): { build: string; secure: string } | null {
+  const m = /Appserver detected with build version:\s*([0-9A-Za-z._-]+)\s+(with|without)\s+secure connection/i.exec(
+    output,
+  );
+  if (!m) return null;
+  const build = m[1].trim();
+  const secure = m[2].toLowerCase() === 'with' ? '1' : '0';
+  return { build, secure };
+}
+
 @Injectable()
 export class RpoDeployService {
   private readonly logger = new Logger(RpoDeployService.name);
@@ -1477,14 +1508,7 @@ export class RpoDeployService {
         const actions = this.resolvePatchActions(cfg, normalizedPaths);
         const compila = await this.resolveCompila(cfg);
         const server = await this.resolveCompilaServer(cfg);
-        const script = this.buildScript(
-          cfg,
-          actions.validate,
-          server,
-          compila.sectionName,
-          normalizedPaths,
-        );
-        const result = await this.runAdvpls(cfg, script);
+        const result = await this.runAdvplsWithCache(cfg, server, compila.sectionName, actions.validate, normalizedPaths);
         const output = `${result.stdout}\n${result.stderr}`;
         const isOutdated = /older than RPO|outdated sources/i.test(output);
         if (result.exitCode === 0) {
@@ -1511,10 +1535,17 @@ export class RpoDeployService {
           } as unknown as typeof patchValidate;
         } else {
           const timedOut = isTimeoutOutput(output);
+          const isConnExhausted = isAllConnectionAttemptsFailed(output);
+          const isConnFailure = isConnectionFailureOutput(output);
           const codeStr = formatExitCode(result.exitCode);
-          const msg = timedOut
-            ? `patchValidate interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`
-            : `patchValidate falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`;
+          let msg: string;
+          if (timedOut) {
+            msg = `patchValidate interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`;
+          } else if (isConnExhausted || (isConnFailure && toSignedExitCode(result.exitCode) === -1)) {
+            msg = FRIENDLY_CONNECTION_MSG;
+          } else {
+            msg = `patchValidate falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`;
+          }
           const blockItem: RpoCheckItem = { level: 'block', message: msg };
           blocks.push(blockItem);
           combinedItems.push(blockItem);
@@ -1696,9 +1727,13 @@ export class RpoDeployService {
     server: string,
     environmentName: string,
     patchPaths: string[],
+    buildOverride?: string,
+    secureOverride?: string,
   ): string {
     const [host, rawPort] = server.split(':');
     const port = rawPort || '1234';
+    const build = (buildOverride ?? 'AUTO').trim() || 'AUTO';
+    const secure = (secureOverride ?? '0').trim() || '0';
     const lines = [
       // Par�metros gerais do TDS-CLI: exibe no console (stdout, que o PACA
       // transmite em tempo real para a "Saída do deploy") as mesmas mensagens
@@ -1709,8 +1744,8 @@ export class RpoDeployService {
       'action=authentication',
       `server=${host}`,
       `port=${port}`,
-      'secure=0',
-      'build=AUTO',
+      `secure=${secure}`,
+      `build=${build}`,
       `environment=${environmentName}`,
       `user=${cfg.tdsUser || ''}`,
       `psw=${cfg.tdsPsw || ''}`,
@@ -1936,6 +1971,99 @@ export class RpoDeployService {
     } finally {
       void rm(scriptFile, { force: true }).catch(() => undefined);
     }
+  }
+
+  // ---------------------------------------------------------- advpls cache
+
+  private advplsCacheKey(cfg: RpoConfig, server: string): string {
+    const svc = cfg.compilaService?.trim();
+    if (svc) return `advpls.cache.${svc}`;
+    const safe = server.replace(/[^a-zA-Z0-9]/g, '_');
+    return `advpls.cache.${safe}`;
+  }
+
+  private getCachedAdvplsConnection(
+    cfg: RpoConfig,
+    server: string,
+  ): { build: string; secure: string } | null {
+    const key = this.advplsCacheKey(cfg, server);
+    const raw = this.settings.get(key);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as { build?: unknown; secure?: unknown };
+      const build = typeof parsed.build === 'string' ? parsed.build.trim() : '';
+      const secure = typeof parsed.secure === 'string' ? parsed.secure.trim() : '';
+      if (!build || (secure !== '0' && secure !== '1')) return null;
+      return { build, secure };
+    } catch {
+      return null;
+    }
+  }
+
+  private setCachedAdvplsConnection(
+    cfg: RpoConfig,
+    server: string,
+    build: string,
+    secure: string,
+  ): void {
+    const key = this.advplsCacheKey(cfg, server);
+    this.settings.set(key, JSON.stringify({ build, secure, updatedAt: new Date().toISOString() }));
+    this.logger.log(`Cache advpls salvo ${key}: build=${build} secure=${secure}`);
+  }
+
+  private clearCachedAdvplsConnection(cfg: RpoConfig, server: string): void {
+    const key = this.advplsCacheKey(cfg, server);
+    this.settings.set(key, '');
+  }
+
+  private async runAdvplsWithCache(
+    cfg: RpoConfig,
+    server: string,
+    environmentName: string,
+    action: string,
+    patchPaths: string[],
+    onOutput?: (chunk: string) => void,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const cached = this.getCachedAdvplsConnection(cfg, server);
+    if (cached) {
+      const scriptCached = this.buildScript(cfg, action, server, environmentName, patchPaths, cached.build, cached.secure);
+      this.logger.log(`advpls cache hit ${cached.build} secure=${cached.secure} -> tentando caminho rápido`);
+      const start = Date.now();
+      const result = await this.runAdvpls(cfg, scriptCached, onOutput);
+      const elapsed = Date.now() - start;
+      if (result.exitCode === 0) {
+        this.logger.log(`advpls cache hit OK (${elapsed}ms) build=${cached.build} secure=${cached.secure}`);
+        return result;
+      }
+      const out = `${result.stdout}\n${result.stderr}`;
+      const isConn = isConnectionFailureOutput(out);
+      const isExhausted = isAllConnectionAttemptsFailed(out);
+      if (!isConn && !isExhausted) {
+        this.logger.log(`advpls cache hit falhou por motivo não-conexão (exit ${formatExitCode(result.exitCode)}), sem fallback`);
+        return result;
+      }
+      this.logger.warn(
+        `advpls cache desatualizado ou conexão falhou (exit ${formatExitCode(result.exitCode)}, ${elapsed}ms), caindo para AUTO...`,
+      );
+    } else {
+      this.logger.log('advpls cache miss -> negociação AUTO');
+    }
+    const scriptAuto = this.buildScript(cfg, action, server, environmentName, patchPaths, 'AUTO', '0');
+    const startAuto = Date.now();
+    const resultAuto = await this.runAdvpls(cfg, scriptAuto, onOutput);
+    const elapsedAuto = Date.now() - startAuto;
+    if (resultAuto.exitCode === 0) {
+      const detected = parseDetectedBuild(`${resultAuto.stdout}\n${resultAuto.stderr}`);
+      if (detected) {
+        this.setCachedAdvplsConnection(cfg, server, detected.build, detected.secure);
+        this.logger.log(`advpls cache atualizado via AUTO (${elapsedAuto}ms): ${detected.build} secure=${detected.secure}`);
+      } else {
+        this.logger.log(`advpls AUTO OK mas sem linha de detecção de build (${elapsedAuto}ms)`);
+      }
+    } else {
+      this.logger.warn(`advpls AUTO falhou (exit ${formatExitCode(resultAuto.exitCode)}, ${elapsedAuto}ms)`);
+    }
+    return resultAuto;
   }
 
   // ---------------------------------------------------------------- ini io
@@ -2360,26 +2488,18 @@ export class RpoDeployService {
       const maxAuthAttempts = 10;
       while (authAttempts < maxAuthAttempts) {
         authAttempts++;
-        const attemptAuth = await this.runAdvpls(
+        const attemptAuth = await this.runAdvplsWithCache(
           cfg,
-          this.buildScript(
-            cfg,
-            'auth',
-            server,
-            compilaSection.sectionName,
-            patchPaths,
-          ),
+          server,
+          compilaSection.sectionName,
+          'auth',
+          patchPaths,
           live,
         );
         auth = attemptAuth;
         if (auth.exitCode === 0) break;
         const out = `${auth.stdout}\n${auth.stderr}`;
-        const isConnError =
-          out.includes('Could not connect') ||
-          out.includes('non numeric') ||
-          out.includes('Server returned a non numeric value') ||
-          (out.includes('Validate server') &&
-            out.includes('Could not connect'));
+        const isConnError = isConnectionFailureOutput(out) || isAllConnectionAttemptsFailed(out);
         if (!isConnError || authAttempts >= maxAuthAttempts) break;
         const delayMs = 3000;
         this.logger.warn(
@@ -2389,13 +2509,26 @@ export class RpoDeployService {
           `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`,
         );
         await new Promise((r) => setTimeout(r, delayMs));
-        // Antes de tentar novamente, aguarda TDS ficar pronto caso tenha sido reiniciado
         await this.waitForCompilaReady(cfg, progress);
       }
       if (!auth || auth.exitCode !== 0) {
         const rawOut = auth ? `${auth.stdout}\n${auth.stderr}` : '';
         if (auth && isTimeoutOutput(rawOut)) {
           const message = `Autenticação no compila interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Verifique se o AppServer do compila está respondendo. Nenhum serviço foi parado ou reiniciado.`;
+          await progress(`ERRO: ${message}`);
+          if (auth) await progress(rawOut.trim());
+          this.audit.record({
+            actor,
+            action: 'rpo.deploy',
+            target: environmentId,
+            result: 'failure',
+            detail: { reason: message, rolledBack: false },
+          });
+          await this.notify.notify(environmentId, 'rpo.deploy', false, `Falha no deploy: ${message}`);
+          return { ok: false, error: message, log: rawOut, check, stamp };
+        }
+        if (auth && (isAllConnectionAttemptsFailed(rawOut) || (isConnectionFailureOutput(rawOut) && toSignedExitCode(auth.exitCode) === -1))) {
+          const message = FRIENDLY_CONNECTION_MSG;
           await progress(`ERRO: ${message}`);
           if (auth) await progress(rawOut.trim());
           this.audit.record({
@@ -2506,15 +2639,12 @@ export class RpoDeployService {
       await progress(
         `Validando/compilando no compila (${actions.validate})...`,
       );
-      const validate = await this.runAdvpls(
+      const validate = await this.runAdvplsWithCache(
         cfg,
-        this.buildScript(
-          cfg,
-          actions.validate,
-          server,
-          compilaSection.sectionName,
-          patchPaths,
-        ),
+        server,
+        compilaSection.sectionName,
+        actions.validate,
+        patchPaths,
         live,
       );
       if (validate.exitCode !== 0) {
@@ -2543,6 +2673,18 @@ export class RpoDeployService {
               stamp,
             };
           }
+          if (isAllConnectionAttemptsFailed(validateOutput) || (isConnectionFailureOutput(validateOutput) && toSignedExitCode(validate.exitCode) === -1)) {
+            const cMsg = FRIENDLY_CONNECTION_MSG;
+            await progress(`ERRO: ${cMsg}`);
+            await progress(validateOutput.trim());
+            return {
+              ok: false,
+              error: cMsg,
+              log: validateOutput,
+              check,
+              stamp,
+            };
+          }
           await progress(
             `ERRO: validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
           );
@@ -2560,15 +2702,12 @@ export class RpoDeployService {
       }
 
       await progress(`Aplicando patch no compila (${actions.apply})...`);
-      const applied = await this.runAdvpls(
+      const applied = await this.runAdvplsWithCache(
         cfg,
-        this.buildScript(
-          cfg,
-          actions.apply,
-          server,
-          compilaSection.sectionName,
-          patchPaths,
-        ),
+        server,
+        compilaSection.sectionName,
+        actions.apply,
+        patchPaths,
         live,
       );
       if (applied.exitCode !== 0) {
@@ -2580,6 +2719,18 @@ export class RpoDeployService {
           return {
             ok: false,
             error: tMsg,
+            log: appliedOutput,
+            check,
+            stamp,
+          };
+        }
+        if (isAllConnectionAttemptsFailed(appliedOutput) || (isConnectionFailureOutput(appliedOutput) && toSignedExitCode(applied.exitCode) === -1)) {
+          const cMsg = FRIENDLY_CONNECTION_MSG;
+          await progress(`ERRO: ${cMsg}`);
+          await progress(appliedOutput.trim());
+          return {
+            ok: false,
+            error: cMsg,
             log: appliedOutput,
             check,
             stamp,
