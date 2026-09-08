@@ -354,12 +354,12 @@
       details.adv > summary::before { content: '▸ '; color: var(--faint); font-size: 10px; }
       details.adv[open] > summary::before { content: '▾ '; }
       details.adv > .form-row { margin-top: 8px; }
-      input[type='text'], input[type='password'], input[type='datetime-local'], input[type='number'], select {
+      input[type='text'], input[type='password'], input[type='datetime-local'], input[type='date'], input[type='number'], select {
         background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
         border-radius: 6px; padding: 7px 9px; font-size: 12.5px; font-family: var(--font-ui);
       }
-      input[type='text']:focus, input[type='password']:focus, input[type='datetime-local']:focus, input[type='number']:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
-      html[data-theme='light'] input[type='text'], html[data-theme='light'] input[type='password'], html[data-theme='light'] input[type='datetime-local'], html[data-theme='light'] input[type='number'], html[data-theme='light'] select { background: #ffffff; }
+      input[type='text']:focus, input[type='password']:focus, input[type='datetime-local']:focus, input[type='date']:focus, input[type='number']:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+      html[data-theme='light'] input[type='text'], html[data-theme='light'] input[type='password'], html[data-theme='light'] input[type='datetime-local'], html[data-theme='light'] input[type='date'], html[data-theme='light'] input[type='number'], html[data-theme='light'] select { background: #ffffff; }
       input[type='text'], input[type='password'] { flex: 1; min-width: 240px; }
       .path-group { display: flex; gap: 6px; flex: 1; min-width: 300px; }
       .path-group input[type='text'] { min-width: 0; }
@@ -528,6 +528,18 @@
       }
       .modal-box h2 { margin: 0; font-size: 13.5px; font-weight: 650; }
       .modal-foot { display: flex; gap: 8px; justify-content: flex-end; }
+      /* Agendamento RPO (Patch): data + hora/min lado a lado, empilha no celular */
+      #rpo-schedule-modal .sched-dt-wrap { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+      #rpo-schedule-modal .sched-dt-field { display: flex; flex-direction: column; gap: 4px; }
+      #rpo-schedule-modal .sched-dt-field > label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      #rpo-schedule-modal .sched-dt-date { flex: 1 1 170px; min-width: 150px; }
+      #rpo-schedule-modal .sched-dt-date input { width: 100%; min-height: 44px; }
+      #rpo-schedule-modal .sched-dt-time { flex: 0 1 96px; min-width: 84px; }
+      #rpo-schedule-modal .sched-dt-time select { width: 100%; min-height: 44px; }
+      @media (max-width: 480px) {
+        #rpo-schedule-modal .sched-dt-wrap { flex-direction: column; align-items: stretch; }
+        #rpo-schedule-modal .sched-dt-field, #rpo-schedule-modal .sched-dt-date, #rpo-schedule-modal .sched-dt-time { flex: 1 1 auto; min-width: 0; width: 100%; }
+      }
       #confirm-modal .modal-box { width: min(440px, 92vw); }
       .confirm-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
       .confirm-title .severity { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: 0 0 auto; }
@@ -1112,7 +1124,20 @@
         <div class="confirm-body" id="rpo-schedule-body">Escolha a data e hora para o deploy agendado.</div>
         <div class="form-row">
           <span class="path-label">Data/hora</span>
-          <input type="datetime-local" id="rpo-schedule-when" style="flex:1;" />
+          <div class="sched-dt-wrap">
+            <div class="sched-dt-field sched-dt-date">
+              <label for="rpo-schedule-date">Data</label>
+              <input type="date" id="rpo-schedule-date" />
+            </div>
+            <div class="sched-dt-field sched-dt-time">
+              <label for="rpo-schedule-hour">Hora</label>
+              <select id="rpo-schedule-hour" aria-label="Hora (00 a 23)"></select>
+            </div>
+            <div class="sched-dt-field sched-dt-time">
+              <label for="rpo-schedule-minute">Min</label>
+              <select id="rpo-schedule-minute" aria-label="Minuto (00 a 59)"></select>
+            </div>
+          </div>
         </div>
         <div class="confirm-detail hidden" id="rpo-schedule-detail"></div>
         <div class="confirm-foot">
@@ -1522,12 +1547,24 @@
       function openRpoScheduleModal() {
         return new Promise((resolve) => {
           const modal = $('rpo-schedule-modal');
-          const input = $('rpo-schedule-when');
+          const dateEl = $('rpo-schedule-date');
+          const hourEl = $('rpo-schedule-hour');
+          const minEl = $('rpo-schedule-minute');
           const okBtn = $('rpo-schedule-confirm');
           const cancelBtn = $('rpo-schedule-cancel');
-          input.value = '';
+          const pad2 = (n) => String(n).padStart(2, '0');
+          if (!hourEl.options.length) {
+            for (let h = 0; h < 24; h++) hourEl.add(new Option(pad2(h), pad2(h)));
+          }
+          if (!minEl.options.length) {
+            for (let m = 0; m < 60; m++) minEl.add(new Option(pad2(m), pad2(m)));
+          }
+          const now = new Date();
+          dateEl.value = '';
+          hourEl.value = pad2((now.getHours() + 1) % 24);
+          minEl.value = '00';
           modal.classList.remove('hidden');
-          input.focus();
+          dateEl.focus();
           const finish = (result) => {
             modal.classList.add('hidden');
             okBtn.removeEventListener('click', onOk);
@@ -1537,13 +1574,13 @@
             resolve(result);
           };
           const onOk = () => {
-            const val = input.value;
-            if (!val) {
+            const d = dateEl.value;
+            if (!d) {
               setStatus('Escolha a data/hora para o agendamento.', 'error');
-              input.focus();
+              dateEl.focus();
               return;
             }
-            finish(val);
+            finish(d + 'T' + hourEl.value + ':' + minEl.value);
           };
           const onCancel = () => finish(null);
           const onOverlay = (e) => { if (e.target === modal) finish(null); };
