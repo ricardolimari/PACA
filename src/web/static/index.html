@@ -528,16 +528,16 @@
       }
       .modal-box h2 { margin: 0; font-size: 13.5px; font-weight: 650; }
       .modal-foot { display: flex; gap: 8px; justify-content: flex-end; }
-      /* Agendamento RPO (Patch): data + hora/min lado a lado, empilha no celular */
-      #rpo-schedule-modal .sched-dt-wrap { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
-      #rpo-schedule-modal .sched-dt-field { display: flex; flex-direction: column; gap: 4px; }
+      /* Agendamento RPO (Patch): data + hora/min lado a lado, empilha só em tela bem estreita */
+      #rpo-schedule-modal .sched-dt-wrap { display: flex; gap: 8px; flex-wrap: nowrap; flex: 1; min-width: 0; align-items: flex-end; }
+      #rpo-schedule-modal .sched-dt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       #rpo-schedule-modal .sched-dt-field > label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
-      #rpo-schedule-modal .sched-dt-date { flex: 1 1 170px; min-width: 150px; }
-      #rpo-schedule-modal .sched-dt-date input { width: 100%; min-height: 44px; }
-      #rpo-schedule-modal .sched-dt-time { flex: 0 1 96px; min-width: 84px; }
-      #rpo-schedule-modal .sched-dt-time select { width: 100%; min-height: 44px; }
-      @media (max-width: 480px) {
-        #rpo-schedule-modal .sched-dt-wrap { flex-direction: column; align-items: stretch; }
+      #rpo-schedule-modal .sched-dt-date { flex: 1 1 130px; min-width: 120px; }
+      #rpo-schedule-modal .sched-dt-date input { width: 100%; min-height: 44px; box-sizing: border-box; }
+      #rpo-schedule-modal .sched-dt-time { flex: 0 0 76px; min-width: 76px; }
+      #rpo-schedule-modal .sched-dt-time select { width: 100%; min-height: 44px; box-sizing: border-box; }
+      @media (max-width: 420px) {
+        #rpo-schedule-modal .sched-dt-wrap { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
         #rpo-schedule-modal .sched-dt-field, #rpo-schedule-modal .sched-dt-date, #rpo-schedule-modal .sched-dt-time { flex: 1 1 auto; min-width: 0; width: 100%; }
       }
       #confirm-modal .modal-box { width: min(440px, 92vw); }
