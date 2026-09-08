@@ -73,6 +73,7 @@ export class ResidentService implements OnApplicationShutdown {
               environmentId?: string;
               patchPath?: string;
               patchPaths?: string[];
+              restart?: boolean;
             } = {};
             try {
               const raw =
@@ -81,6 +82,7 @@ export class ResidentService implements OnApplicationShutdown {
                 environmentId?: string;
                 patchPath?: string;
                 patchPaths?: string[];
+                restart?: boolean;
               };
             } catch {
               /* payload inválido: aplica com vazio, o serviço reporta erro */
@@ -96,8 +98,12 @@ export class ResidentService implements OnApplicationShutdown {
               patchPaths,
               'resident-service',
               // Agendado é automático: sem tela para perguntar, então clona o
-              // compila se divergente (comportamento histórico).
-              { restart: true, confirmCloneCompila: true },
+              // compila se divergente (comportamento histórico). Restart honra
+              // a escolha do operador no agendamento (default true = histórico).
+              {
+                restart: payload.restart !== false,
+                confirmCloneCompila: true,
+              },
             );
             outcome = {
               ok: result.ok,

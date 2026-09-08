@@ -135,6 +135,24 @@ export class RpoController {
     };
   }
 
+  @Get('separate')
+  async separate(
+    @Query('environmentId') environmentId?: string,
+    @Query('stamp') stamp?: string,
+  ) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      separate: await this.rpo.separateRpos(
+        environmentId,
+        stamp?.trim() || undefined,
+      ),
+    };
+  }
+
   @Get('clone-preview')
   async clonePreview(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {

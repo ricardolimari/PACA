@@ -36,6 +36,7 @@ export class SchedulesController {
         patchPaths?: string[];
         targetPath?: string;
         environmentId?: string;
+        restart?: boolean;
       };
     },
   ) {

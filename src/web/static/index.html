@@ -1416,7 +1416,7 @@
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
-      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar' }) {
+      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar' }) {
         return new Promise((resolve) => {
           const modal = $('confirm-modal');
           $('confirm-title-text').textContent = title;
@@ -1441,11 +1441,14 @@
           }
           const okBtn = $('confirm-ok');
           okBtn.textContent = okLabel;
+          const cancelBtn = $('confirm-cancel');
+          cancelBtn.textContent = cancelLabel;
           modal.classList.remove('hidden');
           const finish = (result) => {
             modal.classList.add('hidden');
+            cancelBtn.textContent = 'Cancelar';
             okBtn.removeEventListener('click', onOk);
-            $('confirm-cancel').removeEventListener('click', onCancel);
+            cancelBtn.removeEventListener('click', onCancel);
             document.removeEventListener('keydown', onKey);
             resolve(result);
           };
@@ -1456,9 +1459,9 @@
             else if (e.key === 'Enter') { e.preventDefault(); onOk(); }
           };
           okBtn.addEventListener('click', onOk);
-          $('confirm-cancel').addEventListener('click', onCancel);
+          cancelBtn.addEventListener('click', onCancel);
           document.addEventListener('keydown', onKey);
-          $('confirm-cancel').focus();
+          cancelBtn.focus();
         });
       }
 
@@ -3876,6 +3879,41 @@
         return out;
       }
 
+      // Verificação obrigatória de RPOs separados (cenário 2): ambientes com
+      // SourcePath distinto do Principal só atualizam com restart dos serviços
+      // deles. Cenário 1 (tudo compartilhado) retorna [] — sem fricção nova.
+      function isRestartChecked() {
+        return $('rpo-restart') ? $('rpo-restart').checked : false;
+      }
+      async function fetchSeparateRpos(env, stamp) {
+        try {
+          let url = '/api/rpo/separate?environmentId=' + encodeURIComponent(env);
+          if (stamp) url += '&stamp=' + encodeURIComponent(stamp);
+          const res = await fetch(url);
+          const data = await res.json();
+          if (data && data.ok && Array.isArray(data.separate)) return data.separate;
+        } catch {}
+        return [];
+      }
+      function separateRpoListHtml(separate) {
+        const rows = separate.map(function(s){
+          const amb = s.environment || s.folder || '—';
+          const svc = s.service || '—';
+          return '<li><strong>' + escapeHtml(amb) + '</strong> — serviço ' + escapeHtml(svc) + '<br><span style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.folder || s.ini || '') + '</span></li>';
+        }).join('');
+        return '<ul style="margin:6px 0 0 16px;padding:0;font-size:12px;">' + rows + '</ul>';
+      }
+      function confirmSeparateRpos(separate) {
+        return confirmAction({
+          title: 'RPOs separados detectados',
+          body: 'Os ambientes abaixo possuem RPO separados e os serviços deles terão que ser reiniciados para que o RPO seja atualizado. Deseja continuar?',
+          detailHtml: separateRpoListHtml(separate),
+          variant: 'warn',
+          okLabel: 'SIM',
+          cancelLabel: 'NÃO',
+        });
+      }
+
       // Helper: verifica se há deploy em andamento (global)
       async function isDeployBusy() {
         try {
@@ -3979,7 +4017,7 @@
             return;
           }
         } catch {}
-        const restart = $('rpo-restart') ? $('rpo-restart').checked : false;
+        let restart = $('rpo-restart') ? $('rpo-restart').checked : false;
         // Sincroniza flag reutilizada applyOldProgram com checkbox de ação (desmarcado por padrão) — persiste para Config refletir
         const applyOldActionEl = $('rpo-apply-old-action');
         if (applyOldActionEl && rpoConfig.applyOldProgram !== applyOldActionEl.checked) {
@@ -4049,6 +4087,20 @@
           if (!creds) {
             setStatus('Deploy cancelado (sem credenciais).');
             return;
+          }
+        }
+        // Verificação obrigatória de RPOs separados (cenário 2), no último
+        // momento antes de executar: sem restart geral, o RPO separado não
+        // atualiza. SIM força o restart e prossegue; NÃO aborta sem tocar em nada.
+        if (!restart) {
+          const separate = await fetchSeparateRpos(rpoEnv);
+          if (separate.length > 0) {
+            const go = await confirmSeparateRpos(separate);
+            if (!go) {
+              setStatus('Deploy cancelado.');
+              return;
+            }
+            restart = true;
           }
         }
         // Limpa painel de saída/resultado antes de iniciar novo deploy (Item 3)
@@ -4561,6 +4613,29 @@
           setStatus('Validação bloqueou o agendamento — corrija os problemas e tente novamente.', 'error');
           return;
         }
+        // Verificação obrigatória de RPOs separados (cenário 2), no último
+        // momento antes de confirmar o agendamento: SIM agenda incluindo o
+        // restart; NÃO aborta (limpa o upload temporário, sem tocar em nada).
+        let scheduleRestart = isRestartChecked();
+        if (!scheduleRestart) {
+          const fromDry = dry && Array.isArray(dry.separateRpos) ? dry.separateRpos : null;
+          const separate = fromDry !== null ? fromDry : await fetchSeparateRpos(rpoEnv);
+          if (separate.length > 0) {
+            const go = await confirmSeparateRpos(separate);
+            if (!go) {
+              try {
+                await fetch('/api/rpo/upload/cleanup', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ patchPaths }),
+                });
+              } catch {}
+              setStatus('Agendamento cancelado.');
+              return;
+            }
+            scheduleRestart = true;
+          }
+        }
         // Sem bloqueios: monta aviso não-bloqueante + disclaimer para confirmação final
         // (sem verificação de conexões ativas — removida por custo; o aviso
         // estático BuildKillUsers=1, quando houver, já vem em `warns` via dry-run)
@@ -4592,7 +4667,10 @@
               environmentId: rpoEnv,
               action: 'rpoDeploy',
               scheduledFor: when,
-              payload: { environmentId: rpoEnv, patchPaths },
+              payload: Object.assign(
+                { environmentId: rpoEnv, patchPaths },
+                scheduleRestart ? { restart: true } : null,
+              ),
             }),
           });
           const data = await res.json();
@@ -4706,6 +4784,19 @@
         if (!ok) {
           setStatus('Rollback cancelado.');
           return;
+        }
+        // Verificação obrigatória de RPOs separados (cenário 2): o rollback
+        // do Principal também reverte os secundários e reinicia os serviços
+        // deles. SIM prossegue; NÃO aborta sem tocar em nada.
+        if (!isRestartChecked()) {
+          const separate = await fetchSeparateRpos(rpoEnv, stamp);
+          if (separate.length > 0) {
+            const go = await confirmSeparateRpos(separate);
+            if (!go) {
+              setStatus('Rollback cancelado.');
+              return;
+            }
+          }
         }
         // Reaproveita exatamente o mesmo componente showProgress() já usado no deploy
         let rbProgressTotal = null;

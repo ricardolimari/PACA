@@ -746,6 +746,70 @@ describe('RpoDeployService', () => {
     expect(discovery.ok).toBe(true);
   });
 
+  it('separateRpoEnvironments retorna [] quando tudo compartilha o mesmo SourcePath (cenário 1)', async () => {
+    const separate = await service.separateRpoEnvironments('ENV1');
+    expect(separate).toEqual([]);
+  });
+
+  it('separateRpoEnvironments detecta ambiente com RPO separado via ::ENV (cenário 2)', async () => {
+    const realBase = join(base, 'protheus-test');
+    const prodIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [prodIni, `${prodIni}::ENV2`],
+        primaryProdIni: prodIni,
+      }),
+    );
+    const separate = await service.separateRpoEnvironments('ENV1');
+    expect(separate).toHaveLength(1);
+    expect(separate[0].environment).toBe('ENV2');
+    expect(separate[0].ini).toBe(prodIni);
+    expect(separate[0].folder).toBe('C:\\outro\\rpo');
+    expect(separate[0].service).toBe('prodsvc');
+  });
+
+  it('dryRun expõe separateRpos para a confirmação do agendamento', async () => {
+    const realBase = join(base, 'protheus-test');
+    const prodIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [prodIni, `${prodIni}::ENV2`],
+        primaryProdIni: prodIni,
+      }),
+    );
+    const dry = await service.dryRun('ENV1', []);
+    expect(Array.isArray(dry.separateRpos)).toBe(true);
+    expect(dry.separateRpos.map((s) => s.environment)).toEqual(['ENV2']);
+  });
+
+  it('separateRpos com stamp usa os secundários do manifest (rollback)', async () => {
+    const realBase = join(base, 'protheus-test');
+    const prodIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    const stamp = '2026-09-08_1010';
+    const dir = join(base, 'data', 'rpo', 'ENV1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `rpo_${stamp}.json`),
+      JSON.stringify({
+        environmentId: 'ENV1',
+        stamp,
+        rpoFolder: join(realBase, 'prod', 'rpo'),
+        newFolders: [],
+        inis: [],
+        secondaryOverwrites: [{ ini: prodIni, folder: 'C:\\outro\\rpo' }],
+      }),
+    );
+    const separate = await service.separateRpos('ENV1', stamp);
+    expect(separate).toHaveLength(1);
+    expect(separate[0].environment).toBe('ENV2');
+    expect(separate[0].ini).toBe(prodIni);
+    expect(separate[0].service).toBe('prodsvc');
+  });
+
   it('retorna check sem configuração com bloqueio', async () => {
     const noConfig = new RpoDeployService(
       fakeSc,

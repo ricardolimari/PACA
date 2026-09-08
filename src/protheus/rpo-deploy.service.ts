@@ -155,6 +155,22 @@ export interface RpoDiscoveredFolder {
   inis: string[];
 }
 
+/**
+ * Ambiente com RPO SEPARADO (cenário 2): seção cujo SourcePath (normalizado)
+ * é distinto de todas as pastas do Principal. Usado pela confirmação
+ * bloqueante de atualização de RPO (aplicar-agora, agendar, rollback).
+ */
+export interface RpoSeparateEnvironment {
+  /** Nome da seção de ambiente no .ini (ex.: P12_PROD_EXCLUSIVO). */
+  environment: string;
+  /** Caminho do .ini que declara o ambiente. */
+  ini: string;
+  /** Pasta SourcePath (RPO separado) do ambiente. */
+  folder: string;
+  /** Serviço Windows mapeado para o .ini (pode ser vazio). */
+  service: string;
+}
+
 export interface RpoDiscovery {
   ok: boolean;
   configured: boolean;
@@ -1434,6 +1450,197 @@ export class RpoDeployService {
     };
   }
 
+  /**
+   * Ambientes com RPO SEPARADO (cenário 2): seções no escopo do deploy cujo
+   * SourcePath (normalizado) é distinto de todas as pastas do Principal.
+   * Cenário 1 (tudo compartilhado) retorna []. Reaproveita a mesma resolução
+   * de seções do deploy (sufixo ::ENV via resolveProd + selectSections por
+   * environmentId) e a mesma normalização de comparação.
+   */
+  async separateRpoEnvironments(
+    environmentId: string,
+  ): Promise<RpoSeparateEnvironment[]> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg || cfg.prodInis.length === 0) return [];
+    let prod: Array<{ ini: string; sections: RpoSectionRef[] }>;
+    try {
+      prod = await this.resolveProd(cfg);
+    } catch {
+      return [];
+    }
+    // Pastas do Principal (mesma regra do deploy: primaryProdIni ou 1ª
+    // entrada, com filtro ::ENV ou selectSections por environmentId).
+    const primaryRaw = this.getPrimaryProdIni(cfg) ?? cfg.prodInis[0];
+    const { ini: primaryIni, env: primaryEnv } = parseProdIniEntry(
+      primaryRaw ?? '',
+    );
+    const primaryFolders = new Set<string>();
+    const primaryEntry = prod.find((p) => p.ini === primaryIni) ?? prod[0];
+    if (primaryEntry) {
+      let pSecs = primaryEntry.sections;
+      if (primaryEnv) {
+        const exact = pSecs.filter(
+          (s) => s.name.toLowerCase() === primaryEnv.toLowerCase(),
+        );
+        if (exact.length) pSecs = exact;
+      } else {
+        const sel = this.selectSections(pSecs, environmentId);
+        if (sel.length) pSecs = sel;
+      }
+      for (const s of pSecs)
+        primaryFolders.add(this.normalizeRpoPath(s.folder));
+    }
+    if (primaryFolders.size === 0) return [];
+    const out: RpoSeparateEnvironment[] = [];
+    const seen = new Set<string>();
+    for (const entry of prod) {
+      // Mesmo recorte do deploy: só as seções do ambiente no escopo.
+      const sections = this.selectSections(entry.sections, environmentId);
+      const svc = cfg.iniServices[entry.ini] ?? '';
+      for (const s of sections) {
+        const norm = this.normalizeRpoPath(s.folder);
+        if (primaryFolders.has(norm)) continue;
+        const key = `${entry.ini.toLowerCase()}::${s.name.toLowerCase()}::${norm}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          environment: s.name,
+          ini: entry.ini,
+          folder: s.folder,
+          service: svc,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Lista unificada de RPOs separados para a confirmação bloqueante:
+   * - com stamp: secundários do manifest (mesma derivação do rollback,
+   *   incluindo compat com manifests antigos sem secondaryOverwrites);
+   * - sem stamp: estado atual dos INIs (fluxos aplicar-agora e agendar).
+   */
+  async separateRpos(
+    environmentId: string,
+    stamp?: string,
+  ): Promise<RpoSeparateEnvironment[]> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) return [];
+    if (stamp) {
+      const manifest = await this.loadManifest(environmentId, stamp);
+      if (!manifest) return [];
+      const secs = await this.resolveEffectiveSecondaries(
+        manifest,
+        cfg,
+        environmentId,
+      );
+      if (secs.length === 0) return [];
+      return this.describeSecondaryFolders(cfg, secs);
+    }
+    return this.separateRpoEnvironments(environmentId);
+  }
+
+  /**
+   * Secundários efetivos de um manifest: os registrados em
+   * secondaryOverwrites ou, por compat com manifests antigos, derivados da
+   * config atual (secundários com SourcePath distinto do principal).
+   * Mesma lógica usada pelo rollback — extraída para não duplicar.
+   */
+  private async resolveEffectiveSecondaries(
+    manifest: RpoManifest,
+    cfg: RpoConfig,
+    environmentId: string,
+  ): Promise<Array<{ ini: string; folder: string }>> {
+    const effective: Array<{ ini: string; folder: string }> = [
+      ...(manifest.secondaryOverwrites ?? []),
+    ];
+    if (
+      effective.length === 0 &&
+      manifest.primaryProdIni &&
+      cfg.prodInis.length > 1
+    ) {
+      // Deriva secundários separados da config atual que NÃO compartilham SourcePath com o principal naquele stamp
+      try {
+        // Usa distinção atual: verifica quais prodInis atuais têm SourcePath distinto do principal
+        for (const rawIni of cfg.prodInis) {
+          if (rawIni === manifest.primaryProdIni) continue;
+          const { ini: iniPath, env } = parseProdIniEntry(rawIni);
+          try {
+            const doc = (await IniFile.read(iniPath)).document;
+            let secs = this.sectionsWithFolder(doc);
+            if (env) {
+              const exact = secs.filter(
+                (s) => s.name.toLowerCase() === env.toLowerCase(),
+              );
+              if (exact.length) secs = exact;
+            } else {
+              secs = this.selectSections(secs, environmentId);
+            }
+            for (const s of secs) {
+              const norm = s.folder.toLowerCase();
+              const isPrimary = manifest.newFolders.some(
+                (n) => n.oldFolder.toLowerCase() === norm,
+              );
+              if (!isPrimary) {
+                // Secundário separado: será sobrescrito
+                if (!effective.some((e) => e.folder.toLowerCase() === norm)) {
+                  effective.push({
+                    ini: iniPath,
+                    folder: s.folder,
+                  });
+                }
+              }
+            }
+          } catch {
+            /* ini ilegível — ignora */
+          }
+        }
+      } catch {
+        /* compat best-effort */
+      }
+    }
+    return effective;
+  }
+
+  /**
+   * Descreve pastas secundárias {ini, folder} como ambientes nomeados para
+   * exibição ao operador (resolve o nome da seção pelo SourcePath atual;
+   * fallback para o basename da pasta quando o .ini mudou desde o deploy).
+   */
+  private async describeSecondaryFolders(
+    cfg: RpoConfig,
+    secs: Array<{ ini: string; folder: string }>,
+  ): Promise<RpoSeparateEnvironment[]> {
+    const out: RpoSeparateEnvironment[] = [];
+    const seen = new Set<string>();
+    for (const sec of secs) {
+      const svc = cfg.iniServices[sec.ini] ?? '';
+      let names: string[] = [];
+      try {
+        const doc = (await IniFile.read(sec.ini)).document;
+        const norm = this.normalizeRpoPath(sec.folder);
+        names = this.sectionsWithFolder(doc)
+          .filter((s) => this.normalizeRpoPath(s.folder) === norm)
+          .map((s) => s.name);
+      } catch {
+        /* ini ilegível — fallback abaixo */
+      }
+      if (names.length === 0) names = [basename(sec.folder)];
+      for (const name of names) {
+        const key = `${sec.ini.toLowerCase()}::${name.toLowerCase()}::${this.normalizeRpoPath(sec.folder)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          environment: name,
+          ini: sec.ini,
+          folder: sec.folder,
+          service: svc,
+        });
+      }
+    }
+    return out;
+  }
+
   // ------------------------------------------------------- dry-run validation
 
   async dryRun(
@@ -1447,6 +1654,7 @@ export class RpoDeployService {
     warns: RpoCheckItem[];
     check: RpoCheck;
     discovery: RpoDiscovery;
+    separateRpos: RpoSeparateEnvironment[];
     patchValidate?: {
       ok: boolean;
       exitCode: number;
@@ -1479,11 +1687,19 @@ export class RpoDeployService {
           divergent: false,
           items,
         },
+        separateRpos: [],
       };
     }
 
     const check = await this.check(environmentId);
     const discovery = await this.discover(environmentId);
+    // RPOs separados (cenário 2) para a confirmação bloqueante do agendamento.
+    let separateRpos: RpoSeparateEnvironment[] = [];
+    try {
+      separateRpos = await this.separateRpoEnvironments(environmentId);
+    } catch {
+      separateRpos = [];
+    }
     const combinedItems: RpoCheckItem[] = [
       ...check.items,
       ...discovery.items.filter(
@@ -1532,6 +1748,7 @@ export class RpoDeployService {
             warns,
             check,
             discovery,
+            separateRpos,
             patchValidate: patchValidate as unknown as {
               ok: boolean;
               exitCode: number;
@@ -1632,6 +1849,7 @@ export class RpoDeployService {
       warns,
       check,
       discovery,
+      separateRpos,
       patchValidate: patchValidate as unknown as
         | {
             ok: boolean;
@@ -3938,57 +4156,11 @@ export class RpoDeployService {
         );
       }
       // Secundários separados: sobrescreve o conteúdo com a versão histórica do principal
-      const secondaryTargets: Array<{ ini: string; folder: string }> =
-        manifest.secondaryOverwrites ??
-        // compat: se manifest antigo não tem secondaryOverwrites, tenta derivar da config atual (secundários com SourcePath distinto)
-        [];
-      // Compat: se manifest não tem secondaryOverwrites mas a config atual tem secundários distintos, deriva-os para rollback
-      const effectiveSecondaries = secondaryTargets;
-      if (
-        effectiveSecondaries.length === 0 &&
-        manifest.primaryProdIni &&
-        cfg.prodInis.length > 1
-      ) {
-        // Deriva secundários separados da config atual que NÃO compartilham SourcePath com o principal naquele stamp
-        try {
-          // Usa distinção atual: verifica quais prodInis atuais têm SourcePath distinto do principal
-          for (const rawIni of cfg.prodInis) {
-            if (rawIni === manifest.primaryProdIni) continue;
-            const { ini: iniPath, env } = parseProdIniEntry(rawIni);
-            try {
-              const doc = (await IniFile.read(iniPath)).document;
-              let secs = this.sectionsWithFolder(doc);
-              if (env) {
-                const exact = secs.filter(
-                  (s) => s.name.toLowerCase() === env.toLowerCase(),
-                );
-                if (exact.length) secs = exact;
-              } else {
-                secs = this.selectSections(secs, environmentId);
-              }
-              for (const s of secs) {
-                const norm = s.folder.toLowerCase();
-                const isPrimary = manifest.newFolders.some(
-                  (n) => n.oldFolder.toLowerCase() === norm,
-                );
-                if (!isPrimary) {
-                  // Secundário separado: será sobrescrito
-                  if (
-                    !effectiveSecondaries.some(
-                      (e) => e.folder.toLowerCase() === norm,
-                    )
-                  ) {
-                    effectiveSecondaries.push({
-                      ini: iniPath,
-                      folder: s.folder,
-                    });
-                  }
-                }
-              }
-            } catch {}
-          }
-        } catch {}
-      }
+      const effectiveSecondaries = await this.resolveEffectiveSecondaries(
+        manifest,
+        cfg,
+        environmentId,
+      );
       // Determina fonte histórica (pasta do principal naquele stamp)
       let sourceFolderForSecondaries = manifest.rpoFolder;
       if (
