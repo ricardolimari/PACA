@@ -542,6 +542,7 @@
         #rpo-schedule-modal .sched-dt-field, #rpo-schedule-modal .sched-dt-date, #rpo-schedule-modal .sched-dt-time { flex: 1 1 auto; min-width: 0; width: 100%; }
       }
       #confirm-modal .modal-box { width: min(440px, 92vw); }
+      #confirm-modal #confirm-body { white-space: pre-line; }
       .confirm-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
       .confirm-title .severity { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: 0 0 auto; }
       .confirm-body { font-size: 12.5px; color: var(--text); line-height: 1.5; }
@@ -3907,7 +3908,7 @@
       function confirmSeparateRpos(separate) {
         return confirmAction({
           title: 'RPOs separados detectados',
-          body: 'Os ambientes abaixo possuem RPO separados e os serviços terão que ser reiniciados para que sejam atualizados. Deseja continuar?',
+          body: 'Os ambientes abaixo possuem RPO separados e os serviços terão que ser reiniciados para que sejam atualizados.\nDeseja continuar?',
           detailHtml: separateRpoListHtml(separate),
           variant: 'warn',
           okLabel: 'SIM',
