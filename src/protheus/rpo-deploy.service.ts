@@ -1041,6 +1041,50 @@ export class RpoDeployService {
 
   // ------------------------------------------------------------ pre-checks
 
+  /**
+   * Leitura estática barata (só INI, sem netstat): BuildKillUsers + ambientes
+   * por ini. Usada pelos fluxos de aplicar/agendar, onde a contagem de
+   * conexões ativas (netstat, ~20s de timeout por ini) foi removida por custo.
+   * Para contagem de conexões em tempo real, use impact() (tela Ambientes).
+   */
+  private async buildKillUsersInfo(environmentId: string): Promise<{
+    buildKillUsers: boolean;
+    inis: Array<{ ini: string; environments: string[] }>;
+  }> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return { buildKillUsers: false, inis: [] };
+    }
+    const inis: Array<{ ini: string; environments: string[] }> = [];
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath } = parseProdIniEntry(rawIni);
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        inis.push({ ini: iniPath, environments: this.envSectionNames(doc) });
+      } catch {
+        continue;
+      }
+    }
+    let buildKillUsers = false;
+    if (cfg.prodInis.length > 0) {
+      try {
+        const { ini: firstIni } = parseProdIniEntry(cfg.prodInis[0]);
+        const doc = (await IniFile.read(firstIni)).document;
+        const general = doc['General'] as Record<string, unknown> | undefined;
+        if (general && typeof general === 'object') {
+          const key = Object.keys(general).find(
+            (k) => k.toLowerCase() === 'buildkillusers',
+          );
+          const value = key ? String(general[key]).trim().toLowerCase() : '';
+          buildKillUsers = value === '1' || value === 'true' || value === 'yes';
+        }
+      } catch {
+        /* sem ini legível */
+      }
+    }
+    return { buildKillUsers, inis };
+  }
+
   async impact(environmentId: string): Promise<RpoImpact> {
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
@@ -1221,21 +1265,16 @@ export class RpoDeployService {
       }
     }
 
-    const impact = await this.impact(environmentId);
-    if (impact.buildKillUsers) {
+    // Leitura estática barata (só INI): sem netstat/conexões neste caminho.
+    const staticInfo = await this.buildKillUsersInfo(environmentId);
+    if (staticInfo.buildKillUsers) {
       items.push({
         level: 'warn',
         message:
           'BuildKillUsers=1 no [General]: o restart encerra TODAS as sessões do AppServer, inclusive de ambientes vizinhos.',
       });
     }
-    if (impact.totalConnections !== null && impact.totalConnections > 0) {
-      items.push({
-        level: 'warn',
-        message: `${impact.totalConnections} conexão(ões) ativa(s) nos appservers de produção — serão encerradas no restart.`,
-      });
-    }
-    const primary = impact.inis[0];
+    const primary = staticInfo.inis[0];
     if (primary && primary.environments.length > 1) {
       items.push({
         level: 'warn',
@@ -3125,7 +3164,8 @@ export class RpoDeployService {
         );
       }
 
-      const impact = await this.impact(environmentId);
+      // Leitura estática barata (só INI): sem netstat/conexões neste caminho.
+      const staticInfo = await this.buildKillUsersInfo(environmentId);
       const manifest: RpoManifest = {
         environmentId,
         stamp,
@@ -3145,8 +3185,10 @@ export class RpoDeployService {
         })),
         newFolders,
         inis,
-        buildKillUsers: impact.buildKillUsers,
-        connectionsKilled: impact.totalConnections,
+        buildKillUsers: staticInfo.buildKillUsers,
+        // Conexões ativas não são mais medidas nestes fluxos (netstat removido
+        // por custo): null = "não medido", não 0.
+        connectionsKilled: null,
         restartPending: !restart,
         primaryProdIni: primaryProdIni,
         secondaryOverwrites: secondaryOverwrites.length
