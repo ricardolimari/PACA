@@ -529,7 +529,8 @@
       .modal-box h2 { margin: 0; font-size: 13.5px; font-weight: 650; }
       .modal-foot { display: flex; gap: 8px; justify-content: flex-end; }
       /* Agendamento RPO (Patch): data + hora/min lado a lado, empilha só em tela bem estreita */
-      #rpo-schedule-modal .sched-dt-wrap { display: flex; gap: 8px; flex-wrap: nowrap; flex: 1; min-width: 0; align-items: flex-end; }
+      #rpo-schedule-modal .path-label { display: none; }
+      #rpo-schedule-modal .sched-dt-wrap { display: flex; gap: 8px; flex-wrap: nowrap; flex: 1; min-width: 0; align-items: flex-end; justify-content: center; width: 100%; max-width: 420px; margin: 0 auto; }
       #rpo-schedule-modal .sched-dt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       #rpo-schedule-modal .sched-dt-field > label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
       #rpo-schedule-modal .sched-dt-date { flex: 1 1 130px; min-width: 120px; }
@@ -1123,7 +1124,6 @@
         <h2 class="confirm-title" id="rpo-schedule-title"><span class="severity" aria-hidden="true"></span><span id="rpo-schedule-title-text">Agendar aplicação</span></h2>
         <div class="confirm-body" id="rpo-schedule-body">Escolha a data e hora para o deploy agendado.</div>
         <div class="form-row">
-          <span class="path-label">Data/hora</span>
           <div class="sched-dt-wrap">
             <div class="sched-dt-field sched-dt-date">
               <label for="rpo-schedule-date">Data</label>
@@ -1561,8 +1561,8 @@
           }
           const now = new Date();
           dateEl.value = '';
-          hourEl.value = pad2((now.getHours() + 1) % 24);
-          minEl.value = '00';
+          hourEl.value = pad2(now.getHours());
+          minEl.value = pad2(now.getMinutes());
           modal.classList.remove('hidden');
           dateEl.focus();
           const finish = (result) => {
