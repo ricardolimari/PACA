@@ -2517,14 +2517,55 @@ export class RpoDeployService {
 
       // Autenticação ANTES de qualquer parada/subida de serviço: credenciais
       // erradas abortam o deploy sem tocar nos serviços.
-      // Retry com backoff para condição de corrida onde o AppServer do compila
-      // acabou de ser reiniciado (pelo deploy anterior ou clonagem) e ainda não
-      // está aceitando conexões TDS — aguarda até 60s.
+      // Fail-fast quando o compila está desligado (Item 5):
+      // (a) health-check TCP rápido (~3s) na porta do compila antes da 1ª
+      // tentativa — porta fechada aborta direto com a mensagem amigável, sem
+      // gastar nenhuma tentativa de advpls;
+      // (b) se as 2 primeiras tentativas falharem com erro de conexão, aborta
+      // (não tenta as 8 restantes). Entre a 1ª e a 2ª ainda há 3s +
+      // waitForCompilaReady, então se o compila subir no meio do caminho o
+      // fluxo normal com retry segue.
       await progress('Autenticando no compila (TDS-CLI)...');
+      if (process.env.NODE_ENV !== 'test') {
+        const compilaPort = await this.getCompilaPort(cfg);
+        if (compilaPort) {
+          const alive = await this.waitForPort(
+            'localhost',
+            compilaPort,
+            3000,
+            1000,
+          );
+          if (!alive) {
+            const message = FRIENDLY_CONNECTION_MSG;
+            await progress(`ERRO: ${message}`);
+            this.logger.warn(
+              `Health-check do compila falhou (localhost:${compilaPort} fechada), abortando deploy sem gastar tentativas de auth.`,
+            );
+            this.audit.record({
+              actor,
+              action: 'rpo.deploy',
+              target: environmentId,
+              result: 'failure',
+              detail: { reason: message, rolledBack: false },
+            });
+            await this.notify.notify(
+              environmentId,
+              'rpo.deploy',
+              false,
+              `Falha no deploy: ${message}`,
+            );
+            return { ok: false, error: message, log: '', check, stamp };
+          }
+        }
+      }
       let auth:
         { exitCode: number; stdout: string; stderr: string } | undefined;
       let authAttempts = 0;
+      let connFailures = 0;
       const maxAuthAttempts = 10;
+      // Após 2 falhas seguidas de conexão, o compila está desligado: aborta
+      // sem gastar as tentativas restantes.
+      const maxConnFailures = 2;
       while (authAttempts < maxAuthAttempts) {
         authAttempts++;
         const attemptAuth = await this.runAdvplsWithCache(
@@ -2540,6 +2581,16 @@ export class RpoDeployService {
         const out = `${auth.stdout}\n${auth.stderr}`;
         const isConnError = isConnectionFailureOutput(out) || isAllConnectionAttemptsFailed(out);
         if (!isConnError || authAttempts >= maxAuthAttempts) break;
+        connFailures++;
+        if (connFailures >= maxConnFailures) {
+          this.logger.warn(
+            `Autenticação falhou com erro de conexão ${connFailures}x seguidas (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), abortando sem gastar as tentativas restantes...`,
+          );
+          await progress(
+            `Autenticação falhou com erro de conexão ${connFailures}x seguidas, abortando...`,
+          );
+          break;
+        }
         const delayMs = 3000;
         this.logger.warn(
           `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), aguardando ${delayMs}ms antes de tentar novamente...`,
@@ -3143,19 +3194,27 @@ export class RpoDeployService {
         const fallback = services.length
           ? services
           : inis.map((i) => i.serviceName).filter(Boolean);
-        // Dedup
+        // Dedup (+ inis não cobertos, ex.: secundário sem iniServices)
         const dedup = [...new Set(fallback)];
-        await progress(
-          `Patch promovido. Reiniciando ${dedup.length || inis.length} appserver(s) de produção...`,
-        );
-        for (const svc of dedup) {
-          await this.restartService(svc);
-        }
-        // Caso ainda haja inis não cobertos (ex.: secundário sem iniServices), garante restart desses também
         for (const iniState of inis) {
           if (iniState.serviceName && !dedup.includes(iniState.serviceName)) {
-            await this.restartService(iniState.serviceName);
+            dedup.push(iniState.serviceName);
           }
+        }
+        await progress(
+          `Patch promovido. Reiniciando ${dedup.length || inis.length} appserver(s) de produção em paralelo...`,
+        );
+        // Serviços independentes: Promise.allSettled (falha de um não aborta os demais)
+        const { failed: restartFailed } = await this.restartServicesParallel(
+          dedup,
+          progress,
+        );
+        if (restartFailed.length) {
+          throw new Error(
+            `Falha ao reiniciar ${restartFailed.length} appserver(s) de produção: ${restartFailed
+              .map((f) => `"${f.service}" (${f.error})`)
+              .join('; ')}`,
+          );
         }
         await progress('Produção reiniciada com o novo RPO.');
       } else {
@@ -3532,6 +3591,72 @@ export class RpoDeployService {
   }
 
   /**
+   * Reinicia N serviços independentes em paralelo (Item 4).
+   * Cada `restart()` já tem timeout próprio (stop 45s + start 45s), então o
+   * paralelismo é seguro: usa `Promise.allSettled` para que a falha de um
+   * serviço NÃO aborte os demais — os erros são coletados e devolvidos no
+   * final para o chamador decidir (throw / best-effort / agregado).
+   * Log indica cada serviço individualmente (início/fim/ok/falha com nome).
+   */
+  private async restartServicesParallel(
+    serviceNames: string[],
+    progress?: (msg: string) => Promise<void>,
+  ): Promise<{
+    ok: string[];
+    failed: Array<{ service: string; error: string }>;
+  }> {
+    const names = [
+      ...new Set(
+        serviceNames
+          .map((s) => s?.trim())
+          .filter((s): s is string => Boolean(s)),
+      ),
+    ];
+    if (!names.length) return { ok: [], failed: [] };
+    if (progress) {
+      await progress(
+        `Reiniciando ${names.length} serviço(s) em paralelo: ${names.join(', ')}...`,
+      );
+    }
+    this.logger.log(
+      `Reiniciando ${names.length} serviço(s) em paralelo: ${names.join(', ')}.`,
+    );
+    const settled = await Promise.allSettled(
+      names.map(async (svc) => {
+        this.logger.log(`Reiniciando produção (paralelo): "${svc}".`);
+        await this.restartService(svc);
+        this.logger.log(`Produção reiniciada (paralelo): "${svc}".`);
+      }),
+    );
+    const ok: string[] = [];
+    const failed: Array<{ service: string; error: string }> = [];
+    for (let i = 0; i < names.length; i++) {
+      const svc = names[i];
+      const r = settled[i];
+      if (r.status === 'fulfilled') {
+        ok.push(svc);
+        if (progress) await progress(`Reiniciado: ${svc}`);
+      } else {
+        const err =
+          r.reason instanceof Error ? r.reason.message : String(r.reason);
+        failed.push({ service: svc, error: err });
+        this.logger.error(`Falha ao reiniciar "${svc}" (paralelo): ${err}`);
+        if (progress) await progress(`FALHA ao reiniciar "${svc}": ${err}`);
+      }
+    }
+    if (failed.length) {
+      this.logger.warn(
+        `Reinício em paralelo concluído com ${failed.length} falha(s) de ${names.length}: ${failed.map((f) => f.service).join(', ')}.`,
+      );
+    } else {
+      this.logger.log(
+        `Reinício em paralelo concluído: ${names.length} serviço(s).`,
+      );
+    }
+    return { ok, failed };
+  }
+
+  /**
    * Helper compartilhado entre deploy e rollback: para o serviço Windows do
    * RPO secundário antes de sobrescrever o conteúdo do disco (evita EBUSY).
    * Mesma lógica nos dois fluxos — evita que correção em um esqueça o outro.
@@ -3671,6 +3796,7 @@ export class RpoDeployService {
           }
           pending.push({ iniPath, rewriteTargets });
         }
+        const servicesToRestart: string[] = [];
         for (const { iniPath, rewriteTargets } of pending) {
           const rewritten = await this.rewriteIniAtomic(
             iniPath,
@@ -3685,7 +3811,17 @@ export class RpoDeployService {
           ].join(', ');
           logs.push(`${iniPath} → ${targets}`);
           const svc = cfg.iniServices[iniPath];
-          if (svc) await this.restartService(svc);
+          if (svc) servicesToRestart.push(svc);
+        }
+        // Rewrites sequenciais (um arquivo por vez); restarts independentes em paralelo
+        const { failed: rbFailed } =
+          await this.restartServicesParallel(servicesToRestart);
+        if (rbFailed.length) {
+          throw new Error(
+            `Falha ao reiniciar ${rbFailed.length} serviço(s) no rollback: ${rbFailed
+              .map((f) => `"${f.service}" (${f.error})`)
+              .join('; ')}`,
+          );
         }
         this.audit.record({
           actor,
@@ -3769,6 +3905,7 @@ export class RpoDeployService {
 
     const logs: string[] = [];
     try {
+      const manifestServices: string[] = [];
       for (const iniState of manifest.inis) {
         const sections: RpoSectionRef[] = iniState.sections.map((s) => ({
           name: s.name,
@@ -3783,8 +3920,22 @@ export class RpoDeployService {
         const targets = [...new Set(sections.map((s) => s.folder))].join(', ');
         logs.push(`${iniState.ini} → ${targets}`);
         if (iniState.serviceName) {
-          await this.restartService(iniState.serviceName);
+          manifestServices.push(iniState.serviceName);
         }
+      }
+      // Rewrites sequenciais; restarts independentes em paralelo (falha de um
+      // não aborta os demais — erros agregados e lançados no final)
+      const { ok: rbOk, failed: rbFailed } =
+        await this.restartServicesParallel(manifestServices);
+      for (const s of rbOk) logs.push(`Reiniciado: ${s}`);
+      for (const f of rbFailed)
+        logs.push(`FALHA ao reiniciar "${f.service}": ${f.error}`);
+      if (rbFailed.length) {
+        throw new Error(
+          `Falha ao reiniciar ${rbFailed.length} serviço(s) no rollback: ${rbFailed
+            .map((f) => `"${f.service}" (${f.error})`)
+            .join('; ')}`,
+        );
       }
       // Secundários separados: sobrescreve o conteúdo com a versão histórica do principal
       const secondaryTargets: Array<{ ini: string; folder: string }> =
@@ -3849,6 +4000,9 @@ export class RpoDeployService {
       // Para EBUSY: parar secundário antes de sobrescrever (mesmo helper do deploy)
       const stoppedForRollback = new Set<string>();
       const succeededSecondaries: string[] = [];
+      // Sobrescritas seguem sequenciais (rm/clone por pasta); os restarts dos
+      // secundários são coletados e executados em paralelo no final (best-effort)
+      const secondaryServicesToRestart = new Set<string>();
       for (const sec of effectiveSecondaries) {
         if (
           !sourceFolderForSecondaries ||
@@ -3883,25 +4037,16 @@ export class RpoDeployService {
           `${sec.ini} [${sec.folder}] ← ${sourceFolderForSecondaries} (secundário sobrescrito)`,
         );
         succeededSecondaries.push(sec.folder);
-        if (svcForSec) {
-          try {
-            await this.restartService(svcForSec);
-          } catch {}
-        }
+        if (svcForSec) secondaryServicesToRestart.add(svcForSec);
       }
-      // Se houve secundários sobrescritos mas seus serviços não estavam em manifest.inis, garante restart
-      if (effectiveSecondaries.length) {
-        const inisServices = new Set(
-          manifest.inis.map((i) => i.serviceName).filter(Boolean),
-        );
-        for (const sec of effectiveSecondaries) {
-          const svc = cfg.iniServices[sec.ini];
-          if (svc && !inisServices.has(svc)) {
-            try {
-              await this.restartService(svc);
-            } catch {}
-          }
-        }
+      // Restarts dos secundários em paralelo (best-effort: falha de um não
+      // aborta os demais nem o rollback; erros vão para o log agregado)
+      if (secondaryServicesToRestart.size) {
+        const { ok: secOk, failed: secFailed } =
+          await this.restartServicesParallel([...secondaryServicesToRestart]);
+        for (const s of secOk) logs.push(`Reiniciado (secundário): ${s}`);
+        for (const f of secFailed)
+          logs.push(`FALHA ao reiniciar secundário "${f.service}": ${f.error}`);
       }
       this.audit.record({
         actor,
@@ -3991,9 +4136,41 @@ export class RpoDeployService {
         };
       }
       const logs: string[] = [];
-      for (const serviceName of serviceNames) {
-        await this.restartService(serviceName);
-        logs.push(`Reiniciado: ${serviceName}`);
+      // Serviços independentes: em paralelo; falha de um não aborta os demais
+      const { ok: restartedOk, failed: restartedFailed } =
+        await this.restartServicesParallel(serviceNames);
+      for (const s of restartedOk) logs.push(`Reiniciado: ${s}`);
+      for (const f of restartedFailed)
+        logs.push(`FALHA ao reiniciar "${f.service}": ${f.error}`);
+      if (restartedFailed.length) {
+        // Falha parcial: mantém restartPending para permitir nova tentativa
+        // dos que faltaram (os que subiram reiniciam de novo, idempotente).
+        const error =
+          `Falha ao reiniciar ${restartedFailed.length} serviço(s): ${restartedFailed
+            .map((f) => `"${f.service}" (${f.error})`)
+            .join('; ')}` +
+          (restartedOk.length
+            ? ` — reiniciados com sucesso: ${restartedOk.join(', ')}.`
+            : '.');
+        this.audit.record({
+          actor,
+          action: 'rpo.restart',
+          target: environmentId,
+          result: 'failure',
+          detail: {
+            stamp,
+            reason: error,
+            ok: restartedOk,
+            failed: restartedFailed.map((f) => f.service),
+          },
+        });
+        await this.notify.notify(
+          environmentId,
+          'rpo.restart',
+          false,
+          `Falha ao concluir reinício: ${error}`,
+        );
+        return { ok: false, error, stamp, log: logs.join('\n') };
       }
       manifest.restartPending = false;
       manifest.restartedAt = new Date().toISOString();

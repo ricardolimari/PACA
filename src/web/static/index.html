@@ -2400,33 +2400,44 @@
         document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
         const total = list.length;
         let done = 0;
-        let failed = 0;
-        showProgress(`Preparando ${label} de ${total} serviço(s)...`, 0);
-        for (const env of list) {
-          const svc = encodeURIComponent(env.serviceName);
-          const name = serviceDisplay(env);
-          showProgress(`${label} ${name} (${done + 1}/${total})...`, (done / total) * 100);
-          try {
-            const res = await fetch(`/api/environments/${svc}/${action}`, {
-              method: 'POST',
-            });
-            const data = await res.json();
-            if (data.ok) {
-              env.state = data.state;
-              const pill = $('#state-' + svc);
-              if (pill) pill.innerHTML = pillFor(data.state);
-            } else {
-              failed++;
+        showProgress(`${label} ${total} serviço(s) em paralelo (0/${total})...`, 0);
+        // Serviços independentes: dispara todos de uma vez e agrega no final
+        // (Promise.allSettled — falha de um não aborta os demais). Sem toast
+        // por serviço: só o resumo final via setStatus.
+        const outcomes = await Promise.allSettled(
+          list.map(async (env) => {
+            const svc = encodeURIComponent(env.serviceName);
+            const name = serviceDisplay(env);
+            try {
+              const res = await fetch(`/api/environments/${svc}/${action}`, {
+                method: 'POST',
+              });
+              const data = await res.json();
+              if (data.ok) {
+                env.state = data.state;
+                const pill = $('#state-' + svc);
+                if (pill) pill.innerHTML = pillFor(data.state);
+                return { ok: true, name };
+              }
+              return { ok: false, name };
+            } catch (e) {
+              return { ok: false, name };
+            } finally {
+              done++;
+              showProgress(`${label} em paralelo (${done}/${total})...`, (done / total) * 100);
             }
-          } catch (e) {
-            failed++;
+          }),
+        );
+        const failedNames = [];
+        for (const o of outcomes) {
+          if (o.status === 'rejected' || !o.value.ok) {
+            failedNames.push(o.status === 'rejected' ? '?' : o.value.name);
           }
-          done++;
-          showProgress(`${label} ${name} (${done}/${total})...`, (done / total) * 100);
         }
+        const failed = failedNames.length;
         showProgress(`${label} concluído.`, 100);
         const msg = failed
-          ? `${label} concluído com ${failed} falha(s) de ${total} serviço(s).`
+          ? `${label} concluído com ${failed} falha(s) de ${total} serviço(s): ${failedNames.join(', ')}.`
           : `${label} concluído: ${total} serviço(s).`;
         setStatus(msg, failed ? 'warn' : 'ok');
         hideProgress();
