@@ -3898,15 +3898,16 @@
       function separateRpoListHtml(separate) {
         const rows = separate.map(function(s){
           const amb = s.environment || s.folder || '—';
-          const svc = s.service || '—';
-          return '<li><strong>' + escapeHtml(amb) + '</strong> — serviço ' + escapeHtml(svc) + '<br><span style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.folder || s.ini || '') + '</span></li>';
+          const envObj = envCache.find(function(e){ return (s.ini && e.iniPath === s.ini) || (s.service && e.serviceName === s.service); });
+          const svc = envObj ? serviceDisplay(envObj) : (s.service || '—');
+          return '<li><strong>' + escapeHtml(amb) + '</strong> — ' + escapeHtml(svc) + '<br><span style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.folder || s.ini || '') + '</span></li>';
         }).join('');
         return '<ul style="margin:6px 0 0 16px;padding:0;font-size:12px;">' + rows + '</ul>';
       }
       function confirmSeparateRpos(separate) {
         return confirmAction({
           title: 'RPOs separados detectados',
-          body: 'Os ambientes abaixo possuem RPO separados e os serviços deles terão que ser reiniciados para que o RPO seja atualizado. Deseja continuar?',
+          body: 'Os ambientes abaixo possuem RPO separados e os serviços terão que ser reiniciados para que sejam atualizado. Deseja continuar?',
           detailHtml: separateRpoListHtml(separate),
           variant: 'warn',
           okLabel: 'SIM',
