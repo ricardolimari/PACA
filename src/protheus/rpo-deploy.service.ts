@@ -3869,11 +3869,14 @@ export class RpoDeployService {
    * Helper compartilhado entre deploy e rollback: para o serviço Windows do
    * RPO secundário antes de sobrescrever o conteúdo do disco (evita EBUSY).
    * Mesma lógica nos dois fluxos — evita que correção em um esqueça o outro.
+   * `label` só troca o substantivo nas mensagens de log ("secundário" ou
+   * "compila"); comportamento idêntico.
    */
   private async stopServiceForRpoOverwrite(
     serviceName: string,
     iniPath: string,
     progress?: (msg: string) => Promise<void>,
+    label = 'secundário',
   ): Promise<void> {
     const svc = serviceName.trim();
     if (!svc) return;
@@ -3882,25 +3885,141 @@ export class RpoDeployService {
       if (st.found && st.state === 'RUNNING') {
         if (progress)
           await progress(
-            `Parando serviço do RPO secundário "${svc}" para liberar o RPO...`,
+            `Parando serviço do RPO ${label} "${svc}" para liberar o RPO...`,
           );
         this.logger.log(
-          `Parando secundário "${svc}" para liberar RPO antes de sobrescrever ${iniPath}`,
+          `Parando ${label} "${svc}" para liberar RPO antes de sobrescrever ${iniPath}`,
         );
         await this.sc.stop(svc);
       } else if (st.found) {
         this.logger.log(
-          `Serviço secundário "${svc}" já está ${st.state}, prosseguindo com sobrescrita.`,
+          `Serviço ${label} "${svc}" já está ${st.state}, prosseguindo com sobrescrita.`,
         );
       } else {
         this.logger.warn(
-          `Serviço secundário "${svc}" não encontrado, tentando sobrescrever mesmo assim.`,
+          `Serviço ${label} "${svc}" não encontrado, tentando sobrescrever mesmo assim.`,
         );
       }
     } catch (e) {
       this.logger.warn(
-        `Falha ao parar serviço secundário "${svc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
+        `Falha ao parar serviço ${label} "${svc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
       );
+    }
+  }
+
+  /**
+   * Realinha o compila ao principal revertido pelo rollback: copia a pasta do
+   * principal (já reapontada nos INIs) sobre a pasta do compila, parando o
+   * serviço do compila antes (evita EBUSY, mesmo padrão dos secundários) e
+   * subindo depois. Sem isso, o patch seguinte acusa divergência no
+   * clone-preview (compilaHash !== productionHash) e exige confirmação +
+   * restart do compila. Rollback é ação destrutiva já confirmada — sem
+   * confirmação nova, só log. Falha aqui NÃO desfaz o rollback do principal
+   * (já concluído): lança erro de rollback parcial para o chamador sinalizar
+   * sem silenciar.
+   */
+  private async realignCompilaAfterRollback(
+    cfg: RpoConfig,
+    sourceFolder: string,
+    logs: string[],
+    alreadyRestarted: Set<string>,
+  ): Promise<void> {
+    if (!cfg.compilaIni?.trim()) {
+      logs.push('Compila não configurado — realinhamento pulado.');
+      return;
+    }
+    let compilaFolder: string;
+    let compilaIni: string;
+    try {
+      const compila = await this.resolveCompila(cfg);
+      compilaFolder = compila.folder;
+      compilaIni = compila.ini;
+    } catch (e) {
+      logs.push(`FALHA ao realinhar o compila: ${String(e)}`);
+      throw new Error(
+        `Rollback parcial: principal já revertido, mas não foi possível resolver a pasta do compila (${String(e)}).`,
+      );
+    }
+    if (
+      this.normalizeRpoPath(compilaFolder) ===
+      this.normalizeRpoPath(sourceFolder)
+    ) {
+      logs.push(
+        'Compila já compartilha a pasta do principal revertido — nada a copiar.',
+      );
+      return;
+    }
+    if (!existsSync(sourceFolder)) {
+      logs.push(
+        `FALHA ao realinhar o compila: pasta do principal revertido "${sourceFolder}" não existe mais.`,
+      );
+      throw new Error(
+        `Rollback parcial: principal já revertido, mas a pasta do principal revertido "${sourceFolder}" não existe mais para realinhar o compila.`,
+      );
+    }
+    const compilaService = cfg.compilaService?.trim() ?? '';
+    const prodIniPaths = new Set(
+      cfg.prodInis.map((p) => this.normalizeRpoPath(parseProdIniEntry(p).ini)),
+    );
+    const prodServices = new Set([
+      ...cfg.prodServices.map((s) => s.trim()).filter(Boolean),
+      ...Object.values(cfg.iniServices)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      ...alreadyRestarted,
+    ]);
+    // Ambiente-irmão: compila divide serviço/processo com a produção (mesmo
+    // serviço ou mesmo .ini). O restart desse serviço já faz parte do resumo
+    // do rollback — só anota a colateral no log.
+    const shared =
+      (compilaService !== '' && prodServices.has(compilaService)) ||
+      prodIniPaths.has(this.normalizeRpoPath(compilaIni));
+    const siblingNote = shared
+      ? ` (serviço "${compilaService || compilaIni}" compartilhado com ambiente-irmão de produção — restart incluído no resumo do rollback)`
+      : '';
+    if (compilaService) {
+      await this.stopServiceForRpoOverwrite(
+        compilaService,
+        compilaIni,
+        undefined,
+        'compila',
+      );
+    }
+    try {
+      try {
+        await rm(compilaFolder, { recursive: true, force: true });
+      } catch {}
+      await mkdir(dirname(compilaFolder), { recursive: true });
+      await this.cloneFolder(sourceFolder, compilaFolder);
+    } catch (e) {
+      const principalDone = logs.join(' | ') || 'nenhum';
+      logs.push(
+        `FALHA ao realinhar o compila "${compilaFolder}" ← "${sourceFolder}": ${String(e)} (principal já revertido: ${principalDone})`,
+      );
+      throw new Error(
+        `Rollback parcial: principal já revertido [${principalDone}], mas falha ao realinhar o compila "${compilaFolder}" (EBUSY?): ${String(e)} — copie manualmente de "${sourceFolder}" ou reaplique o patch.`,
+      );
+    }
+    logs.push(
+      `compila realinhado ao principal revertido: ${compilaFolder} ← ${sourceFolder}${siblingNote}`,
+    );
+    this.logger.log(
+      `Compila realinhado ao principal revertido: ${compilaFolder} ← ${sourceFolder}.`,
+    );
+    if (compilaService) {
+      try {
+        await this.sc.start(compilaService);
+        logs.push(
+          `Compila "${compilaService}" reiniciado após realinhamento${shared ? ' (ambiente-irmão de produção reiniciado junto — mesmo serviço/processo)' : ''}.`,
+        );
+      } catch (e) {
+        logs.push(
+          `FALHA ao subir o compila "${compilaService}" após realinhamento: ${String(e)}`,
+        );
+        throw new Error(
+          `Rollback parcial: principal já revertido e compila copiado, mas falha ao subir "${compilaService}": ${String(e)} — suba o serviço manualmente.`,
+        );
+      }
     }
   }
 
@@ -4032,6 +4151,15 @@ export class RpoDeployService {
               .join('; ')}`,
           );
         }
+        // Realinha o compila ao principal revertido (mesmo motivo do caminho
+        // com manifest: evita divergência no próximo patch). Falha vira
+        // rollback parcial sinalizado no catch abaixo.
+        await this.realignCompilaAfterRollback(
+          cfg,
+          info.folders[0],
+          logs,
+          new Set(servicesToRestart),
+        );
         this.audit.record({
           actor,
           action: 'rpo.rollback',
@@ -4048,7 +4176,7 @@ export class RpoDeployService {
           environmentId,
           'rpo.rollback',
           true,
-          `Rollback (físico) para ${stamp} concluído.`,
+          `Rollback (físico) para ${stamp} concluído (compila realinhado).`,
         );
         // Cria manifest sintético para retorno
         const synthetic: RpoManifest = {
@@ -4211,6 +4339,16 @@ export class RpoDeployService {
         for (const f of secFailed)
           logs.push(`FALHA ao reiniciar secundário "${f.service}": ${f.error}`);
       }
+      // Realinha o compila ao principal revertido (evita divergência no
+      // próximo patch exigindo confirmação + restart do compila). Rollback já
+      // confirmado: sem confirmação nova, só log. Falha aqui vira rollback
+      // parcial (principal já revertido é mantido, erro sinalizado no catch).
+      await this.realignCompilaAfterRollback(
+        cfg,
+        sourceFolderForSecondaries,
+        logs,
+        new Set([...manifestServices, ...secondaryServicesToRestart]),
+      );
       this.audit.record({
         actor,
         action: 'rpo.rollback',
@@ -4227,7 +4365,7 @@ export class RpoDeployService {
         environmentId,
         'rpo.rollback',
         true,
-        `Rollback para ${manifest.rpoFolder} concluído${effectiveSecondaries.length ? ` + ${effectiveSecondaries.length} secundário(s) sobrescrito(s)` : ''}.`,
+        `Rollback para ${manifest.rpoFolder} concluído${effectiveSecondaries.length ? ` + ${effectiveSecondaries.length} secundário(s) sobrescrito(s)` : ''} (compila realinhado).`,
       );
       return { ok: true, manifest, log: logs.join('\n') };
     } catch (error) {

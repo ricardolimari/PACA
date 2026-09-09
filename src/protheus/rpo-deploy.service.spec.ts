@@ -297,6 +297,108 @@ describe('RpoDeployService', () => {
     expect(rolled.log).toContain(prodIniPath);
   });
 
+  it('rollback realinha o compila ao principal revertido', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    // Simula divergência pós-deploy: compila com conteúdo diferente do principal
+    const realBase = join(base, 'protheus-test');
+    const compilaRpo = join(realBase, 'compila', 'rpo');
+    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+
+    const rolled = await service.rollback('ENV1', deployed.stamp!);
+
+    expect(rolled.ok).toBe(true);
+    expect(rolled.log).toContain('compila realinhado ao principal revertido');
+    // Compila agora espelha o principal revertido (apontado pelo SourcePath)
+    const prodContent = readFileSync(
+      join(realBase, 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    const srcMatch = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(
+      prodContent,
+    );
+    expect(srcMatch).not.toBeNull();
+    const principalFolder = srcMatch![1].trim();
+    expect(readFileSync(join(compilaRpo, 'dominio.rpo'), 'utf8')).toBe(
+      readFileSync(join(principalFolder, 'dominio.rpo'), 'utf8'),
+    );
+    // Sem confirmação nova: clone-preview não acusaria mais divergência
+    const preview = await service.getClonePreview('ENV1');
+    expect(preview.needsConfirmation).toBe(false);
+  });
+
+  it('falha ao realinhar o compila sinaliza rollback parcial sem corromper o principal', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const realBase = join(base, 'protheus-test');
+    const compilaRpo = join(realBase, 'compila', 'rpo');
+    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+
+    // Força EBUSY só na cópia do compila; demais clones passam normalmente
+    const origClone = (
+      service as unknown as { cloneFolder: (s: string, d: string) => Promise<void> }
+    ).cloneFolder.bind(service);
+    const cloneSpy = jest
+      .spyOn(service as unknown as { cloneFolder: (s: string, d: string) => Promise<void> }, 'cloneFolder')
+      .mockImplementation((src: string, dest: string) => {
+        if (dest.toLowerCase() === compilaRpo.toLowerCase()) {
+          return Promise.reject(new Error('EBUSY simulado'));
+        }
+        return origClone(src, dest);
+      });
+
+    const rolled = await service.rollback('ENV1', deployed.stamp!);
+    cloneSpy.mockRestore();
+
+    expect(rolled.ok).toBe(false);
+    expect(rolled.error).toMatch(/parcial/i);
+    expect(rolled.error).toMatch(/compila/i);
+    expect(rolled.log).toContain('FALHA ao realinhar o compila');
+    // Principal intacto: ini continua apontando para a pasta revertida
+    const prodContent = readFileSync(
+      join(realBase, 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(prodContent).toMatch(/rpo_\d{4}-\d{2}-\d{2}_\d{4}/);
+  });
+
+  it('realinhamento anota ambiente-irmão quando o compila divide serviço com a produção', async () => {
+    const realBase = join(base, 'protheus-test');
+    // Compila no mesmo serviço da produção (ambiente-irmão, mesmo processo)
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({ ...buildConfigObject(realBase), compilaService: 'prodsvc' }),
+    );
+    const deployed = await service.deploy(
+      'ENV1',
+      join(realBase, 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const compilaRpo = join(realBase, 'compila', 'rpo');
+    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+
+    const rolled = await service.rollback('ENV1', deployed.stamp!);
+
+    expect(rolled.ok).toBe(true);
+    expect(rolled.log).toContain('compila realinhado ao principal revertido');
+    expect(rolled.log).toMatch(/ambiente-irmão/);
+  });
+
   it('aborta com patchValidate exit code != 0 sem promover nada', async () => {
     // Falha apenas na validação: autenticação prévia passa (exit 0).
     service.runner = (cmd, args) => {
