@@ -132,6 +132,10 @@
 ## [0.4.48] - 2026-09-09
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.48.exe` levando a correção do mojibake (302316b) a servidores sem acesso direto
 
+## [0.4.49] - 2026-09-09
+- fix: divergência falso-positivo por arquivos mortos na pasta do RPO — hash agora considera só os RPOs efetivos (RpoCustom), ignorando resto/backup (custom_old.rpo etc.); mensagem de divergência real lista os arquivos que diferem; fallback para pasta inteira se RpoCustom ilegível
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.49.exe`
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 
