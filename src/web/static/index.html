@@ -399,9 +399,15 @@
       .dropzone.has-files .dropzone-text { color: var(--text); }
       .dropzone-hint { color: var(--faint); font-size: 11px; font-family: var(--font-mono); line-height: 1.4; }
       .dropzone-hint-sub { color: var(--muted); font-size: 11.5px; font-family: var(--font-ui); line-height: 1.4; }
-      .dropzone-files { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 100%; }
+      .dropzone-files { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
       .dropzone-files.is-empty { display: block; text-align: center; font-size: 11.5px; font-family: var(--font-mono); color: var(--faint); }
-      .dropzone-chip { display: inline-block; background: var(--panel-2); border: 1px solid var(--accent); color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dropzone-selected { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .dropzone-count { color: var(--muted); font-size: 12px; font-weight: 600; }
+      .dropzone-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+      .dropzone-file { display: flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 4px 4px 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text); }
+      .dropzone-file .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dropzone-file-remove { flex: 0 0 auto; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--faint); border: 1px solid transparent; border-radius: 6px; font-size: 15px; line-height: 1; padding: 2px 8px; }
+      .dropzone-file-remove:hover { color: var(--critical); background: var(--critical-bg); border-color: rgba(248, 113, 113, 0.22); filter: none; }
       .dropzone.has-files { border-style: solid; border-color: var(--accent); background: var(--accent-dim); }
       /* ============================================================
          Severidade — pills mono uppercase
@@ -904,12 +910,15 @@
             <div id="rpo-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste o arquivo aqui ou clique para selecionar">
               <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
               <div class="dropzone-content" aria-hidden="true">
-                <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
+                <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
                 <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
-                <span class="dropzone-hint">.ptm .upd .pak .prw .tlpp .prx .ch .apo</span>
+                <span class="dropzone-hint">.ptm .upd .pak</span>
+                <span class="dropzone-hint">.prw .tlpp .prx .ch .apo</span>
                 <span class="dropzone-hint-sub">um patch ou vários fontes</span>
               </div>
-              <span id="rpo-patch-files-name" class="dropzone-files is-empty">Nenhum arquivo selecionado</span>
+            </div>
+            <div class="dropzone-selected">
+              <div id="rpo-patch-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
             </div>
             <div class="form-row">
               <button id="rpo-deploy">Aplicar Agora</button>
@@ -5006,28 +5015,81 @@
           const dz = $('rpo-dropzone');
           const fileInput = $('rpo-patch-files');
           const nameEl = $('rpo-patch-files-name');
-          function renderChips(names) {
+          const PATCH_EXTS = ['.ptm', '.upd', '.pak'];
+          const SOURCE_EXTS = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+          function extOf(fileName) {
+            const lower = String(fileName || '').toLowerCase();
+            const i = lower.lastIndexOf('.');
+            return i >= 0 ? lower.slice(i) : '';
+          }
+          function countLabel(files) {
+            const n = files.length;
+            if (!n) return 'Nenhum arquivo selecionado';
+            let patches = 0;
+            let sources = 0;
+            files.forEach(function(f) {
+              const ext = extOf(f.name);
+              if (PATCH_EXTS.indexOf(ext) >= 0) patches++;
+              else if (SOURCE_EXTS.indexOf(ext) >= 0) sources++;
+            });
+            if (patches >= sources) return n === 1 ? '1 patch selecionado' : n + ' patches selecionados';
+            return n === 1 ? '1 fonte selecionada' : n + ' fontes selecionadas';
+          }
+          function setFiles(list) {
+            try {
+              const transfer = new DataTransfer();
+              list.forEach(function(f) { transfer.items.add(f); });
+              fileInput.files = transfer.files;
+            } catch {
+              // Sem DataTransfer: mantém a seleção atual, só re-renderiza
+            }
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          function renderFiles(files) {
             if (!nameEl) return;
             nameEl.textContent = '';
-            if (!names.length) {
+            if (!files.length) {
               nameEl.classList.add('is-empty');
               nameEl.textContent = 'Nenhum arquivo selecionado';
               if (dz) dz.classList.remove('has-files');
               return;
             }
             nameEl.classList.remove('is-empty');
-            names.forEach(function(n) {
-              const chip = document.createElement('span');
-              chip.className = 'dropzone-chip';
-              chip.textContent = n;
-              nameEl.appendChild(chip);
+            const count = document.createElement('span');
+            count.className = 'dropzone-count';
+            count.textContent = countLabel(files);
+            nameEl.appendChild(count);
+            const ul = document.createElement('ul');
+            ul.className = 'dropzone-list';
+            files.forEach(function(f, idx) {
+              const li = document.createElement('li');
+              li.className = 'dropzone-file';
+              const nm = document.createElement('span');
+              nm.className = 'fname';
+              nm.textContent = f.name;
+              nm.title = f.name;
+              const rm = document.createElement('button');
+              rm.type = 'button';
+              rm.className = 'dropzone-file-remove';
+              rm.textContent = '×';
+              rm.title = 'Remover ' + f.name;
+              rm.setAttribute('aria-label', 'Remover arquivo ' + f.name);
+              rm.addEventListener('click', function(e) {
+                e.stopPropagation();
+                const cur = Array.from(fileInput.files || []);
+                cur.splice(idx, 1);
+                setFiles(cur);
+              });
+              li.appendChild(nm);
+              li.appendChild(rm);
+              ul.appendChild(li);
             });
+            nameEl.appendChild(ul);
             if (dz) dz.classList.add('has-files');
           }
           function refreshName() {
             if (!fileInput || !nameEl) return;
-            const files = Array.from(fileInput.files || []).map(function(f){ return f.name; });
-            renderChips(files);
+            renderFiles(Array.from(fileInput.files || []));
           }
           if (fileInput) fileInput.addEventListener('change', refreshName);
           if (!dz || !fileInput) return;
@@ -5058,8 +5120,7 @@
               fileInput.dispatchEvent(new Event('change', { bubbles: true }));
             } catch {
               // Fallback: se DataTransfer não permitido, só mostra nomes (upload não funcionará sem files, mas exibe feedback)
-              const names = Array.from(dt.files).map(function(f){ return f.name; });
-              renderChips(names);
+              renderFiles(Array.from(dt.files));
             }
           });
         })();

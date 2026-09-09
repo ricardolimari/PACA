@@ -126,3 +126,6 @@
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
+
+## [Unreleased]
+- feat: redesenha dropzone Patch — ícone de upload (seta) trocado por folha de papel/documento (SVG inline, `var(--accent)`), dica de extensões em 2 linhas (patch / fontes); arquivos selecionados agora aparecem fora e abaixo da caixa (label de contagem + lista, uma linha por arquivo com botão × que refaz o FileList via DataTransfer e atualiza a contagem, zerando volta a "Nenhum arquivo selecionado"); contagem por tipo da maioria (`.ptm/.upd/.pak` = "N patch(es) selecionado(s)", `.prw/.tlpp/.prx/.ch/.apo` = "N fonte(s) selecionada(s)"); clique+arrastar+teclado, `multipart/form-data`, validação anti-mistura e toasts intocados; ids `rpo-patch-files`/`rpo-patch-files-name` mantidos (`src/web/static/index.html`)
