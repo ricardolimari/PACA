@@ -129,6 +129,9 @@
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.47.exe` com todo o acumulado até 0.4.47, incluindo o redesenho do dropzone (7275cd0) e ajustes de extensões/contagem (c6db3a0) que ficaram de fora do 0.4.46
 - fix: caçada a mojibake em textos visíveis/logados — corrige `N�O` (U+FFFD) literal em 7 pontos de `src/protheus/rpo-deploy.service.ts` (mensagens de divergência, comentários) e 2 pontos de `src/web/static/index.html` (pill DIVERGENTES, `SEM CONFIGURAÇÃO`), e 8 trechos com dupla-codificação (`parÃ¢metro`, `nÃ£o`, `serviÃ§o` etc.) em `src/web/environments.controller.ts`; scan byte-a-byte pós-correção retorna zero U+FFFD e zero sequências `Ã`+U+0080–U+00BF em `src`
 
+## [0.4.48] - 2026-09-09
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.48.exe` levando a correção do mojibake (302316b) a servidores sem acesso direto
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 
