@@ -1067,9 +1067,13 @@ export class RpoDeployService {
           } catch {
             continue;
           }
-          hash.update(entry.name);
+          // FS Windows é case-insensitive: o nome do arquivo não pode
+          // participar do hash com o case original, senão o mesmo conteúdo
+          // gera hashes distintos só pela grafia (falso-positivo).
+          const normalized = entry.name.toLowerCase();
+          hash.update(normalized);
           hash.update(data);
-          parts.push(`${entry.name}:${data.length}`);
+          parts.push(`${normalized}:${data.length}`);
         }
       }
     }
@@ -1080,6 +1084,9 @@ export class RpoDeployService {
   /**
    * Hasheia SÓ os arquivos de RPO efetivos (mesmo esquema nome+conteúdo do
    * hashFolder). Arquivos ausentes são ignorados (com warn do chamador).
+   * Nomes normalizados para minúsculas: o FS Windows é case-insensitive, um
+   * .ini com RpoCustom=custom.rpo e outro com CUSTOM.RPO apontam para o
+   * mesmo arquivo — hashear o case original gerava divergência à toa.
    */
   private async hashRpoFiles(folder: string, files: string[]): Promise<string> {
     const hash = createHash('sha256');
@@ -1094,9 +1101,10 @@ export class RpoDeployService {
       } catch {
         continue;
       }
-      hash.update(name);
+      const normalized = name.toLowerCase();
+      hash.update(normalized);
       hash.update(data);
-      parts.push(`${name}:${data.length}`);
+      parts.push(`${normalized}:${data.length}`);
     }
     parts.sort();
     return `${hash.digest('hex')}:${parts.join('|')}`;
@@ -1156,8 +1164,8 @@ export class RpoDeployService {
   private async rpoFileHashes(
     folder: string,
     files: string[],
-  ): Promise<Map<string, { name: string; hash: string }>> {
-    const out = new Map<string, { name: string; hash: string }>();
+  ): Promise<Map<string, { name: string; hash: string; size: number }>> {
+    const out = new Map<string, { name: string; hash: string; size: number }>();
     const listed = (files ?? []).map((f) => f.trim()).filter(Boolean);
     const effective = listed
       .map((f) => basenameOfRpoPath(f))
@@ -1167,7 +1175,7 @@ export class RpoDeployService {
         try {
           const data = await readFile(join(folder, name));
           const h = createHash('sha256').update(data).digest('hex');
-          out.set(name.toLowerCase(), { name, hash: h });
+          out.set(name.toLowerCase(), { name, hash: h, size: data.length });
         } catch {
           continue;
         }
@@ -1195,7 +1203,11 @@ export class RpoDeployService {
           try {
             const data = await readFile(full);
             const h = createHash('sha256').update(data).digest('hex');
-            out.set(relName.toLowerCase(), { name: relName, hash: h });
+            out.set(relName.toLowerCase(), {
+              name: relName,
+              hash: h,
+              size: data.length,
+            });
           } catch {
             continue;
           }
@@ -1207,9 +1219,11 @@ export class RpoDeployService {
 
   /**
    * Detalhe por arquivo da divergência, para o operador ver na hora se é
-   * resto (arquivo morto fora dos efetivos nem aparece aqui) ou RPO real:
-   * `custom.rpo: "pastaA"=a1b2c3d4… vs "pastaB"=e5f6…; outro.rpo: ...`.
-   * Pastas em fallback (sem RpoCustom) têm os arquivos marcados.
+   * resto (arquivo morto fora dos efetivos nem aparece aqui) ou RPO real.
+   * Cada célula traz nome resolvido na pasta, tamanho e hash sha256 completo
+   * (não só 8 chars) + flag de fallback, para o próximo diagnóstico ser
+   * instantâneo: se só a grafia do nome difere (custom.rpo vs CUSTOM.RPO)
+   * com hashes/tamanhos iguais, é case — não divergência real.
    */
   private async describeRpoDivergence(
     distinct: RpoDiscoveredFolder[],
@@ -1219,7 +1233,7 @@ export class RpoDeployService {
         folder: string;
         files: string[];
         fallback: boolean;
-        hashes: Map<string, { name: string; hash: string }>;
+        hashes: Map<string, { name: string; hash: string; size: number }>;
       }> = [];
       for (const d of distinct) {
         perFolder.push({
@@ -1230,30 +1244,32 @@ export class RpoDeployService {
         });
       }
       const allKeys = new Set<string>();
-      const displayName = new Map<string, string>();
       for (const pf of perFolder) {
-        for (const [key, info] of pf.hashes) {
+        for (const key of pf.hashes.keys()) {
           allKeys.add(key);
-          if (!displayName.has(key)) displayName.set(key, info.name);
         }
       }
       if (allKeys.size === 0) {
-        return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
+        return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash}`).join(' vs ')}.`;
       }
       const parts: string[] = [];
       for (const key of [...allKeys].sort()) {
-        const name = displayName.get(key) ?? key;
         const cells = perFolder.map((pf) => {
           const hit = pf.hashes.get(key);
-          const short = hit ? `${hit.hash.slice(0, 8)}…` : 'AUSENTE';
-          const flag = pf.fallback ? ' (pasta inteira)' : '';
-          return `"${pf.folder}"${flag}=${short}`;
+          const flag = pf.fallback ? ' [pasta inteira]' : '';
+          const cell = hit
+            ? `sha256=${hit.hash} (${hit.name}, ${hit.size} bytes)`
+            : 'AUSENTE';
+          return `"${pf.folder}"${flag}=${cell}`;
         });
         const unique = new Set(
-          perFolder.map((pf) => pf.hashes.get(key)?.hash ?? 'AUSENTE'),
+          perFolder.map(
+            (pf) =>
+              `${pf.hashes.get(key)?.hash ?? 'AUSENTE'}:${pf.hashes.get(key)?.size ?? -1}`,
+          ),
         );
         const marker = unique.size > 1 ? ' [DIFERE]' : '';
-        parts.push(`${name}: ${cells.join(' vs ')}${marker}`);
+        parts.push(`${key}: ${cells.join(' vs ')}${marker}`);
       }
       return `Detalhe por arquivo: ${parts.join('; ')}.`;
     } catch {

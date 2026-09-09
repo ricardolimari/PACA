@@ -960,6 +960,151 @@ describe('RpoDeployService', () => {
     expect(block!.message).toContain('custom.rpo');
   });
 
+  it('discover NAO diverge quando o RpoCustom tem o mesmo conteudo com case diferente (FS Windows case-insensitive)', async () => {
+    // Falso-positivo real: um .ini declara RpoCustom=custom.rpo e outro
+    // CUSTOM.RPO — mesmo arquivo no Windows, mas o hash agregado divergia
+    // porque o case original entrava no hash.update.
+    const folderA = join(base, 'protheus-test-case', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-case', 'b', 'rpo');
+    const iniA = join(base, 'protheus-test-case', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-case', 'b', 'appserver.ini');
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(join(folderB, 'CUSTOM.RPO'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        folderA +
+        '\r\nRpoCustom=' +
+        join(folderA, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        folderB +
+        '\r\nRpoCustom=' +
+        join(folderB, 'CUSTOM.RPO') +
+        '\r\n',
+    );
+    const realBase = join(base, 'protheus-test');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.divergent).toBe(false);
+    expect(discovery.ok).toBe(true);
+    expect(discovery.distinct[0].hash).toBe(discovery.distinct[1].hash);
+    expect(discovery.distinct[0].fallback).toBe(false);
+    expect(discovery.distinct[1].fallback).toBe(false);
+  });
+
+  it('discover DIVERGE quando o RpoCustom tem conteudo diferente (mesmo tamanho)', async () => {
+    const folderA = join(base, 'protheus-test-content', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-content', 'b', 'rpo');
+    const iniA = join(base, 'protheus-test-content', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-content', 'b', 'appserver.ini');
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-VERSAO-AAAA');
+    writeFileSync(join(folderB, 'custom.rpo'), 'RPO-VERSAO-BBBB');
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        folderA +
+        '\r\nRpoCustom=' +
+        join(folderA, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        folderB +
+        '\r\nRpoCustom=' +
+        join(folderB, 'custom.rpo') +
+        '\r\n',
+    );
+    const realBase = join(base, 'protheus-test');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.divergent).toBe(true);
+    expect(discovery.ok).toBe(false);
+    expect(discovery.distinct[0].hash).not.toBe(discovery.distinct[1].hash);
+    const block = discovery.items.find((i) => i.level === 'block');
+    expect(block).toBeDefined();
+    expect(block!.message).toContain('Detalhe por arquivo');
+    expect(block!.message).toContain('[DIFERE]');
+    // diagnóstico instantâneo: hash completo + tamanhos, não só 8 chars
+    expect(block!.message).toContain('sha256=');
+    expect(block!.message).toMatch(/15 bytes/);
+  });
+
+  it('discover DIVERGE quando os tamanhos do RpoCustom diferem', async () => {
+    const folderA = join(base, 'protheus-test-size', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-size', 'b', 'rpo');
+    const iniA = join(base, 'protheus-test-size', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-size', 'b', 'appserver.ini');
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-CURTO');
+    writeFileSync(
+      join(folderB, 'custom.rpo'),
+      'RPO-BEM-MAIS-LONGO-QUE-O-OUTRO',
+    );
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        folderA +
+        '\r\nRpoCustom=' +
+        join(folderA, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        folderB +
+        '\r\nRpoCustom=' +
+        join(folderB, 'custom.rpo') +
+        '\r\n',
+    );
+    const realBase = join(base, 'protheus-test');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.divergent).toBe(true);
+    expect(discovery.ok).toBe(false);
+    const block = discovery.items.find((i) => i.level === 'block');
+    expect(block).toBeDefined();
+    expect(block!.message).toContain('[DIFERE]');
+    expect(block!.message).toContain('9 bytes');
+    expect(block!.message).toContain('30 bytes');
+  });
+
   it('discover usa fallback da pasta inteira sem RpoCustom legivel', async () => {
     const folderA = join(base, 'protheus-test-fb', 'a', 'rpo');
     const folderB = join(base, 'protheus-test-fb', 'b', 'rpo');
