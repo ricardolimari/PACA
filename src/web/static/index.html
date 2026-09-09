@@ -3552,7 +3552,7 @@
           const data = await res.json();
           const el = $('rpo-deploy-log');
           if (data && data.ok && data.stamp) {
-            el.textContent = data.lines || '';
+            el.textContent = dedupDeployLogText(data.lines || '');
             el.scrollTop = el.scrollHeight;
           } else {
             el.textContent = '(nenhum deploy iniciado neste ambiente)';
@@ -3963,11 +3963,16 @@
       // vira só um ponteiro curto quando repete o que o Resultado já mostra.
       const DEPLOY_SHORT_BANNER = 'Deploy falhou — veja o Resultado abaixo.';
       const DEPLOY_SHORT_BANNER_CANCELLED = 'Deploy cancelado — veja o Resultado abaixo.';
+      // Toast curto: o box Resultado já é o feedback visível (regra de toast do
+      // AGENTS.md), então o erro de deploy nunca gera toast com texto integral.
+      const DEPLOY_SHORT_TOAST = 'Deploy falhou — veja o Resultado.';
+      const DEPLOY_SHORT_TOAST_CANCELLED = 'Deploy cancelado — veja o Resultado.';
       function normDeployText(s) {
         return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
       }
       function deployCoreText(s) {
         return normDeployText(s)
+          .replace(/^\[[^\]]+\]\s*/, '')
           .replace(/^(deploy (falhou|cancelado)\s*:\s*|erro (no deploy|no upload)\s*:\s*|erro\s*:\s*)/, '')
           .replace(/[.\s]+$/, '');
       }
@@ -3981,16 +3986,46 @@
         if (ca.length >= 24 && cb.length >= 24 && (ca.includes(cb) || cb.includes(ca))) return true;
         return false;
       }
-      // Essencial curto para o Resultado: uma linha (nunca despeja o log inteiro).
+      // Essencial curto para o Resultado: 1 linha (nunca despeja o log inteiro).
+      // Corta sufixo de rollback (já vai em `note`) e fica só com a 1a frase.
       function shortDeployEssential(msg) {
         let s = String(msg || '').replace(/\s+/g, ' ').trim();
-        const MAX = 280;
+        s = s.replace(/\s*[—–-]\s*rollback automático.*$/i, '').replace(/\s*\.?\s*Rollback automático.*$/i, '').trim();
+        const m = s.match(/^(.+?\.)(\s|$)/);
+        if (m) s = m[1].trim();
+        const MAX = 160;
         if (s.length > MAX) {
           const cut = s.slice(0, MAX);
           const sp = cut.lastIndexOf(' ');
-          s = (sp > 120 ? cut.slice(0, sp) : cut).trim() + '…';
+          s = (sp > 80 ? cut.slice(0, sp) : cut).trim() + '…';
         }
         return s || 'Falha no deploy';
+      }
+      // Dedup do log: o mesmo núcleo de erro (pré-check + deploy real, ou duplo
+      // append) aparecia 2x com timestamps diferentes. A 2a ocorrência vira só
+      // um marcador "(repetido, ver acima)", sem o texto integral de novo.
+      // Genérico via deploySameText(): erros genuinamente diferentes mantêm-se.
+      function isDupCandidateLine(line) {
+        if (!line || /\(repetido, ver acima\)/i.test(line)) return false;
+        return /erro|falhou|falha|cancelado|bloque|n[aã]o liberado|allowapplypatch/i.test(line);
+      }
+      function dedupDeployLogText(text) {
+        const lines = String(text || '').split('\n');
+        const seen = [];
+        let changed = false;
+        const out = lines.map((line) => {
+          if (!isDupCandidateLine(line)) return line;
+          for (const s of seen) {
+            if (deploySameText(s, line)) {
+              changed = true;
+              const ts = (line.match(/^\s*(\[[^\]]+\])/) || [])[1] || '';
+              return ts ? ts + ' (repetido, ver acima)' : '(repetido, ver acima)';
+            }
+          }
+          seen.push(line);
+          return line;
+        });
+        return changed ? out.join('\n') : String(text || '');
       }
       function deployTimestamp() {
         const d = new Date();
@@ -4289,9 +4324,9 @@
               if (data.lines && data.lines.length > seenBytes) {
                 const newChunk = data.lines.slice(seenBytes);
                 if (logEl.textContent === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)') {
-                  logEl.textContent = newChunk;
+                  logEl.textContent = dedupDeployLogText(newChunk);
                 } else {
-                  logEl.textContent += newChunk;
+                  logEl.textContent = dedupDeployLogText(logEl.textContent + newChunk);
                 }
                 seenBytes = data.lines.length;
                 logEl.scrollTop = logEl.scrollHeight;
@@ -4337,9 +4372,9 @@
               });
             } catch (e) {
               const msg = 'Erro no deploy: ' + e.message;
-              setStatus(msg, 'error');
               renderResultSummary({ ok: false, error: msg });
               showDeployErrorBanner(msg);
+              setStatus(DEPLOY_SHORT_TOAST, 'error');
               break;
             }
             let data;
@@ -4370,9 +4405,9 @@
               continue;
             }
             if (!data.ok && data.error && data.error.includes('Já existe uma aplicação em andamento')) {
-              setStatus(data.error, 'error');
               renderResultSummary({ ok: false, error: data.error });
               showDeployErrorBanner(data.error);
+              setStatus(DEPLOY_SHORT_TOAST, 'error');
               break;
             }
             if (data.started) {
@@ -4437,10 +4472,10 @@
                 const motivoLog = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || '';
                 const motivo = motivoLog || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim() || 'falha não especificada';
                 const bannerMsg = 'Deploy falhou: ' + motivo + (hasRollback ? ' — rollback automático em execução.' : '');
-                setStatus(bannerMsg, 'error');
                 const extra = hasRollback ? 'Rollback automático em execução — os appservers serão restaurados para o estado anterior.' : 'Se a falha ocorreu após a promoção, o rollback automático será executado.';
                 renderResultSummary({ ok: false, error: bannerMsg, note: extra });
                 showDeployErrorBanner(bannerMsg);
+                setStatus(DEPLOY_SHORT_TOAST, 'error');
               } else {
                 // Fallback: verifica histórico para saber se manifest foi criado — Resultado sempre resumo curto
                 try {
@@ -4456,34 +4491,35 @@
                       renderResultSummary({ ok: true, folder: latest.rpoFolder, summaryLine: extractDeploySummary(logText) });
                     } else {
                       const fallbackMsg = 'Deploy finalizado — verifique saída e histórico. ' + (lastResultError ? lastResultError : '');
-                      setStatus(fallbackMsg, 'warn');
                       const sum = extractDeploySummary(logText) || lastResultError || 'Sem log disponível.';
                       renderResultSummary({ ok: false, error: sum, note: 'Verifique a Saída do deploy e o histórico.' });
                       showDeployErrorBanner(lastResultError || 'Deploy finalizado sem log — verifique histórico.');
+                      setStatus('Deploy finalizado — veja o Resultado.', 'warn');
                     }
                   } else {
                     const motivo = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim();
                     const bannerMsg = 'Deploy cancelado: ' + (motivo || 'falha não especificada — veja a saída.');
-                    setStatus(bannerMsg, 'error');
                     renderResultSummary({ ok: false, error: bannerMsg });
                     showDeployErrorBanner(bannerMsg);
+                    setStatus(DEPLOY_SHORT_TOAST_CANCELLED, 'error');
                   }
                 } catch {
                   const sum2 = extractDeploySummary(logText) || lastResultError || 'Finalizado.';
                   renderResultSummary({ ok: false, error: sum2 });
-                  if (lastResultError) { setStatus('Deploy falhou: ' + lastResultError, 'error'); showDeployErrorBanner('Deploy falhou: ' + lastResultError); }
+                  if (lastResultError) { showDeployErrorBanner('Deploy falhou: ' + lastResultError); setStatus(DEPLOY_SHORT_TOAST, 'error'); }
                 }
               }
             } else if (!data.ok) {
               const motivo = data.error || 'falha não especificada';
               const rb = data.rolledBack ? ' Rollback automático está sendo executado — os appservers serão restaurados.' : '';
               const fullMsg = 'Deploy falhou: ' + motivo + '.' + rb;
-              setStatus(fullMsg, 'error');
               const summaryFromLog = data.log ? extractDeploySummary(data.log) : '';
               // Dedup: essencial 1x em destaque no Resultado (curto + link para o log);
               // banner encurta sozinho por comparação; log fica com a linha técnica.
+              // Toast curto: Resultado já é o feedback visível (regra de toast).
               renderResultSummary({ ok: false, error: fullMsg, note: summaryFromLog || '' });
               showDeployErrorBanner(fullMsg);
+              setStatus(DEPLOY_SHORT_TOAST, 'error');
               // Também reflete no log se veio só via resposta síncrona (sem arquivo ainda)
               if (logEl && (!logEl.textContent || logEl.textContent.trim() === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)')) {
                 logEl.textContent = '[' + deployTimestamp() + '] ERRO: ' + motivo;
@@ -4508,9 +4544,9 @@
           }
         } catch (e) {
           const msg = 'Erro no deploy: ' + e.message;
-          setStatus(msg, 'error');
           renderResultSummary({ ok: false, error: msg });
           showDeployErrorBanner(msg);
+          setStatus(DEPLOY_SHORT_TOAST, 'error');
         } finally {
           clearInterval(pollTimer);
           await pollDeployLog();
@@ -4554,13 +4590,17 @@
           const noteHtml = opts.note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">${escapeHtml(opts.note)}</div>` : '';
           el.innerHTML = `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill ok">sucesso</span><span style="font-weight:600;color:var(--ok);">Deploy concluído</span></div>${lineHtml}${folderHtml}${noteHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Veja a “Saída do deploy” acima para o log técnico completo.</div></div>`;
         } else {
-          // Dedup: Resultado mostra o essencial curto (1 vez em destaque); o detalhe
-          // técnico completo fica na Saída do deploy. Texto integral guardado em
-          // data-full-error para a comparação do banner.
+          // Dedup: Resultado mostra o essencial curto em 1 linha (1 vez em destaque);
+          // o detalhe técnico completo fica na Saída do deploy. Texto integral
+          // guardado em data-full-error para a comparação do banner. Se o `note`
+          // repete o mesmo núcleo do erro, é descartado (não duplica embaixo).
           const full = opts.error || opts.summaryLine || 'Falha no deploy';
           const msg = shortDeployEssential(full);
           el.dataset.fullError = String(full);
-          const extraHtml = opts.note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;white-space:pre-wrap;">${escapeHtml(opts.note)}</div>` : '';
+          let note = opts.note || '';
+          if (note && deploySameText(full, note)) note = '';
+          if (note && String(note).length > 220) note = shortDeployEssential(note);
+          const extraHtml = note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;white-space:pre-wrap;">${escapeHtml(note)}</div>` : '';
           el.innerHTML = `<div style="padding:8px 10px;border:1px solid rgba(239,68,68,0.22);border-radius:8px;background:var(--danger-bg);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill bad">falha</span><span style="font-weight:600;color:var(--critical);">${escapeHtml(msg)}</span></div>${extraHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Ver <a href="#" data-deploy-log-link="1" style="color:var(--accent);text-decoration:underline;">Saída do deploy</a> acima para o log técnico completo.</div></div>`;
           const logLink = el.querySelector('[data-deploy-log-link]');
           if (logLink) logLink.addEventListener('click', (e) => { e.preventDefault(); scrollToDeployLog(); });
