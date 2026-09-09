@@ -136,6 +136,10 @@
 - fix: divergência falso-positivo por arquivos mortos na pasta do RPO — hash agora considera só os RPOs efetivos (RpoCustom), ignorando resto/backup (custom_old.rpo etc.); mensagem de divergência real lista os arquivos que diferem; fallback para pasta inteira se RpoCustom ilegível
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.49.exe`
 
+## [0.4.50] - 2026-09-09
+- fix: falso-positivo de divergência por case de nome de arquivo — `RpoCustom=custom.rpo` vs `CUSTOM.RPO` (mesmo arquivo no FS Windows) gerava hash diferente; basenames normalizados para minúsculas no hash; mensagem de divergência real com breakdown por pasta (nome, tamanho, sha completo)
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.50.exe`
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 
