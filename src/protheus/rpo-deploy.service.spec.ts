@@ -1659,4 +1659,321 @@ describe('RpoDeployService', () => {
     // serviços do compila foram parados e subidos
     expect(calls).toEqual(['stop', 'start']);
   });
+
+  it('promoção copia SÓ os arquivos de RPO efetivos (resto da origem NÃO vai)', async () => {
+    const root = join(base, 'protheus-test-select');
+    const compilaRpo = join(root, 'compila', 'rpo');
+    const prodRpo = join(root, 'prod', 'rpo');
+    mkdirSync(join(root, 'compila', 'BIN'), { recursive: true });
+    mkdirSync(join(root, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(compilaRpo, { recursive: true });
+    mkdirSync(prodRpo, { recursive: true });
+    mkdirSync(join(prodRpo, 'sub'), { recursive: true });
+    mkdirSync(join(compilaRpo, 'sub'), { recursive: true });
+    writeFileSync(join(prodRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(prodRpo, 'resto_morto.rpo'), 'JUNK');
+    writeFileSync(join(prodRpo, 'sub', 'junk.dll'), 'JUNK');
+    writeFileSync(join(compilaRpo, 'custom.rpo'), 'RPO-DIVERGENTE');
+    writeFileSync(join(compilaRpo, 'resto_compila.rpo'), 'JUNK-COMPILA');
+    writeFileSync(join(compilaRpo, 'sub', 'keep.dll'), 'KEEP');
+    const compilaIni = join(root, 'compila', 'BIN', 'appserver.ini');
+    const prodIni = join(root, 'prod', 'BIN', 'appserver.ini');
+    writeFileSync(
+      compilaIni,
+      '[General]\r\nPort=9011\r\n[TDS]\r\nAllowApplyPatch=*\r\n[ENV1]\r\nSourcePath=' +
+        compilaRpo +
+        '\r\nRpoCustom=' +
+        join(compilaRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      prodIni,
+      '[General]\r\nPort=9012\r\n[ENV1]\r\nSourcePath=' +
+        prodRpo +
+        '\r\nRpoCustom=' +
+        join(prodRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.compilaIni = compilaIni;
+    cfgObj.prodInis = [prodIni];
+    cfgObj.prodServices = ['prodsvc'];
+    cfgObj.iniServices = { [prodIni]: 'prodsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+
+    // sincronização do compila (clone a partir do principal): efetivo
+    // atualizado, estranho pré-existente no destino intacto, resto NÃO veio
+    expect(readFileSync(join(compilaRpo, 'custom.rpo'), 'utf8')).toBe(
+      'RPO-EFETIVO',
+    );
+    expect(readFileSync(join(compilaRpo, 'resto_compila.rpo'), 'utf8')).toBe(
+      'JUNK-COMPILA',
+    );
+    expect(readFileSync(join(compilaRpo, 'sub', 'keep.dll'), 'utf8')).toBe(
+      'KEEP',
+    );
+    expect(existsSync(join(compilaRpo, 'resto_morto.rpo'))).toBe(false);
+    expect(existsSync(join(compilaRpo, 'sub', 'junk.dll'))).toBe(false);
+
+    // pasta nova versionada do principal: só os efetivos
+    const content = readFileSync(prodIni, 'utf8');
+    const match = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content);
+    expect(match).not.toBeNull();
+    const newFolder = match![1];
+    expect(readFileSync(join(newFolder, 'custom.rpo'), 'utf8')).toBe(
+      'RPO-EFETIVO',
+    );
+    expect(existsSync(join(newFolder, 'resto_morto.rpo'))).toBe(false);
+    expect(existsSync(join(newFolder, 'sub'))).toBe(false);
+    // RpoCustom anda junto com o SourcePath para a pasta nova
+    expect(content).toContain(`RpoCustom=${join(newFolder, 'custom.rpo')}`);
+  });
+
+  it('secundário sobrescrito só com os efetivos (resto da origem NÃO vai)', async () => {
+    const root = join(base, 'protheus-test-select-sec');
+    const compilaRpo = join(root, 'compila', 'rpo');
+    const prodRpo = join(root, 'prod', 'rpo');
+    const secRpo = join(root, 'sec', 'rpo');
+    mkdirSync(join(root, 'compila', 'BIN'), { recursive: true });
+    mkdirSync(join(root, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(join(root, 'sec', 'BIN'), { recursive: true });
+    mkdirSync(compilaRpo, { recursive: true });
+    mkdirSync(prodRpo, { recursive: true });
+    mkdirSync(secRpo, { recursive: true });
+    writeFileSync(join(prodRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(prodRpo, 'resto_morto.rpo'), 'JUNK');
+    writeFileSync(join(compilaRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(secRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(secRpo, 'resto_sec.rpo'), 'JUNK-SEC');
+    const compilaIni = join(root, 'compila', 'BIN', 'appserver.ini');
+    const prodIni = join(root, 'prod', 'BIN', 'appserver.ini');
+    const secIni = join(root, 'sec', 'BIN', 'appserver.ini');
+    writeFileSync(
+      compilaIni,
+      '[General]\r\nPort=9011\r\n[TDS]\r\nAllowApplyPatch=*\r\n[ENV1]\r\nSourcePath=' +
+        compilaRpo +
+        '\r\nRpoCustom=' +
+        join(compilaRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      prodIni,
+      '[General]\r\nPort=9012\r\n[ENV1]\r\nSourcePath=' +
+        prodRpo +
+        '\r\nRpoCustom=' +
+        join(prodRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      secIni,
+      '[General]\r\nPort=9013\r\n[ENV1]\r\nSourcePath=' +
+        secRpo +
+        '\r\nRpoCustom=' +
+        join(secRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.compilaIni = compilaIni;
+    cfgObj.prodInis = [prodIni, secIni];
+    cfgObj.prodServices = ['prodsvc', 'secsvcsvc'];
+    cfgObj.iniServices = { [prodIni]: 'prodsvc', [secIni]: 'secsvcsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+
+    // secundário sobrescrito só com o efetivo (rm prévio + cópia seletiva:
+    // o resto local NÃO volta, o resto da origem NÃO vem)
+    expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
+      'RPO-EFETIVO',
+    );
+    expect(existsSync(join(secRpo, 'resto_sec.rpo'))).toBe(false);
+    expect(existsSync(join(secRpo, 'resto_morto.rpo'))).toBe(false);
+    // manifest registra a sobrescrita
+    const manifest = await service.loadManifest('ENV1', result.stamp!);
+    expect(
+      manifest?.secondaryOverwrites?.some((s) => s.folder === secRpo),
+    ).toBe(true);
+  });
+
+  it('backup atômico do secundário continua integral (rollback restaura até o resto)', async () => {
+    const root = join(base, 'protheus-test-select-bkp');
+    const compilaRpo = join(root, 'compila', 'rpo');
+    const prodRpo = join(root, 'prod', 'rpo');
+    const secRpo = join(root, 'sec', 'rpo');
+    mkdirSync(join(root, 'compila', 'BIN'), { recursive: true });
+    mkdirSync(join(root, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(join(root, 'sec', 'BIN'), { recursive: true });
+    mkdirSync(compilaRpo, { recursive: true });
+    mkdirSync(prodRpo, { recursive: true });
+    mkdirSync(secRpo, { recursive: true });
+    writeFileSync(join(prodRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(compilaRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(secRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(secRpo, 'resto_sec.rpo'), 'JUNK-SEC');
+    const compilaIni = join(root, 'compila', 'BIN', 'appserver.ini');
+    const prodIni = join(root, 'prod', 'BIN', 'appserver.ini');
+    const secIni = join(root, 'sec', 'BIN', 'appserver.ini');
+    writeFileSync(
+      compilaIni,
+      '[General]\r\nPort=9011\r\n[TDS]\r\nAllowApplyPatch=*\r\n[ENV1]\r\nSourcePath=' +
+        compilaRpo +
+        '\r\nRpoCustom=' +
+        join(compilaRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      prodIni,
+      '[General]\r\nPort=9012\r\n[ENV1]\r\nSourcePath=' +
+        prodRpo +
+        '\r\nRpoCustom=' +
+        join(prodRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      secIni,
+      '[General]\r\nPort=9013\r\n[ENV1]\r\nSourcePath=' +
+        secRpo +
+        '\r\nRpoCustom=' +
+        join(secRpo, 'custom.rpo') +
+        '\r\n',
+    );
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.compilaIni = compilaIni;
+    cfgObj.prodInis = [prodIni, secIni];
+    cfgObj.prodServices = ['prodsvc', 'secsvcsvc'];
+    cfgObj.iniServices = { [prodIni]: 'prodsvc', [secIni]: 'secsvcsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    // Falha simulada SÓ na sobrescrita do secundário (depois do rm): o
+    // rollback atômico restaura a pasta a partir do backup.
+    const origCopy = (
+      service as unknown as {
+        copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
+      }
+    ).copyRpoFiles.bind(service);
+    const copySpy = jest
+      .spyOn(
+        service as unknown as {
+          copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
+        },
+        'copyRpoFiles',
+      )
+      .mockImplementation((src: string, dest: string, files: string[]) => {
+        if (dest.toLowerCase() === secRpo.toLowerCase()) {
+          return Promise.reject(new Error('falha simulada na sobrescrita'));
+        }
+        return origCopy(src, dest, files);
+      });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    copySpy.mockRestore();
+
+    expect(result.ok).toBe(false);
+    expect(result.rolledBack).toBe(true);
+    // backup era integral: o resto voltou junto na restauração (se o backup
+    // fosse seletivo, resto_sec.rpo teria sumido no rm sem volta)
+    expect(readFileSync(join(secRpo, 'resto_sec.rpo'), 'utf8')).toBe(
+      'JUNK-SEC',
+    );
+    expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
+      'RPO-EFETIVO',
+    );
+  });
+
+  it('copyRpoFiles copia só os resolvidos, preserva estranhos no destino e loga a contagem', async () => {
+    const src = join(base, 'sel-src');
+    const dst = join(base, 'sel-dst');
+    mkdirSync(src, { recursive: true });
+    mkdirSync(dst, { recursive: true });
+    writeFileSync(join(src, 'ttts001.rpo'), 'A');
+    writeFileSync(join(src, 'custom.rpo'), 'B');
+    writeFileSync(join(src, 'resto.rpo'), 'JUNK');
+    writeFileSync(join(dst, 'estranho_local.rpo'), 'KEEP');
+    const logSpy = jest
+      .spyOn(
+        (service as unknown as { logger: { log: (m: string) => void } }).logger,
+        'log',
+      )
+      .mockImplementation(() => undefined);
+    try {
+      const n = await (
+        service as unknown as {
+          copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
+        }
+      ).copyRpoFiles(src, dst, ['ttts001.rpo', 'custom.rpo']);
+      expect(n).toBe(2);
+      expect(readFileSync(join(dst, 'ttts001.rpo'), 'utf8')).toBe('A');
+      expect(readFileSync(join(dst, 'custom.rpo'), 'utf8')).toBe('B');
+      expect(existsSync(join(dst, 'resto.rpo'))).toBe(false);
+      expect(readFileSync(join(dst, 'estranho_local.rpo'), 'utf8')).toBe(
+        'KEEP',
+      );
+      const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(logged).toMatch(/copiados 2 arquivo\(s\) de RPO/);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('copyRpoFiles sem efetivos resolvidos faz fallback integral (nunca destino vazio)', async () => {
+    const src = join(base, 'fb-src');
+    const dst = join(base, 'fb-dst');
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, 'dominio.rpo'), 'X');
+    writeFileSync(join(src, 'resto.rpo'), 'JUNK');
+    const n = await (
+      service as unknown as {
+        copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
+      }
+    ).copyRpoFiles(src, dst, []);
+    expect(n).toBe(0);
+    expect(readFileSync(join(dst, 'dominio.rpo'), 'utf8')).toBe('X');
+    expect(readFileSync(join(dst, 'resto.rpo'), 'utf8')).toBe('JUNK');
+  });
 });

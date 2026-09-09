@@ -3,6 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
 import {
   appendFile,
+  copyFile,
   cp,
   mkdir,
   readFile,
@@ -1280,6 +1281,74 @@ export class RpoDeployService {
   private async cloneFolder(source: string, dest: string): Promise<void> {
     await mkdir(dest, { recursive: true });
     await cp(source, dest, { recursive: true, force: true });
+  }
+
+  /**
+   * Cópia SELETIVA de promoção/atualização: copia APENAS os arquivos de RPO
+   * efetivos resolvidos por splitSourceAndRpoFiles() (RPO principal +
+   * RpoCustom — normalmente 2 arquivos, mas copia exatamente os resolvidos,
+   * sem hardcodar quantidade). Arquivos estranhos na origem (restos, mortos)
+   * NÃO são copiados; arquivos estranhos pré-existentes no destino permanecem
+   * intocados (mesma semântica do cp, sem limpeza extra).
+   *
+   * DISTINÇÃO IMPORTANTE — backups atômicos de segurança (secondaryBackups /
+   * restoreSecondaryBackups / backupBase) continuam usando cloneFolder()
+   * (pasta INTEGRAL) de propósito: o rollback precisa da cópia fiel completa
+   * da pasta para restauração garantida, incluindo qualquer arquivo que o
+   * AppServer possa ter criado. Nunca troque os backups por copyRpoFiles().
+   *
+   * Fallback seguro: quando nenhum nome resolvido existe na origem (lista
+   * vazia ou arquivos ausentes — ex.: seção sem RpoCustom legível), usa
+   * cloneFolder() integral para nunca entregar um destino vazio/incompleto.
+   * Retorna a quantidade de arquivos de RPO copiados (0 no fallback).
+   */
+  private async copyRpoFiles(
+    source: string,
+    dest: string,
+    files: string[],
+  ): Promise<number> {
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const f of files ?? []) {
+      const base = basenameOfRpoPath(f).trim();
+      if (!base) continue;
+      const lower = base.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      normalized.push(base);
+    }
+    const existing = normalized.filter((f) => existsSync(join(source, f)));
+    if (existing.length === 0) {
+      if (normalized.length > 0) {
+        this.logger.warn(
+          `Nenhum arquivo de RPO efetivo encontrado em "${source}" (${normalized.join(', ')}) — fallback para cópia integral da pasta em "${dest}".`,
+        );
+      } else {
+        this.logger.warn(
+          `Sem arquivos de RPO resolvidos para "${source}" — fallback para cópia integral da pasta em "${dest}".`,
+        );
+      }
+      await this.cloneFolder(source, dest);
+      return 0;
+    }
+    if (existing.length < normalized.length) {
+      const missing = normalized.filter(
+        (f) => !existing.some((e) => e.toLowerCase() === f.toLowerCase()),
+      );
+      this.logger.warn(
+        `Arquivos de RPO ausentes em "${source}": ${missing.join(', ')} — copiando só os existentes.`,
+      );
+    }
+    await mkdir(dest, { recursive: true });
+    let copied = 0;
+    for (const name of existing) {
+      await copyFile(join(source, name), join(dest, name));
+      copied++;
+    }
+    this.logger.log(
+      `copiados ${copied} arquivo(s) de RPO de "${source}" para "${dest}" (${existing.join(', ')}).`,
+    );
+    return copied;
   }
 
   private async freeBytesOn(folder: string): Promise<number | null> {
@@ -3328,7 +3397,13 @@ export class RpoDeployService {
         this.logger.log(
           `Clonando produção (${prodPrimaryFolder}) sobre o compila (${compilaSection.folder}).`,
         );
-        await this.cloneFolder(prodPrimaryFolder, compilaSection.folder);
+        await this.copyRpoFiles(
+          prodPrimaryFolder,
+          compilaSection.folder,
+          prodPrimaryFiles.length > 0
+            ? prodPrimaryFiles
+            : compilaSection.rpoFiles,
+        );
         if (compilaServiceName) {
           await progress(
             `Subindo o compila "${compilaServiceName}" antes de aplicar o patch...`,
@@ -3498,7 +3573,11 @@ export class RpoDeployService {
             rpoFolderNameFor(oldFolder, stamp),
           );
           await mkdir(target, { recursive: true });
-          await this.cloneFolder(compilaSection.folder, target);
+          await this.copyRpoFiles(
+            compilaSection.folder,
+            target,
+            compilaSection.rpoFiles,
+          );
           newFolderByOldFolder.set(normalizeForCompare(oldFolder), target);
           newFolderByOldFolder.set(oldFolder, target);
           newFolders.push({ oldFolder, newFolder: target });
@@ -3781,6 +3860,8 @@ export class RpoDeployService {
             await mkdir(backupBase, { recursive: true });
             if (existsSync(s.folder)) {
               try {
+                // Backup atômico de segurança: pasta INTEGRAL de propósito
+                // (rollback garantido) — nunca copyRpoFiles() aqui.
                 await this.cloneFolder(s.folder, bkp);
                 this.logger.log(
                   `Backup de secundário criado: ${s.folder} -> ${bkp}`,
@@ -3805,7 +3886,13 @@ export class RpoDeployService {
           } catch {}
           await mkdir(dirname(s.folder), { recursive: true });
           try {
-            await this.cloneFolder(compilaSection.folder, s.folder);
+            await this.copyRpoFiles(
+              compilaSection.folder,
+              s.folder,
+              compilaSection.rpoFiles.length > 0
+                ? compilaSection.rpoFiles
+                : (s.rpoFiles ?? []),
+            );
           } catch (e) {
             const message = `Falha ao sobrescrever secundário "${s.folder}": ${String(e)}`;
             return await failAtomic(message);
@@ -4045,6 +4132,8 @@ export class RpoDeployService {
           await rm(orig, { recursive: true, force: true });
         } catch {}
         await mkdir(dirname(orig), { recursive: true });
+        // Restore do backup atômico: pasta INTEGRAL de propósito (o backup
+        // foi feito integral; restaurar só os efetivos perderia arquivos).
         await this.cloneFolder(backup, orig);
       } catch (e) {
         this.logger.error(
@@ -4363,10 +4452,12 @@ export class RpoDeployService {
     }
     let compilaFolder: string;
     let compilaIni: string;
+    let compilaRpoFiles: string[] = [];
     try {
       const compila = await this.resolveCompila(cfg);
       compilaFolder = compila.folder;
       compilaIni = compila.ini;
+      compilaRpoFiles = compila.rpoFiles ?? [];
     } catch (e) {
       logs.push(`FALHA ao realinhar o compila: ${String(e)}`);
       throw new Error(
@@ -4423,7 +4514,7 @@ export class RpoDeployService {
         await rm(compilaFolder, { recursive: true, force: true });
       } catch {}
       await mkdir(dirname(compilaFolder), { recursive: true });
-      await this.cloneFolder(sourceFolder, compilaFolder);
+      await this.copyRpoFiles(sourceFolder, compilaFolder, compilaRpoFiles);
     } catch (e) {
       const principalDone = logs.join(' | ') || 'nenhum';
       logs.push(
@@ -4751,7 +4842,25 @@ export class RpoDeployService {
             await rm(sec.folder, { recursive: true, force: true });
           } catch {}
           await mkdir(dirname(sec.folder), { recursive: true });
-          await this.cloneFolder(sourceFolderForSecondaries, sec.folder);
+          // Arquivos efetivos do secundário lidos do .ini atual (mesma pasta);
+          // vazio = fallback integral dentro do copyRpoFiles (nunca destino vazio).
+          let secRpoFiles: string[] = [];
+          try {
+            const secDoc = (await IniFile.read(sec.ini)).document;
+            const match = this.sectionsWithFolder(secDoc).find(
+              (s) =>
+                this.normalizeRpoPath(s.folder) ===
+                this.normalizeRpoPath(sec.folder),
+            );
+            if (match) secRpoFiles = match.rpoFiles ?? [];
+          } catch {
+            /* ini ilegível — fallback integral */
+          }
+          await this.copyRpoFiles(
+            sourceFolderForSecondaries,
+            sec.folder,
+            secRpoFiles,
+          );
         } catch (e) {
           const succeeded = succeededSecondaries.join(', ') || 'nenhum';
           const principalDone = logs.join(' | ') || 'nenhum';
