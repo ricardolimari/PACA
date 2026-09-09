@@ -3813,7 +3813,7 @@
           const html = rows +
             `<div style="padding:6px 0;font-size:12px;color:var(--muted);">
               ${d.divergent
-                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos N�O estão sincronizados — o deploy será recusado até corrigir.'
+                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos NÃO estão sincronizados — o deploy será recusado até corrigir.'
                 : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
             </div>`;
           if (el) el.innerHTML = html;
@@ -3849,7 +3849,7 @@
           const blocks = check.items.filter((i) => i.level === 'block').length;
           el.className = '';
           el.innerHTML =
-            `<div class="patch-summary">Pré-condições: ${check.configured ? '' : 'SEM CONFIGURAÇ�O — '}${blocks} bloqueio(s).</div>` +
+            `<div class="patch-summary">Pré-condições: ${check.configured ? '' : 'SEM CONFIGURAÇÃO — '}${blocks} bloqueio(s).</div>` +
             `<pre class="log" style="padding:0;border:none;margin-top:0;">${check.items.map(rpoCheckItem).join('')}</pre>`;
           setStatus(
             blocks ? 'Pré-condições com bloqueios — corrija antes de aplicar.' : 'Pré-condições OK.',

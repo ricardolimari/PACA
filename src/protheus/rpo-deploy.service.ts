@@ -113,7 +113,7 @@ export interface RpoDeployOptions {
   /**
    * true = atualizar o compila mesmo com o RPO divergente (agendado/confirmado).
    * false/undefined = se o RPO do compila estiver diferente do principal, o
-   * deploy N�O toca em nada e devolve requireConfirmation para a UI perguntar.
+   * deploy NÃO toca em nada e devolve requireConfirmation para a UI perguntar.
    */
   confirmCloneCompila?: boolean;
 }
@@ -1432,7 +1432,7 @@ export class RpoDeployService {
     } else if (divergent) {
       items.push({
         level: 'block',
-        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos N�O estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
+        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
       });
     } else {
       items.push({
@@ -1992,7 +1992,7 @@ export class RpoDeployService {
     const build = (buildOverride ?? 'AUTO').trim() || 'AUTO';
     const secure = (secureOverride ?? '0').trim() || '0';
     const lines = [
-      // Par�metros gerais do TDS-CLI: exibe no console (stdout, que o PACA
+      // Parâmetros gerais do TDS-CLI: exibe no console (stdout, que o PACA
       // transmite em tempo real para a "Saída do deploy") as mesmas mensagens
       // [LOG]/[INFO]/[WARN] que a extensão TDS do VS Code mostra.
       'showConsoleOutput=true',
@@ -2153,7 +2153,7 @@ export class RpoDeployService {
   }
 
   // Patch da TOTVS é um arquivo .ptm/.upd/.pak: a validação/aplicação usam as
-  // ações patchValidate/patchApply do TDS-CLI (com patchFile=), N�O a ação
+  // ações patchValidate/patchApply do TDS-CLI (com patchFile=), NÃO a ação
   // compile (que espera fontes e exige program OU programList).
   private isPatchFile(patchPath: string): boolean {
     return /\.(ptm|upd|pak)$/i.test(patchPath);
@@ -2673,7 +2673,7 @@ export class RpoDeployService {
       }
       if (discovery.divergent) {
         const message =
-          'Divergência detectada: os RPOs ativos nos caminhos distintos N�O estão sincronizados entre si. Corrija antes de aplicar.';
+          'Divergência detectada: os RPOs ativos nos caminhos distintos NÃO estão sincronizados entre si. Corrija antes de aplicar.';
         await progress(`ERRO: ${message}`);
         this.logger.error(
           `Deploy de "${environmentId}" abortado (divergência): ${message}`,
@@ -2961,7 +2961,7 @@ export class RpoDeployService {
           validateOutput,
         );
         if (outdated) {
-          // O patch contém fontes/recursos mais antigos que o RPO. N�O é um
+          // O patch contém fontes/recursos mais antigos que o RPO. NÃO é um
           // erro fatal: o patchApply segue aplicando SÓ os novos (padrão, sem
           // applyOldProgram) ou todos (com applyOldProgram=True) — mesmo
           // comportamento da extensão TDS do VS Code com "Apply old files".
@@ -4626,7 +4626,7 @@ export function parseProdIniEntry(entry: string): {
 
 // Pasta onde a pasta nova deve nascer: se a pasta antiga (ou qualquer
 // ancestral imediato dela) JÁ é uma pasta de deploy (nome com timestamp), a
-// nova entra ao lado, no primeiro ancestral que N�O é pasta de deploy — nunca
+// nova entra ao lado, no primeiro ancestral que NÃO é pasta de deploy — nunca
 // aninhada dentro de outra pasta de deploy.
 // Ex.: "...\apo\apo_exclusivo\apo_2026-08-19_1710\apo_2026-08-19_1810" →
 //      "...\apo\apo_exclusivo"; "...\apo\apo_exclusivo" → "...\apo\apo_exclusivo".

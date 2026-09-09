@@ -52,7 +52,7 @@ export class EnvironmentsController {
   private async doScan(path: string | undefined, action: string) {
     if (!path) {
       throw new BadRequestException(
-        'Informe o parÃ¢metro "path" com a pasta bin do Protheus.',
+        'Informe o parâmetro "path" com a pasta bin do Protheus.',
       );
     }
 
@@ -65,7 +65,7 @@ export class EnvironmentsController {
     try {
       await access(path, constants.F_OK);
     } catch {
-      const msg = `O caminho "${path}" nÃ£o existe ou nÃ£o Ã© acessÃ­vel por este serviÃ§o.`;
+      const msg = `O caminho "${path}" não existe ou não é acessível por este serviço.`;
       this.logger.warn(msg);
       this.audit.record({
         actor: 'web-ui',
@@ -82,13 +82,13 @@ export class EnvironmentsController {
       };
     }
 
-    // 2) Verifica se Ã© um diretÃ³rio e conta .ini em todos os nÃ­veis
+    // 2) Verifica se é um diretório e conta .ini em todos os níveis
     try {
       const entries = await readdir(path);
       diagnostics.entries = entries.length;
       diagnostics.iniFiles = await this.discovery.countIniFiles(path);
     } catch (error) {
-      const msg = `NÃ£o foi possÃ­vel listar "${path}": ${String(error)}`;
+      const msg = `Não foi possível listar "${path}": ${String(error)}`;
       this.logger.warn(msg);
       this.audit.record({
         actor: 'web-ui',
@@ -139,11 +139,11 @@ export class EnvironmentsController {
     const kind = kindParam as SpecialKind;
     if (!kind || !(kind in SETTING_FOR_KIND)) {
       throw new BadRequestException(
-        'Informe "kind" vÃ¡lido: dbaccess, license ou tss.',
+        'Informe "kind" válido: dbaccess, license ou tss.',
       );
     }
     if (!path) {
-      throw new BadRequestException('Informe o parÃ¢metro "path".');
+      throw new BadRequestException('Informe o parâmetro "path".');
     }
 
     this.logger.log(`Descobrindo ${SPECIAL_LABEL[kind]} em "${path}".`);
@@ -209,7 +209,7 @@ export class EnvironmentsController {
     serviceName: string,
     action: 'start' | 'stop' | 'restart',
   ) {
-    this.logger.log(`AÃ§Ã£o "${action}" no serviÃ§o "${serviceName}".`);
+    this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
       const result =
         action === 'start'
@@ -234,7 +234,7 @@ export class EnvironmentsController {
         found: result.found,
         error: ok
           ? undefined
-          : 'ServiÃ§o nÃ£o encontrado ou estado nÃ£o identificado.',
+          : 'Serviço não encontrado ou estado não identificado.',
       };
     } catch (error) {
       const msg = `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`;
