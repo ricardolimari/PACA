@@ -140,6 +140,10 @@
 - fix: falso-positivo de divergência por case de nome de arquivo — `RpoCustom=custom.rpo` vs `CUSTOM.RPO` (mesmo arquivo no FS Windows) gerava hash diferente; basenames normalizados para minúsculas no hash; mensagem de divergência real com breakdown por pasta (nome, tamanho, sha completo)
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.50.exe`
 
+## [0.4.51] - 2026-09-09
+- feat: promoção de RPO copia só os arquivos efetivos (RPO principal + RpoCustom) em vez da pasta inteira — vale para pasta nova do principal, sobrescrita de secundários, sincronização do compila e realinhamento pós-rollback; backups atômicos de segurança continuam integrais para rollback garantido
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.51.exe`
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 
