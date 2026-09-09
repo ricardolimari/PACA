@@ -4027,6 +4027,26 @@
         });
         return changed ? out.join('\n') : String(text || '');
       }
+      // Inversão por pedido explícito do usuário: em falha por pré-condição/
+      // bloqueio o BANNER mostra o ERRO COMPLETO e as duas mensagens de baixo
+      // são suprimidas (sem box no Resultado, sem linha ERRO duplicada no log).
+      // Genérico — vale para qualquer texto de pré-condição/bloqueio, não só
+      // AllowApplyPatch. Outros erros mantêm banner curto + resultado + log.
+      function isPreconditionBlockError(msg) {
+        return /pr[eé][-_ ]?condi|bloque|allowapplypatch|n[aã]o liberado/i.test(String(msg || ''));
+      }
+      // Remove do log só as linhas ERRO com o mesmo núcleo do banner (via
+      // deploySameText, reaproveitando isDupCandidateLine); demais linhas
+      // seguem normais. Se esvaziar, mantém o placeholder existente.
+      function filterDeployLogCore(logText, core) {
+        const lines = String(logText || '').split('\n');
+        const kept = lines.filter((line) => {
+          if (!isDupCandidateLine(line)) return true;
+          return !deploySameText(line, core);
+        });
+        if (!kept.join('\n').trim()) return '(nenhum deploy iniciado neste ambiente)';
+        return kept.join('\n');
+      }
       function deployTimestamp() {
         const d = new Date();
         const p = (n) => String(n).padStart(2, '0');
@@ -4053,10 +4073,13 @@
         }
         // Dedup por comparação: se o Resultado já mostra o mesmo erro, o banner
         // encurta para um ponteiro (texto completo guardado em title/data-full-error).
+        // Exceção (pedido explícito): pré-condição/bloqueio com opts.full mostra
+        // o ERRO COMPLETO no banner (texto integral, como antes do dedup).
         const resEl = $('rpo-check-result');
         const resText = resEl && resEl.dataset ? (resEl.dataset.fullError || '') : '';
         const forceShort = !!(opts && opts.short);
-        if (forceShort || (resText && deploySameText(resText, msg))) {
+        const forceFull = !!(opts && opts.full);
+        if (!forceFull && (forceShort || (resText && deploySameText(resText, msg)))) {
           el.textContent = /^deploy cancelado/i.test(String(msg)) ? DEPLOY_SHORT_BANNER_CANCELLED : DEPLOY_SHORT_BANNER;
           el.dataset.fullError = String(msg);
           el.title = String(msg);
@@ -4248,6 +4271,10 @@
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let seenStamp = null;
         let seenBytes = 0;
+        // Inversão pré-condição/bloqueio (pedido explícito): núcleo do erro cujo
+        // banner é integral e que deve ser suprimido do log (poll final do
+        // finally pode trazer a linha ERRO do servidor depois do branch).
+        let suppressDeployLogCore = '';
         // Item 3 — barra de progresso determinada por etapas (reaproveita pollDeployLog). Fallback para indeterminado se não calcular.
         let progressTotal = null;
         let progressSecondaryCount = 0;
@@ -4336,6 +4363,15 @@
               } else {
                 // mesmo sem novo bytes, atualiza progresso baseado no texto atual
                 updateDeployProgress(logEl.textContent || '');
+              }
+              // Inversão pré-condição/bloqueio: suprime do log a linha ERRO com o
+              // mesmo núcleo do banner integral; demais linhas seguem normais.
+              if (suppressDeployLogCore && logEl) {
+                const filtered = filterDeployLogCore(logEl.textContent, suppressDeployLogCore);
+                if (filtered !== logEl.textContent) {
+                  logEl.textContent = filtered;
+                  logEl.scrollTop = logEl.scrollHeight;
+                }
               }
             } else {
               updateDeployProgress(logEl.textContent || '');
@@ -4513,16 +4549,34 @@
               const motivo = data.error || 'falha não especificada';
               const rb = data.rolledBack ? ' Rollback automático está sendo executado — os appservers serão restaurados.' : '';
               const fullMsg = 'Deploy falhou: ' + motivo + '.' + rb;
-              const summaryFromLog = data.log ? extractDeploySummary(data.log) : '';
-              // Dedup: essencial 1x em destaque no Resultado (curto + link para o log);
-              // banner encurta sozinho por comparação; log fica com a linha técnica.
-              // Toast curto: Resultado já é o feedback visível (regra de toast).
-              renderResultSummary({ ok: false, error: fullMsg, note: summaryFromLog || '' });
-              showDeployErrorBanner(fullMsg);
-              setStatus(DEPLOY_SHORT_TOAST, 'error');
-              // Também reflete no log se veio só via resposta síncrona (sem arquivo ainda)
-              if (logEl && (!logEl.textContent || logEl.textContent.trim() === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)')) {
-                logEl.textContent = '[' + deployTimestamp() + '] ERRO: ' + motivo;
+              // Inversão por pedido explícito do usuário: em falha por
+              // pré-condição/bloqueio (genérico via isPreconditionBlockError) o
+              // BANNER mostra o ERRO COMPLETO e as duas mensagens de baixo NÃO
+              // são exibidas (sem box no Resultado, sem linha ERRO duplicada no
+              // log para o mesmo núcleo via deploySameText; demais linhas do log
+              // seguem normais, vazio vira o placeholder). Outros erros mantêm
+              // banner curto + resultado + log. Toast sempre curto (regra de toast).
+              if (isPreconditionBlockError(fullMsg)) {
+                suppressDeployLogCore = fullMsg;
+                if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; resultEl.removeAttribute('data-full-error'); }
+                showDeployErrorBanner(fullMsg, { full: true });
+                setStatus(DEPLOY_SHORT_TOAST, 'error');
+                if (logEl) {
+                  logEl.textContent = filterDeployLogCore(logEl.textContent, fullMsg);
+                  logEl.scrollTop = logEl.scrollHeight;
+                }
+              } else {
+                const summaryFromLog = data.log ? extractDeploySummary(data.log) : '';
+                // Dedup: essencial 1x em destaque no Resultado (curto + link para o log);
+                // banner encurta sozinho por comparação; log fica com a linha técnica.
+                // Toast curto: Resultado já é o feedback visível (regra de toast).
+                renderResultSummary({ ok: false, error: fullMsg, note: summaryFromLog || '' });
+                showDeployErrorBanner(fullMsg);
+                setStatus(DEPLOY_SHORT_TOAST, 'error');
+                // Também reflete no log se veio só via resposta síncrona (sem arquivo ainda)
+                if (logEl && (!logEl.textContent || logEl.textContent.trim() === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)')) {
+                  logEl.textContent = '[' + deployTimestamp() + '] ERRO: ' + motivo;
+                }
               }
             } else {
               // Caso legacy: resposta síncrona com folder — Resultado só resumo
