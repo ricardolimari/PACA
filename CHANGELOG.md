@@ -124,6 +124,10 @@
 ## [0.4.46] - 2026-09-09
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.46.exe` com todo o acumulado até 0.4.46 (`package.json` + `build-installer/paca.nsi` DisplayVersion/OutFile + `build-installer/content/app/package.json`)
 
+## [0.4.47] - 2026-09-09
+- fix: instalador empacotava `dist/` desatualizado (de junho) — `build-installer/content/app/dist` nunca era atualizado pelo `build:installer`, então o Setup 0.4.46 instalou código antigo em outro servidor; novo hook `prebuild:installer` espelha `dist/` → `build-installer/content/app/dist` com `robocopy /MIR` (exit ≤7 = sucesso) antes de sync + makensis; vale para todo instalador futuro
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.47.exe` com todo o acumulado até 0.4.47, incluindo o redesenho do dropzone (7275cd0) e ajustes de extensões/contagem (c6db3a0) que ficaram de fora do 0.4.46
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 
