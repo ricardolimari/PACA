@@ -121,5 +121,8 @@
 - fix: remove restart redundante do compila sincronizado após patchApply — nada após o apply consome o compila via TDS (só arquivo) e o serviço pode hospedar ambiente-irmão de produção no mesmo .ini/processo; agora só `logger.log` informa o skip, clonagem e restarts de produção intocados (`src/protheus/rpo-deploy.service.ts:3059`)
 - fix: rollback realinha o compila ao principal revertido — novo `realignCompilaAfterRollback()` (`src/protheus/rpo-deploy.service.ts`) roda ao final de todo rollback bem-sucedido (com manifest e físico): copia a pasta do principal revertido sobre a pasta do compila via `cloneFolder`, parando o serviço do compila antes (`stopServiceForRpoOverwrite` com rótulo "compila", evita EBUSY) e subindo depois, com log "compila realinhado ao principal revertido"; sem isso o patch seguinte acusava divergência no clone-preview (`compilaHash !== productionHash`) e exigia confirmação + restart do compila. Se o compila dividir serviço/processo com ambiente-irmão de produção (mesmo serviço ou mesmo .ini), o restart vai anotado no resumo (rollback já reinicia produção). Rollback já confirmado: sem confirmação nova, só log. Falha na cópia/subida vira rollback parcial sinalizado (`ok:false` com "Rollback parcial: principal já revertido..."), sem desfazer o principal; 3 specs novas (realinha, falha isolada, ambiente-irmão), 71 passando
 
+## [0.4.46] - 2026-09-09
+- chore: bump version para gerar novo instalador `PACA-Setup-0.4.46.exe` com todo o acumulado até 0.4.46 (`package.json` + `build-installer/paca.nsi` DisplayVersion/OutFile + `build-installer/content/app/package.json`)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log

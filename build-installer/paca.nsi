@@ -10,7 +10,7 @@ Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "out\PACA-Setup-0.4.42.exe"
+OutFile "out\PACA-Setup-0.4.46.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -192,7 +192,7 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.42"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.46"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
