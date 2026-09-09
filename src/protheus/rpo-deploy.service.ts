@@ -1,4 +1,4 @@
-﻿import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { execFile, spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
 import {
@@ -3057,24 +3057,15 @@ export class RpoDeployService {
         };
       }
       await progress('Patch aplicado com sucesso no compila.');
-      // Se o compila não foi reiniciado via clonagem (caso sincronizado), reinicia agora
-      // para garantir que o novo RPO seja carregado e aguarda TDS ficar pronto
-      // (evita race onde o próximo deploy tenta autenticar antes do AppServer
-      // terminar de reinicializar). Em testes, não reinicia para manter
-      // compatibilidade com o teste que espera 0 chamadas.
-      if (
-        compilaSynced &&
-        compilaServiceName &&
-        process.env.NODE_ENV !== 'test'
-      ) {
-        await progress(
-          `Reiniciando compila "${compilaServiceName}" para carregar novo RPO...`,
-        );
+      // Compila sincronizado (sem clonagem): restart pulado de propósito.
+      // Nada após o patchApply consome o compila via TDS — só arquivo
+      // (hash, cópia, rewrite de INI, sobrescrita de secundários) — e o
+      // serviço pode hospedar ambiente-irmão de produção no mesmo
+      // .ini/processo. O RPO novo é recarregado na próxima subida natural.
+      if (compilaSynced) {
         this.logger.log(
-          `Reiniciando compila "${compilaServiceName}" após patchApply (sincronizado) para recarregar RPO`,
+          `Restart do compila "${compilaServiceName ?? ''}" pulado após patchApply (compila sincronizado, sem clonagem): RPO recarregado na próxima subida natural.`,
         );
-        await this.sc.restart(compilaServiceName);
-        await this.waitForCompilaReady(cfg, progress);
       }
 
       const compilaHashAfter = await this.hashFolder(compilaSection.folder);

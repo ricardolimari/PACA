@@ -1167,8 +1167,9 @@ describe('RpoDeployService', () => {
     writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-PROD');
     writeFileSync(join(compilaRpo, 'sub', 'lib.dll'), 'LIB-PROD');
 
-    // fakeSc local registra paradas/subidas do compila
+    // fakeSc local registra paradas/subidas do compila + restarts por serviço
     const calls: string[] = [];
+    const restarts: string[] = [];
     const trackedSc = {
       query: () => Promise.resolve({ found: true, state: 'RUNNING' as const }),
       start: () => {
@@ -1179,8 +1180,10 @@ describe('RpoDeployService', () => {
         calls.push('stop');
         return Promise.resolve({ found: true, state: 'STOPPED' as const });
       },
-      restart: () =>
-        Promise.resolve({ found: true, state: 'RUNNING' as const }),
+      restart: (name: string) => {
+        restarts.push(name);
+        return Promise.resolve({ found: true, state: 'RUNNING' as const });
+      },
     } as unknown as ScService;
     const svc = new RpoDeployService(
       trackedSc,
@@ -1200,6 +1203,10 @@ describe('RpoDeployService', () => {
     expect(result.ok).toBe(true);
     // nenhum serviço foi parado/subido: clonagem dispensada
     expect(calls).toHaveLength(0);
+    // restart do compila removido (redundante/nocivo p/ ambiente-irmão),
+    // mas restart de produção mantido
+    expect(restarts.filter((n) => n === 'compila')).toHaveLength(0);
+    expect(restarts).toContain('prodsvc');
     // patch aplicado no compila (que segue sincronizado + patch)
     const applied = readFileSync(
       join(base, 'protheus-test', 'compila', 'rpo', 'dominio.rpo'),
