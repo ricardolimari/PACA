@@ -309,7 +309,10 @@ describe('RpoDeployService', () => {
     // Simula divergência pós-deploy: compila com conteúdo diferente do principal
     const realBase = join(base, 'protheus-test');
     const compilaRpo = join(realBase, 'compila', 'rpo');
-    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+    writeFileSync(
+      join(compilaRpo, 'dominio.rpo'),
+      'RPO-COMPILA-DIVERGENTE-NOVO',
+    );
 
     const rolled = await service.rollback('ENV1', deployed.stamp!);
 
@@ -344,14 +347,24 @@ describe('RpoDeployService', () => {
 
     const realBase = join(base, 'protheus-test');
     const compilaRpo = join(realBase, 'compila', 'rpo');
-    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+    writeFileSync(
+      join(compilaRpo, 'dominio.rpo'),
+      'RPO-COMPILA-DIVERGENTE-NOVO',
+    );
 
     // Força EBUSY só na cópia do compila; demais clones passam normalmente
     const origClone = (
-      service as unknown as { cloneFolder: (s: string, d: string) => Promise<void> }
+      service as unknown as {
+        cloneFolder: (s: string, d: string) => Promise<void>;
+      }
     ).cloneFolder.bind(service);
     const cloneSpy = jest
-      .spyOn(service as unknown as { cloneFolder: (s: string, d: string) => Promise<void> }, 'cloneFolder')
+      .spyOn(
+        service as unknown as {
+          cloneFolder: (s: string, d: string) => Promise<void>;
+        },
+        'cloneFolder',
+      )
       .mockImplementation((src: string, dest: string) => {
         if (dest.toLowerCase() === compilaRpo.toLowerCase()) {
           return Promise.reject(new Error('EBUSY simulado'));
@@ -379,7 +392,10 @@ describe('RpoDeployService', () => {
     // Compila no mesmo serviço da produção (ambiente-irmão, mesmo processo)
     settings.set(
       'rpo.ENV1',
-      JSON.stringify({ ...buildConfigObject(realBase), compilaService: 'prodsvc' }),
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        compilaService: 'prodsvc',
+      }),
     );
     const deployed = await service.deploy(
       'ENV1',
@@ -390,7 +406,10 @@ describe('RpoDeployService', () => {
     expect(deployed.ok).toBe(true);
 
     const compilaRpo = join(realBase, 'compila', 'rpo');
-    writeFileSync(join(compilaRpo, 'dominio.rpo'), 'RPO-COMPILA-DIVERGENTE-NOVO');
+    writeFileSync(
+      join(compilaRpo, 'dominio.rpo'),
+      'RPO-COMPILA-DIVERGENTE-NOVO',
+    );
 
     const rolled = await service.rollback('ENV1', deployed.stamp!);
 
@@ -846,6 +865,137 @@ describe('RpoDeployService', () => {
     );
     expect(discovery.divergent).toBe(false);
     expect(discovery.ok).toBe(true);
+  });
+
+  it('discover ignora arquivos mortos fora do RpoCustom (custom_old.rpo extra nao diverge)', async () => {
+    const realBase = join(base, 'protheus-test');
+    const folderA = join(realBase, 'prod', 'rpo');
+    const folderB = join(base, 'protheus-test-dead', 'prod', 'rpo');
+    const iniA = join(base, 'protheus-test-dead', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-dead', 'b', 'appserver.ini');
+    mkdirSync(folderB, { recursive: true });
+    mkdirSync(join(base, 'protheus-test-dead', 'a'), { recursive: true });
+    mkdirSync(join(base, 'protheus-test-dead', 'b'), { recursive: true });
+    // Efetivo identico nos dois lados; morto so no principal.
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(join(folderB, 'custom.rpo'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(join(folderA, 'custom_old.rpo'), 'RESTO-MORTO-DIFERENTE');
+    writeFileSync(join(folderA, 'tttm120.rpo'), 'OUTRO-RESTO');
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        folderA +
+        '\r\nRpoCustom=' +
+        join(folderA, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        folderB +
+        '\r\nRpoCustom=' +
+        join(folderB, 'custom.rpo') +
+        '\r\n',
+    );
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.divergent).toBe(false);
+    expect(discovery.ok).toBe(true);
+    expect(discovery.distinct[0].hash).toBe(discovery.distinct[1].hash);
+    expect(discovery.distinct[0].fallback).toBe(false);
+    expect(discovery.distinct[0].files).toEqual(['custom.rpo']);
+  });
+
+  it('discover diverge quando o RpoCustom efetivo tem conteudo diferente (com detalhe por arquivo)', async () => {
+    const folderA = join(base, 'protheus-test-diff', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-diff', 'b', 'rpo');
+    const iniA = join(base, 'protheus-test-diff', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-diff', 'b', 'appserver.ini');
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-VERSAO-A');
+    writeFileSync(join(folderB, 'custom.rpo'), 'RPO-VERSAO-B');
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        folderA +
+        '\r\nRpoCustom=' +
+        join(folderA, 'custom.rpo') +
+        '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        folderB +
+        '\r\nRpoCustom=' +
+        join(folderB, 'custom.rpo') +
+        '\r\n',
+    );
+    const realBase = join(base, 'protheus-test');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.divergent).toBe(true);
+    expect(discovery.ok).toBe(false);
+    const block = discovery.items.find((i) => i.level === 'block');
+    expect(block).toBeDefined();
+    expect(block!.message).toContain('Detalhe por arquivo');
+    expect(block!.message).toContain('custom.rpo');
+  });
+
+  it('discover usa fallback da pasta inteira sem RpoCustom legivel', async () => {
+    const folderA = join(base, 'protheus-test-fb', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-fb', 'b', 'rpo');
+    const iniA = join(base, 'protheus-test-fb', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-fb', 'b', 'appserver.ini');
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+    writeFileSync(join(folderA, 'dominio.rpo'), 'MESMO-CONTEUDO');
+    writeFileSync(join(folderB, 'dominio.rpo'), 'MESMO-CONTEUDO');
+    writeFileSync(
+      iniA,
+      '[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' + folderA + '\r\n',
+    );
+    writeFileSync(
+      iniB,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' + folderB + '\r\n',
+    );
+    const realBase = join(base, 'protheus-test');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB],
+      }),
+    );
+
+    const synced = await service.discover('ENV1');
+    expect(synced.distinct).toHaveLength(2);
+    expect(synced.divergent).toBe(false);
+    expect(synced.distinct[0].fallback).toBe(true);
+    expect(synced.distinct[0].files).toEqual([]);
+
+    // No fallback a pasta inteira conta: arquivo extra diverge como antes.
+    writeFileSync(join(folderA, 'custom_old.rpo'), 'RESTO-EXTRA');
+    const diverged = await service.discover('ENV1');
+    expect(diverged.divergent).toBe(true);
   });
 
   it('separateRpoEnvironments retorna [] quando tudo compartilha o mesmo SourcePath (cenário 1)', async () => {

@@ -71,6 +71,8 @@ export interface RpoImpact {
 export interface RpoSectionRef {
   name: string;
   folder: string;
+  /** Basenames dos arquivos de RPO efetivos (RpoCustom + SourcePath-arquivo). Vazio = fallback para pasta inteira. */
+  rpoFiles: string[];
 }
 
 export interface RpoIniRewrite {
@@ -153,6 +155,10 @@ export interface RpoDiscoveredFolder {
   folder: string;
   hash: string;
   inis: string[];
+  /** Arquivos efetivos usados no hash (vazio = fallback pasta inteira). */
+  files: string[];
+  /** true quando o hash cobriu a pasta inteira (sem RpoCustom legível ou arquivos ausentes). */
+  fallback: boolean;
 }
 
 /**
@@ -225,14 +231,74 @@ function isAllConnectionAttemptsFailed(output: string): boolean {
   );
 }
 
-function parseDetectedBuild(output: string): { build: string; secure: string } | null {
-  const m = /Appserver detected with build version:\s*([0-9A-Za-z._-]+)\s+(with|without)\s+secure connection/i.exec(
-    output,
-  );
+function parseDetectedBuild(
+  output: string,
+): { build: string; secure: string } | null {
+  const m =
+    /Appserver detected with build version:\s*([0-9A-Za-z._-]+)\s+(with|without)\s+secure connection/i.exec(
+      output,
+    );
   if (!m) return null;
   const build = m[1].trim();
   const secure = m[2].toLowerCase() === 'with' ? '1' : '0';
   return { build, secure };
+}
+
+/** Remove aspas externas ("..." ou '...') de um valor de INI. */
+function stripOuterQuotes(value: string): string {
+  const v = value.trim();
+  if (
+    (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+    (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+  ) {
+    return v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+/** Basename tolerante a separador Windows/posix (o .ini pode misturar). */
+function basenameOfRpoPath(value: string): string {
+  const parts = value.split(/[\\/]/);
+  return parts[parts.length - 1]?.trim() ?? value.trim();
+}
+
+/** Dirname tolerante a separador Windows/posix. */
+function dirnameOfRpoPath(value: string): string {
+  const idx = Math.max(value.lastIndexOf('\\'), value.lastIndexOf('/'));
+  if (idx <= 0) return value;
+  const dir = value.slice(0, idx).trim();
+  return dir || value;
+}
+
+/**
+ * Divide SourcePath + RpoCustom nos arquivos de RPO efetivos.
+ * - SourcePath apontando para arquivo (.rpo) vira pasta + arquivo.
+ * - RpoCustom (caminho ou nome) contribui com seu basename.
+ * Comparação case-insensitive na dedup; preserva o nome original.
+ */
+function splitSourceAndRpoFiles(
+  sourceValue: string,
+  customValue: string,
+): { folder: string; rpoFiles: string[] } {
+  const files: string[] = [];
+  const seen = new Set<string>();
+  const push = (name: string) => {
+    const base = basenameOfRpoPath(name).trim();
+    if (!base) return;
+    const lower = base.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    files.push(base);
+  };
+  const sourceBase = basenameOfRpoPath(sourceValue);
+  if (sourceBase.toLowerCase().endsWith('.rpo')) {
+    const folder = dirnameOfRpoPath(sourceValue);
+    push(sourceBase);
+    if (customValue) push(customValue);
+    return { folder, rpoFiles: files };
+  }
+  if (customValue) push(customValue);
+  return { folder: sourceValue, rpoFiles: files };
 }
 
 @Injectable()
@@ -368,8 +434,20 @@ export class RpoDeployService {
       const prod = await this.resolveProd(cfg);
       const prodPrimary = prod[0]?.sections[0];
       if (!prodPrimary) return { needsConfirmation: false };
-      const productionHash = await this.hashFolder(prodPrimary.folder);
-      const compilaHash = await this.hashFolder(compila.folder);
+      const productionHash = (
+        await this.hashEffectiveRpo(
+          prodPrimary.folder,
+          prodPrimary.rpoFiles,
+          'clone-preview/producao',
+        )
+      ).hash;
+      const compilaHash = (
+        await this.hashEffectiveRpo(
+          compila.folder,
+          compila.rpoFiles,
+          'clone-preview/compila',
+        )
+      ).hash;
       const needsConfirmation = compilaHash !== productionHash;
       if (needsConfirmation) {
         return {
@@ -484,9 +562,7 @@ export class RpoDeployService {
    * principal). Normalizadas para comparação case-insensitive. Usado para
    * marcar qual versão do histórico está ativa agora.
    */
-  async getPrincipalActiveFolders(
-    environmentId: string,
-  ): Promise<Set<string>> {
+  async getPrincipalActiveFolders(environmentId: string): Promise<Set<string>> {
     const out = new Set<string>();
     const cfg = this.getConfig(environmentId);
     if (!cfg || !cfg.prodInis.length) return out;
@@ -571,9 +647,25 @@ export class RpoDeployService {
         (k) => k.toLowerCase() === 'sourcepath',
       );
       if (keyName && typeof sectionRec[keyName] === 'string') {
-        const value = sectionRec[keyName];
-        if (value.trim()) {
-          result.push({ name, folder: value.trim() });
+        const rawValue = String(sectionRec[keyName]);
+        if (rawValue.trim()) {
+          const sourceValue = stripOuterQuotes(rawValue.trim());
+          if (!sourceValue) continue;
+          const customKey = Object.keys(sectionRec).find(
+            (k) => k.toLowerCase() === 'rpocustom',
+          );
+          const customRaw =
+            customKey && typeof sectionRec[customKey] === 'string'
+              ? String(sectionRec[customKey])
+              : '';
+          const customValue = customRaw.trim()
+            ? stripOuterQuotes(customRaw.trim())
+            : '';
+          const { folder, rpoFiles } = splitSourceAndRpoFiles(
+            sourceValue,
+            customValue,
+          );
+          result.push({ name, folder, rpoFiles });
         }
       }
     }
@@ -985,6 +1077,190 @@ export class RpoDeployService {
     return `${hash.digest('hex')}:${parts.join('|')}`;
   }
 
+  /**
+   * Hasheia SÓ os arquivos de RPO efetivos (mesmo esquema nome+conteúdo do
+   * hashFolder). Arquivos ausentes são ignorados (com warn do chamador).
+   */
+  private async hashRpoFiles(folder: string, files: string[]): Promise<string> {
+    const hash = createHash('sha256');
+    const parts: string[] = [];
+    const ordered = [...files].sort((a, b) =>
+      a.toLowerCase().localeCompare(b.toLowerCase()),
+    );
+    for (const name of ordered) {
+      let data: Buffer;
+      try {
+        data = await readFile(join(folder, name));
+      } catch {
+        continue;
+      }
+      hash.update(name);
+      hash.update(data);
+      parts.push(`${name}:${data.length}`);
+    }
+    parts.sort();
+    return `${hash.digest('hex')}:${parts.join('|')}`;
+  }
+
+  /**
+   * Hash efetivo do RPO: só os arquivos referenciados (RpoCustom /
+   * SourcePath-arquivo). Fallback seguro para a pasta inteira quando não há
+   * nomes legíveis ou nenhum dos arquivos existe em disco.
+   */
+  private async hashEffectiveRpo(
+    folder: string,
+    files: string[],
+    context: string,
+  ): Promise<{ hash: string; fallback: boolean }> {
+    const listed = (files ?? []).map((f) => f.trim()).filter(Boolean);
+    if (listed.length > 0) {
+      const existing = listed.filter((f) =>
+        existsSync(join(folder, basenameOfRpoPath(f))),
+      );
+      if (existing.length > 0) {
+        const normalized = existing.map((f) => basenameOfRpoPath(f));
+        if (existing.length < listed.length) {
+          const missing = listed.filter(
+            (f) =>
+              !existing.some(
+                (e) =>
+                  basenameOfRpoPath(e).toLowerCase() ===
+                  basenameOfRpoPath(f).toLowerCase(),
+              ),
+          );
+          this.logger.warn(
+            `Arquivos de RPO ausentes em "${folder}" (${context}): ${missing.join(', ')} — hash só com os existentes.`,
+          );
+        }
+        return {
+          hash: await this.hashRpoFiles(folder, normalized),
+          fallback: false,
+        };
+      }
+      this.logger.warn(
+        `Nenhum arquivo de RPO efetivo encontrado em "${folder}" (${context}: ${listed.join(', ')}) — usando hash da pasta inteira como fallback.`,
+      );
+      return { hash: await this.hashFolder(folder), fallback: true };
+    }
+    this.logger.warn(
+      `Seção sem RpoCustom legível para "${folder}" (${context}) — usando hash da pasta inteira como fallback.`,
+    );
+    return { hash: await this.hashFolder(folder), fallback: true };
+  }
+
+  /**
+   * Hashes por arquivo para a mensagem de divergência (só efetivos, ou pasta
+   * inteira no fallback). Chave = nome relativo em minúsculas para comparar
+   * pastas distintas.
+   */
+  private async rpoFileHashes(
+    folder: string,
+    files: string[],
+  ): Promise<Map<string, { name: string; hash: string }>> {
+    const out = new Map<string, { name: string; hash: string }>();
+    const listed = (files ?? []).map((f) => f.trim()).filter(Boolean);
+    const effective = listed
+      .map((f) => basenameOfRpoPath(f))
+      .filter((f) => existsSync(join(folder, f)));
+    if (effective.length > 0) {
+      for (const name of effective) {
+        try {
+          const data = await readFile(join(folder, name));
+          const h = createHash('sha256').update(data).digest('hex');
+          out.set(name.toLowerCase(), { name, hash: h });
+        } catch {
+          continue;
+        }
+      }
+      return out;
+    }
+    // Fallback: todos os arquivos da pasta (recursivo, relativo à pasta).
+    const pending: Array<{ dir: string; rel: string }> = [
+      { dir: folder, rel: '' },
+    ];
+    while (pending.length > 0) {
+      const { dir, rel } = pending.pop()!;
+      let entries: Dirent[];
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name);
+        const relName = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          pending.push({ dir: full, rel: relName });
+        } else {
+          try {
+            const data = await readFile(full);
+            const h = createHash('sha256').update(data).digest('hex');
+            out.set(relName.toLowerCase(), { name: relName, hash: h });
+          } catch {
+            continue;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Detalhe por arquivo da divergência, para o operador ver na hora se é
+   * resto (arquivo morto fora dos efetivos nem aparece aqui) ou RPO real:
+   * `custom.rpo: "pastaA"=a1b2c3d4… vs "pastaB"=e5f6…; outro.rpo: ...`.
+   * Pastas em fallback (sem RpoCustom) têm os arquivos marcados.
+   */
+  private async describeRpoDivergence(
+    distinct: RpoDiscoveredFolder[],
+  ): Promise<string> {
+    try {
+      const perFolder: Array<{
+        folder: string;
+        files: string[];
+        fallback: boolean;
+        hashes: Map<string, { name: string; hash: string }>;
+      }> = [];
+      for (const d of distinct) {
+        perFolder.push({
+          folder: d.folder,
+          files: d.files,
+          fallback: d.fallback,
+          hashes: await this.rpoFileHashes(d.folder, d.files),
+        });
+      }
+      const allKeys = new Set<string>();
+      const displayName = new Map<string, string>();
+      for (const pf of perFolder) {
+        for (const [key, info] of pf.hashes) {
+          allKeys.add(key);
+          if (!displayName.has(key)) displayName.set(key, info.name);
+        }
+      }
+      if (allKeys.size === 0) {
+        return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
+      }
+      const parts: string[] = [];
+      for (const key of [...allKeys].sort()) {
+        const name = displayName.get(key) ?? key;
+        const cells = perFolder.map((pf) => {
+          const hit = pf.hashes.get(key);
+          const short = hit ? `${hit.hash.slice(0, 8)}…` : 'AUSENTE';
+          const flag = pf.fallback ? ' (pasta inteira)' : '';
+          return `"${pf.folder}"${flag}=${short}`;
+        });
+        const unique = new Set(
+          perFolder.map((pf) => pf.hashes.get(key)?.hash ?? 'AUSENTE'),
+        );
+        const marker = unique.size > 1 ? ' [DIFERE]' : '';
+        parts.push(`${name}: ${cells.join(' vs ')}${marker}`);
+      }
+      return `Detalhe por arquivo: ${parts.join('; ')}.`;
+    } catch {
+      return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
+    }
+  }
+
   private async cloneFolder(source: string, dest: string): Promise<void> {
     await mkdir(dest, { recursive: true });
     await cp(source, dest, { recursive: true, force: true });
@@ -1377,7 +1653,10 @@ export class RpoDeployService {
     }
 
     const items: RpoCheckItem[] = [];
-    const byFolder = new Map<string, Set<string>>();
+    const byFolder = new Map<
+      string,
+      { inis: Set<string>; files: Map<string, string> }
+    >();
     for (const rawIni of cfg.prodInis) {
       const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       try {
@@ -1400,10 +1679,18 @@ export class RpoDeployService {
           continue;
         }
         for (const s of sections) {
-          if (!byFolder.has(s.folder)) {
-            byFolder.set(s.folder, new Set());
+          let entry = byFolder.get(s.folder);
+          if (!entry) {
+            entry = { inis: new Set(), files: new Map() };
+            byFolder.set(s.folder, entry);
           }
-          byFolder.get(s.folder)!.add(iniPath + (env ? `::${env}` : ''));
+          entry.inis.add(iniPath + (env ? `::${env}` : ''));
+          for (const f of s.rpoFiles ?? []) {
+            const base = basenameOfRpoPath(f);
+            if (!base) continue;
+            const lower = base.toLowerCase();
+            if (!entry.files.has(lower)) entry.files.set(lower, base);
+          }
         }
       } catch {
         items.push({
@@ -1414,11 +1701,21 @@ export class RpoDeployService {
     }
 
     const distinct: RpoDiscoveredFolder[] = [];
-    for (const [folder, iniSet] of byFolder) {
+    for (const [folder, entry] of byFolder) {
+      const files = [...entry.files.values()].sort((a, b) =>
+        a.toLowerCase().localeCompare(b.toLowerCase()),
+      );
+      const { hash, fallback } = await this.hashEffectiveRpo(
+        folder,
+        files,
+        'discover/producao',
+      );
       distinct.push({
         folder,
-        hash: await this.hashFolder(folder),
-        inis: [...iniSet],
+        hash,
+        inis: [...entry.inis],
+        files,
+        fallback,
       });
     }
 
@@ -1432,7 +1729,7 @@ export class RpoDeployService {
     } else if (divergent) {
       items.push({
         level: 'block',
-        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar.`,
+        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar. ${await this.describeRpoDivergence(distinct)}`,
       });
     } else {
       items.push({
@@ -1739,7 +2036,7 @@ export class RpoDeployService {
             stderr: msg,
             isOutdatedWarn: false,
             error: msg,
-          } as unknown as typeof patchValidate;
+          };
           return {
             ok: false,
             configured: true,
@@ -1749,14 +2046,7 @@ export class RpoDeployService {
             check,
             discovery,
             separateRpos,
-            patchValidate: patchValidate as unknown as {
-              ok: boolean;
-              exitCode: number;
-              stdout: string;
-              stderr: string;
-              isOutdatedWarn: boolean;
-              error?: string;
-            },
+            patchValidate: patchValidate,
           };
         }
       }
@@ -1764,7 +2054,13 @@ export class RpoDeployService {
         const actions = this.resolvePatchActions(cfg, normalizedPaths);
         const compila = await this.resolveCompila(cfg);
         const server = await this.resolveCompilaServer(cfg);
-        const result = await this.runAdvplsWithCache(cfg, server, compila.sectionName, actions.validate, normalizedPaths);
+        const result = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compila.sectionName,
+          actions.validate,
+          normalizedPaths,
+        );
         const output = `${result.stdout}\n${result.stderr}`;
         const isOutdated = /older than RPO|outdated sources/i.test(output);
         if (result.exitCode === 0) {
@@ -1774,7 +2070,7 @@ export class RpoDeployService {
             stdout: result.stdout,
             stderr: result.stderr,
             isOutdatedWarn: false,
-          } as unknown as typeof patchValidate;
+          };
         } else if (isOutdated) {
           const warnMsg =
             'O patch contém fontes/recursos mais antigos que o RPO (outdated/older than RPO). A validação não é bloqueante nesse caso — o patchApply aplicará apenas os recursos novos ou todos se "Aplicar fontes antigas" estiver marcado.';
@@ -1788,7 +2084,7 @@ export class RpoDeployService {
             stderr: result.stderr,
             isOutdatedWarn: true,
             error: warnMsg,
-          } as unknown as typeof patchValidate;
+          };
         } else {
           const timedOut = isTimeoutOutput(output);
           const isConnExhausted = isAllConnectionAttemptsFailed(output);
@@ -1797,7 +2093,10 @@ export class RpoDeployService {
           let msg: string;
           if (timedOut) {
             msg = `patchValidate interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`;
-          } else if (isConnExhausted || (isConnFailure && toSignedExitCode(result.exitCode) === -1)) {
+          } else if (
+            isConnExhausted ||
+            (isConnFailure && toSignedExitCode(result.exitCode) === -1)
+          ) {
             msg = FRIENDLY_CONNECTION_MSG;
           } else {
             msg = `patchValidate falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`;
@@ -1812,7 +2111,7 @@ export class RpoDeployService {
             stderr: result.stderr,
             isOutdatedWarn: false,
             error: msg,
-          } as unknown as typeof patchValidate;
+          };
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -1826,7 +2125,7 @@ export class RpoDeployService {
           stderr: msg,
           isOutdatedWarn: false,
           error: msg,
-        } as unknown as typeof patchValidate;
+        };
       }
     }
 
@@ -1869,6 +2168,7 @@ export class RpoDeployService {
     ini: string;
     folder: string;
     sectionName: string;
+    rpoFiles: string[];
   }> {
     if (!cfg.compilaIni) {
       throw new Error('Configure o caminho do ini do compila.');
@@ -1894,6 +2194,7 @@ export class RpoDeployService {
           ini: cfg.compilaIni,
           folder: matched.folder,
           sectionName: matched.name,
+          rpoFiles: matched.rpoFiles,
         };
       }
       this.logger.warn(
@@ -1905,6 +2206,7 @@ export class RpoDeployService {
         ini: cfg.compilaIni,
         folder: sections[0].folder,
         sectionName: sections[0].name,
+        rpoFiles: sections[0].rpoFiles,
       };
     }
     const appEnv = file.get('General', 'App_Environment')?.trim();
@@ -1917,6 +2219,7 @@ export class RpoDeployService {
           ini: cfg.compilaIni,
           folder: matched.folder,
           sectionName: matched.name,
+          rpoFiles: matched.rpoFiles,
         };
       }
       this.logger.warn(
@@ -1932,6 +2235,7 @@ export class RpoDeployService {
       ini: cfg.compilaIni,
       folder: first.folder,
       sectionName: first.name,
+      rpoFiles: first.rpoFiles,
     };
   }
 
@@ -2249,7 +2553,8 @@ export class RpoDeployService {
     try {
       const parsed = JSON.parse(raw) as { build?: unknown; secure?: unknown };
       const build = typeof parsed.build === 'string' ? parsed.build.trim() : '';
-      const secure = typeof parsed.secure === 'string' ? parsed.secure.trim() : '';
+      const secure =
+        typeof parsed.secure === 'string' ? parsed.secure.trim() : '';
       if (!build || (secure !== '0' && secure !== '1')) return null;
       return { build, secure };
     } catch {
@@ -2264,8 +2569,13 @@ export class RpoDeployService {
     secure: string,
   ): void {
     const key = this.advplsCacheKey(cfg, server);
-    this.settings.set(key, JSON.stringify({ build, secure, updatedAt: new Date().toISOString() }));
-    this.logger.log(`Cache advpls salvo ${key}: build=${build} secure=${secure}`);
+    this.settings.set(
+      key,
+      JSON.stringify({ build, secure, updatedAt: new Date().toISOString() }),
+    );
+    this.logger.log(
+      `Cache advpls salvo ${key}: build=${build} secure=${secure}`,
+    );
   }
 
   private clearCachedAdvplsConnection(cfg: RpoConfig, server: string): void {
@@ -2283,20 +2593,34 @@ export class RpoDeployService {
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     const cached = this.getCachedAdvplsConnection(cfg, server);
     if (cached) {
-      const scriptCached = this.buildScript(cfg, action, server, environmentName, patchPaths, cached.build, cached.secure);
-      this.logger.log(`advpls cache hit ${cached.build} secure=${cached.secure} -> tentando caminho rápido`);
+      const scriptCached = this.buildScript(
+        cfg,
+        action,
+        server,
+        environmentName,
+        patchPaths,
+        cached.build,
+        cached.secure,
+      );
+      this.logger.log(
+        `advpls cache hit ${cached.build} secure=${cached.secure} -> tentando caminho rápido`,
+      );
       const start = Date.now();
       const result = await this.runAdvpls(cfg, scriptCached, onOutput);
       const elapsed = Date.now() - start;
       if (result.exitCode === 0) {
-        this.logger.log(`advpls cache hit OK (${elapsed}ms) build=${cached.build} secure=${cached.secure}`);
+        this.logger.log(
+          `advpls cache hit OK (${elapsed}ms) build=${cached.build} secure=${cached.secure}`,
+        );
         return result;
       }
       const out = `${result.stdout}\n${result.stderr}`;
       const isConn = isConnectionFailureOutput(out);
       const isExhausted = isAllConnectionAttemptsFailed(out);
       if (!isConn && !isExhausted) {
-        this.logger.log(`advpls cache hit falhou por motivo não-conexão (exit ${formatExitCode(result.exitCode)}), sem fallback`);
+        this.logger.log(
+          `advpls cache hit falhou por motivo não-conexão (exit ${formatExitCode(result.exitCode)}), sem fallback`,
+        );
         return result;
       }
       this.logger.warn(
@@ -2305,20 +2629,41 @@ export class RpoDeployService {
     } else {
       this.logger.log('advpls cache miss -> negociação AUTO');
     }
-    const scriptAuto = this.buildScript(cfg, action, server, environmentName, patchPaths, 'AUTO', '0');
+    const scriptAuto = this.buildScript(
+      cfg,
+      action,
+      server,
+      environmentName,
+      patchPaths,
+      'AUTO',
+      '0',
+    );
     const startAuto = Date.now();
     const resultAuto = await this.runAdvpls(cfg, scriptAuto, onOutput);
     const elapsedAuto = Date.now() - startAuto;
     if (resultAuto.exitCode === 0) {
-      const detected = parseDetectedBuild(`${resultAuto.stdout}\n${resultAuto.stderr}`);
+      const detected = parseDetectedBuild(
+        `${resultAuto.stdout}\n${resultAuto.stderr}`,
+      );
       if (detected) {
-        this.setCachedAdvplsConnection(cfg, server, detected.build, detected.secure);
-        this.logger.log(`advpls cache atualizado via AUTO (${elapsedAuto}ms): ${detected.build} secure=${detected.secure}`);
+        this.setCachedAdvplsConnection(
+          cfg,
+          server,
+          detected.build,
+          detected.secure,
+        );
+        this.logger.log(
+          `advpls cache atualizado via AUTO (${elapsedAuto}ms): ${detected.build} secure=${detected.secure}`,
+        );
       } else {
-        this.logger.log(`advpls AUTO OK mas sem linha de detecção de build (${elapsedAuto}ms)`);
+        this.logger.log(
+          `advpls AUTO OK mas sem linha de detecção de build (${elapsedAuto}ms)`,
+        );
       }
     } else {
-      this.logger.warn(`advpls AUTO falhou (exit ${formatExitCode(resultAuto.exitCode)}, ${elapsedAuto}ms)`);
+      this.logger.warn(
+        `advpls AUTO falhou (exit ${formatExitCode(resultAuto.exitCode)}, ${elapsedAuto}ms)`,
+      );
     }
     return resultAuto;
   }
@@ -2672,7 +3017,11 @@ export class RpoDeployService {
         return { ok: false, error: message, check, stamp };
       }
       if (discovery.divergent) {
+        const blockDetail = discovery.items.find(
+          (i) => i.level === 'block',
+        )?.message;
         const message =
+          blockDetail ??
           'Divergência detectada: os RPOs ativos nos caminhos distintos NÃO estão sincronizados entre si. Corrija antes de aplicar.';
         await progress(`ERRO: ${message}`);
         this.logger.error(
@@ -2698,6 +3047,7 @@ export class RpoDeployService {
       const primaryProdIni = this.getPrimaryProdIni(cfg);
       // prodPrimary como referência para hash da produção (conteúdo do principal)
       let prodPrimaryFolder = prod[0]?.sections[0]?.folder;
+      let prodPrimaryFiles: string[] = prod[0]?.sections[0]?.rpoFiles ?? [];
       if (primaryProdIni) {
         const { ini: primIni, env: primEnv } =
           parseProdIniEntry(primaryProdIni);
@@ -2723,13 +3073,22 @@ export class RpoDeployService {
             const sel = this.selectSections(primSections, environmentId);
             if (sel.length) primSections = sel;
           }
-          if (primSections.length) prodPrimaryFolder = primSections[0].folder;
+          if (primSections.length) {
+            prodPrimaryFolder = primSections[0].folder;
+            prodPrimaryFiles = primSections[0].rpoFiles ?? [];
+          }
         }
       }
       if (!prodPrimaryFolder) {
         throw new Error('Nenhum appserver principal com RPO configurado.');
       }
-      const productionHash = await this.hashFolder(prodPrimaryFolder);
+      const productionHash = (
+        await this.hashEffectiveRpo(
+          prodPrimaryFolder,
+          prodPrimaryFiles,
+          'deploy/producao',
+        )
+      ).hash;
       const server = await this.resolveCompilaServer(cfg);
       const actions = this.resolvePatchActions(cfg, patchPaths);
 
@@ -2797,7 +3156,8 @@ export class RpoDeployService {
         auth = attemptAuth;
         if (auth.exitCode === 0) break;
         const out = `${auth.stdout}\n${auth.stderr}`;
-        const isConnError = isConnectionFailureOutput(out) || isAllConnectionAttemptsFailed(out);
+        const isConnError =
+          isConnectionFailureOutput(out) || isAllConnectionAttemptsFailed(out);
         if (!isConnError || authAttempts >= maxAuthAttempts) break;
         connFailures++;
         if (connFailures >= maxConnFailures) {
@@ -2832,10 +3192,20 @@ export class RpoDeployService {
             result: 'failure',
             detail: { reason: message, rolledBack: false },
           });
-          await this.notify.notify(environmentId, 'rpo.deploy', false, `Falha no deploy: ${message}`);
+          await this.notify.notify(
+            environmentId,
+            'rpo.deploy',
+            false,
+            `Falha no deploy: ${message}`,
+          );
           return { ok: false, error: message, log: rawOut, check, stamp };
         }
-        if (auth && (isAllConnectionAttemptsFailed(rawOut) || (isConnectionFailureOutput(rawOut) && toSignedExitCode(auth.exitCode) === -1))) {
+        if (
+          auth &&
+          (isAllConnectionAttemptsFailed(rawOut) ||
+            (isConnectionFailureOutput(rawOut) &&
+              toSignedExitCode(auth.exitCode) === -1))
+        ) {
           const message = FRIENDLY_CONNECTION_MSG;
           await progress(`ERRO: ${message}`);
           if (auth) await progress(rawOut.trim());
@@ -2846,7 +3216,12 @@ export class RpoDeployService {
             result: 'failure',
             detail: { reason: message, rolledBack: false },
           });
-          await this.notify.notify(environmentId, 'rpo.deploy', false, `Falha no deploy: ${message}`);
+          await this.notify.notify(
+            environmentId,
+            'rpo.deploy',
+            false,
+            `Falha no deploy: ${message}`,
+          );
           return { ok: false, error: message, log: rawOut, check, stamp };
         }
         const exitCode = formatExitCode(auth?.exitCode ?? 1);
@@ -2882,7 +3257,13 @@ export class RpoDeployService {
       // da produção antes de aplicar), mas o usuário decide: a UI pergunta
       // "Atualizar o compila? Sim/Não" e reenvia com confirmCloneCompila=true.
       const compilaServiceName = cfg.compilaService?.trim();
-      const compilaHash = await this.hashFolder(compilaSection.folder);
+      const compilaHash = (
+        await this.hashEffectiveRpo(
+          compilaSection.folder,
+          compilaSection.rpoFiles,
+          'deploy/compila',
+        )
+      ).hash;
       const compilaSynced = compilaHash === productionHash;
       if (compilaSynced) {
         await progress(
@@ -2981,7 +3362,11 @@ export class RpoDeployService {
               stamp,
             };
           }
-          if (isAllConnectionAttemptsFailed(validateOutput) || (isConnectionFailureOutput(validateOutput) && toSignedExitCode(validate.exitCode) === -1)) {
+          if (
+            isAllConnectionAttemptsFailed(validateOutput) ||
+            (isConnectionFailureOutput(validateOutput) &&
+              toSignedExitCode(validate.exitCode) === -1)
+          ) {
             const cMsg = FRIENDLY_CONNECTION_MSG;
             await progress(`ERRO: ${cMsg}`);
             await progress(validateOutput.trim());
@@ -3032,7 +3417,11 @@ export class RpoDeployService {
             stamp,
           };
         }
-        if (isAllConnectionAttemptsFailed(appliedOutput) || (isConnectionFailureOutput(appliedOutput) && toSignedExitCode(applied.exitCode) === -1)) {
+        if (
+          isAllConnectionAttemptsFailed(appliedOutput) ||
+          (isConnectionFailureOutput(appliedOutput) &&
+            toSignedExitCode(applied.exitCode) === -1)
+        ) {
           const cMsg = FRIENDLY_CONNECTION_MSG;
           await progress(`ERRO: ${cMsg}`);
           await progress(appliedOutput.trim());
@@ -3068,7 +3457,13 @@ export class RpoDeployService {
         );
       }
 
-      const compilaHashAfter = await this.hashFolder(compilaSection.folder);
+      const compilaHashAfter = (
+        await this.hashEffectiveRpo(
+          compilaSection.folder,
+          compilaSection.rpoFiles,
+          'deploy/compila-apos-patch',
+        )
+      ).hash;
 
       // Diferenciação Principal / Secundários:
       // - Principal: pasta nova versionada com timestamp (histórico).
@@ -3324,11 +3719,33 @@ export class RpoDeployService {
       // Segunda fase: sobrescrita de Secundários separados (com backup para rollback atômico)
       for (const pending of pendingSecondaries) {
         const { entry: pEntry, targets, svc: secondarySvc } = pending;
-        // Checagem de divergência antes de sobrescrever
+        // Checagem de divergência antes de sobrescrever (só arquivos efetivos)
         for (const s of targets) {
-          const currentHash = await this.hashFolder(s.folder);
+          const currentHash = (
+            await this.hashEffectiveRpo(
+              s.folder,
+              s.rpoFiles ?? [],
+              `deploy/secundario-${s.name}`,
+            )
+          ).hash;
           if (currentHash !== productionHash) {
-            const message = `Divergência detectada antes de sobrescrever o secundário "${pEntry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar.`;
+            const detail = await this.describeRpoDivergence([
+              {
+                folder: prodPrimaryFolder,
+                hash: productionHash,
+                inis: [],
+                files: prodPrimaryFiles,
+                fallback: prodPrimaryFiles.length === 0,
+              },
+              {
+                folder: s.folder,
+                hash: currentHash,
+                inis: [],
+                files: s.rpoFiles ?? [],
+                fallback: (s.rpoFiles ?? []).length === 0,
+              },
+            ]);
+            const message = `Divergência detectada antes de sobrescrever o secundário "${pEntry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar. ${detail}`;
             return await failAtomic(message);
           }
         }
@@ -4120,7 +4537,11 @@ export class RpoDeployService {
                 `Pasta de RPO "${fallback}" não existe mais (rollback físico indisponível).`,
               );
             }
-            rewriteTargets.push({ name: sec.name, folder: fallback });
+            rewriteTargets.push({
+              name: sec.name,
+              folder: fallback,
+              rpoFiles: sec.rpoFiles ?? [],
+            });
           }
           pending.push({ iniPath, rewriteTargets });
         }
@@ -4247,6 +4668,7 @@ export class RpoDeployService {
         const sections: RpoSectionRef[] = iniState.sections.map((s) => ({
           name: s.name,
           folder: s.newFolder,
+          rpoFiles: [],
         }));
         const rewritten = await this.rewriteIniAtomic(iniState.ini, sections);
         if (!rewritten) {
@@ -4521,13 +4943,10 @@ function defaultAdvplsRunner(
     let stdout = '';
     let stderr = '';
     let killedByTimeout = false;
-    const timer = setTimeout(
-      () => {
-        killedByTimeout = true;
-        child.kill();
-      },
-      ADVPLS_TIMEOUT_MS,
-    );
+    const timer = setTimeout(() => {
+      killedByTimeout = true;
+      child.kill();
+    }, ADVPLS_TIMEOUT_MS);
     const child = spawn(command, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
