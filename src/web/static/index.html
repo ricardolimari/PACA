@@ -1026,6 +1026,28 @@
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
           <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
         </div>
+
+        <div class="config-section">
+          <h3>Comparador de fontes <span class="h3-note">— por hashes SHA-256 do último deploy</span></h3>
+          <p class="field-hint">Compare arquivos-fonte (.prw, .tlpp, .prx, .ch) com os aplicados no último deploy do ambiente ativo. Sem inspeção do binário .rpo — só hashes.</p>
+          <div id="cmp-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste os fontes aqui ou clique para selecionar">
+            <input type="file" id="cmp-files" class="sr-file-input" multiple accept=".prw,.tlpp,.prx,.ch,.apo" title="Selecione um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo)" />
+            <div class="dropzone-content" aria-hidden="true">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+              <span class="dropzone-text">Arraste os fontes aqui ou clique para selecionar</span>
+              <span class="dropzone-hint" style="white-space:nowrap;">.prw .tlpp .prx .ch .apo</span>
+              <span class="dropzone-hint-sub">um ou vários fontes</span>
+            </div>
+          </div>
+          <div class="dropzone-selected">
+            <div id="cmp-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          </div>
+          <div class="form-row">
+            <button id="cmp-run" data-require="operate">Comparar fontes</button>
+            <button id="cmp-last" class="ghost">Ver último resumo</button>
+          </div>
+          <div id="cmp-result" class="empty" aria-live="polite">Nenhuma comparação executada. Selecione fontes e clique em Comparar.</div>
+        </div>
       </section>
 
       <!-- ==================== Dicionário de dados (UPDDISTR) ==================== -->
@@ -5310,6 +5332,7 @@
           if (!rows.length) {
             el.className = 'empty';
             el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(fetchEnv) + '.';
+            void loadCompareLast(fetchEnv);
             return;
           }
           el.className = '';
@@ -5337,9 +5360,130 @@
               })
               .join('') +
             '</tbody></table>';
+          void loadCompareLast(fetchEnv);
         } catch (e) {
           el.className = 'empty';
           el.innerHTML = 'Erro ao carregar histórico: ' + escapeHtml(e.message);
+        }
+      }
+
+      /* ---------- Comparador de fontes ----------
+         Rotas exatas do backend (src/web/compare.controller.ts):
+         POST /api/compare/sources (multipart, campos "files" + "environmentId"),
+         GET /api/compare/last?environmentId=. Comparação por SHA-256 contra o
+         appliedSources do último manifest; sem base anterior, tudo é "new".
+         401/403 via wrapper global; viewer só consulta (botão Comparar exige
+         operate, último resumo é leitura). Sem toast: resultado visível na
+         tabela, erro via setStatus. */
+      async function cmpResolveEnv(forcedEnv) {
+        if (forcedEnv) return forcedEnv;
+        if (rpoEnv) return rpoEnv;
+        try {
+          const s = await fetch('/api/settings').then(r=>r.json());
+          if (s.lastRpoEnv) { rpoEnv = s.lastRpoEnv; return rpoEnv; }
+        } catch {}
+        return '';
+      }
+      function cmpShortSha(sha) {
+        const full = String(sha || '');
+        return '<span style="font-family:var(--font-mono);font-size:11px;" title="' + escapeHtml(full) + '">' + escapeHtml(full.slice(0, 8) + '…') + '</span>';
+      }
+      function cmpSize(size) {
+        const n = Number(size);
+        if (!Number.isFinite(n) || n < 0) return '—';
+        return n.toLocaleString('pt-BR') + ' bytes';
+      }
+      function cmpGroupPill(group) {
+        if (group === 'modified') return '<span class="pill warn">Modificado</span>';
+        if (group === 'unchanged') return '<span class="pill ok">Inalterado</span>';
+        if (group === 'applied') return '<span class="pill neutral">Aplicado</span>';
+        return '<span class="pill neutral">Novo</span>';
+      }
+      function cmpRows(group, list) {
+        return (list || []).map(function(s) {
+          return '<tr><td>' + cmpGroupPill(group) + '</td>' +
+            '<td style="font-family:var(--font-mono);font-size:11.5px;" title="' + escapeHtml(s.name || '') + '">' + escapeHtml(s.name || '') + '</td>' +
+            '<td style="color:var(--muted);font-size:11px;white-space:nowrap;">' + escapeHtml(cmpSize(s.size)) + '</td>' +
+            '<td>' + cmpShortSha(s.sha256) + '</td></tr>';
+        }).join('');
+      }
+      function cmpTotalsPills(counts) {
+        return '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;" role="status" aria-live="polite">' +
+          '<span class="pill neutral">' + (counts.new || 0) + ' novo(s)</span>' +
+          '<span class="pill warn">' + (counts.modified || 0) + ' modificado(s)</span>' +
+          '<span class="pill ok">' + (counts.unchanged || 0) + ' inalterado(s)</span></div>';
+      }
+      function cmpTable(groups) {
+        const body = groups.map(function(g) { return cmpRows(g.key, g.list); }).join('');
+        if (!body) return '';
+        return '<table class="sched"><thead><tr><th>Grupo</th><th>Fonte</th><th>Tamanho</th><th>SHA-256</th></tr></thead><tbody>' + body + '</tbody></table>';
+      }
+      async function loadCompareLast(forcedEnv) {
+        const el = $('cmp-result');
+        const env = await cmpResolveEnv(forcedEnv);
+        if (!env) {
+          el.className = 'empty';
+          el.textContent = 'Escanee ambientes e selecione o AppServer de compilação para ver o último resumo.';
+          return;
+        }
+        try {
+          const res = await fetch('/api/compare/last?environmentId=' + encodeURIComponent(env));
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha ao carregar');
+          const list = data.appliedSources || [];
+          if (!list.length) {
+            el.className = 'empty';
+            el.textContent = data.stamp
+              ? 'Último deploy (' + data.stamp + ') não tem fontes registradas (deploy anterior ao comparador).'
+              : 'Nenhum deploy com fontes registradas para ' + env + '.';
+            return;
+          }
+          el.className = '';
+          el.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;" role="status" aria-live="polite">' +
+            '<span class="pill neutral">' + list.length + ' fonte(s) no último deploy (' + escapeHtml(data.stamp || '') + ')</span></div>' +
+            cmpTable([{ key: 'applied', list: list }]);
+        } catch (e) {
+          el.className = 'empty';
+          el.textContent = 'Erro ao carregar último resumo: ' + (e.message || String(e));
+        }
+      }
+      async function runCompare() {
+        const input = $('cmp-files');
+        const files = input && input.files ? Array.from(input.files) : [];
+        if (!files.length) {
+          setStatus('Selecione pelo menos um fonte para comparar.', 'error');
+          return;
+        }
+        const env = await cmpResolveEnv();
+        if (!env) {
+          setStatus('Escanee ambientes e selecione o AppServer de compilação antes de comparar.', 'error');
+          return;
+        }
+        const el = $('cmp-result');
+        el.className = 'empty';
+        el.textContent = 'Comparando ' + files.length + ' arquivo(s) com o último deploy de ' + env + '…';
+        try {
+          const form = new FormData();
+          form.append('environmentId', env);
+          files.forEach(function(f) { form.append('files', f, f.name); });
+          const res = await fetch('/api/compare/sources', { method: 'POST', body: form });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha na comparação');
+          const counts = data.counts || { new: (data.new || []).length, modified: (data.modified || []).length, unchanged: (data.unchanged || []).length };
+          const warn = data.warning
+            ? '<div style="margin-bottom:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">' + escapeHtml(data.warning) + '</div>'
+            : '';
+          const table = cmpTable([
+            { key: 'new', list: data.new },
+            { key: 'modified', list: data.modified },
+            { key: 'unchanged', list: data.unchanged },
+          ]);
+          el.className = '';
+          el.innerHTML = warn + cmpTotalsPills(counts) + (table || '<div class="empty">Sem arquivos no resultado.</div>');
+        } catch (e) {
+          el.className = 'empty';
+          el.textContent = 'Erro ao comparar: ' + (e.message || String(e));
+          setStatus('Erro ao comparar fontes: ' + (e.message || String(e)), 'error');
         }
       }
 
@@ -6111,6 +6255,68 @@
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
+      $('cmp-run').addEventListener('click', () => void runCompare());
+      $('cmp-last').addEventListener('click', () => void loadCompareLast());
+      // Dropzone do comparador — mesmo visual do dropzone do patch (só lista nomes + contagem)
+      (() => {
+        const dz = $('cmp-dropzone');
+        const fileInput = $('cmp-files');
+        const nameEl = $('cmp-files-name');
+        function refreshName() {
+          if (!fileInput || !nameEl) return;
+          const files = Array.from(fileInput.files || []);
+          nameEl.textContent = '';
+          if (!files.length) {
+            nameEl.classList.add('is-empty');
+            nameEl.textContent = 'Nenhum arquivo selecionado';
+            if (dz) dz.classList.remove('has-files');
+            return;
+          }
+          nameEl.classList.remove('is-empty');
+          const count = document.createElement('span');
+          count.className = 'dropzone-count';
+          count.textContent = files.length === 1 ? '1 fonte selecionada' : files.length + ' fontes selecionadas';
+          nameEl.appendChild(count);
+          const ul = document.createElement('ul');
+          ul.className = 'dropzone-list';
+          files.forEach(function(f) {
+            const li = document.createElement('li');
+            li.className = 'dropzone-file';
+            const nm = document.createElement('span');
+            nm.className = 'fname';
+            nm.textContent = f.name;
+            nm.title = f.name;
+            li.appendChild(nm);
+            ul.appendChild(li);
+          });
+          nameEl.appendChild(ul);
+          if (dz) dz.classList.add('has-files');
+        }
+        if (fileInput) fileInput.addEventListener('change', refreshName);
+        if (!dz || !fileInput) return;
+        dz.addEventListener('click', function(e) {
+          if (e.target === fileInput) return;
+          fileInput.click();
+        });
+        dz.addEventListener('keydown', function(e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+        });
+        ['dragenter','dragover'].forEach(function(evt){
+          dz.addEventListener(evt, function(e){ e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
+        });
+        dz.addEventListener('dragleave', function(e){ if (!dz.contains(e.relatedTarget)) dz.classList.remove('dragover'); });
+        dz.addEventListener('drop', function(e){
+          e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
+          const dt = e.dataTransfer;
+          if (!dt || !dt.files || !dt.files.length) return;
+          try {
+            const transfer = new DataTransfer();
+            for (let i=0;i<dt.files.length;i++) transfer.items.add(dt.files[i]);
+            fileInput.files = transfer.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch { /* sem DataTransfer: mantém seleção atual */ }
+        });
+      })();
 
       /* ---------- Dicionário de dados (UPDDISTR) ---------- */
       $('dict-prepare').addEventListener('click', () => void dictPrepare());

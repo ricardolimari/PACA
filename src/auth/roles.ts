@@ -34,6 +34,7 @@
  * - GET /api/patch/inspect, /api/patch/backups
  * - GET /api/rpo/config, /detect, /impact, /check, /discover, /separate,
  *   /clone-preview, /deploy/status, /deploy/last-result, /log, /history
+ * - GET /api/compare/last
  * - GET /api/schedules
  * - GET /api/dictionary/status, /log, /last-result
  *
@@ -41,6 +42,7 @@
  * - POST /api/environments/scan, POST /api/environments/:serviço/start|stop|restart
  * - POST /api/patch/apply, POST /api/patch/restore
  * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
+ * - POST /api/compare/sources
  * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
  * - POST /api/schedules, DELETE /api/schedules/:id
  *

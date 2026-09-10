@@ -82,6 +82,24 @@ export interface RpoIniRewrite {
   sections: Array<{ name: string; oldFolder: string; newFolder: string }>;
 }
 
+/**
+ * Fonte aplicada num deploy, identificada por hash SHA-256 do conteúdo
+ * (sem introspecção do binário .rpo, formato proprietário). Para patch
+ * pronto (.ptm/.upd/.pak) há uma única entrada com o nome do próprio patch.
+ */
+export interface RpoAppliedSource {
+  name: string;
+  sha256: string;
+  size: number;
+}
+
+/** Resultado da comparação de fontes contra o último manifest do ambiente. */
+export interface RpoSourceComparison {
+  new: RpoAppliedSource[];
+  modified: RpoAppliedSource[];
+  unchanged: RpoAppliedSource[];
+}
+
 export interface RpoManifest {
   environmentId: string;
   stamp: string;
@@ -106,6 +124,12 @@ export interface RpoManifest {
   primaryProdIni?: string;
   /** Secundários com SourcePath diferente do principal que foram sobrescritos diretamente (sem pasta versionada). */
   secondaryOverwrites?: Array<{ ini: string; folder: string }>;
+  /**
+   * Fontes aplicados neste deploy ({name, sha256, size}). Opcional para
+   * compatibilidade: manifests antigos não têm o campo e o comparador os
+   * trata como "sem base anterior". Rollback/history ignoram o campo.
+   */
+  appliedSources?: RpoAppliedSource[];
 }
 
 export interface RpoDeployOptions {
@@ -1043,6 +1067,91 @@ export class RpoDeployService {
     const merged = [...byStamp.values()];
     merged.sort((a, b) => b.stamp.localeCompare(a.stamp));
     return merged;
+  }
+
+  /**
+   * Coleta os hashes SHA-256 dos arquivos aplicados ({name, sha256, size}).
+   * Para fontes, uma entrada por arquivo; para patch pronto (.ptm/.upd/.pak),
+   * uma única entrada com o hash do próprio patch. Best-effort: nunca lança,
+   * devolve [] quando nada legível for encontrado (deploy segue normal).
+   */
+  private async collectAppliedSources(
+    patchPaths: string[],
+  ): Promise<RpoAppliedSource[]> {
+    let normalized: { type: 'patch' | 'source'; files: string[] };
+    try {
+      normalized = this.normalizePatchFiles(patchPaths);
+    } catch {
+      return [];
+    }
+    const out: RpoAppliedSource[] = [];
+    for (const file of normalized.files) {
+      try {
+        const st = await stat(file);
+        if (!st.isFile()) continue;
+        const data = await readFile(file);
+        out.push({
+          name: basename(file),
+          sha256: createHash('sha256').update(data).digest('hex'),
+          size: data.length,
+        });
+      } catch {
+        /* arquivo sumiu no meio do deploy — ignora */
+      }
+    }
+    out.sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+    );
+    return out;
+  }
+
+  /**
+   * Fontes registrados no último manifest do ambiente (ordenação de
+   * listManifests: mais recente primeiro). Manifests antigos sem
+   * appliedSources devolvem lista vazia — o comparador trata como sem base.
+   */
+  async getLastAppliedSources(
+    environmentId: string,
+  ): Promise<{ stamp: string | null; appliedSources: RpoAppliedSource[] }> {
+    const manifests = await this.listManifests(environmentId);
+    const latest = manifests[0];
+    if (!latest) return { stamp: null, appliedSources: [] };
+    return {
+      stamp: latest.stamp,
+      appliedSources: [...(latest.manifest.appliedSources ?? [])],
+    };
+  }
+
+  /**
+   * Compara fontes recebidas contra o appliedSources do último manifest,
+   * por nome (case-insensitive) + SHA-256. Sem base anterior, tudo é "new".
+   */
+  async compareSourceHashes(
+    environmentId: string,
+    incoming: RpoAppliedSource[],
+  ): Promise<
+    RpoSourceComparison & { stamp: string | null; hasBaseline: boolean }
+  > {
+    const { stamp, appliedSources } =
+      await this.getLastAppliedSources(environmentId);
+    if (appliedSources.length === 0) {
+      return { stamp, hasBaseline: false, new: [...incoming], modified: [], unchanged: [] };
+    }
+    const base = new Map(
+      appliedSources.map((s) => [s.name.toLowerCase(), s]),
+    );
+    const result: RpoSourceComparison & {
+      stamp: string | null;
+      hasBaseline: boolean;
+    } = { stamp, hasBaseline: true, new: [], modified: [], unchanged: [] };
+    for (const inc of incoming) {
+      const prev = base.get(inc.name.toLowerCase());
+      if (!prev) result.new.push(inc);
+      else if (prev.sha256.toLowerCase() !== inc.sha256.toLowerCase())
+        result.modified.push(inc);
+      else result.unchanged.push(inc);
+    }
+    return result;
   }
 
   private async hashFolder(folder: string): Promise<string> {
@@ -3954,6 +4063,14 @@ export class RpoDeployService {
 
       // Leitura estática barata (só INI): sem netstat/conexões neste caminho.
       const staticInfo = await this.buildKillUsersInfo(environmentId);
+      // Comparador de fontes: hashes SHA-256 dos arquivos aplicados, lidos
+      // do upload-dir antes da limpeza (para .ptm, o hash do próprio .ptm).
+      let appliedSources: RpoAppliedSource[] = [];
+      try {
+        appliedSources = await this.collectAppliedSources(patchPaths);
+      } catch {
+        appliedSources = [];
+      }
       const manifest: RpoManifest = {
         environmentId,
         stamp,
@@ -3982,6 +4099,7 @@ export class RpoDeployService {
         secondaryOverwrites: secondaryOverwrites.length
           ? secondaryOverwrites
           : undefined,
+        appliedSources,
       };
       await this.saveManifest(manifest);
       this.audit.record({

@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import * as iconv from 'iconv-lite';
 import {
   RpoDeployService,
@@ -1975,5 +1976,147 @@ describe('RpoDeployService', () => {
     expect(n).toBe(0);
     expect(readFileSync(join(dst, 'dominio.rpo'), 'utf8')).toBe('X');
     expect(readFileSync(join(dst, 'resto.rpo'), 'utf8')).toBe('JUNK');
+  });
+
+  it('deploy com fontes registra appliedSources (nome, sha256, tamanho) no manifest', async () => {
+    const uploadDir = join(base, 'data', 'uploads', 'cmp-fontes');
+    mkdirSync(uploadDir, { recursive: true });
+    const a = join(uploadDir, 'MATA103.prw');
+    const b = join(uploadDir, 'MATA103.tlpp');
+    writeFileSync(a, 'fonte-a-conteudo');
+    writeFileSync(b, 'fonte-b-conteudo');
+    // Fontes usam a ação compile (o padrão do teste é patchValidate/patchApply)
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'compile',
+      applyAction: 'compile',
+    });
+
+    const result = await service.deploy('ENV1', [a, b], 'web-ui', {
+      confirmCloneCompila: true,
+    });
+    expect(result.ok).toBe(true);
+
+    const manifest = await service.loadManifest('ENV1', result.stamp!);
+    expect(manifest?.appliedSources).toHaveLength(2);
+    const byName = new Map(
+      (manifest?.appliedSources ?? []).map((s) => [s.name, s]),
+    );
+    expect(byName.get('MATA103.prw')?.sha256).toBe(
+      createHash('sha256').update('fonte-a-conteudo').digest('hex'),
+    );
+    expect(byName.get('MATA103.prw')?.size).toBe(
+      Buffer.byteLength('fonte-a-conteudo'),
+    );
+    expect(byName.get('MATA103.tlpp')?.sha256).toBe(
+      createHash('sha256').update('fonte-b-conteudo').digest('hex'),
+    );
+  });
+
+  it('deploy com .ptm registra o hash do próprio patch em appliedSources', async () => {
+    const uploadDir = join(base, 'data', 'uploads', 'cmp-ptm');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    writeFileSync(ptm, 'dummy-patch-compare');
+
+    const result = await service.deploy('ENV1', ptm, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+    expect(result.ok).toBe(true);
+
+    const manifest = await service.loadManifest('ENV1', result.stamp!);
+    expect(manifest?.appliedSources).toHaveLength(1);
+    expect(manifest?.appliedSources?.[0].name).toBe('correcao.ptm');
+    expect(manifest?.appliedSources?.[0].sha256).toBe(
+      createHash('sha256').update('dummy-patch-compare').digest('hex'),
+    );
+  });
+
+  it('compareSourceHashes classifica novos, modificados e inalterados', async () => {
+    const dir = join(base, 'data', 'rpo', 'ENV1');
+    mkdirSync(dir, { recursive: true });
+    const stamp = '2026-09-10_1010';
+    writeFileSync(
+      join(dir, `rpo_${stamp}.json`),
+      JSON.stringify({
+        environmentId: 'ENV1',
+        stamp,
+        rpoFolder: join(base, 'protheus-test', 'prod', 'rpo'),
+        newFolders: [],
+        inis: [],
+        appliedSources: [
+          {
+            name: 'IGUAL.prw',
+            sha256: createHash('sha256').update('mesmo').digest('hex'),
+            size: 5,
+          },
+          {
+            name: 'MUDOU.prw',
+            sha256: createHash('sha256').update('antigo').digest('hex'),
+            size: 6,
+          },
+        ],
+      }),
+    );
+
+    const compared = await service.compareSourceHashes('ENV1', [
+      {
+        name: 'igual.PRW',
+        sha256: createHash('sha256').update('mesmo').digest('hex'),
+        size: 5,
+      },
+      {
+        name: 'MUDOU.prw',
+        sha256: createHash('sha256').update('novo-conteudo').digest('hex'),
+        size: 13,
+      },
+      {
+        name: 'NOVO.prw',
+        sha256: createHash('sha256').update('novo').digest('hex'),
+        size: 4,
+      },
+    ]);
+
+    expect(compared.stamp).toBe(stamp);
+    expect(compared.hasBaseline).toBe(true);
+    expect(compared.unchanged.map((s) => s.name)).toEqual(['igual.PRW']);
+    expect(compared.modified.map((s) => s.name)).toEqual(['MUDOU.prw']);
+    expect(compared.new.map((s) => s.name)).toEqual(['NOVO.prw']);
+  });
+
+  it('compareSourceHashes sem base anterior classifica tudo como novo', async () => {
+    // Ambiente sem nenhum manifest
+    const fresh = await service.compareSourceHashes('ENVX', [
+      { name: 'A.prw', sha256: 'abc', size: 1 },
+    ]);
+    expect(fresh.stamp).toBeNull();
+    expect(fresh.hasBaseline).toBe(false);
+    expect(fresh.new).toHaveLength(1);
+    expect(fresh.modified).toHaveLength(0);
+    expect(fresh.unchanged).toHaveLength(0);
+
+    // Manifest antigo sem appliedSources: mesma tolerância
+    const dir = join(base, 'data', 'rpo', 'ENV1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'rpo_2026-01-01_0000.json'),
+      JSON.stringify({
+        environmentId: 'ENV1',
+        stamp: '2026-01-01_0000',
+        rpoFolder: join(base, 'protheus-test', 'prod', 'rpo'),
+        newFolders: [],
+        inis: [],
+      }),
+    );
+    const manifest = await service.loadManifest('ENV1', '2026-01-01_0000');
+    expect(manifest?.appliedSources).toBeUndefined();
+    const legacy = await service.compareSourceHashes('ENV1', [
+      { name: 'A.prw', sha256: 'abc', size: 1 },
+    ]);
+    expect(legacy.hasBaseline).toBe(false);
+    expect(legacy.new).toHaveLength(1);
   });
 });
