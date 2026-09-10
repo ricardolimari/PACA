@@ -1,4 +1,6 @@
-import { Body, Controller, Logger, Post } from '@nestjs/common';
+import { Body, Controller, Logger, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
 import { NativePickerService } from '../protheus/native-picker.service';
 import { AuditLogService } from '../persistence';
 
@@ -12,12 +14,15 @@ export class BrowseController {
   ) {}
 
   @Post()
-  async browse(@Body() body: { mode?: string; startPath?: string; multi?: boolean }) {
+  async browse(
+    @Body() body: { mode?: string; startPath?: string; multi?: boolean },
+    @Req() req?: Request,
+  ) {
     const mode = body.mode === 'file' ? 'file' : 'folder';
     this.logger.log(`Seletor nativo solicitado (modo: ${mode}${body.multi ? ', multi' : ''}).`);
     const result = await this.picker.pick(mode, body.startPath, body.multi === true);
     this.audit.record({
-      actor: 'web-ui',
+      actor: actorFromRequest(req ?? {}),
       action: 'browse.native',
       target: result.path ?? '',
       result: result.ok && !result.cancelled ? 'success' : 'aborted',

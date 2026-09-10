@@ -78,6 +78,8 @@ export interface DictionaryRunOptions {
   jobLogPath?: string;
   target?: DictionaryTarget;
   backupDir?: string;
+  /** Responsável registrado na auditoria (padrão: usuário da web). */
+  actor?: string;
   /** Mínimo de bytes livres exigido nas pastas do target (default: 100 MB). */
   minFreeBytes?: number;
   progress?: DictionaryProgressFn;
@@ -662,7 +664,7 @@ export class DictionaryService {
     environmentId: string,
     opts: DictionaryRunOptions,
   ): Promise<DictionaryRunResult> {
-    const actor = 'web-ui';
+    const actor = opts.actor ?? 'web-ui';
     const stamp = stampNow();
     const logDir = this.dictionaryLogDir(environmentId);
     await mkdir(logDir, { recursive: true });

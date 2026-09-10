@@ -1,0 +1,116 @@
+/**
+ * Papéis e matriz de permissão da FASE A (backend) do Login + Permissões.
+ *
+ * Papéis:
+ * - admin: acesso total, incluindo gerenciar usuários e configuração.
+ * - operator: opera o dia a dia (serviços, patch, deploy, rollback,
+ *   dicionário e agendamentos), sem gerenciar usuários ou configuração.
+ * - viewer: somente leitura (requisições de consulta).
+ *
+ * Permissões lógicas usadas pelo AuthGuard:
+ * - null (somente autenticação): leitura liberada para viewer.
+ * - "operate": qualquer mutação operacional (operator e admin).
+ * - "config.manage": configuração do sistema (só admin).
+ * - "users.manage": gerenciamento de usuários (só admin, reservado para
+ *   a fase de gestão de usuários).
+ *
+ * Matriz de permissão por endpoint (método + caminho → papel mínimo):
+ *
+ * Público (sem token):
+ * - GET /api/health → público
+ * - POST /api/auth/setup → público (só quando não há usuário)
+ * - GET /api/auth/status → público (informa se falta a configuração inicial)
+ * - POST /api/auth/login → público
+ * - demais arquivos estáticos (index.html) → públicos (fora de /api)
+ *
+ * Somente autenticação (viewer ou superior):
+ * - GET /api/auth/me, POST /api/auth/logout
+ * - GET /api/audit
+ * - GET /api/settings
+ * - GET /api/environments/scan, /refresh, /discover, /rpo
+ * - GET /api/system
+ * - GET /api/fs/detect, /api/fs/list
+ * - POST /api/browse (navegação, sem mutação)
+ * - GET /api/patch/inspect, /api/patch/backups
+ * - GET /api/rpo/config, /detect, /impact, /check, /discover, /separate,
+ *   /clone-preview, /deploy/status, /deploy/last-result, /log, /history
+ * - GET /api/schedules
+ * - GET /api/dictionary/status, /log, /last-result
+ *
+ * Mutação operacional (operator ou admin, permissão "operate"):
+ * - POST /api/environments/scan, POST /api/environments/:serviço/start|stop|restart
+ * - POST /api/patch/apply, POST /api/patch/restore
+ * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
+ * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
+ * - POST /api/schedules, DELETE /api/schedules/:id
+ *
+ * Administração (só admin, permissão "config.manage"):
+ * - POST /api/settings
+ * - POST /api/environments/rpo
+ * - POST /api/rpo/config
+ *
+ * Administração (só admin, permissão "users.manage", reservada):
+ * - /api/auth/users* (gestão de usuários, fase futura)
+ */
+
+export type Role = 'admin' | 'operator' | 'viewer';
+
+export const ROLES: Role[] = ['admin', 'operator', 'viewer'];
+
+export const PERM_OPERATE = 'operate';
+export const PERM_CONFIG_MANAGE = 'config.manage';
+export const PERM_USERS_MANAGE = 'users.manage';
+
+export type Permission =
+  | typeof PERM_OPERATE
+  | typeof PERM_CONFIG_MANAGE
+  | typeof PERM_USERS_MANAGE;
+
+export function isRole(value: unknown): value is Role {
+  return value === 'admin' || value === 'operator' || value === 'viewer';
+}
+
+/** Informa se o papel concede a permissão (admin concede tudo). */
+export function hasPerm(role: Role, perm: Permission): boolean {
+  if (role === 'admin') return true;
+  if (role === 'operator') return perm === PERM_OPERATE;
+  return false;
+}
+
+/**
+ * Mapa central por método + caminho: devolve a permissão exigida para
+ * mutações ou null quando basta estar autenticado (leitura).
+ */
+export function requiredPermFor(
+  method: string,
+  rawPath: string,
+): Permission | null {
+  const verb = method.toUpperCase();
+  const path = rawPath.split('?')[0].replace(/\/+$/, '') || '/';
+
+  if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return null;
+
+  // Navegação e sessão: sem mutação, basta autenticação.
+  if (verb === 'POST' && (path === '/api/browse' || path === '/api/auth/logout')) {
+    return null;
+  }
+
+  // Configuração do sistema: só admin.
+  if (
+    (verb === 'POST' && path === '/api/settings') ||
+    (verb === 'POST' && path === '/api/environments/rpo') ||
+    (verb === 'POST' && path === '/api/rpo/config')
+  ) {
+    return PERM_CONFIG_MANAGE;
+  }
+
+  // Gestão de usuários (fase futura): só admin.
+  if (path === '/api/auth/users' || path.startsWith('/api/auth/users/')) {
+    return PERM_USERS_MANAGE;
+  }
+
+  // Qualquer outra mutação sob /api exige operador (ou admin).
+  if (path.startsWith('/api/')) return PERM_OPERATE;
+
+  return null;
+}

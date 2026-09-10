@@ -6,9 +6,12 @@ import {
   Logger,
   Post,
   Query,
+  Req,
   UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
@@ -108,6 +111,7 @@ export class DictionaryController {
       uploadPaths?: string[];
       target?: DictionaryTarget;
     },
+    @Req() req?: Request,
   ) {
     const environmentId = body.environmentId?.trim() || 'dictionary';
     let uploadDir = body.uploadDir?.trim() ?? '';
@@ -128,6 +132,7 @@ export class DictionaryController {
     );
     return this.dictionary.prepare(uploadDir, body.target, {
       environmentId,
+      actor: actorFromRequest(req ?? {}),
     });
   }
 
@@ -160,6 +165,7 @@ export class DictionaryController {
       environment?: string;
       timeoutMs?: number;
     },
+    @Req() req?: Request,
   ) {
     const environmentId = body.environmentId?.trim();
     if (!environmentId) {
@@ -189,6 +195,7 @@ export class DictionaryController {
         typeof body.timeoutMs === 'number' && body.timeoutMs > 0
           ? body.timeoutMs
           : undefined,
+      actor: actorFromRequest(req ?? {}),
     });
     runPromise.catch((e) =>
       this.logger.error(`Dicionário em background falhou: ${String(e)}`),

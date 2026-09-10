@@ -8,7 +8,10 @@ import {
   BadRequestException,
   UploadedFiles,
   UseInterceptors,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
@@ -204,6 +207,7 @@ export class RpoController {
       saveCredentials?: boolean;
       confirmCloneCompila?: boolean;
     },
+    @Req() req?: Request,
   ) {
     const environmentId = body.environmentId?.trim();
     // Support both patchPath (single string) and patchPaths (array) for backward compatibility
@@ -270,7 +274,11 @@ export class RpoController {
     // e estar no `error` da resposta). Se não concluir em 8s, considera que o
     // deploy entrou em fase longa (clone, advpls, restart) e retorna started:true
     // para o frontend acompanhar via polling de log/last-result.
-    const deployPromise = this.rpo.deploy(environmentId, patchPaths, 'web-ui', {
+    const deployPromise = this.rpo.deploy(
+      environmentId,
+      patchPaths,
+      actorFromRequest(req ?? {}),
+      {
       restart: body.restart,
       tdsUser: body.tdsUser,
       tdsPsw: body.tdsPsw,
@@ -340,7 +348,10 @@ export class RpoController {
   }
 
   @Post('restart')
-  async restart(@Body() body: { environmentId?: string; stamp?: string }) {
+  async restart(
+    @Body() body: { environmentId?: string; stamp?: string },
+    @Req() req?: Request,
+  ) {
     const environmentId = body.environmentId?.trim();
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
@@ -357,11 +368,18 @@ export class RpoController {
     this.logger.log(
       `Reinício solicitado (deploy aplicado sem reinício): "${environmentId}" para "${stamp}".`,
     );
-    return this.rpo.restartNow(environmentId, stamp, 'web-ui');
+    return this.rpo.restartNow(
+      environmentId,
+      stamp,
+      actorFromRequest(req ?? {}),
+    );
   }
 
   @Post('rollback')
-  async rollback(@Body() body: { environmentId?: string; stamp?: string }) {
+  async rollback(
+    @Body() body: { environmentId?: string; stamp?: string },
+    @Req() req?: Request,
+  ) {
     const environmentId = body.environmentId?.trim();
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
@@ -378,7 +396,11 @@ export class RpoController {
     this.logger.log(
       `Rollback de RPO solicitado: "${environmentId}" para "${stamp}".`,
     );
-    return this.rpo.rollback(environmentId, stamp, 'web-ui');
+    return this.rpo.rollback(
+      environmentId,
+      stamp,
+      actorFromRequest(req ?? {}),
+    );
   }
 
   @Get('log')

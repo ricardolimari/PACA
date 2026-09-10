@@ -7,7 +7,10 @@ import {
   Param,
   BadRequestException,
   Logger,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
 import { access, readdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { ProtheusDiscoveryService } from '../protheus/discovery.service';
@@ -40,16 +43,16 @@ export class EnvironmentsController {
   ) {}
 
   @Get('scan')
-  async scan(@Query('path') path?: string) {
-    return this.doScan(path, 'environments.scan');
+  async scan(@Query('path') path?: string, @Req() req?: Request) {
+    return this.doScan(path, 'environments.scan', actorFromRequest(req ?? {}));
   }
 
   @Get('refresh')
-  async refresh(@Query('path') path?: string) {
-    return this.doScan(path, 'environments.refresh');
+  async refresh(@Query('path') path?: string, @Req() req?: Request) {
+    return this.doScan(path, 'environments.refresh', actorFromRequest(req ?? {}));
   }
 
-  private async doScan(path: string | undefined, action: string) {
+  private async doScan(path: string | undefined, action: string, actor = 'web-ui') {
     if (!path) {
       throw new BadRequestException(
         'Informe o parâmetro "path" com a pasta bin do Protheus.',
@@ -68,7 +71,7 @@ export class EnvironmentsController {
       const msg = `O caminho "${path}" não existe ou não é acessível por este serviço.`;
       this.logger.warn(msg);
       this.audit.record({
-        actor: 'web-ui',
+        actor,
         action,
         target: path,
         result: 'failure',
@@ -91,7 +94,7 @@ export class EnvironmentsController {
       const msg = `Não foi possível listar "${path}": ${String(error)}`;
       this.logger.warn(msg);
       this.audit.record({
-        actor: 'web-ui',
+        actor,
         action,
         target: path,
         result: 'failure',
@@ -112,7 +115,7 @@ export class EnvironmentsController {
     );
 
     this.audit.record({
-      actor: 'web-ui',
+      actor,
       action,
       target: path,
       result: 'success',
@@ -135,6 +138,7 @@ export class EnvironmentsController {
   async discover(
     @Query('kind') kindParam?: string,
     @Query('path') path?: string,
+    @Req() req?: Request,
   ) {
     const kind = kindParam as SpecialKind;
     if (!kind || !(kind in SETTING_FOR_KIND)) {
@@ -150,7 +154,7 @@ export class EnvironmentsController {
     const env = await this.discovery.discoverSpecial(kind, path);
     this.settings.set(SETTING_FOR_KIND[kind], path);
     this.audit.record({
-      actor: 'web-ui',
+      actor: actorFromRequest(req ?? {}),
       action: 'environments.discover',
       target: path,
       result: env ? 'success' : 'failure',
@@ -174,14 +178,14 @@ export class EnvironmentsController {
   }
 
   @Post('rpo')
-  setRpo(@Body() body: { path?: string }) {
+  setRpo(@Body() body: { path?: string }, @Req() req?: Request) {
     const path = body.path?.trim() ?? '';
     if (!path) {
       throw new BadRequestException('Informe "path".');
     }
     this.settings.set('rpoPath', path);
     this.audit.record({
-      actor: 'web-ui',
+      actor: actorFromRequest(req ?? {}),
       action: 'environments.rpo',
       target: path,
       result: 'success',
@@ -191,23 +195,45 @@ export class EnvironmentsController {
   }
 
   @Post(':serviceName/start')
-  async startService(@Param('serviceName') serviceName: string) {
-    return this.runServiceAction(serviceName, 'start');
+  async startService(
+    @Param('serviceName') serviceName: string,
+    @Req() req?: Request,
+  ) {
+    return this.runServiceAction(
+      serviceName,
+      'start',
+      actorFromRequest(req ?? {}),
+    );
   }
 
   @Post(':serviceName/stop')
-  async stopService(@Param('serviceName') serviceName: string) {
-    return this.runServiceAction(serviceName, 'stop');
+  async stopService(
+    @Param('serviceName') serviceName: string,
+    @Req() req?: Request,
+  ) {
+    return this.runServiceAction(
+      serviceName,
+      'stop',
+      actorFromRequest(req ?? {}),
+    );
   }
 
   @Post(':serviceName/restart')
-  async restartService(@Param('serviceName') serviceName: string) {
-    return this.runServiceAction(serviceName, 'restart');
+  async restartService(
+    @Param('serviceName') serviceName: string,
+    @Req() req?: Request,
+  ) {
+    return this.runServiceAction(
+      serviceName,
+      'restart',
+      actorFromRequest(req ?? {}),
+    );
   }
 
   private async runServiceAction(
     serviceName: string,
     action: 'start' | 'stop' | 'restart',
+    actor = 'web-ui',
   ) {
     this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
@@ -220,7 +246,7 @@ export class EnvironmentsController {
 
       const ok = result.found && result.state !== 'UNKNOWN';
       this.audit.record({
-        actor: 'web-ui',
+        actor,
         action: `environments.${action}`,
         target: serviceName,
         result: ok ? 'success' : 'failure',
@@ -240,7 +266,7 @@ export class EnvironmentsController {
       const msg = `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`;
       this.logger.warn(msg);
       this.audit.record({
-        actor: 'web-ui',
+        actor,
         action: `environments.${action}`,
         target: serviceName,
         result: 'failure',
@@ -251,12 +277,12 @@ export class EnvironmentsController {
   }
 
   @Post('scan')
-  async scanBody(@Body('path') path: string) {
+  async scanBody(@Body('path') path: string, @Req() req?: Request) {
     if (!path) {
       throw new BadRequestException(
         'Informe o campo "path" com a pasta bin do Protheus.',
       );
     }
-    return this.scan(path);
+    return this.doScan(path, 'environments.scan', actorFromRequest(req ?? {}));
   }
 }

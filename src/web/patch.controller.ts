@@ -6,7 +6,10 @@ import {
   Post,
   Query,
   BadRequestException,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { AuditLogService } from '../persistence';
@@ -38,7 +41,10 @@ export class PatchController {
   }
 
   @Post('restore')
-  async restore(@Body() body: { backupPath?: string; targetPath?: string }) {
+  async restore(
+    @Body() body: { backupPath?: string; targetPath?: string },
+    @Req() req?: Request,
+  ) {
     const backupPath = body.backupPath?.trim();
     if (!backupPath) {
       throw new BadRequestException('Informe "backupPath".');
@@ -48,7 +54,7 @@ export class PatchController {
     const result = await this.patch.restore(backupPath, body.targetPath);
 
     this.audit.record({
-      actor: 'web-ui',
+      actor: actorFromRequest(req ?? {}),
       action: 'patch.restore',
       target: result.targetPath ?? backupPath,
       result: result.ok ? 'success' : 'failure',
@@ -64,7 +70,10 @@ export class PatchController {
   }
 
   @Post('apply')
-  async apply(@Body() body: { patchPath?: string; targetPath?: string }) {
+  async apply(
+    @Body() body: { patchPath?: string; targetPath?: string },
+    @Req() req?: Request,
+  ) {
     const patchPath = body.patchPath?.trim();
     const targetPath = body.targetPath?.trim();
     if (!patchPath || !targetPath) {
@@ -83,7 +92,7 @@ export class PatchController {
     const result = await this.patch.apply(patchPath, targetPath);
 
     this.audit.record({
-      actor: 'web-ui',
+      actor: actorFromRequest(req ?? {}),
       action: 'patch.apply',
       target: targetPath,
       result: result.ok ? 'success' : 'failure',
