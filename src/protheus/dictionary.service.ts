@@ -94,9 +94,11 @@ export interface DictionaryRunResult {
 }
 
 /**
- * Payload reservado para agendamento futuro da atualização de dicionário via
- * resident-service. JSON puro (strings/arrays) para ser serializável no banco.
- * NÃO consumido nesta fase — o resident-service não foi alterado.
+ * Payload de agendamento da atualização de dicionário via resident-service
+ * (ação "dictionaryRun" em /api/schedules). JSON puro (strings/arrays) para
+ * ser serializável no banco. O UPDDISTR agendado roda sobre o ambiente já
+ * preparado — execute a etapa "Preparar" antes, pois o run exige o backup
+ * dela como pré-cheque.
  */
 export interface DictionarySchedulePayload {
   environmentId: string;

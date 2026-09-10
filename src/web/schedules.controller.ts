@@ -10,7 +10,14 @@ import {
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
 
-const ALLOWED_ACTIONS = ['start', 'stop', 'restart', 'patch', 'rpoDeploy'];
+const ALLOWED_ACTIONS = [
+  'start',
+  'stop',
+  'restart',
+  'patch',
+  'rpoDeploy',
+  'dictionaryRun',
+];
 
 @Controller('api/schedules')
 export class SchedulesController {
@@ -37,6 +44,8 @@ export class SchedulesController {
         targetPath?: string;
         environmentId?: string;
         restart?: boolean;
+        companies?: string[];
+        jobService?: string;
       };
     },
   ) {
@@ -80,13 +89,23 @@ export class SchedulesController {
       );
     }
 
+    if (action === 'dictionaryRun' && !body.payload?.environmentId?.trim()) {
+      throw new BadRequestException(
+        'Para a ação "dictionaryRun" informe payload.environmentId (empresas em payload.companies, serviço do job em payload.jobService).',
+      );
+    }
+
     const id = this.schedules.create({
       name: body.name?.trim() || `${action} ${environmentId}`,
       environmentId,
       action,
       scheduledFor: new Date(scheduledFor).toISOString(),
       payload:
-        action === 'patch' || action === 'rpoDeploy' ? body.payload : undefined,
+        action === 'patch' ||
+        action === 'rpoDeploy' ||
+        action === 'dictionaryRun'
+          ? body.payload
+          : undefined,
     });
     this.logger.log(
       `Agendamento #${id} criado: ${action} em ${environmentId} para ${scheduledFor}.`,

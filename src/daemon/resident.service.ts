@@ -3,6 +3,7 @@ import { AuditLogService, ScheduleRepository } from '../persistence';
 import { ScService } from '../protheus/sc.service';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
+import { DictionaryService } from '../protheus/dictionary.service';
 
 @Injectable()
 export class ResidentService implements OnApplicationShutdown {
@@ -16,6 +17,7 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly sc: ScService,
     private readonly patch: PatchService,
     private readonly rpo: RpoDeployService,
+    private readonly dictionary: DictionaryService,
   ) {}
 
   start(): void {
@@ -36,13 +38,17 @@ export class ResidentService implements OnApplicationShutdown {
         const serviceName = String(schedule.environment_id);
         const action = String(schedule.action);
 
-        // Trava concorrente global: se qualquer deploy/rpo em andamento, adia agendamento
-        if (this.rpo.isAnyBusy()) {
-          const busy = this.rpo.getBusyEnvironments();
+        // Trava concorrente global: se qualquer deploy/rpo/dicionário em
+        // andamento, adia agendamento
+        if (this.rpo.isAnyBusy() || this.dictionary.isAnyBusy()) {
+          const busy = [
+            ...this.rpo.getBusyEnvironments(),
+            ...this.dictionary.getBusyEnvironments(),
+          ];
           const newTime = new Date(Date.now() + 5 * 60 * 1000).toISOString();
           this.schedules.postpone(id, newTime);
           this.logger.warn(
-            `Agendamento #${id} adiado: deploy em andamento para "${busy.join(', ')}". Reagendado para ${newTime}.`,
+            `Agendamento #${id} adiado: operação em andamento para "${busy.join(', ')}". Reagendado para ${newTime}.`,
           );
           this.audit.record({
             actor: 'resident-service',
@@ -52,7 +58,7 @@ export class ResidentService implements OnApplicationShutdown {
             detail: {
               scheduleId: id,
               action,
-              reason: `Já existe uma aplicação em andamento (${busy.join(', ')}). Agendamento adiado para ${newTime}.`,
+              reason: `Já existe uma operação em andamento (${busy.join(', ')}). Agendamento adiado para ${newTime}.`,
               postponed: true,
               busyEnvironments: busy,
             },
@@ -137,6 +143,45 @@ export class ResidentService implements OnApplicationShutdown {
                 copied: result.copied?.length ?? 0,
                 replaced: result.replaced?.length ?? 0,
                 failed: result.failed,
+              },
+            };
+          } else if (action === 'dictionaryRun') {
+            let payload: {
+              environmentId?: string;
+              companies?: string[];
+              jobService?: string;
+            } = {};
+            try {
+              const raw =
+                typeof schedule.payload === 'string' ? schedule.payload : '{}';
+              payload = JSON.parse(raw) as {
+                environmentId?: string;
+                companies?: string[];
+                jobService?: string;
+              };
+            } catch {
+              /* payload inválido: aplica com vazio, o serviço reporta erro */
+            }
+            // O UPDDISTR agendado roda sobre o ambiente já preparado (a etapa
+            // "Preparar" copia os arquivos para o StartPath e gera o backup
+            // que o run exige como pré-cheque). Sem preparação prévia o run
+            // falha com mensagem orientando a preparar primeiro.
+            const result = await this.dictionary.run(
+              payload.environmentId ?? serviceName,
+              {
+                companies: Array.isArray(payload.companies)
+                  ? payload.companies.map(String)
+                  : undefined,
+                jobService: payload.jobService?.trim() || undefined,
+                actor: 'resident-service',
+              },
+            );
+            outcome = {
+              ok: result.ok,
+              detail: {
+                markers: result.markers ?? [],
+                stamp: result.stamp ?? null,
+                error: result.error,
               },
             };
           } else {

@@ -801,6 +801,10 @@
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
            Patch
          </button>
+         <button class="nav-item" data-page="dictionary">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+           Dicionário
+         </button>
          <div class="nav-sep" aria-hidden="true"></div>
          <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
@@ -1022,6 +1026,116 @@
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
           <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
         </div>
+      </section>
+
+      <!-- ==================== Dicionário de dados (UPDDISTR) ==================== -->
+      <section id="dictionary" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Dicionário de dados (UPDDISTR)</h2>
+            <p class="page-desc">Envie o pacote, prepare o ambiente (limpeza com backup + troca de arquivos) e dispare o UPDDISTR no AppServer do job.</p>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>1. Pacote do dicionário</h3>
+          <div class="form-row">
+            <label class="path-label" for="dict-files">Arquivos do pacote</label>
+            <div class="path-group">
+              <input type="file" id="dict-files" multiple accept=".txt,.sdf,.ptm,.xnu" aria-label="Arquivos do pacote do dicionário" title="Pacote: hlpdf*.txt, sdf*.txt, .XNU, .ptm (aceita múltiplos)" />
+            </div>
+          </div>
+          <div id="dict-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          <p class="field-hint">O conteúdo é enviado ao servidor via upload (mesmo padrão do patch) — funciona em acesso local e remoto. Aceitos: .txt, .sdf, .ptm, .xnu.</p>
+        </div>
+
+        <div class="config-section">
+          <h3>2. Ambiente alvo e job</h3>
+          <div class="form-row">
+            <label class="path-label" for="dict-env">Ambiente alvo</label>
+            <select id="dict-env" disabled title="Escanee ambientes primeiro"></select>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-job">Serviço do job (UPDDISTR)</label>
+            <select id="dict-job" disabled title="AppServer dedicado que executa o UPDDISTR (reiniciado na aplicação)"></select>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-companies">Empresas</label>
+            <input type="text" id="dict-companies" placeholder="01,02 (vazio = todas)" aria-label="Empresas do UPDDISTR" autocomplete="off" spellcheck="false" />
+            <label class="path-label" for="dict-environment">Ambiente Protheus (ENVIRONMENT)</label>
+            <input type="text" id="dict-environment" placeholder="Preenchido a partir do ambiente alvo…" aria-label="Ambiente Protheus (ENVIRONMENT)" autocomplete="off" spellcheck="false" />
+          </div>
+          <p class="field-hint">O serviço do job é reiniciado na aplicação para disparar o UPDDISTR via ONSTART ([UPDJOB]/[ONSTART] ajustados automaticamente).</p>
+        </div>
+
+        <div class="config-section">
+          <h3>3. Pastas do ambiente</h3>
+          <p class="field-hint">Limpeza com backup versionado (SYSTEMLOAD, SYSTEM, APPSERVER) e destino dos arquivos do pacote (StartPath). Preencha ao menos uma pasta de limpeza ou o StartPath.</p>
+          <div class="form-row">
+            <label class="path-label" for="dict-systemload">SYSTEMLOAD (*.DBF/*.DTC/*.IDX)</label>
+            <div class="path-group">
+              <input type="text" id="dict-systemload" placeholder="Pasta SYSTEMLOAD do ambiente…" aria-label="Pasta SYSTEMLOAD do ambiente" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-systemload" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta SYSTEMLOAD">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-system">SYSTEM (*.LOG/TOTVSP*.*)</label>
+            <div class="path-group">
+              <input type="text" id="dict-system" placeholder="Pasta SYSTEM do ambiente…" aria-label="Pasta SYSTEM do ambiente" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-system" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta SYSTEM">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-appserver">APPSERVER (*.TSK/*.LOG)</label>
+            <div class="path-group">
+              <input type="text" id="dict-appserver" placeholder="Pasta do APPSERVER do ambiente…" aria-label="Pasta do APPSERVER do ambiente" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-appserver" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do APPSERVER">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-startpath">StartPath (destino do pacote)</label>
+            <div class="path-group">
+              <input type="text" id="dict-startpath" placeholder="StartPath do ambiente…" aria-label="StartPath do ambiente" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-startpath" class="browse" title="Selecionar pasta" aria-label="Selecionar StartPath">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-jobini">Ini do job ([UPDJOB]/[ONSTART])</label>
+            <div class="path-group">
+              <input type="text" id="dict-jobini" placeholder="Caminho do .ini do AppServer do job…" aria-label="Caminho do .ini do AppServer do job" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-jobini" class="browse" title="Selecionar arquivo" aria-label="Selecionar .ini do job">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dict-joblog">Log do job (acompanhamento)</label>
+            <div class="path-group">
+              <input type="text" id="dict-joblog" placeholder="Log do AppServer do job (opcional)…" aria-label="Log do AppServer do job" autocomplete="off" spellcheck="false" />
+              <button id="dict-browse-joblog" class="browse" title="Selecionar arquivo" aria-label="Selecionar log do job">…</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>4. Preparar e aplicar</h3>
+          <div class="form-row">
+            <button id="dict-prepare" data-require="operate">Preparar</button>
+            <button id="dict-run" class="danger-ghost" data-require="operate">Aplicar agora</button>
+            <button id="dict-schedule" class="ghost" data-require="operate">Agendar aplicação</button>
+          </div>
+          <p class="field-hint">Aplicar agora e o agendamento executam o UPDDISTR sobre o ambiente já preparado — rode Preparar antes (o backup da preparação é pré-requisito).</p>
+        </div>
+
+        <details class="adv" id="dict-details">
+          <summary>Ver saída e resultado</summary>
+          <div class="config-section" style="margin-top:8px;">
+            <h3>Saída <span class="h3-note">— atualização em tempo real</span></h3>
+            <pre id="dict-log" class="log deploy-log">(nenhuma operação iniciada)</pre>
+          </div>
+          <div class="config-section">
+            <h3>Resultado</h3>
+            <div id="dict-result" class="empty" data-empty="dict" aria-live="polite">Nenhuma operação executada ainda.</div>
+          </div>
+        </details>
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -1320,7 +1434,7 @@
 
      <script>
       const $ = (id) => document.getElementById(id);
-      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch' };
+      const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch', dictionaryRun: 'Dicionário (UPDDISTR)' };
       const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
       const SPECIAL_INPUT = { dbaccess: 'dba-path', license: 'lic-path', tss: 'tss-path' };
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
@@ -1638,7 +1752,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','audit','system','config','users']);
+      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','dictionary','audit','system','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
         if (page === 'users' && !isAdmin()) page = 'dashboard';
@@ -2815,6 +2929,8 @@
               )
               .join('')
           : '<option value="">Nenhum ambiente escaneado</option>';
+        // Dicionário usa a mesma lista de ambientes (atualizada a cada scan).
+        try { fillDictSelects(); } catch {}
       }
 
       function fillPatchSelect() {
@@ -5371,6 +5487,312 @@
         }
       }
 
+      /* ---------- Dicionário de dados (UPDDISTR) — FASE 2 (frontend) ----------
+         Rotas exatas do backend (src/web/dictionary.controller.ts):
+         POST /api/dictionary/upload (multipart, campo "files" — mesmo padrão
+         de /api/rpo/upload), POST /api/dictionary/prepare {environmentId,
+         uploadPaths|uploadDir, target}, POST /api/dictionary/run
+         {environmentId, companies, jobService, environment, timeoutMs},
+         GET /api/dictionary/status|log|last-result?environmentId=.
+         Agendamento via POST /api/schedules {action:"dictionaryRun",
+         payload:{companies, jobService, environmentId}}
+         (DictionarySchedulePayload), executado pelo resident-service sobre o
+         ambiente já preparado (o run exige o backup da preparação). */
+      function fillDictSelects() {
+        const envSel = $('dict-env');
+        const jobSel = $('dict-job');
+        const opts = envCache.map(
+          (e) =>
+            `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))}</option>`,
+        );
+        if (envSel) {
+          envSel.disabled = envCache.length === 0;
+          envSel.innerHTML = envCache.length
+            ? '<option value="">— Selecione o ambiente alvo —</option>' + opts.join('')
+            : '<option value="">Nenhum ambiente escaneado</option>';
+        }
+        if (jobSel) {
+          jobSel.disabled = envCache.length === 0;
+          jobSel.innerHTML = envCache.length
+            ? '<option value="">— Selecione o serviço do job —</option>' + opts.join('')
+            : '<option value="">Nenhum ambiente escaneado</option>';
+        }
+      }
+
+      function dictOnEnvChange() {
+        const envInput = $('dict-environment');
+        if (envInput && envInput.value.trim()) return;
+        const env = envCache.find((e) => e.serviceName === $('dict-env').value);
+        const def = env && env.defaultEnvironment ? String(env.defaultEnvironment) : '';
+        if (envInput && def) envInput.value = def.split(',')[0].trim();
+      }
+
+      function dictOnJobChange() {
+        const iniInput = $('dict-jobini');
+        if (iniInput && iniInput.value.trim()) return;
+        const env = envCache.find((e) => e.serviceName === $('dict-job').value);
+        if (iniInput && env && env.iniPath) iniInput.value = env.iniPath;
+      }
+
+      function dictParseCompanies() {
+        const raw = $('dict-companies') ? $('dict-companies').value : '';
+        return String(raw || '').split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
+      }
+
+      function dictCollectTarget() {
+        const v = (id) => { const el = $(id); return el ? el.value.trim() : ''; };
+        return {
+          systemLoadDir: v('dict-systemload'),
+          systemDir: v('dict-system'),
+          appserverDir: v('dict-appserver'),
+          startPathDir: v('dict-startpath'),
+          jobIniPath: v('dict-jobini'),
+          jobService: $('dict-job') ? $('dict-job').value : '',
+          jobLogPath: v('dict-joblog'),
+        };
+      }
+
+      function dictRenderResult(ok, title, detail) {
+        const el = $('dict-result');
+        el.classList.remove('empty');
+        const pill = ok ? '<span class="pill ok">Concluído</span>' : '<span class="pill bad">Falha</span>';
+        el.innerHTML = `<div class="patch-summary">${pill} ${escapeHtml(title)}</div>` +
+          (detail ? `<pre class="log">${escapeHtml(detail)}</pre>` : '');
+      }
+
+      async function dictUploadSelected(files) {
+        const formData = new FormData();
+        for (const file of files) formData.append('files', file);
+        const res = await fetch('/api/dictionary/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!data.ok || !data.paths) {
+          throw new Error(data.error || data.message || 'Falha no upload');
+        }
+        return data.paths;
+      }
+
+      async function dictPrepare() {
+        const fileInput = $('dict-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+        const environmentId = $('dict-env') ? $('dict-env').value : '';
+        const logEl = $('dict-log');
+        const detailsEl = $('dict-details');
+        if (!environmentId) {
+          setStatus('Escanee ambientes e escolha o ambiente alvo.', 'error');
+          return;
+        }
+        if (!files.length) {
+          setStatus('Selecione os arquivos do pacote do dicionário.', 'error');
+          return;
+        }
+        const target = dictCollectTarget();
+        if (!target.systemLoadDir && !target.systemDir && !target.appserverDir && !target.startPathDir) {
+          setStatus('Informe ao menos uma pasta do ambiente (SYSTEMLOAD, SYSTEM, APPSERVER ou StartPath).', 'error');
+          return;
+        }
+        const btn = $('dict-prepare');
+        if (btn) btn.disabled = true;
+        if (detailsEl) detailsEl.open = true;
+        showProgress('Enviando pacote para o servidor...', null);
+        setStatus('Preparação do dicionário em andamento, não feche esta tela...', '', { silent: true });
+        try {
+          const uploadPaths = await dictUploadSelected(files);
+          showProgress('Limpando pastas com backup e copiando arquivos...', null);
+          const res = await fetch('/api/dictionary/prepare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId, uploadPaths, target }),
+          });
+          const data = await res.json();
+          hideProgress();
+          const fullLog = data.log || '';
+          if (logEl) {
+            logEl.textContent = fullLog || '(sem saída)';
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+          if (!data.ok) {
+            const msg = data.error || 'Falha na preparação.';
+            dictRenderResult(false, 'Preparação falhou', msg);
+            setStatus('Preparação falhou: ' + msg, 'error');
+            return;
+          }
+          const removed = Array.isArray(data.removed) ? data.removed.length : 0;
+          const copied = Array.isArray(data.copied) ? data.copied.length : 0;
+          dictRenderResult(true, 'Preparação concluída', `Backup: ${data.backupDir || '(não informado)'}\n${removed} arquivo(s) movido(s) para backup, ${copied} arquivo(s) copiado(s) para o StartPath.`);
+          setStatus('Preparação concluída (backup em ' + (data.backupDir || 'pasta de backups') + ').', 'ok');
+        } catch (e) {
+          hideProgress();
+          const msg = 'Erro na preparação: ' + (e.message || String(e));
+          dictRenderResult(false, 'Erro na preparação', msg);
+          setStatus(msg, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      async function dictPollLogOnce(environmentId, logEl, seen) {
+        try {
+          const res = await fetch('/api/dictionary/log?environmentId=' + encodeURIComponent(environmentId));
+          const data = await res.json();
+          if (data && data.ok && typeof data.log === 'string' && data.log !== logEl.textContent) {
+            seen.stamp = data.stamp || seen.stamp;
+            logEl.textContent = data.log || '(sem saída ainda)';
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+        } catch { /* polling best-effort */ }
+      }
+
+      async function dictWaitDone(environmentId, logEl, seen) {
+        for (let i = 0; i < 900; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          await dictPollLogOnce(environmentId, logEl, seen);
+          try {
+            const s = await fetch('/api/dictionary/status?environmentId=' + encodeURIComponent(environmentId)).then((r) => r.json());
+            if (s && s.ok && !s.busy) break;
+          } catch { /* polling best-effort */ }
+        }
+        await dictPollLogOnce(environmentId, logEl, seen);
+      }
+
+      async function dictRun() {
+        const environmentId = $('dict-env') ? $('dict-env').value : '';
+        const jobService = $('dict-job') ? $('dict-job').value : '';
+        const companies = dictParseCompanies();
+        const environment = $('dict-environment') ? $('dict-environment').value.trim() : '';
+        const logEl = $('dict-log');
+        const detailsEl = $('dict-details');
+        if (!environmentId) {
+          setStatus('Escanee ambientes e escolha o ambiente alvo.', 'error');
+          return;
+        }
+        if (!jobService) {
+          setStatus('Escolha o serviço do job (UPDDISTR).', 'error');
+          return;
+        }
+        try {
+          const busyCheck = await fetch('/api/dictionary/status');
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma operação de dicionário em andamento (' + ((busyData.busyEnvironments || []).join(', ') || 'verifique o log') + '). Aguarde ela terminar.', 'error');
+            return;
+          }
+        } catch { /* segue: o backend também trava concorrência */ }
+        const ok = await confirmAction({
+          title: `Aplicar dicionário em ${environmentId}`,
+          body: `Isso vai reiniciar o serviço do job "${jobService}" para disparar o UPDDISTR no ambiente "${environmentId}" (empresas: ${companies.join(', ') || 'todas'}).`,
+          detail: 'A preparação (limpeza com backup + troca de arquivos) precisa ter sido executada antes. Sessões do AppServer do job serão encerradas durante o reinício.',
+          variant: 'error',
+          okLabel: 'Aplicar agora (UPDDISTR)',
+        });
+        if (!ok) {
+          setStatus('Aplicação cancelada.');
+          return;
+        }
+        const btn = $('dict-run');
+        if (btn) btn.disabled = true;
+        if (detailsEl) detailsEl.open = true;
+        showProgress('Atualização do dicionário em andamento (pode levar vários minutos), não feche esta tela...', null);
+        const seen = { stamp: null };
+        try {
+          const res = await fetch('/api/dictionary/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId, companies, jobService, environment: environment || undefined }),
+          });
+          const data = await res.json();
+          const finishOk = async (result) => {
+            hideProgress();
+            const markers = Array.isArray(result.markers) && result.markers.length ? `\nMarcadores: ${result.markers.join(' | ')}` : '';
+            dictRenderResult(true, 'Dicionário atualizado com sucesso', (result.log || '') + markers);
+            setStatus('Dicionário atualizado com sucesso.', 'ok');
+          };
+          const finishFail = (msg, extra) => {
+            hideProgress();
+            dictRenderResult(false, 'Atualização falhou', msg + (extra ? '\n' + extra : ''));
+            setStatus('Atualização do dicionário falhou — veja o Resultado.', 'error');
+          };
+          if (data.started) {
+            setStatus('Atualização iniciada em background. Acompanhe a saída (polling)...', '', { silent: true });
+            await dictWaitDone(environmentId, logEl, seen);
+            let last = null;
+            try {
+              const lr = await fetch('/api/dictionary/last-result?environmentId=' + encodeURIComponent(environmentId)).then((r) => r.json());
+              last = lr && lr.last ? lr.last.result : null;
+            } catch { /* best-effort */ }
+            if (last && last.ok) await finishOk(last);
+            else if (last) finishFail(last.error || 'Falha na atualização do dicionário.', last.log || '');
+            else finishFail('Sem resultado registrado — verifique a saída e o log do job.');
+            return;
+          }
+          if (!data.ok) {
+            await dictPollLogOnce(environmentId, logEl, seen);
+            finishFail(data.error || 'Falha na atualização do dicionário.', (data.markers || []).join(' | '));
+            return;
+          }
+          if (logEl && data.log) {
+            logEl.textContent = data.log;
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+          await finishOk(data);
+        } catch (e) {
+          hideProgress();
+          const msg = 'Erro na atualização: ' + (e.message || String(e));
+          dictRenderResult(false, 'Erro na atualização', msg);
+          setStatus(msg, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      async function dictSchedule() {
+        const environmentId = $('dict-env') ? $('dict-env').value : '';
+        const jobService = $('dict-job') ? $('dict-job').value : '';
+        const companies = dictParseCompanies();
+        if (!environmentId) {
+          setStatus('Escanee ambientes e escolha o ambiente alvo.', 'error');
+          return;
+        }
+        if (!jobService) {
+          setStatus('Escolha o serviço do job (UPDDISTR).', 'error');
+          return;
+        }
+        // Reaproveita o modal de data/hora + selects do RPO.
+        const when = await openRpoScheduleModal();
+        if (!when) return;
+        const ok = await confirmAction({
+          title: 'Agendar atualização do dicionário',
+          body: `O UPDDISTR será executado em ${new Date(when).toLocaleString('pt-BR')} no ambiente "${environmentId}" (serviço do job "${jobService}", empresas: ${companies.join(', ') || 'todas'}).`,
+          detail: 'O agendamento executa a aplicação sobre o ambiente JÁ PREPARADO: rode Preparar antes da hora agendada (o backup da preparação é pré-requisito do UPDDISTR).',
+          okLabel: 'Agendar atualização',
+        });
+        if (!ok) {
+          setStatus('Agendamento cancelado.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'dicionário ' + environmentId,
+              environmentId,
+              action: 'dictionaryRun',
+              scheduledFor: when,
+              payload: { environmentId, companies, jobService },
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            setStatus('Erro ao agendar: ' + (data.message || data.error || 'falha'), 'error');
+            return;
+          }
+          dictRenderResult(true, 'Atualização agendada', `UPDDISTR agendado para ${new Date(when).toLocaleString('pt-BR')} (id ${data.id}). O daemon executa automaticamente — acompanhe na aba Agendamentos. Lembrete: rode Preparar antes da hora agendada.`);
+          setStatus('Atualização do dicionário agendada (id ' + data.id + ').', 'ok');
+        } catch (e) {
+          setStatus('Erro ao agendar: ' + (e.message || String(e)), 'error');
+        }
+      }
+
       async function init() {
         try {
           const healthRes = await fetch('/api/health');
@@ -5689,6 +6111,32 @@
 { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
+
+      /* ---------- Dicionário de dados (UPDDISTR) ---------- */
+      $('dict-prepare').addEventListener('click', () => void dictPrepare());
+      $('dict-run').addEventListener('click', () => void dictRun());
+      $('dict-schedule').addEventListener('click', () => void dictSchedule());
+      $('dict-env').addEventListener('change', dictOnEnvChange);
+      $('dict-job').addEventListener('change', dictOnJobChange);
+      $('dict-files').addEventListener('change', () => {
+        const input = $('dict-files');
+        const nameEl = $('dict-files-name');
+        const files = input && input.files ? Array.from(input.files) : [];
+        if (!files.length) {
+          nameEl.textContent = 'Nenhum arquivo selecionado';
+          nameEl.classList.add('is-empty');
+          return;
+        }
+        nameEl.classList.remove('is-empty');
+        nameEl.textContent = files.map((f) => f.name).join(', ');
+      });
+      // Navegador embutido do PACA (mesmo padrão das pastas de configuração)
+      $('dict-browse-systemload').addEventListener('click', () => void openFsModal('dict-systemload', 'folder'));
+      $('dict-browse-system').addEventListener('click', () => void openFsModal('dict-system', 'folder'));
+      $('dict-browse-appserver').addEventListener('click', () => void openFsModal('dict-appserver', 'folder'));
+      $('dict-browse-startpath').addEventListener('click', () => void openFsModal('dict-startpath', 'folder'));
+      $('dict-browse-jobini').addEventListener('click', () => void openFsModal('dict-jobini', 'file'));
+      $('dict-browse-joblog').addEventListener('click', () => void openFsModal('dict-joblog', 'file'));
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');
       if (actionApplyOld) actionApplyOld.addEventListener('change', () => { const cfg = $('config-rpo-apply-old'); if (cfg) cfg.checked = actionApplyOld.checked; });
