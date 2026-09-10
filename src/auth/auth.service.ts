@@ -4,13 +4,19 @@ import {
   UnauthorizedException,
   ForbiddenException,
   BadRequestException,
+  NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { DatabaseService } from '../persistence/database.service';
 import { SettingsRepository } from '../persistence/settings.repository';
 import { AuditLogService } from '../persistence/audit-log.service';
-import { UsersRepository, type UserRow } from './users.repository';
+import {
+  UsersRepository,
+  type PublicUser,
+  type UserRow,
+} from './users.repository';
 import { hashPassword, verifyPassword } from './password.util';
-import type { Role } from './roles';
+import { isRole, type Role } from './roles';
 
 export interface AuthUser {
   id: number;
@@ -155,6 +161,19 @@ export class AuthService {
       });
       throw new UnauthorizedException('Usuário ou senha inválidos.');
     }
+    // Conta desativada: senha confere, mas o acesso foi revogado (403, não 401).
+    if (Number(row.active) === 0) {
+      this.audit.record({
+        actor: row.username,
+        action: 'auth.login',
+        target: row.username,
+        result: 'failure',
+        detail: { reason: 'usuário desativado' },
+      });
+      throw new ForbiddenException(
+        'Usuário desativado. Fale com um administrador.',
+      );
+    }
     const issued = this.issueTokenFor(row);
     this.audit.record({
       actor: row.username,
@@ -185,6 +204,158 @@ export class AuthService {
       result: 'success',
       detail: {},
     });
+  }
+
+  /** Gestão de usuários (FASE B): só admin chega aqui (AuthGuard). */
+  listUsers(): PublicUser[] {
+    return this.users.list();
+  }
+
+  async createUser(
+    actor: AuthUser,
+    username: string,
+    password: string,
+    role: Role,
+  ): Promise<PublicUser> {
+    const name = username.trim();
+    this.validateCredentials(name, password);
+    if (name.length < 3) {
+      throw new BadRequestException(
+        'O nome de usuário deve ter ao menos 3 caracteres.',
+      );
+    }
+    if (password.length < 8) {
+      throw new BadRequestException('A senha deve ter ao menos 8 caracteres.');
+    }
+    if (!isRole(role)) {
+      throw new BadRequestException('Papel inválido (admin, operator ou viewer).');
+    }
+    if (this.users.findByUsername(name)) {
+      throw new ConflictException('Nome de usuário já existe.');
+    }
+    const row = this.users.create(name, hashPassword(password), role);
+    this.audit.record({
+      actor: actor.username,
+      action: 'auth.users.create',
+      target: row.username,
+      result: 'success',
+      detail: { role },
+    });
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role,
+      active: true,
+      createdAt: row.created_at,
+    };
+  }
+
+  async updateUserRole(
+    actor: AuthUser,
+    id: number,
+    role: Role,
+  ): Promise<PublicUser> {
+    if (!isRole(role)) {
+      throw new BadRequestException('Papel inválido (admin, operator ou viewer).');
+    }
+    const target = this.requireUser(id);
+    if (target.id === actor.id && target.role !== role) {
+      throw new ForbiddenException('Você não pode trocar o próprio papel.');
+    }
+    if (target.role === 'admin' && role !== 'admin') {
+      this.assertNotLastActiveAdmin(target.id);
+    }
+    this.users.updateRole(target.id, role);
+    this.audit.record({
+      actor: actor.username,
+      action: 'auth.users.role',
+      target: target.username,
+      result: 'success',
+      detail: { from: target.role, to: role },
+    });
+    const updated = this.requireUser(target.id);
+    return this.toPublicListed(updated);
+  }
+
+  async setUserActive(
+    actor: AuthUser,
+    id: number,
+    active: boolean,
+  ): Promise<PublicUser> {
+    const target = this.requireUser(id);
+    if (target.id === actor.id && !active) {
+      throw new ForbiddenException('Você não pode desativar o próprio acesso.');
+    }
+    if (!active) {
+      this.assertNotLastActiveAdmin(target.id);
+    }
+    this.users.setActive(target.id, active);
+    if (!active) this.deleteSessionsOfUser(target.id);
+    this.audit.record({
+      actor: actor.username,
+      action: active ? 'auth.users.activate' : 'auth.users.deactivate',
+      target: target.username,
+      result: 'success',
+      detail: {},
+    });
+    const updated = this.requireUser(target.id);
+    return this.toPublicListed(updated);
+  }
+
+  async removeUser(actor: AuthUser, id: number): Promise<void> {
+    const target = this.requireUser(id);
+    if (target.id === actor.id) {
+      throw new ForbiddenException('Você não pode excluir o próprio usuário.');
+    }
+    this.assertNotLastActiveAdmin(target.id);
+    this.deleteSessionsOfUser(target.id);
+    this.users.remove(target.id);
+    this.audit.record({
+      actor: actor.username,
+      action: 'auth.users.delete',
+      target: target.username,
+      result: 'success',
+      detail: {},
+    });
+  }
+
+  private requireUser(id: number): UserRow {
+    const row = this.users.findById(id);
+    if (!row) {
+      throw new NotFoundException('Usuário não encontrado.');
+    }
+    return row;
+  }
+
+  private toPublicListed(row: UserRow): PublicUser {
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role,
+      active: Number(row.active) !== 0,
+      createdAt: row.created_at,
+    };
+  }
+
+  /** Nunca deixar o sistema sem ao menos um admin ativo. */
+  private assertNotLastActiveAdmin(targetId: number): void {
+    const target = this.requireUser(targetId);
+    if (target.role !== 'admin' || Number(target.active) === 0) return;
+    if (this.users.countActiveAdmins() <= 1) {
+      throw new ForbiddenException(
+        'Não é possível remover o último administrador ativo.',
+      );
+    }
+  }
+
+  private deleteSessionsOfUser(userId: number): void {
+    try {
+      this.db.instance
+        .prepare(`DELETE FROM sessions WHERE user_id = ?`)
+        .run(userId);
+    } catch {
+      /* limpeza é best-effort */
+    }
   }
 
   private peekTokenOwner(token: string): UserRow | null {
@@ -232,6 +403,11 @@ export class AuthService {
       }
       const row = this.users.findById(session.user_id);
       if (!row || row.id !== id) return null;
+      // Desativado depois do login: a sessão deixa de valer.
+      if (Number(row.active) === 0) {
+        this.deleteSessionsOfUser(row.id);
+        return null;
+      }
       this.pruneExpiredSessions();
       return toPublicUser(row);
     } catch {

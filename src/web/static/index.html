@@ -209,6 +209,37 @@
       .toast.leaving { animation: toast-out 180ms ease forwards; }
       @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
       @keyframes toast-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(6px); } }
+
+      /* ---------- Auth FASE B (login + permissões) ---------- */
+      #auth-overlay { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); overflow-y: auto; }
+      #auth-overlay.hidden { display: none; }
+      .auth-card { width: 100%; max-width: 400px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 28px 24px; box-shadow: var(--shadow-lg); }
+      .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+      .auth-brand img { height: 44px; width: auto; display: block; }
+      .auth-brand span { font-size: 11px; color: var(--faint); line-height: 1.4; }
+      .auth-card h2 { margin: 0 0 6px; font-size: 18px; }
+      .auth-desc { margin: 0 0 16px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+      .auth-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
+      .auth-card input[type="text"], .auth-card input[type="password"] { width: 100%; }
+      .auth-submit { width: 100%; margin-top: 16px; min-height: 44px; }
+      .auth-error { margin-top: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical-border); border-radius: var(--radius-sm); }
+      .users-error { margin-top: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical-border); border-radius: var(--radius-sm); }
+      /* RBAC: esconde por papel (viewer não vê mutação; operator não vê usuários nem config sensível) */
+      body[data-role="viewer"] [data-require] { display: none !important; }
+      body[data-role="operator"] [data-require="users.manage"],
+      body[data-role="operator"] [data-config-sensitive] { display: none !important; }
+      /* Menu do usuário logado */
+      .user-chip { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .user-chip.hidden { display: none; }
+      .user-chip-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
+      /* Linha de criação de usuário (empilha no mobile) */
+      .users-create-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+      .users-create-row .field { display: flex; flex-direction: column; gap: 4px; }
+      .users-create-row .field label { font-size: 12px; font-weight: 600; color: var(--muted); }
+      @media (max-width: 640px) {
+        .auth-card { padding: 20px 16px; }
+        .users-create-row { flex-direction: column; align-items: stretch; }
+      }
       .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
       .page-head h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.2; }
       .page-head .page-desc { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; max-width: 680px; line-height: 1.5; }
@@ -715,6 +746,34 @@
   </head>
   <body>
     <a class="skip-link" href="#main-content">Pular para o conteúdo principal</a>
+    <div id="auth-overlay">
+      <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+        <div class="auth-brand">
+          <img src="/logo.png" alt="PACA — logo" width="120" height="80" loading="eager" decoding="async" />
+          <span>Protheus Administration &amp; Control Agent</span>
+        </div>
+        <h2 id="auth-title">Entrar no PACA</h2>
+        <p id="auth-desc" class="auth-desc">Informe seu usuário e senha para acessar o painel.</p>
+        <form id="auth-login-form" method="post" action="#">
+          <label class="auth-label" for="auth-user">Usuário</label>
+          <input type="text" id="auth-user" name="username" autocomplete="username" required maxlength="64" spellcheck="false" />
+          <label class="auth-label" for="auth-pass">Senha</label>
+          <input type="password" id="auth-pass" name="password" autocomplete="current-password" required />
+          <div id="auth-login-error" class="auth-error hidden" role="alert" aria-live="assertive"></div>
+          <button type="submit" id="auth-login-btn" class="primary auth-submit">Entrar</button>
+        </form>
+        <form id="auth-setup-form" class="hidden" method="post" action="#">
+          <label class="auth-label" for="auth-setup-user">Usuário administrador</label>
+          <input type="text" id="auth-setup-user" name="username" autocomplete="username" required minlength="3" maxlength="64" spellcheck="false" />
+          <label class="auth-label" for="auth-setup-pass">Senha (mínimo 8 caracteres)</label>
+          <input type="password" id="auth-setup-pass" name="password" autocomplete="new-password" required minlength="8" />
+          <label class="auth-label" for="auth-setup-confirm">Confirmar senha</label>
+          <input type="password" id="auth-setup-confirm" name="password-confirm" autocomplete="new-password" required minlength="8" />
+          <div id="auth-setup-error" class="auth-error hidden" role="alert" aria-live="assertive"></div>
+          <button type="submit" id="auth-setup-btn" class="primary auth-submit">Criar administrador</button>
+        </form>
+      </div>
+    </div>
     <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
 <div class="brand">
         <img src="/logo.png" alt="PACA — logo" width="120" height="80" style="height:56px;width:auto;display:block;" loading="eager" fetchpriority="high" decoding="async">
@@ -752,15 +811,24 @@
            Sistema
          </button>
          <div class="nav-sep" aria-hidden="true"></div>
-         <button class="nav-item" data-page="config">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>
-          Configurações
-        </button>
-      </nav>
-      <div class="side-foot">
-        <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">🌙 Escuro</button>
-        <span class="version" id="app-version">v…</span>
-      </div>
+          <button class="nav-item" data-page="config">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>
+           Configurações
+         </button>
+          <button class="nav-item" data-page="users" data-require="users.manage">
+           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
+           Usuários
+         </button>
+       </nav>
+       <div class="side-foot">
+         <div id="user-chip" class="user-chip hidden" aria-live="polite">
+           <span id="user-chip-name" class="user-chip-name"></span>
+           <span id="user-chip-role" class="pill neutral">viewer</span>
+           <button id="logout-btn" class="ghost small" title="Encerrar sessão">Sair</button>
+         </div>
+         <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">🌙 Escuro</button>
+         <span class="version" id="app-version">v…</span>
+       </div>
     </aside>
 
 <main id="main-content" tabindex="-1">
@@ -783,8 +851,8 @@
             <p style="text-wrap:balance;">Visão geral dos ambientes Protheus gerenciados pelo PACA — tudo pronto para você decidir com segurança.</p>
           </div>
           <div class="actions">
-            <button id="dash-scan" class="primary" aria-label="Escanear todos os ambientes">Escanear tudo</button>
-            <button id="dash-refresh" class="ghost" aria-label="Atualizar estados dos serviços">Atualizar estados</button>
+            <button id="dash-scan" class="primary" data-require="operate" aria-label="Escanear todos os ambientes">Escanear tudo</button>
+            <button id="dash-refresh" class="ghost" data-require="operate" aria-label="Atualizar estados dos serviços">Atualizar estados</button>
             <button class="ghost" data-goto="config" aria-label="Ir para configurações de pastas">Configurar pastas</button>
           </div>
         </div>
@@ -823,20 +891,20 @@
             <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
           </div>
           <div class="actions">
-            <button id="refresh-btn" class="ghost" title="Repete a varredura da pasta bin (atualiza estados)">Atualizar estados</button>
-            <button id="scan-all-btn" class="ghost" title="Escaneia bin, DBAccess, License e TSS de uma vez">Escanear tudo</button>
+            <button id="refresh-btn" class="ghost" data-require="operate" title="Repete a varredura da pasta bin (atualiza estados)">Atualizar estados</button>
+            <button id="scan-all-btn" class="ghost" data-require="operate" title="Escaneia bin, DBAccess, License e TSS de uma vez">Escanear tudo</button>
             <button class="ghost" data-goto="config">Configurar pastas</button>
           </div>
         </div>
         <div class="bulk-actions">
-          <button class="ghost bulk-svc" data-bulk="start" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
-          <button class="ghost bulk-svc" data-bulk="stop" title="Para todos os serviços Protheus">Parar tudo</button>
-          <button class="ghost bulk-svc" data-bulk="restart" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
         </div>
         <div id="env-body">
           <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
             Nenhum ambiente por aqui ainda — vamos escanear?
-            <div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div>
+            <div class="cta"><button id="env-first-scan" class="small" data-require="operate">Escanear pasta bin do Protheus</button></div>
           </div>
         </div>
       </section>
@@ -858,7 +926,7 @@
             <option value="restart">Reiniciar</option>
           </select>
           <input type="datetime-local" id="sched-when" aria-label="Data e hora do agendamento" />
-          <button id="sched-create">Agendar</button>
+          <button id="sched-create" data-require="operate">Agendar</button>
         </div>
         <div id="sched-body" class="empty" data-empty="sched" aria-live="polite">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>
       </section>
@@ -885,14 +953,14 @@
           </div>
           <select id="patch-env" disabled title="Destino do patch (ajustado pelo AppServer de compilação)"></select>
           <button id="patch-inspect" class="ghost">Inspecionar</button>
-          <button id="patch-apply" class="danger-ghost">Aplicar patch</button>
+          <button id="patch-apply" class="danger-ghost" data-require="operate">Aplicar patch</button>
           <input type="datetime-local" id="patch-when" title="Data/hora para aplicação agendada" />
-          <button id="patch-schedule" class="ghost" title="Aplica o patch automaticamente na data/hora informada">Agendar aplicação</button>
+          <button id="patch-schedule" class="ghost" data-require="operate" title="Aplica o patch automaticamente na data/hora informada">Agendar aplicação</button>
         </div>
         <div id="patch-result" class="empty" data-empty="patch" aria-live="polite">Escolha o AppServer, informe o patch e clique em Inspecionar para começar.</div>
         <div id="patch-rollback" class="form-row hidden">
           <select id="patch-backup" title="Backup disponível para rollback"></select>
-          <button id="patch-restore" class="danger-ghost">Restaurar backup (rollback)</button>
+          <button id="patch-restore" class="danger-ghost" data-require="operate">Restaurar backup (rollback)</button>
         </div>
       </section>
 
@@ -920,8 +988,8 @@
               <div id="rpo-patch-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
             </div>
             <div class="form-row">
-              <button id="rpo-deploy">Aplicar Agora</button>
-              <button id="rpo-schedule" class="ghost">Agendar Aplicação</button>
+              <button id="rpo-deploy" data-require="operate">Aplicar Agora</button>
+              <button id="rpo-schedule" class="ghost" data-require="operate">Agendar Aplicação</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
@@ -1024,7 +1092,7 @@
             </div>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="save-pastas-btn">Salvar</button>
+            <button id="save-pastas-btn" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
@@ -1044,11 +1112,11 @@
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-pipeline-save">Salvar</button>
+            <button id="config-pipeline-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
-        <div class="config-section" id="cfg-conexao">
+        <div class="config-section" id="cfg-conexao" data-config-sensitive>
           <h3>Conexão Protheus</h3>
           <p class="field-hint">Conexão fixa em <code>localhost</code> — porta lida automaticamente do <code>appserver.ini</code> do compila (<code>[TCP] Port=</code>).</p>
           <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
@@ -1059,7 +1127,7 @@
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-conexao-save">Salvar</button>
+            <button id="config-conexao-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
@@ -1073,7 +1141,7 @@
           </div>
           <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-ferramentas-save">Salvar</button>
+            <button id="config-ferramentas-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
@@ -1086,8 +1154,49 @@
             <span class="field-hint" style="margin:0;max-width:none;">padrão: 10 (deixe vazio para usar o padrão)</span>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-retencao-save">Salvar</button>
+            <button id="config-retencao-save" data-require="config.manage">Salvar</button>
           </div>
+        </div>
+      </section>
+
+      <!-- ==================== Usuários (só admin) ==================== -->
+      <section id="users" class="page hidden" data-require="users.manage">
+        <div class="page-head">
+          <div>
+            <h2>Usuários</h2>
+            <p class="page-desc">Quem pode entrar no PACA e o que cada perfil pode fazer. Papéis: admin (tudo), operator (opera sem gerenciar usuários/configuração), viewer (só leitura).</p>
+          </div>
+        </div>
+        <div class="config-section">
+          <h3>Criar usuário</h3>
+          <form id="users-create-form" method="post" action="#">
+            <div class="users-create-row">
+              <div class="field">
+                <label for="users-new-name">Usuário</label>
+                <input type="text" id="users-new-name" autocomplete="off" spellcheck="false" required minlength="3" maxlength="64" placeholder="ex.: operador1" />
+              </div>
+              <div class="field">
+                <label for="users-new-pass">Senha (mínimo 8 caracteres)</label>
+                <input type="password" id="users-new-pass" autocomplete="new-password" required minlength="8" />
+              </div>
+              <div class="field">
+                <label for="users-new-role">Papel</label>
+                <select id="users-new-role" aria-label="Papel do novo usuário">
+                  <option value="viewer">viewer (só leitura)</option>
+                  <option value="operator" selected>operator (opera)</option>
+                  <option value="admin">admin (tudo)</option>
+                </select>
+              </div>
+              <div class="field">
+                <button type="submit" id="users-create-btn">Criar</button>
+              </div>
+            </div>
+          </form>
+          <div id="users-error" class="users-error hidden" role="alert" aria-live="assertive"></div>
+        </div>
+        <div class="config-section">
+          <h3>Usuários cadastrados</h3>
+          <div id="users-body"><div class="empty">Carregando…</div></div>
         </div>
       </section>
     </main>
@@ -1226,6 +1335,199 @@
       }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
+      /* ---------- Auth FASE B (login + permissões) ----------
+         Endpoints exatos do backend (src/auth/auth.controller.ts):
+         GET /api/auth/status (público, { needsSetup }), POST /api/auth/setup,
+         POST /api/auth/login, POST /api/auth/logout, GET /api/auth/me
+         ({ user: { id, username, role, permissions } }), gestão em
+         /api/auth/users* (só admin). Sessão em cookie httpOnly same-origin. */
+      let AuthSession = null;
+      let __authBooted = false;
+      const NO_PERM_MSG = 'Sem permissão para esta ação.';
+      let __last403ToastAt = 0;
+      const __nativeFetch = window.fetch.bind(window);
+      window.fetch = function pacaFetch(input, initOpts) {
+        return __nativeFetch(input, initOpts).then((res) => {
+          let url = '';
+          try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
+          const selfAuth = url.indexOf('/api/auth/login') >= 0 || url.indexOf('/api/auth/setup') >= 0;
+          if (!selfAuth && res.status === 401) {
+            try { handleSessionExpired(); } catch (e) {}
+          } else if (!selfAuth && res.status === 403) {
+            const now = Date.now();
+            if (now - __last403ToastAt > 2000) {
+              __last403ToastAt = now;
+              try { setStatus(NO_PERM_MSG, 'error'); } catch (e) {}
+            }
+          }
+          return res;
+        });
+      };
+      function canPerm(perm) {
+        if (!AuthSession) return false;
+        if (AuthSession.role === 'admin') return true;
+        return (AuthSession.permissions || []).indexOf(perm) >= 0;
+      }
+      function isAdmin() { return !!AuthSession && AuthSession.role === 'admin'; }
+      function showAuthOverlay(mode) {
+        const ov = $('auth-overlay');
+        const already = !ov.classList.contains('hidden');
+        const isSetup = mode === 'setup';
+        ov.classList.remove('hidden');
+        $('auth-login-form').classList.toggle('hidden', isSetup);
+        $('auth-setup-form').classList.toggle('hidden', !isSetup);
+        $('auth-title').textContent = isSetup ? 'Criar administrador inicial' : 'Entrar no PACA';
+        $('auth-desc').textContent = isSetup
+          ? 'Primeiro acesso: crie o usuário administrador. Não há senha padrão.'
+          : 'Informe seu usuário e senha para acessar o painel.';
+        if (!already) {
+          setTimeout(() => { try { $(isSetup ? 'auth-setup-user' : 'auth-user').focus(); } catch (e) {} }, 50);
+        }
+      }
+      function hideAuthOverlay() { $('auth-overlay').classList.add('hidden'); }
+      function authFormError(elId, msg) {
+        const el = $(elId);
+        if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+      function handleSessionExpired() {
+        AuthSession = null;
+        try { applyRoleToUI(); } catch (e) {}
+        if ($('auth-overlay').classList.contains('hidden')) showAuthOverlay('login');
+      }
+      function applyRoleToUI() {
+        const role = AuthSession ? AuthSession.role : '';
+        if (role) document.body.dataset.role = role;
+        else delete document.body.dataset.role;
+        const chip = $('user-chip');
+        if (AuthSession) {
+          chip.classList.remove('hidden');
+          $('user-chip-name').textContent = AuthSession.username;
+          $('user-chip-name').title = AuthSession.username;
+          const rp = $('user-chip-role');
+          rp.textContent = AuthSession.role;
+          rp.className = 'pill ' + (AuthSession.role === 'admin' ? 'ok' : AuthSession.role === 'operator' ? 'warn' : 'neutral');
+        } else {
+          chip.classList.add('hidden');
+        }
+      }
+      async function authJson(res) {
+        let data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        return data || {};
+      }
+      async function doLogin(username, password) {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await authJson(res);
+        if (!res.ok || !data.ok) throw new Error(data.message || 'Usuário ou senha inválidos.');
+        return data.user;
+      }
+      async function doSetup(username, password) {
+        const res = await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await authJson(res);
+        if (!res.ok || !data.ok) throw new Error(data.message || 'Não foi possível criar o administrador.');
+        return data.user;
+      }
+      async function doLogout() {
+        try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+        AuthSession = null;
+        applyRoleToUI();
+        try { goTo('dashboard'); } catch (e) {}
+        authFormError('auth-login-error', '');
+        const p = $('auth-pass');
+        if (p) p.value = '';
+        showAuthOverlay('login');
+      }
+      async function bootPanel() {
+        if (__authBooted) return;
+        __authBooted = true;
+        try { await init(); } catch (e) {}
+        try { startSchedulePolling(); startServicePolling(); } catch (e) {}
+      }
+      async function bootAuth() {
+        try {
+          const st = await fetch('/api/auth/status');
+          const sd = await authJson(st);
+          if (sd && sd.needsSetup) { showAuthOverlay('setup'); return; }
+        } catch (e) { /* sem status: tenta a sessão */ }
+        try {
+          const me = await fetch('/api/auth/me');
+          if (me.status === 401) { showAuthOverlay('login'); return; }
+          const md = await authJson(me);
+          if (md && md.ok && md.user) {
+            AuthSession = md.user;
+            applyRoleToUI();
+            hideAuthOverlay();
+            await bootPanel();
+            return;
+          }
+        } catch (e) { /* sem sessão: tela de login */ }
+        showAuthOverlay('login');
+      }
+
+      /* ---------- Gestão de usuários (só admin) ---------- */
+      const USER_ROLE_LABEL = { admin: 'admin', operator: 'operator', viewer: 'viewer' };
+      function usersError(msg) {
+        const el = $('users-error');
+        if (!msg) { el.textContent = ''; el.classList.add('hidden'); return; }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+      function userRowHtml(u) {
+        const self = !!(AuthSession && AuthSession.id === u.id);
+        const dis = self ? ' disabled title="Você não pode alterar o próprio usuário por aqui."' : '';
+        const roleOpts = ['admin', 'operator', 'viewer']
+          .map((r) => `<option value="${r}"${u.role === r ? ' selected' : ''}>${USER_ROLE_LABEL[r]}</option>`)
+          .join('');
+        const statusPill = u.active ? '<span class="pill ok">ativo</span>' : '<span class="pill mute">desativado</span>';
+        return `<tr>
+          <td data-label="Usuário" style="font-weight:600;">${escapeHtml(String(u.username))}${self ? ' <span class="pill neutral">você</span>' : ''}</td>
+          <td data-label="Papel"><select data-users-role="${u.id}" aria-label="Papel de ${escapeHtml(String(u.username))}"${dis}>${roleOpts}</select></td>
+          <td data-label="Status">${statusPill}</td>
+          <td data-label="Ações"><div class="btn-group">
+            <button class="small ghost" data-users-toggle="${u.id}"${dis}>${u.active ? 'Desativar' : 'Ativar'}</button>
+            <button class="small danger-ghost" data-users-del="${u.id}" data-users-name="${escapeHtml(String(u.username))}"${dis}>Excluir</button>
+          </div></td>
+        </tr>`;
+      }
+      async function loadUsers() {
+        if (!isAdmin()) return;
+        const el = $('users-body');
+        el.innerHTML = '<div class="empty">Carregando…</div>';
+        try {
+          const res = await fetch('/api/auth/users');
+          const data = await authJson(res);
+          if (!res.ok || !data.ok) throw new Error(data.message || ('HTTP ' + res.status));
+          const users = data.users || [];
+          if (!users.length) { el.innerHTML = '<div class="empty">Nenhum usuário cadastrado.</div>'; return; }
+          el.innerHTML =
+            '<table class="sched"><thead><tr><th>Usuário</th><th>Papel</th><th>Status</th><th>Ações</th></tr></thead><tbody>' +
+            users.map(userRowHtml).join('') +
+            '</tbody></table>';
+        } catch (e) {
+          el.innerHTML = `<div class="empty">Erro: ${escapeHtml(String((e && e.message) || e))}</div>`;
+        }
+      }
+      async function patchUser(id, body) {
+        const res = await fetch('/api/auth/users/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await authJson(res);
+        if (!res.ok || !data.ok) throw new Error(data.message || ('HTTP ' + res.status));
+        return data.user;
+      }
+
       /* ---------- Etiqueta de ambiente (Produção/Homologação/Desenvolvimento) ---------- */
       const ENV_TAG_OPTIONS = ['Produção','Homologação','Desenvolvimento'];
       const ENV_TAG_PREFIX = 'envTag.';
@@ -1336,9 +1638,10 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','audit','system','config']);
+      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','audit','system','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
+        if (page === 'users' && !isAdmin()) page = 'dashboard';
         document.querySelectorAll('.nav-item').forEach((n) =>
           n.classList.toggle('active', n.dataset.page === page),
         );
@@ -1366,6 +1669,7 @@
           }
         }
         if (page === 'dashboard') renderDashboard();
+        if (page === 'users') loadUsers();
         if (page === 'config') {
           loadSettingsPaths();
           // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN, expandido por ambiente
@@ -1758,7 +2062,7 @@
         const running = env.state === 'RUNNING' || env.state === 'START_PENDING';
         const stopped = env.state === 'STOPPED' || env.state === 'STOP_PENDING';
         const act = (a, label, cls) =>
-          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${a}">${label}</button>`;
+          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${a}" data-require="operate">${label}</button>`;
         return `<div class="btn-group">${stopped ? act('start', 'Iniciar') : ''}${running ? act('stop', 'Parar', 'danger') : ''}${act('restart', 'Reiniciar', 'danger-ghost')}</div>`;
       }
 
@@ -1832,7 +2136,7 @@
         const running = env.state === 'RUNNING' || env.state === 'START_PENDING';
         const stopped = env.state === 'STOPPED' || env.state === 'STOP_PENDING';
         const btn = (action, label, cls) =>
-          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${action}">${label}</button>`;
+          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${action}" data-require="operate">${label}</button>`;
         return `<div class="btn-group">${
           stopped ? btn('start', ACTION_LABEL.start) : ''
         }${
@@ -1913,7 +2217,7 @@
           .join('');
         const inputVal = isCustom ? escapeHtml(cur) : '';
         const showInput = isCustom ? '' : ' hidden';
-        return '<div class=\"env-tag-cell\"><select class=\"env-tag-select\" data-tag-service=\"' + escapeHtml(serviceName) + '\" aria-label=\"Ambiente de ' + escapeHtml(serviceName) + '\">' + opts + '</select><input type=\"text\" class=\"env-tag-custom' + showInput + '\" data-tag-custom=\"' + escapeHtml(serviceName) + '\" placeholder=\"Etiqueta\" value=\"' + inputVal + '\" maxlength=\"32\" aria-label=\"Etiqueta personalizada\" /></div>';
+        return '<div class=\"env-tag-cell\"><select class=\"env-tag-select\" data-tag-service=\"' + escapeHtml(serviceName) + '\" data-require=\"operate\" aria-label=\"Ambiente de ' + escapeHtml(serviceName) + '\">' + opts + '</select><input type=\"text\" class=\"env-tag-custom' + showInput + '\" data-tag-custom=\"' + escapeHtml(serviceName) + '\" placeholder=\"Etiqueta\" value=\"' + inputVal + '\" maxlength=\"32\" aria-label=\"Etiqueta personalizada\" /></div>';
       }
 
       function setStatus(msg, cls, opts) {
@@ -2836,7 +3140,7 @@
               <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
               <td data-label="Status">${statusPill(String(r.status))}</td>
               <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${escapeHtml(String(r.result ?? ''))}</td>
-              <td data-label=""><button class="small ghost" data-sched-del="${r.id}">Excluir</button></td>
+              <td data-label=""><button class="small ghost" data-sched-del="${r.id}" data-require="operate">Excluir</button></td>
             </tr>`,
               )
               .join('') +
@@ -4912,7 +5216,7 @@
                         ? '<span class="pill ok">reiniciado</span>'
                         : '<span class="pill ok">reiniciado</span>'
                   }</td>
-                  <td><button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}">Rollback</button></td>
+                  <td><button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="operate">Rollback</button></td>
                 </tr>`;
               })
               .join('') +
@@ -5422,8 +5726,120 @@
         if (btn) void rpoRollback(btn.dataset.rpoRollback);
       });
 
-      void init().then(()=> { startSchedulePolling(); startServicePolling(); }).catch(()=> { startSchedulePolling(); startServicePolling(); });
-      setTimeout(()=> { startSchedulePolling(); startServicePolling(); }, 5000);
+      /* ---------- Auth FASE B: bindings ---------- */
+      $('auth-login-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const u = $('auth-user').value.trim();
+        const p = $('auth-pass').value;
+        if (!u || !p) { authFormError('auth-login-error', 'Informe o usuário e a senha.'); return; }
+        authFormError('auth-login-error', '');
+        const btn = $('auth-login-btn');
+        btn.disabled = true;
+        doLogin(u, p).then(async (user) => {
+          AuthSession = user;
+          applyRoleToUI();
+          hideAuthOverlay();
+          $('auth-pass').value = '';
+          await bootPanel();
+        }).catch((err) => {
+          authFormError('auth-login-error', (err && err.message) || 'Usuário ou senha inválidos.');
+          try { $('auth-pass').focus(); $('auth-pass').select(); } catch (e2) {}
+        }).finally(() => { btn.disabled = false; });
+      });
+      $('auth-setup-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const u = $('auth-setup-user').value.trim();
+        const p1 = $('auth-setup-pass').value;
+        const p2 = $('auth-setup-confirm').value;
+        if (u.length < 3) { authFormError('auth-setup-error', 'O nome de usuário deve ter ao menos 3 caracteres.'); return; }
+        if (p1.length < 8) { authFormError('auth-setup-error', 'A senha deve ter ao menos 8 caracteres.'); return; }
+        if (p1 !== p2) { authFormError('auth-setup-error', 'As senhas não conferem.'); return; }
+        authFormError('auth-setup-error', '');
+        const btn = $('auth-setup-btn');
+        btn.disabled = true;
+        doSetup(u, p1).then(async (user) => {
+          AuthSession = user;
+          applyRoleToUI();
+          hideAuthOverlay();
+          $('auth-setup-pass').value = '';
+          $('auth-setup-confirm').value = '';
+          await bootPanel();
+        }).catch((err) => {
+          authFormError('auth-setup-error', (err && err.message) || 'Não foi possível criar o administrador.');
+        }).finally(() => { btn.disabled = false; });
+      });
+      $('logout-btn').addEventListener('click', () => void doLogout());
+      $('users-create-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!isAdmin()) return;
+        const name = $('users-new-name').value.trim();
+        const pass = $('users-new-pass').value;
+        const role = $('users-new-role').value;
+        usersError('');
+        const btn = $('users-create-btn');
+        btn.disabled = true;
+        fetch('/api/auth/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: name, password: pass, role }),
+        }).then(authJson).then(async (data) => {
+          if (!data || !data.ok) throw new Error((data && data.message) || 'Não foi possível criar o usuário.');
+          $('users-new-name').value = '';
+          $('users-new-pass').value = '';
+          await loadUsers();
+        }).catch((err) => {
+          usersError((err && err.message) || 'Não foi possível criar o usuário.');
+        }).finally(() => { btn.disabled = false; });
+      });
+      $('users-body').addEventListener('change', (e) => {
+        const sel = e.target.closest('[data-users-role]');
+        if (!sel || sel.disabled || !isAdmin()) return;
+        usersError('');
+        patchUser(sel.dataset.usersRole, { role: sel.value })
+          .then(() => loadUsers())
+          .catch((err) => {
+            usersError((err && err.message) || 'Não foi possível trocar o papel.');
+            void loadUsers();
+          });
+      });
+      $('users-body').addEventListener('click', (e) => {
+        if (!isAdmin()) return;
+        const tog = e.target.closest('[data-users-toggle]');
+        if (tog && !tog.disabled) {
+          usersError('');
+          const id = tog.dataset.usersToggle;
+          const activate = tog.textContent.trim().toLowerCase() === 'ativar';
+          patchUser(id, { active: activate })
+            .then(() => loadUsers())
+            .catch((err) => usersError((err && err.message) || 'Não foi possível alterar o status.'));
+          return;
+        }
+        const del = e.target.closest('[data-users-del]');
+        if (del && !del.disabled) {
+          usersError('');
+          const id = del.dataset.usersDel;
+          const name = del.dataset.usersName || ('#' + id);
+          void confirmAction({
+            title: 'Excluir usuário',
+            body: 'Excluir o usuário "' + name + '" do PACA? Ele perde o acesso imediatamente.',
+            detail: 'Ação irreversível. O último administrador ativo e o próprio usuário nunca podem ser excluídos (bloqueio no servidor).',
+            variant: 'danger',
+            okLabel: 'Excluir usuário',
+          }).then((ok) => {
+            if (!ok) return;
+            fetch('/api/auth/users/' + encodeURIComponent(id), { method: 'DELETE' })
+              .then(authJson)
+              .then(async (data) => {
+                if (!data || !data.ok) throw new Error((data && data.message) || 'Não foi possível excluir.');
+                await loadUsers();
+              })
+              .catch((err) => usersError((err && err.message) || 'Não foi possível excluir o usuário.'));
+          });
+        }
+      });
+
+      void bootAuth();
+      setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
     </script>
   </body>
 </html>

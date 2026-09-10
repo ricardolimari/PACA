@@ -62,6 +62,13 @@ export class DatabaseService implements OnModuleDestroy {
         created_at TEXT NOT NULL
       );
     `);
+    // FASE B: desativar usuário sem excluir (1 = ativo, 0 = desativado).
+    const userCols = this.db
+      .prepare(`PRAGMA table_info(users)`)
+      .all() as Array<{ name: string }>;
+    if (!userCols.some((c) => c.name === 'active')) {
+      this.db.exec(`ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`);
+    }
   }
 
   get instance(): Database.Database {

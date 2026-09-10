@@ -13,6 +13,7 @@ function makeAuth() {
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
     CREATE TABLE sessions (
@@ -111,5 +112,92 @@ describe('AuthService (setup/login/sessão)', () => {
     await service.login('admin', 'senha-secreta-123');
     const actors = auditSpy.mock.calls.map((call) => call[0].actor);
     expect(actors).toContain('admin');
+  });
+
+  it('gestão de usuários: criar, trocar papel e desativar/reativar', async () => {
+    const { service } = makeAuth();
+    const root = await service.setup('root', 'senha-secreta-123');
+    const created = await service.createUser(
+      root.user,
+      'operador',
+      'outra-senha-123',
+      'operator',
+    );
+    expect(created.username).toBe('operador');
+    expect(created.role).toBe('operator');
+    expect(created.active).toBe(true);
+    expect(service.listUsers()).toHaveLength(2);
+    await expect(
+      service.createUser(root.user, 'operador', 'outra-senha-123', 'viewer'),
+    ).rejects.toThrow('já existe');
+    await expect(
+      service.createUser(root.user, 'novo', 'curta', 'viewer'),
+    ).rejects.toThrow('ao menos 8 caracteres');
+
+    const changed = await service.updateUserRole(
+      root.user,
+      created.id,
+      'viewer',
+    );
+    expect(changed.role).toBe('viewer');
+    const off = await service.setUserActive(root.user, created.id, false);
+    expect(off.active).toBe(false);
+    // Desativado não loga nem mantém sessão válida.
+    await expect(
+      service.login('operador', 'outra-senha-123'),
+    ).rejects.toThrow('desativado');
+    const on = await service.setUserActive(root.user, created.id, true);
+    expect(on.active).toBe(true);
+  });
+
+  it('nunca remove o último admin ativo nem a si mesmo', async () => {
+    const { service } = makeAuth();
+    const root = await service.setup('root', 'senha-secreta-123');
+    await expect(
+      service.updateUserRole(root.user, root.user.id, 'viewer'),
+    ).rejects.toThrow('próprio papel');
+    await expect(
+      service.setUserActive(root.user, root.user.id, false),
+    ).rejects.toThrow('próprio acesso');
+    await expect(service.removeUser(root.user, root.user.id)).rejects.toThrow(
+      'próprio usuário',
+    );
+
+    const second = await service.createUser(
+      root.user,
+      'admin2',
+      'outra-senha-123',
+      'admin',
+    );
+    // Com dois admins, rebaixar um deles é permitido.
+    await service.updateUserRole(root.user, second.id, 'viewer');
+    expect(service.listUsers()).toHaveLength(2);
+
+    // Guarda do último admin (ator distinto do alvo, nível de serviço).
+    const ghost = { id: 9999, username: 'fantasma', role: 'admin' } as const;
+    await expect(
+      service.updateUserRole(ghost, root.user.id, 'viewer'),
+    ).rejects.toThrow('último administrador');
+    await expect(
+      service.setUserActive(ghost, root.user.id, false),
+    ).rejects.toThrow('último administrador');
+    await expect(service.removeUser(ghost, root.user.id)).rejects.toThrow(
+      'último administrador',
+    );
+  });
+
+  it('token de usuário desativado deixa de valer', async () => {
+    const { service } = makeAuth();
+    const root = await service.setup('root', 'senha-secreta-123');
+    const created = await service.createUser(
+      root.user,
+      'operador',
+      'outra-senha-123',
+      'operator',
+    );
+    const logged = await service.login('operador', 'outra-senha-123');
+    expect(service.verifyToken(logged.token)?.username).toBe('operador');
+    await service.setUserActive(root.user, created.id, false);
+    expect(service.verifyToken(logged.token)).toBeNull();
   });
 });

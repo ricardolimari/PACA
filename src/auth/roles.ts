@@ -77,6 +77,15 @@ export function hasPerm(role: Role, perm: Permission): boolean {
   return false;
 }
 
+/** Lista as permissões concedidas ao papel (ordem estável, para o frontend). */
+export function permissionsFor(role: Role): Permission[] {
+  if (role === 'admin') {
+    return [PERM_OPERATE, PERM_CONFIG_MANAGE, PERM_USERS_MANAGE];
+  }
+  if (role === 'operator') return [PERM_OPERATE];
+  return [];
+}
+
 /**
  * Mapa central por método + caminho: devolve a permissão exigida para
  * mutações ou null quando basta estar autenticado (leitura).

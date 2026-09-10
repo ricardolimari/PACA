@@ -1,5 +1,6 @@
 import {
   hasPerm,
+  permissionsFor,
   requiredPermFor,
   PERM_OPERATE,
   PERM_CONFIG_MANAGE,
@@ -62,5 +63,15 @@ describe('matriz de permissão (roles)', () => {
   it('navegação e sessão exigem só autenticação', () => {
     expect(requiredPermFor('POST', '/api/browse')).toBeNull();
     expect(requiredPermFor('POST', '/api/auth/logout')).toBeNull();
+  });
+
+  it('permissionsFor espelha a matriz (para o GET /api/auth/me)', () => {
+    expect(permissionsFor('admin')).toEqual([
+      PERM_OPERATE,
+      PERM_CONFIG_MANAGE,
+      PERM_USERS_MANAGE,
+    ]);
+    expect(permissionsFor('operator')).toEqual([PERM_OPERATE]);
+    expect(permissionsFor('viewer')).toEqual([]);
   });
 });

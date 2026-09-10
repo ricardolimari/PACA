@@ -7,7 +7,32 @@ export interface UserRow {
   username: string;
   password_hash: string;
   role: Role;
+  active: number;
   created_at: string;
+}
+
+export interface PublicUser {
+  id: number;
+  username: string;
+  role: Role;
+  active: boolean;
+  createdAt: string;
+}
+
+function toPublic(row: {
+  id: number;
+  username: string;
+  role: Role;
+  active: number;
+  created_at: string;
+}): PublicUser {
+  return {
+    id: row.id,
+    username: row.username,
+    role: row.role,
+    active: Number(row.active) !== 0,
+    createdAt: row.created_at,
+  };
 }
 
 @Injectable()
@@ -39,8 +64,8 @@ export class UsersRepository {
     const createdAt = new Date().toISOString();
     const result = this.db.instance
       .prepare(
-        `INSERT INTO users (username, password_hash, role, created_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO users (username, password_hash, role, active, created_at)
+         VALUES (?, ?, ?, 1, ?)`,
       )
       .run(username.trim(), passwordHash, role, createdAt);
     const id = Number(result.lastInsertRowid);
@@ -51,22 +76,44 @@ export class UsersRepository {
     return row;
   }
 
-  list(): Array<{ id: number; username: string; role: Role; createdAt: string }> {
+  list(): PublicUser[] {
     const rows = this.db.instance
       .prepare(
-        `SELECT id, username, role, created_at FROM users ORDER BY id ASC`,
+        `SELECT id, username, role, active, created_at FROM users ORDER BY id ASC`,
       )
       .all() as Array<{
       id: number;
       username: string;
       role: Role;
+      active: number;
       created_at: string;
     }>;
-    return rows.map((r) => ({
-      id: r.id,
-      username: r.username,
-      role: r.role,
-      createdAt: r.created_at,
-    }));
+    return rows.map(toPublic);
+  }
+
+  /** Quantos administradores ativos restam (guarda do último admin). */
+  countActiveAdmins(): number {
+    const row = this.db.instance
+      .prepare(
+        `SELECT COUNT(*) AS total FROM users WHERE role = 'admin' AND active = 1`,
+      )
+      .get() as { total: number };
+    return Number(row.total);
+  }
+
+  updateRole(id: number, role: Role): void {
+    this.db.instance
+      .prepare(`UPDATE users SET role = ? WHERE id = ?`)
+      .run(role, id);
+  }
+
+  setActive(id: number, active: boolean): void {
+    this.db.instance
+      .prepare(`UPDATE users SET active = ? WHERE id = ?`)
+      .run(active ? 1 : 0, id);
+  }
+
+  remove(id: number): void {
+    this.db.instance.prepare(`DELETE FROM users WHERE id = ?`).run(id);
   }
 }

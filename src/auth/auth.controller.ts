@@ -1,7 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
+  ParseIntPipe,
+  Patch,
   Post,
   Req,
   Res,
@@ -10,8 +14,10 @@ import {
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { extractToken, AUTH_COOKIE_NAME } from './auth.guard';
-import { Public } from './require-perm.decorator';
+import { Public, RequirePerm } from './require-perm.decorator';
+import { PERM_USERS_MANAGE, permissionsFor } from './roles';
 import type { RequestWithUser } from './current-user';
+import type { Role } from './roles';
 
 const COOKIE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
@@ -81,6 +87,63 @@ export class AuthController {
     if (!req.user) {
       throw new UnauthorizedException('Sessão inválida ou expirada.');
     }
-    return { ok: true, user: req.user };
+    return {
+      ok: true,
+      user: { ...req.user, permissions: permissionsFor(req.user.role) },
+    };
+  }
+
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Get('users')
+  listUsers() {
+    return { ok: true, users: this.auth.listUsers() };
+  }
+
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Post('users')
+  async createUser(
+    @Req() req: RequestWithUser,
+    @Body() body: { username?: string; password?: string; role?: Role },
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Sessão inválida ou expirada.');
+    }
+    const user = await this.auth.createUser(
+      req.user,
+      body.username ?? '',
+      body.password ?? '',
+      body.role as Role,
+    );
+    return { ok: true, user };
+  }
+
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Patch('users/:id')
+  async updateUser(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { role?: Role; active?: boolean },
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Sessão inválida ou expirada.');
+    }
+    const user =
+      body.role !== undefined
+        ? await this.auth.updateUserRole(req.user, id, body.role as Role)
+        : await this.auth.setUserActive(req.user, id, body.active !== false);
+    return { ok: true, user };
+  }
+
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Delete('users/:id')
+  async deleteUser(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Sessão inválida ou expirada.');
+    }
+    await this.auth.removeUser(req.user, id);
+    return { ok: true };
   }
 }
