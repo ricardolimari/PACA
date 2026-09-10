@@ -9,6 +9,7 @@ import { PatchController } from './patch.controller';
 import { BrowseController } from './browse.controller';
 import { FsController } from './fs.controller';
 import { RpoController } from './rpo.controller';
+import { DictionaryController } from './dictionary.controller';
 import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
 
@@ -25,6 +26,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     BrowseController,
     FsController,
     RpoController,
+    DictionaryController,
   ],
 })
 export class WebModule {}
