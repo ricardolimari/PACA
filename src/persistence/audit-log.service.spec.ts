@@ -1,0 +1,160 @@
+import Database from 'better-sqlite3';
+import {
+  AuditLogService,
+  auditRowsToCsv,
+  clampAuditLimit,
+} from './audit-log.service';
+import type { DatabaseService } from './database.service';
+
+function makeService() {
+  const mem = new Database(':memory:');
+  mem.exec(`
+    CREATE TABLE audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target TEXT,
+      result TEXT NOT NULL,
+      detail TEXT
+    );
+  `);
+  const db = { instance: mem } as DatabaseService;
+  const service = new AuditLogService(db);
+  const insert = (
+    timestamp: string,
+    actor: string,
+    action: string,
+    target: string | null,
+    result: string,
+    detail: string | null,
+  ) => {
+    mem
+      .prepare(
+        `INSERT INTO audit_log (timestamp, actor, action, target, result, detail)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(timestamp, actor, action, target, result, detail);
+  };
+  return { service, insert };
+}
+
+describe('AuditLogService (filtros + paginação + CSV)', () => {
+  it('list() legado continua devolvendo array direto', () => {
+    const { service, insert } = makeService();
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', null);
+    const rows = service.list();
+    expect(Array.isArray(rows)).toBe(true);
+    expect(rows).toHaveLength(1);
+  });
+
+  it('filtros combinados (action + actor + result + q) com COUNT total', () => {
+    const { service, insert } = makeService();
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', '{"env":"ENV1"}');
+    insert('2026-09-10T11:00:00.000Z', 'ana', 'rpo.rollback', 'ENV1', 'success', null);
+    insert('2026-09-10T12:00:00.000Z', 'bruno', 'rpo.deploy', 'ENV2', 'failure', 'falhou feio');
+    insert('2026-09-10T13:00:00.000Z', 'ana', 'patch.apply', 'ENV1', 'success', null);
+
+    const page = service.listFiltered({
+      action: 'rpo',
+      actor: 'ana',
+      result: 'success',
+      q: 'ENV1',
+    });
+    expect(page.total).toBe(2);
+    expect(page.rows).toHaveLength(2);
+    const actions = page.rows.map((r) => r.action).sort();
+    expect(actions).toEqual(['rpo.deploy', 'rpo.rollback']);
+  });
+
+  it('q busca em target e em detail (texto bruto)', () => {
+    const { service, insert } = makeService();
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', null);
+    insert('2026-09-10T11:00:00.000Z', 'ana', 'rpo.deploy', 'OUTRO', 'success', 'motivo: ENV1 divergente');
+    insert('2026-09-10T12:00:00.000Z', 'ana', 'rpo.deploy', 'NADA', 'success', 'sem relação');
+
+    const page = service.listFiltered({ q: 'env1' });
+    expect(page.total).toBe(2);
+  });
+
+  it('since/until com data pura cobrem o dia inteiro', () => {
+    const { service, insert } = makeService();
+    insert('2026-09-09T23:59:00.000Z', 'ana', 'a', null, 'success', null);
+    insert('2026-09-10T00:01:00.000Z', 'ana', 'b', null, 'success', null);
+    insert('2026-09-10T23:59:00.000Z', 'ana', 'c', null, 'success', null);
+    insert('2026-09-11T00:01:00.000Z', 'ana', 'd', null, 'success', null);
+
+    const page = service.listFiltered({ since: '2026-09-10', until: '2026-09-10' });
+    expect(page.total).toBe(2);
+    expect(page.rows.map((r) => r.action).sort()).toEqual(['b', 'c']);
+  });
+
+  it('paginação: limit/offset fatiam e total conta tudo', () => {
+    const { service, insert } = makeService();
+    for (let i = 1; i <= 5; i += 1) {
+      insert(
+        `2026-09-10T10:0${i}:00.000Z`,
+        'ana',
+        `acao.${i}`,
+        null,
+        'success',
+        null,
+      );
+    }
+    const first = service.listFiltered({ limit: 2, offset: 0 });
+    expect(first.total).toBe(5);
+    expect(first.rows).toHaveLength(2);
+    expect(first.limit).toBe(2);
+    expect(first.offset).toBe(0);
+
+    const last = service.listFiltered({ limit: 2, offset: 4 });
+    expect(last.total).toBe(5);
+    expect(last.rows).toHaveLength(1);
+    // Ordem DESC por id: a última página traz a ação mais antiga.
+    expect(last.rows[0].action).toBe('acao.1');
+  });
+
+  it('limit é travado no máximo (1000)', () => {
+    expect(clampAuditLimit(5000)).toBe(1000);
+    expect(clampAuditLimit('abc')).toBe(100);
+    expect(clampAuditLimit(0)).toBe(1);
+  });
+
+  it('CSV tem cabeçalho e escapa `;` e aspas', () => {
+    const csv = auditRowsToCsv([
+      {
+        id: 1,
+        timestamp: '2026-09-10T10:00:00.000Z',
+        actor: 'ana',
+        action: 'rpo.deploy',
+        target: 'ENV1; filial "01"',
+        result: 'success',
+        detail: { motivo: 'confira; "tudo"' },
+      },
+    ]);
+    const lines = csv.split('\r\n');
+    expect(lines[0]).toBe('id;timestamp;actor;action;target;result;detail');
+    // `;` força aspas; `"` interna dobra.
+    expect(lines[1]).toContain('"ENV1; filial ""01"""');
+    // detail é objeto → JSON com `;` também vai quotado (com as aspas do JSON dobradas).
+    expect(lines[1]).toContain('confira;');
+    expect(lines[1]).toContain('""motivo""');
+    expect(lines[1].split(';').length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('CSV com campo simples não usa aspas', () => {
+    const csv = auditRowsToCsv([
+      {
+        id: 2,
+        timestamp: '2026-09-10T10:00:00.000Z',
+        actor: 'ana',
+        action: 'patch.apply',
+        target: 'ENV1',
+        result: 'success',
+        detail: null,
+      },
+    ]);
+    const lines = csv.split('\r\n');
+    expect(lines[1]).toBe('2;2026-09-10T10:00:00.000Z;ana;patch.apply;ENV1;success;');
+  });
+});

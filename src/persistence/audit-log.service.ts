@@ -9,6 +9,139 @@ export interface AuditEntry {
   detail?: unknown;
 }
 
+export interface AuditFilters {
+  action?: string;
+  actor?: string;
+  result?: string;
+  since?: string;
+  until?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AuditPage {
+  rows: Array<Record<string, unknown>>;
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export const AUDIT_LIST_DEFAULT_LIMIT = 100;
+export const AUDIT_LIST_MAX_LIMIT = 1000;
+export const AUDIT_EXPORT_MAX_LIMIT = 5000;
+
+/** Escapa um campo para CSV com `;` (aspas duplas quando há `;`, `"` ou quebra). */
+export function escapeAuditCsvField(value: unknown): string {
+  const text =
+    value === null || value === undefined
+      ? ''
+      : typeof value === 'object'
+        ? JSON.stringify(value)
+        : String(value);
+  return /[";\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** Serializa linhas de auditoria em CSV (`;`, com cabeçalho). */
+export function auditRowsToCsv(rows: Array<Record<string, unknown>>): string {
+  const header = 'id;timestamp;actor;action;target;result;detail';
+  const lines = rows.map((r) =>
+    [
+      escapeAuditCsvField(r.id),
+      escapeAuditCsvField(r.timestamp),
+      escapeAuditCsvField(r.actor),
+      escapeAuditCsvField(r.action),
+      escapeAuditCsvField(r.target ?? ''),
+      escapeAuditCsvField(r.result),
+      escapeAuditCsvField(
+        typeof r.detail === 'object' && r.detail !== null
+          ? JSON.stringify(r.detail)
+          : (r.detail ?? ''),
+      ),
+    ].join(';'),
+  );
+  return [header, ...lines].join('\r\n') + '\r\n';
+}
+
+export function clampAuditLimit(
+  raw: unknown,
+  fallback = AUDIT_LIST_DEFAULT_LIMIT,
+  max = AUDIT_LIST_MAX_LIMIT,
+): number {
+  const n = typeof raw === 'string' ? Number(raw) : (raw as number);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(1, Math.floor(n)));
+}
+
+export function clampAuditOffset(raw: unknown): number {
+  const n = typeof raw === 'string' ? Number(raw) : (raw as number);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.floor(n));
+}
+
+/** Expande `since`/`until` (`AAAA-MM-DD` vira início/fim do dia, ISO passa direto). */
+export function expandAuditBound(value: string, isEnd: boolean): string {
+  const v = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    return isEnd ? `${v}T23:59:59.999` : `${v}T00:00:00.000`;
+  }
+  return v;
+}
+
+function buildAuditWhere(filters: AuditFilters): {
+  clause: string;
+  params: unknown[];
+} {
+  const conds: string[] = [];
+  const params: unknown[] = [];
+  const action = filters.action?.trim();
+  if (action) {
+    conds.push(`LOWER(action) LIKE ?`);
+    params.push(`%${action.toLowerCase()}%`);
+  }
+  const actor = filters.actor?.trim();
+  if (actor) {
+    conds.push(`LOWER(actor) LIKE ?`);
+    params.push(`%${actor.toLowerCase()}%`);
+  }
+  const result = filters.result?.trim();
+  if (result) {
+    conds.push(`result = ?`);
+    params.push(result);
+  }
+  const since = filters.since?.trim();
+  if (since) {
+    conds.push(`timestamp >= ?`);
+    params.push(expandAuditBound(since, false));
+  }
+  const until = filters.until?.trim();
+  if (until) {
+    conds.push(`timestamp <= ?`);
+    params.push(expandAuditBound(until, true));
+  }
+  const q = filters.q?.trim();
+  if (q) {
+    conds.push(`(LOWER(COALESCE(target, '')) LIKE ? OR LOWER(COALESCE(detail, '')) LIKE ?)`);
+    const like = `%${q.toLowerCase()}%`;
+    params.push(like, like);
+  }
+  return { clause: conds.length ? ` WHERE ${conds.join(' AND ')}` : '', params };
+}
+
+function parseAuditRows(rows: unknown): Array<Record<string, unknown>> {
+  return (rows as Array<Record<string, unknown>>).map((row) => {
+    const r = row as Record<string, unknown>;
+    if (typeof r.detail === 'string') {
+      try {
+        r.detail = JSON.parse(r.detail);
+      } catch {
+        /* keep raw */
+      }
+    }
+    return r;
+  });
+}
+
 @Injectable()
 export class AuditLogService {
   constructor(private readonly db: DatabaseService) {}
@@ -30,24 +163,32 @@ export class AuditLogService {
   }
 
   list(limit = 200): Array<Record<string, unknown>> {
+    return this.listFiltered({ limit }).rows;
+  }
+
+  /**
+   * Lista com filtros combinados (WHERE dinâmico + COUNT total).
+   * - action/actor: contém (LIKE, case-insensitive no ASCII via LOWER).
+   * - result: igualdade exata.
+   * - since/until: comparados sobre `timestamp` (ISO); data `AAAA-MM-DD`
+   *   pura vira início/fim do dia.
+   * - q: contém em `target` ou `detail` (texto bruto).
+   */
+  listFiltered(filters: AuditFilters = {}): AuditPage {
+    const limit = clampAuditLimit(filters.limit, AUDIT_LIST_DEFAULT_LIMIT);
+    const offset = clampAuditOffset(filters.offset);
+    const { clause, params } = buildAuditWhere(filters);
+    const totalRow = this.db.instance
+      .prepare(`SELECT COUNT(*) AS total FROM audit_log${clause}`)
+      .get(...params) as { total: number };
     const rows = this.db.instance
       .prepare(
         `SELECT id, timestamp, actor, action, target, result, detail
-         FROM audit_log
+         FROM audit_log${clause}
          ORDER BY id DESC
-         LIMIT ?`,
+         LIMIT ? OFFSET ?`,
       )
-      .all(limit);
-    return rows.map((row) => {
-      const r = row as Record<string, unknown>;
-      if (typeof r.detail === 'string') {
-        try {
-          r.detail = JSON.parse(r.detail);
-        } catch {
-          /* keep raw */
-        }
-      }
-      return r;
-    });
+      .all(...params, limit, offset);
+    return { rows: parseAuditRows(rows), total: totalRow.total, limit, offset };
   }
 }

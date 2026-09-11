@@ -359,6 +359,16 @@
       .feed-act { font-family: var(--font-mono); color: var(--text); font-weight: 600; white-space: nowrap; font-size: 11px; }
       .feed-target { color: var(--muted); font-family: var(--font-mono); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
       .feed-time { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      /* Auditoria: barra de filtros + paginação (tabela densa reaproveitada) */
+      .audit-filters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+      .audit-filters .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .audit-filters .field label { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+      .audit-filters .field input, .audit-filters .field select { width: 100%; min-width: 0; min-height: 44px; }
+      .audit-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+      .audit-pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 12px; font-family: var(--font-mono); }
+      .audit-pager .spacer { flex: 1; }
+      @media (max-width: 900px) { .audit-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 640px) { .audit-filters { grid-template-columns: 1fr; } }
       /* ============================================================
          Formulários e pastas (Configurações)
          ============================================================ */
@@ -1483,8 +1493,60 @@
             <h2>Auditoria</h2>
             <p class="page-desc">Registro de todas as operações realizadas pelo painel e pelo daemon.</p>
           </div>
+          <div class="actions">
+            <button id="audit-export" class="ghost small" title="Baixar CSV com os filtros atuais (até 5000 linhas)">Exportar CSV</button>
+          </div>
+        </div>
+        <div class="audit-filters" role="search" aria-label="Filtros da auditoria">
+          <div class="field">
+            <label for="audit-f-action">Ação</label>
+            <input type="text" id="audit-f-action" placeholder="Ex.: rpo.deploy" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="audit-f-actor">Usuário</label>
+            <input type="text" id="audit-f-actor" placeholder="Quem executou" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="audit-f-result">Resultado</label>
+            <select id="audit-f-result" aria-label="Resultado">
+              <option value="">Todos</option>
+              <option value="success">Sucesso</option>
+              <option value="failure">Falha</option>
+              <option value="aborted">Abortado</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="audit-f-since">Desde</label>
+            <input type="date" id="audit-f-since" aria-label="Período desde" />
+          </div>
+          <div class="field">
+            <label for="audit-f-until">Até</label>
+            <input type="date" id="audit-f-until" aria-label="Período até" />
+          </div>
+          <div class="field">
+            <label for="audit-f-q">Busca</label>
+            <input type="text" id="audit-f-q" placeholder="Alvo ou detalhe" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+        <div class="audit-actions">
+          <button id="audit-apply" class="small">Filtrar</button>
+          <button id="audit-clear" class="small ghost">Limpar</button>
+          <span id="audit-count" class="exec-updated" aria-live="polite"></span>
         </div>
         <div id="audit-body"><div class="empty">Carregando…</div></div>
+        <div class="audit-pager">
+          <button id="audit-prev" class="small ghost">← Anterior</button>
+          <span id="audit-page-info" aria-live="polite"></span>
+          <button id="audit-next" class="small ghost">Próxima →</button>
+          <span class="spacer"></span>
+          <label for="audit-limit">Por página</label>
+          <select id="audit-limit" aria-label="Itens por página">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="200">200</option>
+            <option value="500">500</option>
+          </select>
+        </div>
       </section>
 
       <!-- ==================== Sistema ==================== -->
@@ -2777,14 +2839,63 @@
         }
         return String(detail);
       }
+      const auditState = { action: '', actor: '', result: '', since: '', until: '', q: '', limit: 100, offset: 0, total: 0 };
+      function auditQueryParams(includePaging) {
+        const p = new URLSearchParams();
+        if (auditState.action) p.set('action', auditState.action);
+        if (auditState.actor) p.set('actor', auditState.actor);
+        if (auditState.result) p.set('result', auditState.result);
+        if (auditState.since) p.set('since', auditState.since);
+        if (auditState.until) p.set('until', auditState.until);
+        if (auditState.q) p.set('q', auditState.q);
+        if (includePaging !== false) {
+          p.set('limit', String(auditState.limit));
+          p.set('offset', String(auditState.offset));
+        }
+        return p.toString();
+      }
+      function auditReadFilters() {
+        auditState.action = ($('audit-f-action')?.value || '').trim();
+        auditState.actor = ($('audit-f-actor')?.value || '').trim();
+        auditState.result = ($('audit-f-result')?.value || '').trim();
+        auditState.since = ($('audit-f-since')?.value || '').trim();
+        auditState.until = ($('audit-f-until')?.value || '').trim();
+        auditState.q = ($('audit-f-q')?.value || '').trim();
+        const lim = Number($('audit-limit')?.value || '100');
+        auditState.limit = Number.isFinite(lim) ? Math.min(1000, Math.max(1, Math.floor(lim))) : 100;
+      }
+      function auditRenderPager() {
+        const info = $('audit-page-info');
+        const prev = $('audit-prev');
+        const next = $('audit-next');
+        const count = $('audit-count');
+        const total = auditState.total;
+        const start = total === 0 ? 0 : auditState.offset + 1;
+        const end = Math.min(total, auditState.offset + auditState.limit);
+        if (info) info.textContent = total ? `${start}–${end} de ${total}` : '0 de 0';
+        if (count) count.textContent = total ? `${total} registro(s)` : '';
+        if (prev) prev.disabled = auditState.offset <= 0;
+        if (next) next.disabled = auditState.offset + auditState.limit >= total;
+      }
+      function auditExport() {
+        const qs = auditQueryParams(false);
+        const url = '/api/audit/export?format=csv' + (qs ? '&' + qs : '');
+        window.open(url, '_blank', 'noopener');
+      }
       async function loadAudit() {
         const el = $('audit-body');
         el.innerHTML = '<div class="empty">Carregando…</div>';
         try {
-          const res = await fetch('/api/audit');
-          const rows = await res.json();
+          const qs = auditQueryParams(true);
+          const res = await fetch('/api/audit' + (qs ? '?' + qs : ''));
+          const data = await res.json();
+          const rows = Array.isArray(data) ? data : (data.rows || []);
+          auditState.total = Array.isArray(data) ? rows.length : (Number(data.total) || 0);
+          auditState.limit = Array.isArray(data) ? rows.length || 100 : (Number(data.limit) || auditState.limit);
+          auditState.offset = Array.isArray(data) ? 0 : (Number(data.offset) || 0);
+          auditRenderPager();
           if (!rows.length) {
-            el.innerHTML = '<div class="empty">Nenhum registro de auditoria.</div>';
+            el.innerHTML = '<div class="empty">Nenhum registro de auditoria para os filtros atuais.</div>';
             return;
           }
           el.innerHTML =
@@ -8143,6 +8254,28 @@
       });
       $('svclogs-preview').addEventListener('click', () => void svcLogsDryRun());
       $('svclogs-cleanup').addEventListener('click', () => void svcLogsCleanup());
+      $('audit-apply')?.addEventListener('click', () => { auditReadFilters(); auditState.offset = 0; void loadAudit(); });
+      $('audit-clear')?.addEventListener('click', () => {
+        for (const id of ['audit-f-action', 'audit-f-actor', 'audit-f-result', 'audit-f-since', 'audit-f-until', 'audit-f-q']) {
+          const el = $(id);
+          if (el) el.value = '';
+        }
+        auditReadFilters();
+        auditState.offset = 0;
+        void loadAudit();
+      });
+      $('audit-prev')?.addEventListener('click', () => {
+        auditReadFilters();
+        auditState.offset = Math.max(0, auditState.offset - auditState.limit);
+        void loadAudit();
+      });
+      $('audit-next')?.addEventListener('click', () => {
+        auditReadFilters();
+        auditState.offset = auditState.offset + auditState.limit;
+        void loadAudit();
+      });
+      $('audit-limit')?.addEventListener('change', () => { auditReadFilters(); auditState.offset = 0; void loadAudit(); });
+      $('audit-export')?.addEventListener('click', () => { auditReadFilters(); auditExport(); });
 
       void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
