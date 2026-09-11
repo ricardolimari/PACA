@@ -37,6 +37,8 @@
  * - GET /api/compare/last
  * - GET /api/schedules
  * - GET /api/dictionary/status, /log, /last-result
+ * - GET /api/metrics
+ * - GET /api/ini/list, /api/ini/content
  *
  * Mutação operacional (operator ou admin, permissão "operate"):
  * - POST /api/environments/scan, POST /api/environments/:serviço/start|stop|restart
@@ -45,6 +47,7 @@
  * - POST /api/compare/sources
  * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
  * - POST /api/schedules, DELETE /api/schedules/:id
+ * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff
  *
  * Administração (só admin, permissão "config.manage"):
  * - POST /api/settings

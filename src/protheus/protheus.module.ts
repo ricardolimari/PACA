@@ -6,6 +6,8 @@ import { NativePickerService } from './native-picker.service';
 import { RpoDeployService } from './rpo-deploy.service';
 import { DictionaryService } from './dictionary.service';
 import { NotifyService } from './notify.service';
+import { MetricsService } from './metrics.service';
+import { IniEditService } from './ini-edit.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -18,6 +20,8 @@ import { PersistenceModule } from '../persistence/persistence.module';
     RpoDeployService,
     DictionaryService,
     NotifyService,
+    MetricsService,
+    IniEditService,
   ],
   exports: [
     ScService,
@@ -27,6 +31,8 @@ import { PersistenceModule } from '../persistence/persistence.module';
     RpoDeployService,
     DictionaryService,
     NotifyService,
+    MetricsService,
+    IniEditService,
   ],
 })
 export class ProtheusModule {}

@@ -281,6 +281,14 @@ export class ProtheusDiscoveryService {
   }
 
   /**
+   * Lista os caminhos completos dos arquivos .ini na árvore (todos os
+   * níveis, ordenados). Reaproveitado pelo editor de .ini.
+   */
+  async listIniFiles(dir: string): Promise<string[]> {
+    return this.walkForIniFiles(dir);
+  }
+
+  /**
    * Procura o primeiro arquivo .ini com o nome informado em todos os níveis
    * de profundidade da árvore (ex.: achar "appserver.ini" mesmo quando está em
    * BIN\APPSERVER\appserver.ini).
