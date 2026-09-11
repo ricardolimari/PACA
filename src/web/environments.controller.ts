@@ -17,6 +17,7 @@ import { ProtheusDiscoveryService } from '../protheus/discovery.service';
 import type { SpecialKind } from '../protheus/discovery.service';
 import { ProtheusEnvironment } from '../protheus/protheus-environment';
 import { ScService } from '../protheus/sc.service';
+import { EnvironmentCreateService } from '../protheus/environment-create.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 
 const SPECIAL_LABEL: Record<SpecialKind, string> = {
@@ -40,6 +41,7 @@ export class EnvironmentsController {
     private readonly sc: ScService,
     private readonly audit: AuditLogService,
     private readonly settings: SettingsRepository,
+    private readonly envCreate: EnvironmentCreateService,
   ) {}
 
   @Get('scan')
@@ -175,6 +177,44 @@ export class EnvironmentsController {
   @Get('rpo')
   rpo() {
     return { ok: true, path: this.settings.get('rpoPath') ?? '' };
+  }
+
+  /**
+   * Seções candidatas a base de um novo ambiente: toda seção com
+   * SourcePath próprio do `.ini` informado.
+   */
+  @Get('sections')
+  async sections(@Query('iniPath') iniPath?: string) {
+    if (!iniPath?.trim()) {
+      throw new BadRequestException('Informe o parâmetro "iniPath".');
+    }
+    const result = await this.envCreate.listSections(iniPath.trim());
+    return { ok: true, ...result };
+  }
+
+  /**
+   * Cria um ambiente duplicando a seção `[baseSection]` do `.ini` como
+   * `[newName]` (SourcePath próprio + RpoCustom junto) e reinicia o
+   * serviço dono para valer.
+   */
+  @Post('create')
+  async create(
+    @Body() body: { iniPath?: string; baseSection?: string; newName?: string },
+    @Req() req?: Request,
+  ) {
+    if (!body.iniPath?.trim() || !body.baseSection?.trim()) {
+      throw new BadRequestException(
+        'Informe "iniPath", "baseSection" e "newName".',
+      );
+    }
+    return this.envCreate.create(
+      {
+        iniPath: body.iniPath.trim(),
+        baseSection: body.baseSection.trim(),
+        newName: body.newName ?? '',
+      },
+      actorFromRequest(req ?? {}),
+    );
   }
 
   @Post('rpo')

@@ -9,6 +9,8 @@ import { NotifyService } from './notify.service';
 import { MetricsService } from './metrics.service';
 import { IniEditService } from './ini-edit.service';
 import { GitService } from './git.service';
+import { EnvironmentCreateService } from './environment-create.service';
+import { MaintenanceService } from './maintenance.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -24,6 +26,8 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MetricsService,
     IniEditService,
     GitService,
+    EnvironmentCreateService,
+    MaintenanceService,
   ],
   exports: [
     ScService,
@@ -36,6 +40,8 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MetricsService,
     IniEditService,
     GitService,
+    EnvironmentCreateService,
+    MaintenanceService,
   ],
 })
 export class ProtheusModule {}

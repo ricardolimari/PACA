@@ -1713,6 +1713,18 @@ export class RpoDeployService {
    * cloneFolder() integral para nunca entregar um destino vazio/incompleto.
    * Retorna a quantidade de arquivos de RPO copiados (0 no fallback).
    */
+  /**
+   * Cópia seletiva pública (reaproveitada por Criar Ambiente): copia só os
+   * arquivos de RPO efetivos, com fallback integral. Ver `copyRpoFiles`.
+   */
+  async copyEffectiveRpoFiles(
+    source: string,
+    dest: string,
+    files: string[],
+  ): Promise<number> {
+    return this.copyRpoFiles(source, dest, files);
+  }
+
   private async copyRpoFiles(
     source: string,
     dest: string,

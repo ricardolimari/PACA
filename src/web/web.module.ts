@@ -15,6 +15,7 @@ import { GitController } from './git.controller';
 import { DictionaryController } from './dictionary.controller';
 import { MetricsController } from './metrics.controller';
 import { IniController } from './ini.controller';
+import { MaintenanceController } from './maintenance.controller';
 import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
 
@@ -37,6 +38,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     DictionaryController,
     MetricsController,
     IniController,
+    MaintenanceController,
   ],
 })
 export class WebModule {}

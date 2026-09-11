@@ -148,6 +148,9 @@
 - feat: promoção de RPO copia só os arquivos efetivos (RPO principal + RpoCustom) em vez da pasta inteira — vale para pasta nova do principal, sobrescrita de secundários, sincronização do compila e realinhamento pós-rollback; backups atômicos de segurança continuam integrais para rollback garantido
 - chore: bump version para gerar novo instalador `PACA-Setup-0.4.51.exe`
 
+## [Unreleased]
+- feat: criar ambientes (duplica seção do .ini com SourcePath próprio + restart) e modo exclusivo (foto dos estados, para tudo exceto o mantido, banner persistente, liberação restaura a foto)
+
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
 

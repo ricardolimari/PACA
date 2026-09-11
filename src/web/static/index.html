@@ -312,6 +312,17 @@
         color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border);
         border-radius: var(--radius-sm);
       }
+      /* Banner persistente do modo exclusivo (manutenção) */
+      #exclusive-banner {
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+        margin: 0 0 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 650;
+        letter-spacing: 0.02em; line-height: 1.5;
+        color: var(--critical); background: var(--critical-bg);
+        border: 1px solid var(--critical-border); border-radius: var(--radius-sm);
+      }
+      #exclusive-banner.hidden { display: none; }
+      #exclusive-banner-text { flex: 1; min-width: 200px; font-family: var(--font-mono); font-size: 12px; }
+      #exclusive-release { min-height: 44px; }
       .exec-updated { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
       .gauge-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
       .gauge-card {
@@ -1015,6 +1026,12 @@
           <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
           <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
           <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
+          <button class="ghost" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo exclusivo…</button>
+          <button class="ghost" id="env-create-btn" data-require="operate" title="Cria um ambiente duplicando uma seção do .ini">Criar ambiente…</button>
+        </div>
+        <div id="exclusive-banner" class="hidden" role="alert">
+          <span id="exclusive-banner-text">MODO EXCLUSIVO — produção parada para manutenção.</span>
+          <button id="exclusive-release" class="small" data-require="operate" title="Restaura os serviços parados pelo modo exclusivo">Liberar</button>
         </div>
         <div id="env-body">
           <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
@@ -1586,6 +1603,30 @@
         <div class="confirm-foot">
           <button id="confirm-cancel" class="ghost">Cancelar</button>
           <button id="confirm-ok" class="danger">Parar serviço</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="env-create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="env-create-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="env-create-title"><span class="severity" aria-hidden="true"></span><span>Criar ambiente</span></h2>
+        <div class="confirm-body">Duplica uma seção do .ini criando um ambiente novo com RPO próprio. O serviço dono será reiniciado para valer.</div>
+        <div class="form-row">
+          <span class="path-label">Arquivo .ini</span>
+          <select id="env-create-ini" style="flex:1;min-width:0;" aria-label="Arquivo .ini de origem"></select>
+        </div>
+        <div class="form-row">
+          <span class="path-label">Ambiente base</span>
+          <select id="env-create-base" style="flex:1;min-width:0;" aria-label="Seção base a duplicar"></select>
+        </div>
+        <div class="form-row">
+          <span class="path-label">Nome novo</span>
+          <input type="text" id="env-create-name" placeholder="P12_NOVO (A-Z, 0-9, _)" autocomplete="off" spellcheck="false" maxlength="32" style="flex:1;text-transform:uppercase;" aria-label="Nome do novo ambiente" />
+        </div>
+        <div class="confirm-detail hidden" id="env-create-detail"></div>
+        <div class="confirm-foot">
+          <button id="env-create-cancel" class="ghost">Cancelar</button>
+          <button id="env-create-ok" class="danger">Criar e reiniciar serviço</button>
         </div>
       </div>
     </div>
@@ -3210,13 +3251,14 @@
            }
          } catch (e) {
            setStatus('Erro na varredura: ' + e.message, 'error', _s);
-         } finally {
-          if (_scanBtn) _scanBtn.disabled = false;
-          const _sb2 = $('scan-btn');
-          if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
-          hideProgress();
-          refreshDash();
-        }
+          } finally {
+           if (_scanBtn) _scanBtn.disabled = false;
+           const _sb2 = $('scan-btn');
+           if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
+           hideProgress();
+           refreshDash();
+           try { await refreshExclusiveStatus(); } catch {}
+         }
       }
 
       async function executeAction(serviceName, action) {
@@ -3379,6 +3421,247 @@
           }
         }
         await executeAction(serviceName, action);
+      }
+
+      /* ---------- Criar ambiente + Modo exclusivo ----------
+         Backend (src/web/environments.controller.ts + maintenance.controller.ts):
+         GET /api/environments/sections?iniPath= -> { ok, iniPath, serviceName, sections[] }
+         POST /api/environments/create { iniPath, baseSection, newName } -> { ok, newFolder, restarted, ... }
+         GET /api/maintenance/status -> { ok, active, snapshot }
+         POST /api/maintenance/exclusive { on, keepService } -> { ok, stopped, started, failed } */
+      const ENV_NAME_RE = /^[A-Z0-9_]+$/;
+      function exclusiveBannerEl() { return $('exclusive-banner'); }
+      async function refreshExclusiveStatus() {
+        const banner = exclusiveBannerEl();
+        if (!banner) return;
+        try {
+          const res = await fetch('/api/maintenance/status');
+          const data = await res.json();
+          if (data && data.active && data.snapshot) {
+            const snap = data.snapshot;
+            const stopped = Array.isArray(snap.stopped) ? snap.stopped.length : 0;
+            const failed = Array.isArray(snap.failed) ? snap.failed.length : 0;
+            $('exclusive-banner-text').textContent =
+              'MODO EXCLUSIVO — produção parada para manutenção.' +
+              ' Mantido: ' + (snap.keepService || '—') +
+              ' | Parados: ' + stopped +
+              (failed ? ' | Falhas: ' + failed + ' (retomar manualmente)' : '') +
+              ' | Desde: ' + (snap.startedAt || '?');
+            banner.classList.remove('hidden');
+          } else {
+            banner.classList.add('hidden');
+          }
+        } catch { /* status indisponível: mantém banner como está */ }
+      }
+      function envCreateError(msg) {
+        const el = $('env-create-detail');
+        if (!el) return;
+        if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+        el.textContent = msg;
+        el.className = 'confirm-detail error';
+      }
+      function distinctIniPaths() {
+        const seen = new Set();
+        const out = [];
+        for (const env of mergedEnvironments()) {
+          if (env.iniPath && !seen.has(env.iniPath)) {
+            seen.add(env.iniPath);
+            out.push({ iniPath: env.iniPath, serviceName: env.serviceName });
+          }
+        }
+        return out.sort((a, b) => String(a.iniPath).localeCompare(String(b.iniPath)));
+      }
+      async function loadEnvCreateSections() {
+        const iniSel = $('env-create-ini');
+        const baseSel = $('env-create-base');
+        const iniPath = iniSel ? iniSel.value : '';
+        if (!iniPath) {
+          if (baseSel) baseSel.innerHTML = '<option value="">Escolha o .ini primeiro</option>';
+          return;
+        }
+        if (baseSel) {
+          baseSel.innerHTML = '<option value="">Carregando…</option>';
+          baseSel.disabled = true;
+        }
+        try {
+          const res = await fetch('/api/environments/sections?iniPath=' + encodeURIComponent(iniPath));
+          const data = await res.json();
+          const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
+          if (!sections.length) {
+            baseSel.innerHTML = '<option value="">Nenhuma seção com SourcePath neste .ini</option>';
+          } else {
+            baseSel.innerHTML = sections.map((s) =>
+              '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.name) + ' — ' + escapeHtml(s.folder || '') + '</option>'
+            ).join('');
+          }
+        } catch {
+          // Fallback: usa o cache do último scan (rpoEnvironments já vem do backend).
+          const cached = mergedEnvironments().find((e) => e.iniPath === iniPath);
+          const sections = (cached && Array.isArray(cached.rpoEnvironments)) ? cached.rpoEnvironments : [];
+          baseSel.innerHTML = sections.length
+            ? sections.map((s) =>
+                '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.name) + ' — ' + escapeHtml(s.sourcePath || '') + '</option>'
+              ).join('')
+            : '<option value="">Falha ao listar seções</option>';
+        } finally {
+          if (baseSel) baseSel.disabled = false;
+        }
+      }
+      function openEnvCreate() {
+        const inis = distinctIniPaths();
+        if (!inis.length) {
+          setStatus('Escaneie a pasta bin em Ambientes antes de criar um ambiente.', 'error');
+          return;
+        }
+        const iniSel = $('env-create-ini');
+        iniSel.innerHTML = inis.map((o) =>
+          '<option value="' + escapeHtml(o.iniPath) + '">' + escapeHtml(o.iniPath) + '</option>'
+        ).join('');
+        $('env-create-name').value = '';
+        envCreateError('');
+        $('env-create-modal').classList.remove('hidden');
+        void loadEnvCreateSections();
+        $('env-create-name').focus();
+      }
+      function closeEnvCreate() {
+        $('env-create-modal').classList.add('hidden');
+      }
+      async function submitEnvCreate() {
+        const iniPath = $('env-create-ini').value;
+        const baseSection = $('env-create-base').value;
+        const newName = $('env-create-name').value.trim().toUpperCase();
+        if (!iniPath || !baseSection) {
+          envCreateError('Escolha o .ini e o ambiente base.');
+          return;
+        }
+        if (!ENV_NAME_RE.test(newName)) {
+          envCreateError('Nome "' + ($('env-create-name').value.trim() || '?') + '" inválido: use só A-Z, 0-9 e _ em maiúsculo (ex.: P12_NOVO).');
+          return;
+        }
+        envCreateError('');
+        // Confirmação explícita: restart do serviço dono incluso.
+        let owner = '';
+        try {
+          const res = await fetch('/api/environments/sections?iniPath=' + encodeURIComponent(iniPath));
+          const data = await res.json();
+          owner = (data && data.serviceName) || '';
+        } catch {}
+        const ok = await confirmAction({
+          title: 'Criar ambiente ' + newName,
+          body: 'Isso vai duplicar [' + baseSection + '] criando [' + newName + '] com RPO próprio em ' + iniPath + '.',
+          detail: (owner ? 'O serviço ' + owner + ' será REINICIADO para a nova seção valer.\n' : 'O serviço dono será REINICIADO para a nova seção valer.\n') +
+            'Usuários conectados a esse serviço serão desconectados.',
+          okLabel: 'Criar e reiniciar',
+        });
+        if (!ok) { setStatus('Criação de ambiente cancelada.'); return; }
+        closeEnvCreate();
+        showProgress('Criando ambiente ' + newName + '...', null);
+        try {
+          const res = await fetch('/api/environments/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ iniPath, baseSection, newName }),
+          });
+          const data = await res.json();
+          if (data && data.ok) {
+            setStatus(
+              'Ambiente [' + data.newName + '] criado (RPO em ' + data.newFolder + ')' +
+              (data.restarted ? ', serviço ' + data.serviceName + ' reiniciado.' : '.'),
+              'ok',
+            );
+            if ($('path').value.trim()) await scan({ silent: true });
+            else renderEnvironments();
+          } else {
+            setStatus('Erro ao criar ambiente: ' + ((data && data.message) || (data && data.error) || 'falha desconhecida'), 'error');
+          }
+        } catch (e) {
+          setStatus('Erro ao criar ambiente: ' + e.message, 'error');
+        } finally {
+          hideProgress();
+        }
+      }
+      async function openExclusive() {
+        const list = mergedEnvironments().filter((e) => e.serviceFound);
+        if (!list.length) {
+          setStatus('Escaneie a pasta bin em Ambientes antes de ativar o modo exclusivo.', 'error');
+          return;
+        }
+        const running = list.filter((e) => e.state === 'RUNNING');
+        // Serviço mantido: usa confirm com select? Simplifica: mantém o primeiro
+        // em execução por padrão e permite trocar via prompt nativo? Não — usa
+        // confirmAction com lista e mantém escolha via select embutido no detailHtml.
+        const opts = list.map((e) =>
+          '<option value="' + escapeHtml(e.serviceName) + '"' +
+          (running.length && e.serviceName === running[0].serviceName ? ' selected' : '') +
+          '>' + escapeHtml(serviceDisplay(e)) + ' (' + escapeHtml(e.state) + ')</option>'
+        ).join('');
+        const ok = await confirmAction({
+          title: 'Ativar MODO EXCLUSIVO (' + list.length + ' serviços)',
+          body: 'Isso vai PARAR todos os serviços Protheus exceto o mantido, para manutenção. Escolha o serviço mantido:',
+          detailHtml: '<label for="exclusive-keep" style="display:block;margin-bottom:4px;">Serviço mantido no ar:</label>' +
+            '<select id="exclusive-keep" style="width:100%;">' + opts + '</select>' +
+            '<div style="margin-top:8px;">' + running.length + ' em execução serão parados (fora o mantido). Para liberar depois, use o botão Liberar no banner.</div>',
+          okLabel: 'Parar tudo exceto mantido',
+        });
+        if (!ok) { setStatus('Modo exclusivo cancelado.'); return; }
+        const keepEl = document.getElementById('exclusive-keep');
+        const keepService = keepEl ? keepEl.value : '';
+        showProgress('Ativando modo exclusivo...', null);
+        try {
+          const res = await fetch('/api/maintenance/exclusive', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ on: true, keepService }),
+          });
+          const data = await res.json();
+          if (data && (data.ok || data.active)) {
+            setStatus(
+              'Modo exclusivo ativo: ' + (data.stopped || []).length + ' parado(s), mantido ' + (keepService || '—') + '.',
+              (data.failed && data.failed.length) ? 'warn' : 'ok',
+            );
+            if (data.error) setStatus(data.error, 'warn');
+          } else {
+            setStatus('Erro ao ativar modo exclusivo: ' + ((data && data.message) || (data && data.error) || 'falha desconhecida'), 'error');
+          }
+        } catch (e) {
+          setStatus('Erro ao ativar modo exclusivo: ' + e.message, 'error');
+        } finally {
+          hideProgress();
+          await refreshExclusiveStatus();
+          if ($('path').value.trim()) await scan({ silent: true });
+          else renderEnvironments();
+        }
+      }
+      async function releaseExclusive() {
+        const ok = await confirmAction({
+          title: 'Liberar modo exclusivo',
+          body: 'Isso vai restaurar exatamente os serviços que estavam rodando antes da manutenção.',
+          detail: '',
+          okLabel: 'Liberar produção',
+        });
+        if (!ok) { setStatus('Liberação cancelada — modo exclusivo continua ativo.'); return; }
+        showProgress('Liberando modo exclusivo...', null);
+        try {
+          const res = await fetch('/api/maintenance/exclusive', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ on: false }),
+          });
+          const data = await res.json();
+          if (data && !data.active && (data.ok || data.started)) {
+            setStatus('Modo exclusivo liberado: ' + (data.started || []).length + ' serviço(s) restaurado(s).', 'ok');
+            if (data.error) setStatus(data.error, 'warn');
+          } else {
+            setStatus('Erro ao liberar: ' + ((data && data.message) || (data && data.error) || 'falha desconhecida'), 'error');
+          }
+        } catch (e) {
+          setStatus('Erro ao liberar modo exclusivo: ' + e.message, 'error');
+        } finally {
+          hideProgress();
+          await refreshExclusiveStatus();
+          if ($('path').value.trim()) await scan({ silent: true });
+          else renderEnvironments();
+        }
       }
 
       function fillScheduleSelect() {
@@ -6634,6 +6917,19 @@
           void scan();
         }
       });
+      $('exclusive-btn').addEventListener('click', () => void openExclusive());
+      $('exclusive-release').addEventListener('click', () => void releaseExclusive());
+      $('env-create-btn').addEventListener('click', () => void openEnvCreate());
+      $('env-create-cancel').addEventListener('click', () => closeEnvCreate());
+      $('env-create-ok').addEventListener('click', () => void submitEnvCreate());
+      $('env-create-ini').addEventListener('change', () => void loadEnvCreateSections());
+      $('env-create-name').addEventListener('input', (e) => {
+        const pos = e.target.selectionStart;
+        e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '');
+        try { e.target.setSelectionRange(pos, pos); } catch {}
+      });
+      // Banner do modo exclusivo reflete o backend a cada varredura.
+      void refreshExclusiveStatus();
       $('dash-envs').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-service-action]');
         if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
