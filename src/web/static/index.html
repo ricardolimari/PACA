@@ -302,6 +302,39 @@
       .stat-num { font-size: 22px; font-weight: 700; font-family: var(--font-mono); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
       .stat-label { color: var(--muted); font-size: 10.5px; margin-top: 3px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
       .dash-grid { display: grid; grid-template-columns: 1.35fr 0.9fr; gap: 10px; margin-bottom: 10px; }
+      /* ============================================================
+         Visão Executiva + dots de saúde (só variáveis de tema, sem CDN)
+         ============================================================ */
+      .exec-grid { grid-template-columns: repeat(5, 1fr); }
+      .exec-sub { color: var(--muted); font-size: 11px; margin-top: 4px; font-family: var(--font-mono); line-height: 1.4; word-break: break-all; }
+      .exec-warn {
+        margin: 0 0 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5;
+        color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border);
+        border-radius: var(--radius-sm);
+      }
+      .exec-updated { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .gauge-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+      .gauge-card {
+        background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+        padding: 12px; display: flex; gap: 12px; align-items: center; min-width: 0;
+      }
+      .gauge-card .gauge { width: 84px; height: 84px; flex: 0 0 auto; }
+      .gauge-card .gauge-num { font-size: 15px; font-weight: 700; font-family: var(--font-mono); fill: var(--text); }
+      .gauge-card .gauge-title { font-size: 12.5px; font-weight: 600; margin-bottom: 2px; word-break: break-all; }
+      .gauge-card .gauge-sub { color: var(--muted); font-size: 11px; font-family: var(--font-mono); line-height: 1.5; word-break: break-all; }
+      .health-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; display: inline-block; }
+      .health-dot.ok { background: var(--ok); }
+      .health-dot.bad { background: var(--critical); }
+      .nav-item .health-dot { margin-left: auto; }
+      .env-group-title .health-dot { margin-left: 2px; }
+      @media (max-width: 900px) {
+        .exec-grid { grid-template-columns: repeat(2, 1fr); }
+        .gauge-grid { grid-template-columns: 1fr 1fr; }
+      }
+      @media (max-width: 640px) {
+        .exec-grid { grid-template-columns: 1fr; }
+        .gauge-grid { grid-template-columns: 1fr; }
+      }
       .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; box-shadow: none; transition: border-color 0.12s ease; overflow: hidden; }
       .panel:hover { transform: none; box-shadow: none; border-color: var(--border-2); }
       .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
@@ -780,6 +813,10 @@
         <span class="tag" translate="no">Protheus Administration &amp; Control Agent</span>
       </div>
       <nav aria-label="Navegação principal">
+        <button class="nav-item" data-page="exec">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+          Visão Executiva
+        </button>
         <button class="nav-item active" data-page="dashboard">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5"/></svg>
           Início
@@ -787,6 +824,7 @@
         <button class="nav-item" data-page="environments">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
           Ambientes
+          <span class="health-dot hidden" id="nav-health-dot" title="Saúde dos serviços" aria-hidden="true"></span>
         </button>
          <button class="nav-item" data-page="schedules">
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -846,6 +884,32 @@
         <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="progress-text" id="progress-text"></div>
       </div>
+
+      <!-- ==================== Visão Executiva ==================== -->
+      <section id="exec" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Visão Executiva</h2>
+            <p class="page-desc">Resumo operacional do servidor e dos serviços Protheus — leitura, atualiza sozinho a cada 10 segundos.</p>
+          </div>
+          <div class="actions">
+            <span id="exec-updated" class="exec-updated" aria-live="polite">Atualizado em —</span>
+            <button id="exec-refresh" class="ghost small" aria-label="Atualizar métricas agora">Atualizar agora</button>
+          </div>
+        </div>
+        <div id="exec-warn" class="exec-warn hidden" role="status" aria-live="polite"></div>
+        <div class="stat-grid exec-grid" style="margin-top:16px;">
+          <div class="stat-card ok"><div class="stat-num" id="exec-num-running" aria-live="polite">—</div><div class="stat-label">Serviços em execução</div></div>
+          <div class="stat-card bad"><div class="stat-num" id="exec-num-stopped" aria-live="polite">—</div><div class="stat-label">Serviços parados</div></div>
+          <div class="stat-card" id="exec-disk-card"><div class="stat-num" id="exec-num-disk" aria-live="polite">—</div><div class="stat-label">Disco mais cheio</div><div class="exec-sub" id="exec-disk-label">—</div></div>
+          <div class="stat-card"><div class="stat-num" id="exec-num-mem" aria-live="polite">—</div><div class="stat-label">Memória em uso</div><div class="exec-sub" id="exec-mem-label">—</div></div>
+          <div class="stat-card"><div class="stat-num" id="exec-num-envs" aria-live="polite">—</div><div class="stat-label">Ambientes</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Métricas do servidor</h3></div>
+          <div id="exec-gauges" class="gauge-grid" aria-live="polite"></div>
+        </div>
+      </section>
 
       <!-- ==================== Início (Dashboard) ==================== -->
       <section id="dashboard" class="page">
@@ -1587,7 +1651,7 @@
         if (__authBooted) return;
         __authBooted = true;
         try { await init(); } catch (e) {}
-        try { startSchedulePolling(); startServicePolling(); } catch (e) {}
+        try { startSchedulePolling(); startServicePolling(); startExecPolling(); } catch (e) {}
       }
       async function bootAuth() {
         try {
@@ -1774,7 +1838,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['dashboard','environments','schedules','patch','rpo','dictionary','audit','system','config','users']);
+      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','dictionary','audit','system','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
         if (page === 'users' && !isAdmin()) page = 'dashboard';
@@ -1805,6 +1869,7 @@
           }
         }
         if (page === 'dashboard') renderDashboard();
+        if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); }
         if (page === 'users') loadUsers();
         if (page === 'config') {
           loadSettingsPaths();
@@ -2229,6 +2294,192 @@
         }
       }
 
+      /* ---------- Visão Executiva + dots de saúde (só leitura) ----------
+         GET /api/metrics (viewer ok; 401 volta ao login pelo wrapper global).
+         Sem toast: falha vira aviso discreto na página. Gauges 100% inline
+         em SVG (sem CDN — funciona offline). Poll a cada 10s só com a
+         página visível (pausa em aba oculta); dots de saúde da sidebar e
+         dos grupos de Ambientes atualizam no mesmo tick. */
+      let __execTimer = null;
+      let __execLastServices = null;
+      function execNum(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
+      function execGb(bytes) {
+        const n = Number(bytes);
+        if (!Number.isFinite(n) || n < 0) return '—';
+        return (n / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB';
+      }
+      function execSev(pct) {
+        const p = execNum(pct);
+        if (p == null) return 'neutral';
+        if (p >= 90) return 'bad';
+        if (p >= 80) return 'warn';
+        return 'ok';
+      }
+      function execGaugeSvg(pct) {
+        const n = execNum(pct);
+        const p = Math.max(0, Math.min(100, n == null ? 0 : n));
+        const r = 34;
+        const c = 2 * Math.PI * r;
+        const done = (c * p) / 100;
+        const sev = execSev(pct);
+        const color = sev === 'bad' ? 'var(--critical)' : sev === 'warn' ? 'var(--warn)' : 'var(--ok)';
+        const label = n == null ? '—' : (Math.round(p * 10) / 10) + '%';
+        return '<svg class="gauge" viewBox="0 0 84 84" role="img" aria-label="' + escapeHtml(label) + ' em uso">'
+          + '<circle cx="42" cy="42" r="' + r + '" fill="none" stroke-width="9" style="stroke:var(--border)" />'
+          + '<circle cx="42" cy="42" r="' + r + '" fill="none" stroke-width="9" stroke-linecap="round" transform="rotate(-90 42 42)" stroke-dasharray="' + done.toFixed(1) + ' ' + c.toFixed(1) + '" style="stroke:' + color + '" />'
+          + '<text x="42" y="47" text-anchor="middle" class="gauge-num">' + escapeHtml(label) + '</text></svg>';
+      }
+      function execNormalizeMetrics(data) {
+        const d = data || {};
+        const cpuRaw = d.cpu || {};
+        const memRaw = d.memory || d.mem || null;
+        const disksRaw = Array.isArray(d.disks) ? d.disks : (Array.isArray(d.discos) ? d.discos : null);
+        const svcRaw = Array.isArray(d.services) ? d.services : (Array.isArray(d.servicos) ? d.servicos : []);
+        const cpu = (cpuRaw && (cpuRaw.loadPercent != null || cpuRaw.loadPct != null))
+          ? {
+              load: execNum(cpuRaw.loadPercent != null ? cpuRaw.loadPercent : cpuRaw.loadPct),
+              phys: execNum(cpuRaw.physicalCores != null ? cpuRaw.physicalCores : cpuRaw.coresFisicos),
+              log: execNum(cpuRaw.logicalCores != null ? cpuRaw.logicalCores : cpuRaw.coresLogicos),
+            }
+          : null;
+        const mem = memRaw
+          ? {
+              total: execNum(memRaw.totalBytes != null ? memRaw.totalBytes : memRaw.total),
+              used: execNum(memRaw.usedBytes != null ? memRaw.usedBytes : memRaw.usado),
+              free: execNum(memRaw.freeBytes != null ? memRaw.freeBytes : memRaw.livre),
+              pct: execNum(memRaw.percentUsed != null ? memRaw.percentUsed : memRaw.pct),
+            }
+          : null;
+        const disks = Array.isArray(disksRaw)
+          ? disksRaw.map((x) => ({
+              label: String(x.mount || x.volume || x.fs || '?'),
+              total: execNum(x.totalBytes != null ? x.totalBytes : x.total),
+              used: execNum(x.usedBytes != null ? x.usedBytes : x.usado),
+              free: execNum(x.freeBytes != null ? x.freeBytes : x.livre),
+              pct: execNum(x.percentUsed != null ? x.percentUsed : x.pct),
+            }))
+          : [];
+        const services = svcRaw
+          .map((s) => ({ name: String(s.name || s.nome || ''), state: String(s.state || s.estado || 'UNKNOWN') }))
+          .filter((s) => s.name);
+        const partial = !cpu || !mem || !Array.isArray(disksRaw);
+        return { cpu, mem, disks, services, partial };
+      }
+      function execRenderMetrics(m) {
+        const envList = mergedEnvironments();
+        const svcs = m.services.length ? m.services : envList.map((e) => ({ name: e.serviceName, state: e.state }));
+        const running = svcs.filter((s) => s.state === 'RUNNING' || s.state === 'START_PENDING').length;
+        const stopped = svcs.filter((s) => s.state === 'STOPPED' || s.state === 'STOP_PENDING').length;
+        $('exec-num-running').textContent = running;
+        $('exec-num-stopped').textContent = stopped;
+        $('exec-num-envs').textContent = envList.length || svcs.length;
+        const diskCard = $('exec-disk-card');
+        if (m.disks.length) {
+          const full = m.disks.slice().sort((a, b) => (b.pct == null ? -1 : b.pct) - (a.pct == null ? -1 : a.pct))[0];
+          $('exec-num-disk').textContent = full.pct == null ? '—' : full.pct + '%';
+          $('exec-disk-label').textContent = full.label + ' — usado ' + execGb(full.used) + ' de ' + execGb(full.total) + (full.pct != null && full.pct >= 90 ? ' — alerta' : '');
+          if (diskCard) diskCard.className = 'stat-card ' + (full.pct != null && full.pct >= 90 ? 'bad' : full.pct != null && full.pct >= 80 ? 'warn' : '');
+        } else {
+          $('exec-num-disk').textContent = '—';
+          $('exec-disk-label').textContent = 'sem dados de disco';
+          if (diskCard) diskCard.className = 'stat-card';
+        }
+        if (m.mem && m.mem.pct != null) {
+          $('exec-num-mem').textContent = m.mem.pct + '%';
+          $('exec-mem-label').textContent = 'usado ' + execGb(m.mem.used) + ' de ' + execGb(m.mem.total);
+        } else {
+          $('exec-num-mem').textContent = '—';
+          $('exec-mem-label').textContent = 'sem dados de memória';
+        }
+        const g = $('exec-gauges');
+        if (!g) return;
+        const cards = [];
+        if (m.mem) {
+          cards.push('<div class="gauge-card">' + execGaugeSvg(m.mem.pct) + '<div><div class="gauge-title">Memória</div><div class="gauge-sub">usado ' + escapeHtml(execGb(m.mem.used)) + '<br>livre ' + escapeHtml(execGb(m.mem.free)) + '</div></div></div>');
+        }
+        if (m.cpu) {
+          const cores = [(m.cpu.phys != null ? m.cpu.phys + ' físicos' : ''), (m.cpu.log != null ? m.cpu.log + ' lógicos' : '')].filter(Boolean).join(' · ');
+          cards.push('<div class="gauge-card">' + execGaugeSvg(m.cpu.load) + '<div><div class="gauge-title">CPU</div><div class="gauge-sub">' + escapeHtml(cores || '—') + '</div></div></div>');
+        }
+        for (const dd of m.disks) {
+          cards.push('<div class="gauge-card">' + execGaugeSvg(dd.pct) + '<div><div class="gauge-title">Disco ' + escapeHtml(dd.label) + '</div><div class="gauge-sub">usado ' + escapeHtml(execGb(dd.used)) + '<br>livre ' + escapeHtml(execGb(dd.free)) + '</div></div></div>');
+        }
+        g.innerHTML = cards.length ? cards.join('') : '<div class="empty">Sem métricas disponíveis no momento.</div>';
+      }
+      function execHealthOf(states) {
+        if (!states.length) return '';
+        if (states.some((s) => s !== 'RUNNING' && s !== 'START_PENDING')) return 'bad';
+        return 'ok';
+      }
+      function paintHealthDots() {
+        const list = mergedEnvironments();
+        const nav = $('nav-health-dot');
+        if (nav) {
+          const all = list.length ? list.map((e) => e.state) : (__execLastServices || []).map((s) => s.state);
+          const h = execHealthOf(all);
+          nav.classList.toggle('hidden', !h);
+          nav.classList.toggle('ok', h === 'ok');
+          nav.classList.toggle('bad', h === 'bad');
+          if (h) nav.title = h === 'ok' ? 'Todos os serviços em execução' : 'Há serviço parado';
+        }
+        document.querySelectorAll('[data-health-group]').forEach((el) => {
+          const tag = el.getAttribute('data-health-group') || '';
+          const rows = list.filter((e) => (getEnvTag(e.serviceName) || '') === tag);
+          const h = execHealthOf(rows.map((e) => e.state));
+          el.classList.toggle('hidden', !h);
+          el.classList.toggle('ok', h === 'ok');
+          el.classList.toggle('bad', h === 'bad');
+          if (h) el.title = h === 'ok' ? 'Todos em execução' : 'Há serviço parado no grupo';
+        });
+      }
+      async function loadExecMetrics() {
+        const warnEl = $('exec-warn');
+        const showWarn = (msg) => {
+          if (!warnEl) return;
+          if (!msg) { warnEl.textContent = ''; warnEl.classList.add('hidden'); return; }
+          warnEl.textContent = msg;
+          warnEl.classList.remove('hidden');
+        };
+        let data = null;
+        try {
+          const res = await fetch('/api/metrics');
+          if (res.status === 401) return;
+          try { data = await res.json(); } catch { data = null; }
+          if (!res.ok || !data || data.ok === false) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+        } catch (e) {
+          showWarn('Não foi possível carregar as métricas do servidor: ' + String((e && e.message) || e) + ' — tentando de novo em 10 s.');
+          return;
+        }
+        try {
+          const m = execNormalizeMetrics(data);
+          if (m.services.length) __execLastServices = m.services;
+          execRenderMetrics(m);
+          showWarn(m.partial ? 'Algumas métricas estão indisponíveis no servidor (mostrando o possível).' : '');
+          const t = $('exec-updated');
+          if (t) t.textContent = 'Atualizado em ' + new Date().toLocaleTimeString('pt-BR');
+        } catch (e) {
+          showWarn('Resposta de métricas em formato inesperado — tentando de novo em 10 s.');
+        }
+        try { paintHealthDots(); } catch (e2) {}
+      }
+      function execPageVisible() {
+        const pg = $('exec');
+        return !!pg && pg.classList.contains('hidden') === false && document.visibilityState === 'visible';
+      }
+      function startExecPolling() {
+        if (__execTimer) clearInterval(__execTimer);
+        __execTimer = setInterval(() => {
+          if (execPageVisible()) void loadExecMetrics();
+          try { paintHealthDots(); } catch (e) {}
+        }, 10000);
+        if (execPageVisible()) void loadExecMetrics();
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (execPageVisible()) void loadExecMetrics();
+      });
+
       /* ---------- Auditoria ---------- */
       function compactDetail(detail) {
         if (detail == null) return '';
@@ -2335,9 +2586,10 @@
             const title = getEnvTagDisplay(label);
             const sev = envTagSeverity(label);
             const pillCls = sev === 'bad' ? 'bad' : sev === 'warn' ? 'warn' : sev === 'ok' ? 'ok' : 'neutral';
-            return '<div class="env-group"><div class="env-group-title"><span class="pill ' + pillCls + '">' + escapeHtml(title) + '</span><span style="color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none;font-size:11px;">' + rows.length + ' serviço(s)</span></div><table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Ambiente</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
+            return '<div class="env-group"><div class="env-group-title"><span class="health-dot hidden" data-health-group="' + escapeHtml(label) + '" title="Saúde do grupo" aria-hidden="true"></span><span class="pill ' + pillCls + '">' + escapeHtml(title) + '</span><span style="color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none;font-size:11px;">' + rows.length + ' serviço(s)</span></div><table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Ambiente</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
           }).join('');
         }
+        try { paintHealthDots(); } catch {}
 }
       function mergedEnvironments() {
         const list = ['bin', 'dbaccess', 'license', 'tss'].flatMap((g) => envGroups[g]);
@@ -6180,6 +6432,7 @@
         if ($('path').value.trim()) scan();
       });
       $('dash-scan').addEventListener('click', () => void scanAll());
+      $('exec-refresh').addEventListener('click', () => void loadExecMetrics());
       
       document.querySelectorAll('.bulk-svc').forEach((btn) => {
         btn.addEventListener('click', () => void bulkAction(btn.dataset.bulk));
