@@ -1,5 +1,9 @@
 # Changelog
 
+## [não lançado]
+- feat: Compilar Fontes — `POST /api/compile` (JSON com `sourcePaths` ou multipart `files` + `environmentId`) executa a ação oficial `compile` do TDS-CLI (ou `recompile` via `validateAction`/`applyAction` da config) no compila via `runAdvplsWithCache`, com trava anti-concorrência, log em `compile-logs/`, auditoria `compile.run` e resultado por fonte (ok/falha + trecho do log); `GET /api/compile/status|log|last-result` para polling; página "Compilar" no painel com dropzone e tabela de resultado (`src/protheus/rpo-deploy.service.ts` `compile()` / `src/web/compile.controller.ts` / `src/web/static/index.html`)
+- feat: Base Git (MVP) — settings `git.repoUrl`/`git.branch`/`git.localPath` via `SettingsRepository`, `POST /api/git/pull` executa `git pull` na pasta local com erro amigável "Git não instalado no servidor" (botão desabilitado na UI) e listagem de arquivos do último commit; sem `clone` nem gestão de credenciais nesta fase (limitações documentadas em `GitService`) (`src/protheus/git.service.ts` / `src/web/git.controller.ts` / `src/web/static/index.html`)
+
 ## [0.4.25] - 2026-09-01
 - fix: simplifica rótulos do AppServer de compilação e lista de produção — remove caminho bin e RPO do texto visível, formato agora `serviceDisplay - nomeDoAmbiente` (ex.: `02 - TOTVS | Appserver Compila - LIMA_COMP`) (`src/web/static/index.html:1119` `getCompilaOptions` / produção)
 - fix: remove palavra `Ambiente:` do rótulo de compila/produção — troca ` - Ambiente: ENV` por ` - ENV` (`src/web/static/index.html:1127`)

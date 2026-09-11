@@ -874,10 +874,14 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4-8-4z"/><path d="M4 7v10l8 4 8-4V7M12 11v10"/></svg>
           Binários
         </button>
-         <button class="nav-item" data-page="rpo">
-           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
-           Patch
-         </button>
+          <button class="nav-item" data-page="rpo">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
+            Patch
+          </button>
+          <button class="nav-item" data-page="compile">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg>
+            Compilar
+          </button>
           <button class="nav-item" data-page="dictionary">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
             Dicionário
@@ -1154,6 +1158,70 @@
             <button id="cmp-last" class="ghost">Ver último resumo</button>
           </div>
           <div id="cmp-result" class="empty" aria-live="polite">Nenhuma comparação executada. Selecione fontes e clique em Comparar.</div>
+        </div>
+      </section>
+
+      <!-- ==================== Compilar fontes + base Git ==================== -->
+      <section id="compile" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Compilar</h2>
+            <p class="page-desc">Compila fontes no AppServer de compilação sem tocar em produção. Base Git sincroniza a pasta local de fontes via pull.</p>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>Compilar fontes <span class="h3-note">— ação compile do TDS-CLI no compila</span></h3>
+          <div class="form-row">
+            <span class="path-label" style="width:auto;">Ambiente de compilação</span>
+            <select id="compile-env" disabled title="AppServer de compilação (mesma lista do Patch)"></select>
+          </div>
+          <div id="compile-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste os fontes aqui ou clique para selecionar">
+            <input type="file" id="compile-files" class="sr-file-input" multiple accept=".prw,.tlpp,.prx,.ch,.apo" title="Selecione um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo)" />
+            <div class="dropzone-content" aria-hidden="true">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg>
+              <span class="dropzone-text">Arraste os fontes aqui ou clique para selecionar</span>
+              <span class="dropzone-hint" style="white-space:nowrap;">.prw .tlpp .prx .ch .apo</span>
+              <span class="dropzone-hint-sub">um ou vários fontes — só compila, não promove</span>
+            </div>
+          </div>
+          <div class="dropzone-selected">
+            <div id="compile-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          </div>
+          <div class="form-row">
+            <button id="compile-run" data-require="operate">Compilar agora</button>
+          </div>
+          <div id="compile-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
+          <div id="compile-result" class="empty" aria-live="polite">Selecione o ambiente e os fontes, depois clique em Compilar agora.</div>
+          <div class="config-section" style="margin-top:8px; box-shadow:none;">
+            <h3>Saída da compilação <span class="h3-note">— atualização em tempo real</span></h3>
+            <pre id="compile-log" class="log deploy-log">(nenhuma compilação iniciada neste ambiente)</pre>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>Base Git <span class="h3-note">— MVP: pull na pasta local do servidor</span></h3>
+          <p class="field-hint">Sincroniza a pasta local de fontes com o repositório (<code>git pull</code> executado no servidor). O repositório precisa já estar clonado na pasta informada, com as credenciais já configuradas no servidor.</p>
+          <div class="form-row">
+            <span class="path-label" style="width:auto;">Repositório (URL)</span>
+            <input type="text" id="git-repo-url" placeholder="https://... (só referência, o pull usa a pasta local)…" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="form-row">
+            <span class="path-label" style="width:auto;">Branch</span>
+            <input type="text" id="git-branch" placeholder="(padrão do repositório)…" autocomplete="off" spellcheck="false" style="max-width:220px;" />
+          </div>
+          <div class="form-row">
+            <div class="path-group">
+              <input type="text" id="git-local-path" aria-label="Pasta local do repositório no servidor" placeholder="Pasta local no servidor (ex.: C:\TOTVS\fontes)…" autocomplete="off" spellcheck="false" />
+            </div>
+            <button id="git-browse" class="browse" title="Navegar no servidor">Navegar no servidor</button>
+          </div>
+          <div class="form-row">
+            <button id="git-save" class="ghost" data-require="operate">Salvar configuração Git</button>
+            <button id="git-pull" data-require="operate">Atualizar (git pull)</button>
+            <span id="git-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="git-result" class="empty" aria-live="polite">Nenhum pull executado. Configure a pasta local e clique em Atualizar.</div>
         </div>
       </section>
 
@@ -1947,7 +2015,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','dictionary','ini','audit','system','config','users']);
+      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','compile','dictionary','ini','audit','system','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
         if (page === 'users' && !isAdmin()) page = 'dashboard';
@@ -1977,6 +2045,7 @@
             }).catch(()=>{});
           }
         }
+        if (page === 'compile') { void loadCompilePage(); }
         if (page === 'dashboard') renderDashboard();
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); }
         if (page === 'users') loadUsers();
@@ -6609,6 +6678,331 @@
         const btn = e.target.closest('[data-sched-del]');
         if (btn) void deleteSchedule(btn.dataset.schedDel);
       });
+
+      /* ---------- Compilar fontes + base Git (MVP) ----------
+         Backend exato (src/web/compile.controller.ts + src/web/git.controller.ts):
+         POST /api/compile (multipart campo "files" + "environmentId") -> { ok, started|files[] }
+         GET /api/compile/status|log|last-result?environmentId=
+         GET /api/git/status -> { installed, version, settings }
+         POST /api/git/settings { repoUrl, branch, localPath } (operator+)
+         POST /api/git/pull -> { ok, files[] } (operator+) */
+      let compileEnv = '';
+      function fillCompileEnvSelect() {
+        const sel = $('compile-env');
+        if (!sel) return;
+        // environmentId do backend é o serviceName — dedup por serviço
+        const seen = new Set();
+        const opts = getCompilaOptions().filter((o) => {
+          if (seen.has(o.serviceName)) return false;
+          seen.add(o.serviceName);
+          return true;
+        });
+        const prev = compileEnv || rpoEnv;
+        sel.innerHTML = opts.length
+          ? opts.map((o) => '<option value="' + escapeHtml(o.serviceName) + '">' + escapeHtml(o.label) + '</option>').join('')
+          : '<option value="">Escanee ambientes primeiro</option>';
+        sel.disabled = !opts.length;
+        if (prev && opts.some((o) => o.serviceName === prev)) { sel.value = prev; compileEnv = prev; }
+        else if (opts.length) { sel.value = opts[0].serviceName; compileEnv = opts[0].serviceName; }
+        else { compileEnv = ''; }
+      }
+      function showCompileError(msg) {
+        const el = $('compile-error');
+        if (!el) return;
+        if (!msg) {
+          el.classList.add('hidden');
+          el.style.display = 'none';
+          el.textContent = '';
+          return;
+        }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        el.style.display = 'block';
+      }
+      function renderCompileResult(data) {
+        const box = $('compile-result');
+        if (!box) return;
+        const files = (data && Array.isArray(data.files)) ? data.files : [];
+        if (!files.length) {
+          box.className = 'empty';
+          box.textContent = data && data.message ? data.message : 'Sem resultado por fonte.';
+          return;
+        }
+        const okCount = files.filter((f) => f && f.ok).length;
+        box.className = '';
+        box.innerHTML = '<div class="patch-summary">' + okCount + ' de ' + files.length + ' fonte(s) compilado(s) com sucesso.</div>' +
+          '<table class="env-table"><thead><tr><th>Fonte</th><th>Resultado</th><th>Trecho do log</th></tr></thead><tbody>' +
+          files.map(function (f) {
+            const pill = f.ok ? '<span class="pill ok">ok</span>' : '<span class="pill bad">falha</span>';
+            const row = f.ok ? '' : ' class="row-critical"';
+            return '<tr' + row + '><td data-label="Fonte"><div class="env-name">' + escapeHtml(f.name || '?') + '</div></td>' +
+              '<td data-label="Resultado">' + pill + '</td>' +
+              '<td data-label="Trecho do log"><div class="env-meta">' + escapeHtml(f.excerpt || '(sem menção no log)') + '</div></td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      async function pollCompileBusy(env) {
+        try {
+          const res = await fetch('/api/compile/status?environmentId=' + encodeURIComponent(env));
+          const data = await res.json();
+          return !!(data.busy || data.anyBusy);
+        } catch { return false; }
+      }
+      async function compileRun() {
+        const btn = $('compile-run');
+        const env = ($('compile-env') && $('compile-env').value) || compileEnv || rpoEnv;
+        const fileInput = $('compile-files');
+        const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+        if (!env) {
+          const m = 'Selecione o ambiente de compilação.';
+          setStatus(m, 'error');
+          showCompileError(m);
+          return;
+        }
+        if (!files.length) {
+          const m = 'Selecione ao menos um fonte (.prw/.tlpp/.prx/.ch) para compilar.';
+          setStatus(m, 'error');
+          showCompileError(m);
+          return;
+        }
+        try {
+          const busyCheck = await fetch('/api/compile/status?environmentId=' + encodeURIComponent(env));
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            const m = 'Já existe uma operação em andamento. Aguarde ela terminar antes de compilar.';
+            setStatus(m, 'error');
+            showCompileError(m);
+            return;
+          }
+        } catch {}
+        showCompileError('');
+        const logEl = $('compile-log');
+        if (logEl) logEl.textContent = '';
+        if (btn) { btn.disabled = true; btn.textContent = 'Compilando...'; }
+        showProgress('Enviando fontes...', null);
+        let seenStamp = null;
+        let seenBytes = 0;
+        async function pollLog() {
+          try {
+            const res = await fetch('/api/compile/log?environmentId=' + encodeURIComponent(env));
+            const data = await res.json();
+            if (data && data.ok && data.stamp) {
+              if (data.stamp !== seenStamp) { seenStamp = data.stamp; seenBytes = 0; if (logEl) logEl.textContent = ''; }
+              if (data.lines && data.lines.length > seenBytes) {
+                const chunk = data.lines.slice(seenBytes);
+                if (logEl) {
+                  logEl.textContent = (logEl.textContent === '' || logEl.textContent === '(nenhuma compilação iniciada neste ambiente)') ? chunk : logEl.textContent + chunk;
+                  logEl.scrollTop = logEl.scrollHeight;
+                }
+                seenBytes = data.lines.length;
+              }
+            }
+          } catch {}
+        }
+        const timer = setInterval(pollLog, 1000);
+        try {
+          const formData = new FormData();
+          formData.append('environmentId', env);
+          for (const f of files) formData.append('files', f);
+          showProgress('Compilando...', null);
+          const res = await fetch('/api/compile', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (data && data.started) {
+            // Background: acompanha até liberar
+            await pollLog();
+            for (let i = 0; i < 600; i++) {
+              await new Promise((r) => setTimeout(r, 1000));
+              await pollLog();
+              if (!(await pollCompileBusy(env))) break;
+            }
+            await pollLog();
+            const lr = await fetch('/api/compile/last-result?environmentId=' + encodeURIComponent(env)).then((r) => r.json());
+            const last = lr && lr.last ? lr.last.result : null;
+            if (last && last.ok) {
+              renderCompileResult(last);
+              setStatus('Compilação concluída.', 'ok');
+            } else {
+              const m = (last && last.error) || 'Falha na compilação — ver log.';
+              renderCompileResult(last || {});
+              showCompileError(m);
+              setStatus(m, 'error');
+            }
+          } else if (data && data.ok) {
+            await pollLog();
+            renderCompileResult(data);
+            setStatus('Compilação concluída.', 'ok');
+          } else {
+            const m = (data && (data.error || data.message)) || 'Falha na compilação.';
+            await pollLog();
+            if (data) renderCompileResult(data);
+            showCompileError(m);
+            setStatus(m, 'error');
+          }
+        } catch (e) {
+          const m = 'Erro na compilação: ' + ((e && e.message) || e);
+          showCompileError(m);
+          setStatus(m, 'error');
+        } finally {
+          clearInterval(timer);
+          hideProgress();
+          if (btn) { btn.disabled = false; btn.textContent = 'Compilar agora'; }
+        }
+      }
+      async function loadCompilePage() {
+        fillCompileEnvSelect();
+        const env = ($('compile-env') && $('compile-env').value) || compileEnv || rpoEnv;
+        if (env) {
+          try {
+            const lr = await fetch('/api/compile/last-result?environmentId=' + encodeURIComponent(env)).then((r) => r.json());
+            if (lr && lr.last && lr.last.result) renderCompileResult(lr.last.result);
+          } catch {}
+        }
+        void loadGitStatus();
+      }
+      async function loadGitStatus() {
+        const stEl = $('git-status');
+        const pullBtn = $('git-pull');
+        try {
+          const res = await fetch('/api/git/status');
+          const data = await res.json();
+          if (!data || !data.ok) return;
+          const s = data.settings || {};
+          if ($('git-repo-url') && !$('git-repo-url').value) $('git-repo-url').value = s.repoUrl || '';
+          if ($('git-branch') && !$('git-branch').value) $('git-branch').value = s.branch || '';
+          if ($('git-local-path') && !$('git-local-path').value) $('git-local-path').value = s.localPath || '';
+          if (data.installed) {
+            if (stEl) stEl.textContent = 'Git ' + (data.version || 'disponível') + ' no servidor.';
+            if (pullBtn) { pullBtn.disabled = false; pullBtn.title = ''; }
+          } else {
+            if (stEl) stEl.textContent = 'Git não instalado no servidor.';
+            if (pullBtn) { pullBtn.disabled = true; pullBtn.title = 'Git não instalado no servidor'; }
+          }
+        } catch {}
+      }
+      async function saveGitSettings() {
+        const btn = $('git-save');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/git/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              repoUrl: $('git-repo-url').value.trim(),
+              branch: $('git-branch').value.trim(),
+              localPath: $('git-local-path').value.trim(),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.error || data.message)) || 'Não foi possível salvar.');
+          setStatus('Configuração Git salva.', 'ok');
+          void loadGitStatus();
+        } catch (e) {
+          setStatus((e && e.message) || 'Não foi possível salvar a configuração Git.', 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+      async function gitPull() {
+        const btn = $('git-pull');
+        const box = $('git-result');
+        if (btn) { btn.disabled = true; btn.textContent = 'Atualizando...'; }
+        showProgress('Executando git pull no servidor...', null);
+        try {
+          const res = await fetch('/api/git/pull', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.error || data.message)) || 'Falha no git pull.');
+          const files = Array.isArray(data.files) ? data.files : [];
+          box.className = '';
+          box.innerHTML = '<div class="patch-summary">' + escapeHtml(data.message || 'Pull concluído.') +
+            (data.commit ? ' (' + escapeHtml(data.commit) + ')' : '') + '</div>' +
+            (files.length
+              ? '<table class="env-table"><thead><tr><th>Arquivo alterado (último commit)</th></tr></thead><tbody>' +
+                files.map(function (f) { return '<tr><td data-label="Arquivo"><div class="env-meta">' + escapeHtml(f) + '</div></td></tr>'; }).join('') +
+                '</tbody></table>'
+              : '<div class="patch-summary">Nenhum arquivo listado no último commit.</div>') +
+            (data.output ? '<pre class="log deploy-log" style="margin-top:8px;">' + escapeHtml(data.output) + '</pre>' : '');
+          setStatus('Git pull concluído.', 'ok');
+        } catch (e) {
+          box.className = 'empty';
+          box.textContent = 'Falha no pull — ver aviso.';
+          setStatus((e && e.message) || 'Falha no git pull.', 'error');
+        } finally {
+          hideProgress();
+          if (btn) { btn.disabled = false; btn.textContent = 'Atualizar (git pull)'; }
+          void loadGitStatus();
+        }
+      }
+      // Dropzone de compilação — mesmo visual do patch/comparador (só lista nomes + contagem)
+      (() => {
+        const dz = $('compile-dropzone');
+        const fileInput = $('compile-files');
+        const nameEl = $('compile-files-name');
+        function refreshName() {
+          if (!fileInput || !nameEl) return;
+          const files = Array.from(fileInput.files || []);
+          nameEl.textContent = '';
+          if (!files.length) {
+            nameEl.classList.add('is-empty');
+            nameEl.textContent = 'Nenhum arquivo selecionado';
+            if (dz) dz.classList.remove('has-files');
+            return;
+          }
+          nameEl.classList.remove('is-empty');
+          const count = document.createElement('span');
+          count.className = 'dropzone-count';
+          count.textContent = files.length === 1 ? '1 fonte selecionada' : files.length + ' fontes selecionadas';
+          nameEl.appendChild(count);
+          const ul = document.createElement('ul');
+          ul.className = 'dropzone-list';
+          files.forEach(function(f) {
+            const li = document.createElement('li');
+            li.className = 'dropzone-file';
+            const nm = document.createElement('span');
+            nm.className = 'fname';
+            nm.textContent = f.name;
+            nm.title = f.name;
+            li.appendChild(nm);
+            ul.appendChild(li);
+          });
+          nameEl.appendChild(ul);
+          if (dz) dz.classList.add('has-files');
+        }
+        if (fileInput) fileInput.addEventListener('change', refreshName);
+        if (!dz || !fileInput) return;
+        dz.addEventListener('click', function(e) {
+          if (e.target === fileInput) return;
+          fileInput.click();
+        });
+        dz.addEventListener('keydown', function(e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+        });
+        ['dragenter','dragover'].forEach(function(evt){
+          dz.addEventListener(evt, function(e){ e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
+        });
+        dz.addEventListener('dragleave', function(e){ if (!dz.contains(e.relatedTarget)) dz.classList.remove('dragover'); });
+        dz.addEventListener('drop', function(e){
+          e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
+          const dt = e.dataTransfer;
+          if (!dt || !dt.files || !dt.files.length) return;
+          try {
+            const transfer = new DataTransfer();
+            for (let i=0;i<dt.files.length;i++) transfer.items.add(dt.files[i]);
+            fileInput.files = transfer.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch { /* sem DataTransfer: mantém seleção atual */ }
+        });
+      })();
+      $('compile-env').addEventListener('change', () => {
+        compileEnv = $('compile-env').value;
+        const box = $('compile-result');
+        if (box) { box.className = 'empty'; box.textContent = 'Selecione os fontes e clique em Compilar agora.'; }
+        const logEl = $('compile-log');
+        if (logEl) logEl.textContent = '(nenhuma compilação iniciada neste ambiente)';
+        showCompileError('');
+      });
+      $('compile-run').addEventListener('click', () => void compileRun());
+      $('git-save').addEventListener('click', () => void saveGitSettings());
+      $('git-pull').addEventListener('click', () => void gitPull());
+      $('git-browse').addEventListener('click', () => void openFsModal('git-local-path', 'folder'));
 
       /* ---------- Patch ---------- */
       $('patch-appserver').addEventListener('change', () => {

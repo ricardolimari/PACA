@@ -10,6 +10,8 @@ import { BrowseController } from './browse.controller';
 import { FsController } from './fs.controller';
 import { RpoController } from './rpo.controller';
 import { CompareController } from './compare.controller';
+import { CompileController } from './compile.controller';
+import { GitController } from './git.controller';
 import { DictionaryController } from './dictionary.controller';
 import { MetricsController } from './metrics.controller';
 import { IniController } from './ini.controller';
@@ -30,6 +32,8 @@ import { PersistenceModule } from '../persistence/persistence.module';
     FsController,
     RpoController,
     CompareController,
+    CompileController,
+    GitController,
     DictionaryController,
     MetricsController,
     IniController,

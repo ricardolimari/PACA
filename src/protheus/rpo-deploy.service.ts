@@ -162,6 +162,28 @@ export interface RpoDeployResult {
   };
 }
 
+/** Resultado por fonte de uma compilação (ação `compile` do TDS-CLI). */
+export interface CompileFileResult {
+  /** Nome do arquivo (basename) informado. */
+  name: string;
+  /** Caminho completo informado. */
+  path: string;
+  ok: boolean;
+  /** Até 3 linhas do log que mencionam o arquivo (melhor esforço). */
+  excerpt: string;
+}
+
+export interface CompileResult {
+  ok: boolean;
+  error?: string;
+  environmentId?: string;
+  stamp?: string;
+  /** Ação TDS-CLI efetiva (`compile` ou `recompile`, via configuração). */
+  action?: string;
+  files?: CompileFileResult[];
+  log?: string;
+}
+
 export interface RpoRestartResult {
   ok: boolean;
   error?: string;
@@ -220,6 +242,7 @@ const DEFAULT_ADVPLS_ARGS = 'cli {script}';
 const SCRIPT_EXT = '.ini';
 const MANIFEST_DIR = 'rpo';
 const DEPLOY_LOG_DIR = 'rpo-logs';
+const COMPILE_LOG_DIR = 'compile-logs';
 const ADVPLS_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Converte código de saída possivelmente lido como DWORD sem sinal para valor com sinal. */
@@ -342,6 +365,12 @@ export class RpoDeployService {
   private readonly lastDeployResult = new Map<
     string,
     { result: RpoDeployResult; at: string; stamp: string | null }
+  >();
+  // Último resultado de compilação de fontes por ambiente — mesmo padrão
+  // fire-and-forget do deploy (GET /api/compile/last-result).
+  private readonly lastCompileResult = new Map<
+    string,
+    { result: CompileResult; at: string; stamp: string | null }
   >();
 
   // Diretório base para uploads temporários
@@ -913,6 +942,279 @@ export class RpoDeployService {
       /* arquivo sumiu */
     }
     return { ok: true, stamp, lines };
+  }
+
+  // ---------------------------------------------------------- compilação
+
+  getCompileStatus(environmentId: string): {
+    busy: boolean;
+    anyBusy: boolean;
+    busyEnvironments: string[];
+  } {
+    return {
+      busy: this.busyEnvironments.has(environmentId),
+      anyBusy: this.busyEnvironments.size > 0,
+      busyEnvironments: [...this.busyEnvironments],
+    };
+  }
+
+  getLastCompileResult(environmentId: string): {
+    result: CompileResult;
+    at: string;
+    stamp: string | null;
+  } | null {
+    return this.lastCompileResult.get(environmentId) ?? null;
+  }
+
+  private compileLogDir(environmentId: string): string {
+    return join(pacaConfig.dataDir, COMPILE_LOG_DIR, environmentId);
+  }
+
+  private compileLogPath(environmentId: string, stamp: string): string {
+    return join(this.compileLogDir(environmentId), `${stamp}.log`);
+  }
+
+  private async appendCompileLog(
+    environmentId: string,
+    stamp: string,
+    line: string,
+  ): Promise<void> {
+    try {
+      const path = this.compileLogPath(environmentId, stamp);
+      await mkdir(dirname(path), { recursive: true });
+      const ts = new Date().toLocaleTimeString('pt-BR');
+      await appendFile(path, `[${ts}] ${line}\r\n`, 'utf8');
+    } catch (error) {
+      this.logger.warn(`Falha ao anexar log de compilação: ${String(error)}`);
+    }
+  }
+
+  async compileLog(
+    environmentId: string,
+  ): Promise<{ ok: boolean; stamp: string | null; lines: string }> {
+    const dir = this.compileLogDir(environmentId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    const logs = names
+      .filter((n) => n.endsWith('.log'))
+      .sort((a, b) => b.localeCompare(a));
+    if (logs.length === 0) {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    const stamp = logs[0].slice(0, -'.log'.length);
+    let lines = '';
+    try {
+      lines = await readFile(join(dir, logs[0]), 'utf8');
+    } catch {
+      /* arquivo sumiu */
+    }
+    return { ok: true, stamp, lines };
+  }
+
+  /**
+   * Compila fontes (.prw/.tlpp/.prx/.ch/.apo) no ambiente de compila via a
+   * ação oficial `compile` do TDS-CLI (ou `recompile`, conforme
+   * `resolvePatchActions` a partir da configuração existente). Usa o mesmo
+   * runner com cache de conexão do deploy, trava global anti-concorrência,
+   * log em arquivo com streaming e auditoria — sem tocar em produção.
+   */
+  async compile(
+    environmentId: string,
+    sourcePaths: string | string[],
+    actor = 'web-ui',
+  ): Promise<CompileResult> {
+    const envId = (environmentId ?? '').trim();
+    const paths: string[] = (
+      Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]
+    )
+      .map((p) => String(p ?? '').trim())
+      .filter(Boolean);
+    if (!envId) {
+      return { ok: false, error: 'Informe "environmentId".' };
+    }
+    if (paths.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Informe ao menos um fonte (.prw/.tlpp/.prx/.ch) para compilar.',
+        environmentId: envId,
+      };
+    }
+    if (!this.acquireLock(envId)) {
+      return {
+        ok: false,
+        error: `Já existe uma operação em andamento para "${envId}". Aguarde a conclusão antes de tentar novamente.`,
+        environmentId: envId,
+      };
+    }
+    const stamp = stampNow();
+    let result: CompileResult;
+    try {
+      result = await this.compileLocked(envId, paths, actor, stamp);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.error(`Compilação de "${paths.join(', ')}" falhou: ${message}`);
+      result = { ok: false, error: message, environmentId: envId, stamp };
+      try {
+        await this.appendCompileLog(envId, stamp, `ERRO: ${message}`);
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      this.releaseLock(envId);
+      this.cleanupUploadDirs(paths);
+    }
+    this.lastCompileResult.set(envId, {
+      result,
+      at: new Date().toISOString(),
+      stamp,
+    });
+    return result;
+  }
+
+  private async compileLocked(
+    environmentId: string,
+    paths: string[],
+    actor: string,
+    stamp: string,
+  ): Promise<CompileResult> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return {
+        ok: false,
+        error: `Ambiente "${environmentId}" sem configuração de RPO/compila. Configure antes de compilar.`,
+        environmentId,
+        stamp,
+      };
+    }
+    let action: string;
+    try {
+      // Fontes usam validate/apply da config (padrão `compile`); patch pronto
+      // (.ptm/.upd/.pak) é rejeitado aqui — compilação é só para fontes.
+      action = this.resolvePatchActions(cfg, paths).apply;
+      if (action.startsWith('patch')) {
+        throw new Error(
+          'Compilação aceita só fontes (.prw/.tlpp/.prx/.ch/.apo) — patch pronto (.ptm/.upd/.pak) usa o fluxo de Patch.',
+        );
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await this.appendCompileLog(environmentId, stamp, `ERRO: ${message}`);
+      return { ok: false, error: message, environmentId, stamp };
+    }
+    let compila: { folder: string; sectionName: string };
+    let server: string;
+    try {
+      compila = await this.resolveCompila(cfg);
+      server = await this.resolveCompilaServer(cfg);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await this.appendCompileLog(environmentId, stamp, `ERRO: ${message}`);
+      return { ok: false, error: message, environmentId, stamp };
+    }
+    const names = paths.map((p) => basename(p)).join(', ');
+    await this.appendCompileLog(
+      environmentId,
+      stamp,
+      `Compilando ${paths.length} fonte(s) no compila (ação ${action}): ${names}.`,
+    );
+    const onOutput = (chunk: string): void => {
+      if (!chunk) return;
+      void this.enqueueDeployLog(
+        this.compileLogPath(environmentId, stamp),
+        chunk,
+      ).catch(() => undefined);
+    };
+    const ran = await this.runAdvplsWithCache(
+      cfg,
+      server,
+      compila.sectionName,
+      action,
+      paths,
+      onOutput,
+    );
+    const output = `${ran.stdout}\n${ran.stderr}`;
+    await this.appendCompileLog(
+      environmentId,
+      stamp,
+      ran.exitCode === 0
+        ? `Compilação concluída (exit 0).`
+        : `Compilação falhou (exit ${formatExitCode(ran.exitCode)}).`,
+    );
+    const files = this.parseCompileFiles(paths, output, ran.exitCode === 0);
+    const ok = ran.exitCode === 0;
+    const result: CompileResult = {
+      ok,
+      environmentId,
+      stamp,
+      action,
+      files,
+      log: output.trim().slice(-8000),
+      error: ok
+        ? undefined
+        : `Compilação falhou (exit ${formatExitCode(ran.exitCode)}): ${this.firstErrorLine(output) ?? 'verifique o log.'}`,
+    };
+    this.audit.record({
+      actor,
+      action: 'compile.run',
+      target: environmentId,
+      result: ok ? 'success' : 'failure',
+      detail: { stamp, action, files: paths.length, exitCode: ran.exitCode },
+    });
+    await this.notify.notify(
+      environmentId,
+      'compile.run',
+      ok,
+      ok
+        ? `Compilação concluída (${paths.length} fonte(s), ${stamp}).`
+        : `Compilação falhou: ${result.error ?? 'verifique o log.'}`,
+    );
+    return result;
+  }
+
+  /**
+   * Classifica cada fonte a partir da saída do advpls (melhor esforço: o
+   * TDS-CLI compila a lista inteira numa chamada só, sem JSON por arquivo).
+   * Limitação documentada: um arquivo só é marcado como falha quando há
+   * linha de erro mencionando seu nome; sem menção, herda o exit global.
+   */
+  private parseCompileFiles(
+    paths: string[],
+    output: string,
+    globalOk: boolean,
+  ): CompileFileResult[] {
+    const lines = output.split(/\r?\n/);
+    return paths.map((p) => {
+      const name = basename(p);
+      const lower = name.toLowerCase();
+      const hits = lines.filter((l) => l.toLowerCase().includes(lower));
+      const errHits = hits.filter((l) =>
+        /error|erro|fail|falha|invalid|undefined/i.test(l),
+      );
+      const excerpt = (errHits.length > 0 ? errHits : hits)
+        .slice(0, 3)
+        .map((l) => l.trim().slice(0, 300))
+        .filter(Boolean)
+        .join('\n');
+      return {
+        name,
+        path: p,
+        ok: globalOk && errHits.length === 0,
+        excerpt: excerpt || '(sem menção no log)',
+      };
+    });
+  }
+
+  private firstErrorLine(output: string): string | undefined {
+    const line = output
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => /error|erro|fail|falha/i.test(l));
+    return line?.slice(0, 500);
   }
 
   async loadManifest(
@@ -2509,7 +2811,7 @@ export class RpoDeployService {
     if (action === 'auth') {
       // Apenas a seção [authentication] já montada acima: valida credenciais
       // sem tocar em nenhum serviço (usado antes de parar/subir o compila).
-    } else if (action === 'compile') {
+    } else if (action === 'compile' || action === 'recompile') {
       const normalized = this.normalizePatchFiles(patchPaths);
       if (normalized.type !== 'source') {
         throw new Error(
@@ -2522,7 +2824,7 @@ export class RpoDeployService {
       }
       const linesForCompile = [
         '[compile]',
-        'action=compile',
+        `action=${action}`,
         `program=${sources.join(',')}`,
         'recompile=T',
       ];

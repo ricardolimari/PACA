@@ -8,6 +8,7 @@ import { DictionaryService } from './dictionary.service';
 import { NotifyService } from './notify.service';
 import { MetricsService } from './metrics.service';
 import { IniEditService } from './ini-edit.service';
+import { GitService } from './git.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -22,6 +23,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     NotifyService,
     MetricsService,
     IniEditService,
+    GitService,
   ],
   exports: [
     ScService,
@@ -33,6 +35,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     NotifyService,
     MetricsService,
     IniEditService,
+    GitService,
   ],
 })
 export class ProtheusModule {}
