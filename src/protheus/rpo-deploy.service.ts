@@ -1695,12 +1695,15 @@ export class RpoDeployService {
   }
 
   /**
-   * Cópia SELETIVA de promoção/atualização: copia APENAS os arquivos de RPO
-   * efetivos resolvidos por splitSourceAndRpoFiles() (RPO principal +
-   * RpoCustom — normalmente 2 arquivos, mas copia exatamente os resolvidos,
-   * sem hardcodar quantidade). Arquivos estranhos na origem (restos, mortos)
-   * NÃO são copiados; arquivos estranhos pré-existentes no destino permanecem
-   * intocados (mesma semântica do cp, sem limpeza extra).
+   * Cópia de promoção/atualização: copia os arquivos de RPO efetivos
+   * resolvidos por splitSourceAndRpoFiles() (RPO principal + RpoCustom)
+   * MAIS todos os demais `*.rpo` irmãos presentes na origem
+   * (case-insensitive). Repositórios legítimos referenciados só pelo uso
+   * (ex.: `tttm120.rpo`, necessário ao AppServer mas ausente das chaves
+   * RpoCustom/SourcePath) precisam viajar junto — copiar só os resolvidos
+   * após um `rm -rf` da pasta já apagou repositórios irmãos em produção.
+   * Arquivos não-`.rpo` (restos, mortos) continuam ignorados; arquivos
+   * pré-existentes no destino permanecem intocados (sem limpeza extra).
    *
    * DISTINÇÃO IMPORTANTE — backups atômicos de segurança (secondaryBackups /
    * restoreSecondaryBackups / backupBase) continuam usando cloneFolder()
@@ -1712,10 +1715,17 @@ export class RpoDeployService {
    * vazia ou arquivos ausentes — ex.: seção sem RpoCustom legível), usa
    * cloneFolder() integral para nunca entregar um destino vazio/incompleto.
    * Retorna a quantidade de arquivos de RPO copiados (0 no fallback).
+   *
+   * Verificação pós-cópia obrigatória (assertRpoCopyComplete): o destino
+   * precisa conter todo `*.rpo` da origem (nome + tamanho). Divergência é
+   * falha alta e ruidosa (throw) — nunca silêncio — e cada fluxo chamador a
+   * converte no seu erro bloqueante (failAtomic no deploy, rollback parcial
+   * no rollback/realinhamento).
    */
   /**
-   * Cópia seletiva pública (reaproveitada por Criar Ambiente): copia só os
-   * arquivos de RPO efetivos, com fallback integral. Ver `copyRpoFiles`.
+   * Cópia pública (reaproveitada por Criar Ambiente): copia os arquivos de
+   * RPO efetivos mais todos os `*.rpo` irmãos, com fallback integral.
+   * Ver `copyRpoFiles`.
    */
   async copyEffectiveRpoFiles(
     source: string,
@@ -1723,6 +1733,50 @@ export class RpoDeployService {
     files: string[],
   ): Promise<number> {
     return this.copyRpoFiles(source, dest, files);
+  }
+
+  /**
+   * Lista os basenames `*.rpo` (case-insensitive) presentes numa pasta.
+   * Retorna [] quando a pasta não pode ser listada.
+   */
+  private listSiblingRpoFiles(folder: string): string[] {
+    try {
+      return readdirSync(folder).filter((n) => n.toLowerCase().endsWith('.rpo'));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Verificação pós-cópia obrigatória: o destino precisa conter todo `*.rpo`
+   * da origem (mesmo nome + mesmo tamanho). Divergência lança Error com a
+   * mensagem `pasta "<dest>" ficou sem os arquivos A,B` — falha alta e
+   * ruidosa, nunca silêncio. Chamadores convertem no seu erro bloqueante
+   * (failAtomic no deploy, rollback parcial no rollback/realinhamento).
+   */
+  private assertRpoCopyComplete(source: string, dest: string): void {
+    const expected = this.listSiblingRpoFiles(source);
+    const missing: string[] = [];
+    for (const name of expected) {
+      let srcSize = -1;
+      let dstSize = -2;
+      try {
+        srcSize = statSync(join(source, name)).size;
+      } catch {
+        continue;
+      }
+      try {
+        dstSize = statSync(join(dest, name)).size;
+      } catch {
+        dstSize = -2;
+      }
+      if (dstSize !== srcSize) missing.push(`${name} (${srcSize} bytes)`);
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `cópia de RPO incompleta: pasta "${dest}" ficou sem os arquivos ${missing.join(', ')} (origem "${source}").`,
+      );
+    }
   }
 
   private async copyRpoFiles(
@@ -1752,6 +1806,7 @@ export class RpoDeployService {
         );
       }
       await this.cloneFolder(source, dest);
+      this.assertRpoCopyComplete(source, dest);
       return 0;
     }
     if (existing.length < normalized.length) {
@@ -1762,6 +1817,15 @@ export class RpoDeployService {
         `Arquivos de RPO ausentes em "${source}": ${missing.join(', ')} — copiando só os existentes.`,
       );
     }
+    // Irmãos: todo `*.rpo` presente na origem viaja junto, mesmo sem estar
+    // nas chaves resolvidas (ex.: tttm120.rpo — repositório legítimo exigido
+    // pelo AppServer). Dedup case-insensitive contra os já resolvidos.
+    for (const sibling of this.listSiblingRpoFiles(source)) {
+      if (!seen.has(sibling.toLowerCase())) {
+        seen.add(sibling.toLowerCase());
+        existing.push(sibling);
+      }
+    }
     await mkdir(dest, { recursive: true });
     let copied = 0;
     for (const name of existing) {
@@ -1771,6 +1835,7 @@ export class RpoDeployService {
     this.logger.log(
       `copiados ${copied} arquivo(s) de RPO de "${source}" para "${dest}" (${existing.join(', ')}).`,
     );
+    this.assertRpoCopyComplete(source, dest);
     return copied;
   }
 

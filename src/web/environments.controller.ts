@@ -284,13 +284,28 @@ export class EnvironmentsController {
             ? await this.sc.stop(serviceName)
             : await this.sc.restart(serviceName);
 
-      const ok = result.found && result.state !== 'UNKNOWN';
+      // Sucesso SÓ quando o estado final é o desejado: start/restart exigem
+      // RUNNING, stop exige STOPPED. Qualquer outro estado final (ex.: start
+      // que termina STOPPED) é falha com motivo explícito — nunca ok.
+      const desired = action === 'stop' ? 'STOPPED' : 'RUNNING';
+      const timeoutLabel = action === 'restart' ? '90s' : '45s';
+      const ok = result.found && result.state === desired;
+      const reason = !result.found
+        ? `Serviço "${serviceName}" não encontrado.`
+        : result.state === desired
+          ? undefined
+          : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
       this.audit.record({
         actor,
         action: `environments.${action}`,
         target: serviceName,
         result: ok ? 'success' : 'failure',
-        detail: { state: result.state, found: result.found },
+        detail: {
+          state: result.state,
+          found: result.found,
+          desired,
+          ...(reason ? { reason } : {}),
+        },
       });
       return {
         ok,
@@ -298,9 +313,7 @@ export class EnvironmentsController {
         action,
         state: result.state,
         found: result.found,
-        error: ok
-          ? undefined
-          : 'Serviço não encontrado ou estado não identificado.',
+        error: ok ? undefined : reason,
       };
     } catch (error) {
       const msg = `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`;

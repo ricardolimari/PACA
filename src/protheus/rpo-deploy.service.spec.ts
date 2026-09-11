@@ -1661,7 +1661,7 @@ describe('RpoDeployService', () => {
     expect(calls).toEqual(['stop', 'start']);
   });
 
-  it('promoção copia SÓ os arquivos de RPO efetivos (resto da origem NÃO vai)', async () => {
+  it('promoção copia os efetivos + irmãos *.rpo (não-.rpo NÃO vai)', async () => {
     const root = join(base, 'protheus-test-select');
     const compilaRpo = join(root, 'compila', 'rpo');
     const prodRpo = join(root, 'prod', 'rpo');
@@ -1720,7 +1720,8 @@ describe('RpoDeployService', () => {
     expect(result.ok).toBe(true);
 
     // sincronização do compila (clone a partir do principal): efetivo
-    // atualizado, estranho pré-existente no destino intacto, resto NÃO veio
+    // atualizado, irmão *.rpo da origem viaja junto, estranho pré-existente
+    // no destino intacto, não-.rpo NÃO vem
     expect(readFileSync(join(compilaRpo, 'custom.rpo'), 'utf8')).toBe(
       'RPO-EFETIVO',
     );
@@ -1730,10 +1731,12 @@ describe('RpoDeployService', () => {
     expect(readFileSync(join(compilaRpo, 'sub', 'keep.dll'), 'utf8')).toBe(
       'KEEP',
     );
-    expect(existsSync(join(compilaRpo, 'resto_morto.rpo'))).toBe(false);
+    expect(readFileSync(join(compilaRpo, 'resto_morto.rpo'), 'utf8')).toBe(
+      'JUNK',
+    );
     expect(existsSync(join(compilaRpo, 'sub', 'junk.dll'))).toBe(false);
 
-    // pasta nova versionada do principal: só os efetivos
+    // pasta nova versionada do principal: efetivos + irmãos *.rpo
     const content = readFileSync(prodIni, 'utf8');
     const match = /SourcePath=(.*rpo_\d{4}-\d{2}-\d{2}_\d{4})/i.exec(content);
     expect(match).not.toBeNull();
@@ -1741,13 +1744,15 @@ describe('RpoDeployService', () => {
     expect(readFileSync(join(newFolder, 'custom.rpo'), 'utf8')).toBe(
       'RPO-EFETIVO',
     );
-    expect(existsSync(join(newFolder, 'resto_morto.rpo'))).toBe(false);
+    expect(readFileSync(join(newFolder, 'resto_morto.rpo'), 'utf8')).toBe(
+      'JUNK',
+    );
     expect(existsSync(join(newFolder, 'sub'))).toBe(false);
     // RpoCustom anda junto com o SourcePath para a pasta nova
     expect(content).toContain(`RpoCustom=${join(newFolder, 'custom.rpo')}`);
   });
 
-  it('secundário sobrescrito só com os efetivos (resto da origem NÃO vai)', async () => {
+  it('secundário sobrescrito com efetivos + irmãos *.rpo (caso tttm120)', async () => {
     const root = join(base, 'protheus-test-select-sec');
     const compilaRpo = join(root, 'compila', 'rpo');
     const prodRpo = join(root, 'prod', 'rpo');
@@ -1761,6 +1766,7 @@ describe('RpoDeployService', () => {
     writeFileSync(join(prodRpo, 'custom.rpo'), 'RPO-EFETIVO');
     writeFileSync(join(prodRpo, 'resto_morto.rpo'), 'JUNK');
     writeFileSync(join(compilaRpo, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(compilaRpo, 'tttm120.rpo'), 'REPOSITORIO-IRMAO');
     writeFileSync(join(secRpo, 'custom.rpo'), 'RPO-EFETIVO');
     writeFileSync(join(secRpo, 'resto_sec.rpo'), 'JUNK-SEC');
     const compilaIni = join(root, 'compila', 'BIN', 'appserver.ini');
@@ -1814,10 +1820,14 @@ describe('RpoDeployService', () => {
     );
     expect(result.ok).toBe(true);
 
-    // secundário sobrescrito só com o efetivo (rm prévio + cópia seletiva:
-    // o resto local NÃO volta, o resto da origem NÃO vem)
+    // secundário sobrescrito com efetivo + irmãos *.rpo da origem (o rm
+    // prévio apaga tudo, a cópia repõe custom + tttm irmão; o resto local
+    // que não existe na origem NÃO volta)
     expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
       'RPO-EFETIVO',
+    );
+    expect(readFileSync(join(secRpo, 'tttm120.rpo'), 'utf8')).toBe(
+      'REPOSITORIO-IRMAO',
     );
     expect(existsSync(join(secRpo, 'resto_sec.rpo'))).toBe(false);
     expect(existsSync(join(secRpo, 'resto_morto.rpo'))).toBe(false);
@@ -1927,7 +1937,7 @@ describe('RpoDeployService', () => {
     );
   });
 
-  it('copyRpoFiles copia só os resolvidos, preserva estranhos no destino e loga a contagem', async () => {
+  it('copyRpoFiles copia os resolvidos + irmãos *.rpo, ignora não-.rpo e loga a contagem', async () => {
     const src = join(base, 'sel-src');
     const dst = join(base, 'sel-dst');
     mkdirSync(src, { recursive: true });
@@ -1935,6 +1945,7 @@ describe('RpoDeployService', () => {
     writeFileSync(join(src, 'ttts001.rpo'), 'A');
     writeFileSync(join(src, 'custom.rpo'), 'B');
     writeFileSync(join(src, 'resto.rpo'), 'JUNK');
+    writeFileSync(join(src, 'leia.txt'), 'NOT-RPO');
     writeFileSync(join(dst, 'estranho_local.rpo'), 'KEEP');
     const logSpy = jest
       .spyOn(
@@ -1948,18 +1959,81 @@ describe('RpoDeployService', () => {
           copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
         }
       ).copyRpoFiles(src, dst, ['ttts001.rpo', 'custom.rpo']);
-      expect(n).toBe(2);
+      expect(n).toBe(3);
       expect(readFileSync(join(dst, 'ttts001.rpo'), 'utf8')).toBe('A');
       expect(readFileSync(join(dst, 'custom.rpo'), 'utf8')).toBe('B');
-      expect(existsSync(join(dst, 'resto.rpo'))).toBe(false);
+      expect(readFileSync(join(dst, 'resto.rpo'), 'utf8')).toBe('JUNK');
+      expect(existsSync(join(dst, 'leia.txt'))).toBe(false);
       expect(readFileSync(join(dst, 'estranho_local.rpo'), 'utf8')).toBe(
         'KEEP',
       );
       const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(logged).toMatch(/copiados 2 arquivo\(s\) de RPO/);
+      expect(logged).toMatch(/copiados 3 arquivo\(s\) de RPO/);
     } finally {
       logSpy.mockRestore();
     }
+  });
+
+  it('secundário preserva o repositório irmão tttm120.rpo (caso real de produção)', async () => {
+    const src = join(base, 'irm-src');
+    const dst = join(base, 'irm-dst');
+    mkdirSync(src, { recursive: true });
+    // Simula a pasta do compila após o patch: resolvidos + irmão legítimo.
+    writeFileSync(join(src, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(src, 'tttm120.rpo'), 'REPOSITORIO-IRMAO');
+    writeFileSync(join(src, 'TTTM121.RPO'), 'IRMAO-MAIUSCULO');
+    // Simula o rm -rf da sobrescrita de secundários: destino começa vazio.
+    mkdirSync(dst, { recursive: true });
+    const n = await (
+      service as unknown as {
+        copyRpoFiles: (s: string, d: string, f: string[]) => Promise<number>;
+      }
+    ).copyRpoFiles(src, dst, ['custom.rpo']);
+    expect(n).toBe(3);
+    expect(readFileSync(join(dst, 'custom.rpo'), 'utf8')).toBe('RPO-EFETIVO');
+    expect(readFileSync(join(dst, 'tttm120.rpo'), 'utf8')).toBe(
+      'REPOSITORIO-IRMAO',
+    );
+    expect(readFileSync(join(dst, 'TTTM121.RPO'), 'utf8')).toBe(
+      'IRMAO-MAIUSCULO',
+    );
+  });
+
+  it('verificação pós-cópia falha alto quando falta arquivo no destino', async () => {
+    const src = join(base, 'ver-src');
+    const dst = join(base, 'ver-dst');
+    mkdirSync(src, { recursive: true });
+    mkdirSync(dst, { recursive: true });
+    writeFileSync(join(src, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(src, 'tttm120.rpo'), 'REPOSITORIO-IRMAO');
+    // Destino deliberadamente incompleto (simula perda no transporte).
+    writeFileSync(join(dst, 'custom.rpo'), 'RPO-EFETIVO');
+    expect(() =>
+      (
+        service as unknown as {
+          assertRpoCopyComplete: (s: string, d: string) => void;
+        }
+      ).assertRpoCopyComplete(src, dst),
+    ).toThrow(/ficou sem os arquivos.*tttm120\.rpo/);
+  });
+
+  it('verificação pós-cópia falha quando o tamanho diverge (rollback-realign idem)', async () => {
+    const src = join(base, 'ver2-src');
+    const dst = join(base, 'ver2-dst');
+    mkdirSync(src, { recursive: true });
+    mkdirSync(dst, { recursive: true });
+    writeFileSync(join(src, 'custom.rpo'), 'RPO-EFETIVO');
+    writeFileSync(join(src, 'tttm120.rpo'), 'REPOSITORIO-IRMAO-COMPLETO');
+    writeFileSync(join(dst, 'custom.rpo'), 'RPO-EFETIVO');
+    // Mesmo nome, conteúdo truncado: conta como ausente.
+    writeFileSync(join(dst, 'tttm120.rpo'), 'TRUNCADO');
+    expect(() =>
+      (
+        service as unknown as {
+          assertRpoCopyComplete: (s: string, d: string) => void;
+        }
+      ).assertRpoCopyComplete(src, dst),
+    ).toThrow(/ficou sem os arquivos.*tttm120\.rpo/);
   });
 
   it('copyRpoFiles sem efetivos resolvidos faz fallback integral (nunca destino vazio)', async () => {

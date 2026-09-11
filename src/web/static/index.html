@@ -3466,10 +3466,10 @@
               try { renderEnvironments(); } catch {}
             }
           } else {
-            setStatus('Erro: ' + (data.error || 'falha desconhecida'), 'error');
+            setStatus(`${label} ${decodeURIComponent(serviceName)} falhou: ` + (data.error || 'falha desconhecida'), 'error');
           }
         } catch (e) {
-          setStatus('Erro na ação: ' + e.message, 'error');
+          setStatus(`${label} ${decodeURIComponent(serviceName)} falhou: ` + e.message, 'error');
         }
         hideProgress();
         refreshDash();
@@ -3509,8 +3509,9 @@
         let done = 0;
         showProgress(`${label} ${total} serviço(s) em paralelo (0/${total})...`, 0);
         // Serviços independentes: dispara todos de uma vez e agrega no final
-        // (Promise.allSettled — falha de um não aborta os demais). Sem toast
-        // por serviço: só o resumo final via setStatus.
+        // (Promise.allSettled — falha de um não aborta os demais). Cada falha
+        // carrega serviço + motivo; o resumo final vai em estado de ERRO
+        // (toast de erro, ação explícita do usuário) — nunca "concluído".
         const outcomes = await Promise.allSettled(
           list.map(async (env) => {
             const svc = encodeURIComponent(env.serviceName);
@@ -3526,27 +3527,29 @@
                 if (pill) pill.innerHTML = pillFor(data.state);
                 return { ok: true, name };
               }
-              return { ok: false, name };
+              return { ok: false, name, reason: (data && data.error) || 'falha desconhecida' };
             } catch (e) {
-              return { ok: false, name };
+              return { ok: false, name, reason: e.message };
             } finally {
               done++;
               showProgress(`${label} em paralelo (${done}/${total})...`, (done / total) * 100);
             }
           }),
         );
-        const failedNames = [];
+        const failedDetails = [];
         for (const o of outcomes) {
-          if (o.status === 'rejected' || !o.value.ok) {
-            failedNames.push(o.status === 'rejected' ? '?' : o.value.name);
+          if (o.status === 'rejected') {
+            failedDetails.push('? (erro de execução)');
+          } else if (!o.value.ok) {
+            failedDetails.push(`${o.value.name}: ${o.value.reason || 'falha desconhecida'}`);
           }
         }
-        const failed = failedNames.length;
-        showProgress(`${label} concluído.`, 100);
+        const failed = failedDetails.length;
+        showProgress(failed ? `${label}: ${failed} de ${total} falharam.` : `${label} concluído.`, 100);
         const msg = failed
-          ? `${label} concluído com ${failed} falha(s) de ${total} serviço(s): ${failedNames.join(', ')}.`
+          ? `${label}: ${failed} de ${total} falharam: ${failedDetails.join('; ')}.`
           : `${label} concluído: ${total} serviço(s).`;
-        setStatus(msg, failed ? 'warn' : 'ok');
+        setStatus(msg, failed ? 'error' : 'ok');
         hideProgress();
         renderEnvironments();
         refreshDash();
@@ -3785,11 +3788,20 @@
           });
           const data = await res.json();
           if (data && (data.ok || data.active)) {
-            setStatus(
-              'Modo exclusivo ativo: ' + (data.stopped || []).length + ' parado(s), mantido ' + (keepService || '—') + '.',
-              (data.failed && data.failed.length) ? 'warn' : 'ok',
-            );
-            if (data.error) setStatus(data.error, 'warn');
+            const failed = Array.isArray(data.failed) ? data.failed : [];
+            if (failed.length) {
+              const detail = failed.map((f) => `${f.service}: ${f.reason || 'falha desconhecida'}`).join('; ');
+              setStatus(
+                `Modo exclusivo parcial: ${failed.length} de ${(data.stopped || []).length + failed.length} falharam: ${detail}. Mantido ${keepService || '—'}.`,
+                'error',
+              );
+            } else {
+              setStatus(
+                'Modo exclusivo ativo: ' + (data.stopped || []).length + ' parado(s), mantido ' + (keepService || '—') + '.',
+                'ok',
+              );
+            }
+            if (data.error) setStatus(String(data.error), 'error');
           } else {
             setStatus('Erro ao ativar modo exclusivo: ' + ((data && data.message) || (data && data.error) || 'falha desconhecida'), 'error');
           }
@@ -3819,8 +3831,17 @@
           });
           const data = await res.json();
           if (data && !data.active && (data.ok || data.started)) {
-            setStatus('Modo exclusivo liberado: ' + (data.started || []).length + ' serviço(s) restaurado(s).', 'ok');
-            if (data.error) setStatus(data.error, 'warn');
+            const failed = Array.isArray(data.failed) ? data.failed : [];
+            if (failed.length) {
+              const detail = failed.map((f) => `${f.service}: ${f.reason || 'falha desconhecida'}`).join('; ');
+              setStatus(
+                `Liberação parcial do modo exclusivo: ${failed.length} não voltaram: ${detail}.`,
+                'error',
+              );
+            } else {
+              setStatus('Modo exclusivo liberado: ' + (data.started || []).length + ' serviço(s) restaurado(s).', 'ok');
+            }
+            if (data.error) setStatus(String(data.error), 'error');
           } else {
             setStatus('Erro ao liberar: ' + ((data && data.message) || (data && data.error) || 'falha desconhecida'), 'error');
           }
