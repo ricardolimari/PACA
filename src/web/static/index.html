@@ -775,6 +775,45 @@
         #theme-toggle { width: 100%; text-align: center; }
       }
       @media (max-width: 768px) { .env-table td[data-label]::before { content: attr(data-label); } }
+      /* ============================================================
+         Editor de .ini — textarea com números de linha + diff simples
+         Só variáveis de tema, sem CDN (funciona offline).
+         ============================================================ */
+      .ini-editwrap {
+        display: grid; grid-template-columns: 52px 1fr;
+        border: 1px solid var(--border); border-radius: var(--radius-sm);
+        overflow: hidden; background: var(--panel-2);
+      }
+      .ini-gutter {
+        margin: 0; padding: 10px 8px 10px 0; text-align: right;
+        font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
+        color: var(--faint); background: var(--panel-2);
+        border-right: 1px solid var(--border);
+        overflow: hidden; white-space: pre; user-select: none;
+        min-height: 320px; max-height: 480px;
+      }
+      #ini-text {
+        margin: 0; padding: 10px 12px; border: none; border-radius: 0;
+        font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
+        background: transparent; color: var(--text);
+        min-height: 320px; max-height: 480px; resize: vertical; width: 100%;
+        white-space: pre; overflow: auto; tab-size: 4;
+      }
+      #ini-text:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent-dim); }
+      #ini-text[readonly] { opacity: 0.75; }
+      .ini-diff-add td { background: var(--ok-bg); }
+      .ini-diff-del td { background: var(--critical-bg); }
+      .ini-diff-same td { color: var(--muted); }
+      .ini-diff-cell { font-family: var(--font-mono); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+      .ini-batch-grid { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+      .ini-batch-grid .field { display: flex; flex-direction: column; gap: 4px; }
+      .ini-batch-grid .field label { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+      .ini-batch-grid .field input { min-width: 140px; }
+      @media (max-width: 640px) {
+        .ini-editwrap { grid-template-columns: 40px 1fr; }
+        .ini-batch-grid { flex-direction: column; align-items: stretch; }
+        .ini-batch-grid .field input { width: 100%; }
+      }
 </style>
   </head>
   <body>
@@ -839,10 +878,14 @@
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
            Patch
          </button>
-         <button class="nav-item" data-page="dictionary">
-           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-           Dicionário
-         </button>
+          <button class="nav-item" data-page="dictionary">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+            Dicionário
+          </button>
+          <button class="nav-item" data-page="ini">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>
+            Arquivos .ini
+          </button>
          <div class="nav-sep" aria-hidden="true"></div>
          <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
@@ -1222,6 +1265,72 @@
             <div id="dict-result" class="empty" data-empty="dict" aria-live="polite">Nenhuma operação executada ainda.</div>
           </div>
         </details>
+      </section>
+
+      <!-- ==================== Arquivos .ini (editor) ==================== -->
+      <section id="ini" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Arquivos .ini</h2>
+            <p class="page-desc">Edite os .ini do Protheus direto no servidor. Backup automático antes de gravar, reversão pelo histórico/auditoria.</p>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>1. Pasta e arquivos</h3>
+          <div class="form-row">
+            <label class="path-label" for="ini-folder">Pasta no servidor</label>
+            <div class="path-group">
+              <input type="text" id="ini-folder" placeholder="Ex.: C:\TOTVS\Protheus\bin\appserver…" aria-label="Pasta com arquivos .ini no servidor" autocomplete="off" spellcheck="false" />
+              <button id="ini-browse" class="browse" title="Selecionar pasta no servidor" aria-label="Selecionar pasta no servidor">…</button>
+              <button id="ini-list-btn" class="ghost">Listar .ini</button>
+            </div>
+          </div>
+          <p class="field-hint">Use o navegador embutido do PACA (funciona em acesso local e remoto). A lista mostra só arquivos <code>.ini</code> da pasta.</p>
+          <div id="ini-list" class="empty" data-empty="ini" aria-live="polite">Informe a pasta e clique em Listar .ini.</div>
+        </div>
+
+        <div class="config-section">
+          <h3>2. Edição</h3>
+          <div id="ini-editor-empty" class="empty" aria-live="polite">Selecione um arquivo da lista para editar.</div>
+          <div id="ini-editor" class="hidden">
+            <div class="form-row">
+              <span id="ini-current" class="file-name" title="Arquivo aberto"></span>
+              <span id="ini-dirty" class="pill warn hidden">modificado</span>
+            </div>
+            <div class="ini-editwrap">
+              <div id="ini-gutter" class="ini-gutter" aria-hidden="true">1</div>
+              <textarea id="ini-text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Conteúdo do arquivo .ini"></textarea>
+            </div>
+            <div class="form-row" style="margin-top:8px;">
+              <button id="ini-save" data-require="operate">Salvar</button>
+              <button id="ini-discard" class="ghost">Descartar</button>
+              <button id="ini-diff" class="ghost">Comparar</button>
+            </div>
+            <div id="ini-diff-result" class="empty" aria-live="polite">Clique em Comparar para ver o editado lado a lado com o salvo.</div>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>3. Aplicar em lote</h3>
+          <p class="field-hint">Marque N arquivos na lista acima e aplique <code>seção + chave=valor</code> em todos de uma vez (tudo-ou-nada, com backup de cada).</p>
+          <div class="ini-batch-grid">
+            <div class="field">
+              <label for="ini-batch-section">Seção</label>
+              <input type="text" id="ini-batch-section" placeholder="General" aria-label="Seção do .ini" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="ini-batch-key">Chave</label>
+              <input type="text" id="ini-batch-key" placeholder="BuildKillUsers" aria-label="Chave do .ini" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="ini-batch-value">Valor</label>
+              <input type="text" id="ini-batch-value" placeholder="1" aria-label="Valor da chave" autocomplete="off" spellcheck="false" />
+            </div>
+            <button id="ini-batch-apply" data-require="operate">Aplicar em lote</button>
+          </div>
+          <div id="ini-batch-result" class="empty" style="margin-top:8px;" aria-live="polite">Nenhuma aplicação em lote executada.</div>
+        </div>
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -1838,7 +1947,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','dictionary','audit','system','config','users']);
+      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','dictionary','ini','audit','system','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
         if (page === 'users' && !isAdmin()) page = 'dashboard';
@@ -1871,6 +1980,17 @@
         if (page === 'dashboard') renderDashboard();
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); }
         if (page === 'users') loadUsers();
+        if (page === 'ini') {
+          try {
+            const f = $('ini-folder');
+            if (f && !f.value.trim()) {
+              const base = ($('path') && $('path').value.trim()) || '';
+              if (base) f.value = base;
+            }
+            const t = $('ini-text');
+            if (t) t.readOnly = !canPerm('operate');
+          } catch {}
+        }
         if (page === 'config') {
           loadSettingsPaths();
           // garante que o select único de compilação tenha opções ao abrir Configurações — só BIN, expandido por ambiente
@@ -6744,6 +6864,315 @@
           });
         }
       });
+
+      /* ---------- Editor de .ini ----------
+         Backend exato (src/web/ini.controller.ts):
+         GET /api/ini/list?path= -> { ok, path, count, files[] }
+         GET /api/ini/content?path= -> { ok, path, content } (UTF-8)
+         PUT /api/ini/content { path, content } (backup auto, operator+)
+         PUT /api/ini/batch { files: [{ path, content }] } (tudo-ou-nada)
+         POST /api/ini/diff { a, b } -> { ok, count, rows: [{ line, type, a, b }] } */
+      let iniFiles = [];
+      let iniCurrentPath = '';
+      let iniSavedContent = '';
+      async function iniJson(res) {
+        let data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        return data || {};
+      }
+      function iniErrMsg(data, fallback) {
+        if (data && typeof data.message === 'string' && data.message.trim()) return data.message;
+        if (data && typeof data.error === 'string' && data.error.trim()) return data.error;
+        return fallback;
+      }
+      function iniBasename(p) {
+        return String(p || '').split(/[\\/]/).pop() || String(p || '');
+      }
+      function iniSyncGutter() {
+        const ta = $('ini-text');
+        const gut = $('ini-gutter');
+        if (!ta || !gut) return;
+        const n = String(ta.value || '').split('\n').length || 1;
+        let s = '';
+        for (let i = 1; i <= n; i++) s += (i === n ? i : i + '\n');
+        gut.textContent = s;
+        gut.scrollTop = ta.scrollTop;
+        const dirty = ta.value !== iniSavedContent;
+        $('ini-dirty').classList.toggle('hidden', !dirty);
+      }
+      function iniCheckedPaths() {
+        return Array.prototype.slice.call(document.querySelectorAll('[data-ini-check]:checked'))
+          .map(function (c) { return c.getAttribute('data-ini-check'); })
+          .filter(Boolean);
+      }
+      async function iniList() {
+        const folder = $('ini-folder').value.trim();
+        const box = $('ini-list');
+        if (!folder) {
+          setStatus('Informe a pasta no servidor para listar os .ini.', 'error');
+          return;
+        }
+        box.innerHTML = '<div class="fs-empty">Carregando…</div>';
+        try {
+          const res = await fetch('/api/ini/list?path=' + encodeURIComponent(folder));
+          if (res.status === 401) return;
+          const data = await iniJson(res);
+          if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível listar os .ini.'));
+          iniFiles = Array.isArray(data.files) ? data.files : [];
+          if (!iniFiles.length) {
+            box.innerHTML = '';
+            box.className = 'empty';
+            box.textContent = 'Nenhum .ini nesta pasta — confira o caminho ou escolha outra pasta.';
+            return;
+          }
+          box.className = '';
+          box.innerHTML = '<table class="env-table"><thead><tr><th></th><th>Arquivo</th><th>Ações</th></tr></thead><tbody>' +
+            iniFiles.map(function (f) {
+              return '<tr><td data-label="Lote"><input type="checkbox" data-ini-check="' + escapeHtml(f) + '" aria-label="Incluir ' + escapeHtml(iniBasename(f)) + ' no lote" /></td>' +
+                '<td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(f)) + '</div>' +
+                '<div class="env-meta">' + escapeHtml(f) + '</div></td>' +
+                '<td data-label="Ações"><button class="small ghost" data-ini-open="' + escapeHtml(f) + '">Abrir</button></td></tr>';
+            }).join('') + '</tbody></table>';
+        } catch (e) {
+          box.innerHTML = '';
+          box.className = 'empty';
+          box.textContent = 'Não foi possível listar os .ini.';
+          setStatus((e && e.message) || 'Não foi possível listar os .ini.', 'error');
+        }
+      }
+      async function iniOpen(path) {
+        const p = String(path || '').trim();
+        if (!p) return;
+        try {
+          const res = await fetch('/api/ini/content?path=' + encodeURIComponent(p));
+          if (res.status === 401) return;
+          const data = await iniJson(res);
+          if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível abrir o arquivo.'));
+          iniCurrentPath = data.path || p;
+          iniSavedContent = String(data.content != null ? data.content : '');
+          const ta = $('ini-text');
+          ta.value = iniSavedContent;
+          ta.readOnly = !canPerm('operate');
+          $('ini-current').textContent = iniCurrentPath;
+          $('ini-current').title = iniCurrentPath;
+          $('ini-editor-empty').classList.add('hidden');
+          $('ini-editor').classList.remove('hidden');
+          $('ini-diff-result').className = 'empty';
+          $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
+          iniSyncGutter();
+        } catch (e) {
+          setStatus((e && e.message) || 'Não foi possível abrir o arquivo.', 'error');
+        }
+      }
+      function iniDiscard() {
+        if (!iniCurrentPath) return;
+        $('ini-text').value = iniSavedContent;
+        $('ini-diff-result').className = 'empty';
+        $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
+        iniSyncGutter();
+      }
+      async function iniSave() {
+        const p = iniCurrentPath;
+        if (!p) {
+          setStatus('Selecione um arquivo .ini na lista para editar.', 'error');
+          return;
+        }
+        const content = $('ini-text').value;
+        if (content === iniSavedContent) {
+          setStatus('Nenhuma alteração para salvar.', 'warn');
+          return;
+        }
+        const ok = await confirmAction({
+          title: 'Salvar .ini',
+          body: 'Vai sobrescrever "' + p + '" com backup automático do conteúdo atual.',
+          detail: 'Backup automático antes de gravar — reversão pelo histórico/auditoria.',
+          variant: 'warn',
+          okLabel: 'Salvar com backup',
+        });
+        if (!ok) return;
+        const btn = $('ini-save');
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/ini/content', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: p, content: content }),
+          });
+          if (res.status === 401) return;
+          const data = await iniJson(res);
+          if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível salvar o arquivo.'));
+          iniSavedContent = content;
+          iniSyncGutter();
+          setStatus('Arquivo salvo com backup.', 'ok');
+        } catch (e) {
+          setStatus((e && e.message) || 'Não foi possível salvar o arquivo.', 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      async function iniDiff() {
+        const box = $('ini-diff-result');
+        if (!iniCurrentPath) {
+          setStatus('Selecione um arquivo .ini na lista para comparar.', 'error');
+          return;
+        }
+        const edited = $('ini-text').value;
+        if (edited === iniSavedContent) {
+          box.className = 'empty';
+          box.textContent = 'Sem diferenças — o editado está igual ao salvo.';
+          return;
+        }
+        box.innerHTML = '<div class="fs-empty">Comparando…</div>';
+        try {
+          const res = await fetch('/api/ini/diff', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ a: iniSavedContent, b: edited }),
+          });
+          if (res.status === 401) return;
+          const data = await iniJson(res);
+          const rows = Array.isArray(data.rows) ? data.rows : (Array.isArray(data) ? data : null);
+          if (!res.ok || !rows) throw new Error(iniErrMsg(data, 'Não foi possível comparar.'));
+          const changed = rows.filter(function (r) { return r && r.type !== 'same'; });
+          if (!changed.length) {
+            box.className = 'empty';
+            box.textContent = 'Sem diferenças — o editado está igual ao salvo.';
+            return;
+          }
+          box.className = '';
+          box.innerHTML = '<div class="patch-summary">' + changed.length + ' linha(s) alterada(s) de ' + rows.length + ' — esquerda: salvo, direita: editado.</div>' +
+            '<table class="env-table"><thead><tr><th>Linha</th><th>Salvo</th><th>Editado</th></tr></thead><tbody>' +
+            changed.map(function (r) {
+              const cls = r.type === 'add' ? 'ini-diff-add' : 'ini-diff-del';
+              const a = r.a != null ? escapeHtml(String(r.a)) : '';
+              const b = r.b != null ? escapeHtml(String(r.b)) : '';
+              return '<tr class="' + cls + '"><td data-label="Linha">' + escapeHtml(String(r.line)) + '</td>' +
+                '<td data-label="Salvo" class="ini-diff-cell">' + (a || '—') + '</td>' +
+                '<td data-label="Editado" class="ini-diff-cell">' + (b || '—') + '</td></tr>';
+            }).join('') + '</tbody></table>';
+        } catch (e) {
+          box.className = 'empty';
+          box.textContent = 'Não foi possível comparar.';
+          setStatus((e && e.message) || 'Não foi possível comparar.', 'error');
+        }
+      }
+      function iniEscapeRe(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+      function iniApplyKeyValue(text, section, key, value) {
+        const src = String(text != null ? text : '');
+        const eol = src.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+        const lines = src.split(/\r?\n/);
+        const secRe = /^\s*\[(.+?)\]\s*$/;
+        let secIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+          const m = secRe.exec(lines[i]);
+          if (m && m[1].trim().toLowerCase() === section.toLowerCase()) { secIdx = i; break; }
+        }
+        if (secIdx < 0) {
+          if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
+          lines.push('[' + section + ']', key + '=' + value);
+          return lines.join(eol);
+        }
+        const keyRe = new RegExp('^\\s*' + iniEscapeRe(key) + '\\s*=', 'i');
+        let end = lines.length;
+        for (let i = secIdx + 1; i < lines.length; i++) {
+          if (secRe.test(lines[i])) { end = i; break; }
+        }
+        for (let i = secIdx + 1; i < end; i++) {
+          if (keyRe.test(lines[i])) {
+            lines[i] = key + '=' + value;
+            return lines.join(eol);
+          }
+        }
+        lines.splice(end, 0, key + '=' + value);
+        return lines.join(eol);
+      }
+      async function iniBatchApply() {
+        const section = $('ini-batch-section').value.trim();
+        const key = $('ini-batch-key').value.trim();
+        const value = $('ini-batch-value').value;
+        const box = $('ini-batch-result');
+        if (!section || !key) {
+          setStatus('Informe a seção e a chave para aplicar em lote (ex.: seção [General], chave BuildKillUsers).', 'error');
+          return;
+        }
+        const targets = iniCheckedPaths();
+        if (!targets.length) {
+          setStatus('Marque ao menos um arquivo na lista para aplicar em lote.', 'error');
+          return;
+        }
+        const ok = await confirmAction({
+          title: 'Aplicar em lote',
+          body: 'Vai aplicar [' + section + '] ' + key + '=' + value + ' em ' + targets.length + ' arquivo(s), com backup automático de cada.',
+          detail: targets.join('\n'),
+          variant: 'warn',
+          okLabel: 'Aplicar em ' + targets.length + ' arquivo(s)',
+        });
+        if (!ok) return;
+        const btn = $('ini-batch-apply');
+        btn.disabled = true;
+        box.innerHTML = '<div class="fs-empty">Aplicando em ' + targets.length + ' arquivo(s)…</div>';
+        try {
+          const files = [];
+          for (const p of targets) {
+            const res = await fetch('/api/ini/content?path=' + encodeURIComponent(p));
+            if (res.status === 401) return;
+            const data = await iniJson(res);
+            if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível ler "' + p + '" — nada foi gravado (tudo-ou-nada).'));
+            files.push({ path: p, content: iniApplyKeyValue(data.content, section, key, value) });
+          }
+          const res = await fetch('/api/ini/batch', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ files: files }),
+          });
+          if (res.status === 401) return;
+          const data = await iniJson(res);
+          if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Aplicação em lote rejeitada — nada foi gravado (tudo-ou-nada).'));
+          const paths = Array.isArray(data.paths) && data.paths.length ? data.paths : targets;
+          box.className = '';
+          box.innerHTML = '<table class="env-table"><thead><tr><th>Arquivo</th><th>Resultado</th></tr></thead><tbody>' +
+            paths.map(function (p) {
+              return '<tr><td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(p)) + '</div>' +
+                '<div class="env-meta">' + escapeHtml(p) + '</div></td>' +
+                '<td data-label="Resultado"><span class="pill ok">ok</span></td></tr>';
+            }).join('') + '</tbody></table>';
+          if (iniCurrentPath && targets.indexOf(iniCurrentPath) >= 0) {
+            try { await iniOpen(iniCurrentPath); } catch (e) {}
+          }
+        } catch (e) {
+          box.className = '';
+          box.innerHTML = '<table class="env-table"><thead><tr><th>Arquivo</th><th>Resultado</th></tr></thead><tbody>' +
+            targets.map(function (p) {
+              return '<tr><td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(p)) + '</div>' +
+                '<div class="env-meta">' + escapeHtml(p) + '</div></td>' +
+                '<td data-label="Resultado"><span class="pill bad">falha</span></td></tr>';
+            }).join('') + '</tbody></table>';
+          setStatus((e && e.message) || 'Não foi possível aplicar em lote.', 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      $('ini-browse').addEventListener('click', () => void openFsModal('ini-folder', 'folder'));
+      $('ini-list-btn').addEventListener('click', () => void iniList());
+      $('ini-folder').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); void iniList(); }
+      });
+      $('ini-list').addEventListener('click', (e) => {
+        const b = e.target.closest ? e.target.closest('[data-ini-open]') : null;
+        if (b) void iniOpen(b.getAttribute('data-ini-open'));
+      });
+      $('ini-list').addEventListener('change', () => {});
+      $('ini-text').addEventListener('input', iniSyncGutter);
+      $('ini-text').addEventListener('scroll', () => {
+        const gut = $('ini-gutter');
+        if (gut) gut.scrollTop = $('ini-text').scrollTop;
+      });
+      $('ini-save').addEventListener('click', () => void iniSave());
+      $('ini-discard').addEventListener('click', () => void iniDiscard());
+      $('ini-diff').addEventListener('click', () => void iniDiff());
+      $('ini-batch-apply').addEventListener('click', () => void iniBatchApply());
 
       void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
