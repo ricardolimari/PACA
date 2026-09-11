@@ -11,6 +11,7 @@ import { IniEditService } from './ini-edit.service';
 import { GitService } from './git.service';
 import { EnvironmentCreateService } from './environment-create.service';
 import { MaintenanceService } from './maintenance.service';
+import { SvcLogsService } from './svc-logs.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -28,6 +29,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     GitService,
     EnvironmentCreateService,
     MaintenanceService,
+    SvcLogsService,
   ],
   exports: [
     ScService,
@@ -42,6 +44,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     GitService,
     EnvironmentCreateService,
     MaintenanceService,
+    SvcLogsService,
   ],
 })
 export class ProtheusModule {}

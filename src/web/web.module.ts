@@ -16,6 +16,7 @@ import { DictionaryController } from './dictionary.controller';
 import { MetricsController } from './metrics.controller';
 import { IniController } from './ini.controller';
 import { MaintenanceController } from './maintenance.controller';
+import { SvcLogsController } from './svc-logs.controller';
 import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
 
@@ -39,6 +40,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MetricsController,
     IniController,
     MaintenanceController,
+    SvcLogsController,
   ],
 })
 export class WebModule {}

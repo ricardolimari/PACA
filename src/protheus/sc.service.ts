@@ -67,6 +67,37 @@ export class ScService {
   }
 
   /**
+   * Retorna o BINARY_PATH_NAME bruto do serviço (`sc qc`), ou null quando
+   * o serviço não existe / não foi possível consultar. Usado para localizar
+   * a pasta do serviço (logs, console.log) sem depender do .ini.
+   */
+  async binaryPathName(serviceName: string): Promise<string | null> {
+    const normalized = String(serviceName ?? '').trim();
+    if (!normalized) {
+      return null;
+    }
+    try {
+      const { stdout } = await execFileAsync(pacaConfig.scExecutable, [
+        'qc',
+        normalized,
+      ]);
+      for (const line of stdout.split(/\r?\n/)) {
+        const match = line.match(/BINARY_PATH_NAME\s*:\s*(.+)/i);
+        if (match) {
+          const value = match[1].trim();
+          return value || null;
+        }
+      }
+      return null;
+    } catch (error) {
+      this.logger.debug(
+        `sc qc falhou para "${normalized}": ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
    * Encontra o nome real de um serviço Windows a partir da pasta onde o
    * executável do componente está instalado (usado quando o nome do serviço
    * no INI não casa com o serviço registrado no Windows).

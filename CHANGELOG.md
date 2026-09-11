@@ -150,6 +150,7 @@
 
 ## [Unreleased]
 - feat: criar ambientes (duplica seção do .ini com SourcePath próprio + restart) e modo exclusivo (foto dos estados, para tudo exceto o mantido, banner persistente, liberação restaura a foto)
+- feat: Logs de serviço + limpeza (logs e TSK) — novo `SvcLogsService` (`src/protheus/svc-logs.service.ts`): pasta resolvida via `sc qc` (`ScService.binaryPathName`, com `-config:` como pasta extra), `GET /api/svc-logs?service=` (lista `*.LOG` + `console.log` com tamanho/data), `GET /api/svc-logs/view` (últimas N linhas, decode CP1252) e `GET /api/svc-logs/download` (streaming, confinado à pasta — 400 fora dela); `POST /api/svc-logs/cleanup {service, alvos, dryRun}` apaga só `logs` (`*.LOG`/`console.log`) e/ou `tsk` (`*.TSK`, padrão DeskFlow), com prévia seca (`dryRun:true` → `{arquivos, bytes}`) e auditoria `svc-logs.cleanup` com actor (`src/web/svc-logs.controller.ts`); nova página "Logs" (seletor de serviço de `envCache`, tabela densa + bloco mono, download via `window.open`, limpeza com `confirmAction` destrutivo listando quantidade/tamanho da prévia; leitura liberada para viewer, mutação exige operate via `data-require`); sem deps novas, 13 specs novos (pasta mockada, traversal bloqueado, dryRun não apaga, cleanup apaga só alvos), 180 testes verdes (`src/web/static/index.html`)
 
 ## v0.3.4
 - Ponto de partida do changelog — histórico anterior consolidado no git log
