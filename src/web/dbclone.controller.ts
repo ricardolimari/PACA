@@ -1,0 +1,178 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { actorFromRequest } from '../auth/current-user';
+import {
+  DbCloneService,
+  type DbCloneCreds,
+} from '../protheus/db-clone.service';
+
+/**
+ * Réplica SQL Server — fase backend (sem frontend, sem agendamento).
+ * Credenciais por chamada (nunca persistidas, nunca logadas com senha).
+ *
+ * - GET /api/dbclone/databases?host=&user=&password=[&port=]: lista bancos.
+ * - POST /api/dbclone/clone: BACKUP + RESTORE com MOVE (fire-and-forget com
+ *   polling em GET /api/dbclone/status|log|last-result, padrão do RPO).
+ */
+@Controller('api/dbclone')
+export class DbcloneController {
+  private readonly logger = new Logger(DbcloneController.name);
+
+  constructor(private readonly dbclone: DbCloneService) {}
+
+  private credsFrom(
+    parts: Partial<Record<'host' | 'port' | 'user' | 'password', unknown>>,
+  ): DbCloneCreds {
+    const host = String(parts.host ?? '').trim();
+    const user = String(parts.user ?? '').trim();
+    const password = String(parts.password ?? '');
+    if (!host) throw new BadRequestException('Informe "host".');
+    if (!user) throw new BadRequestException('Informe "user".');
+    if (!password) throw new BadRequestException('Informe "password".');
+    const rawPort = parts.port;
+    const port =
+      rawPort === undefined || rawPort === null || rawPort === ''
+        ? 1433
+        : Number(rawPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new BadRequestException('Porta inválida (1-65535).');
+    }
+    return { host, port, user, password };
+  }
+
+  @Get('databases')
+  async databases(
+    @Query('host') host?: string,
+    @Query('port') port?: string,
+    @Query('user') user?: string,
+    @Query('password') password?: string,
+  ) {
+    const creds = this.credsFrom({ host, port, user, password });
+    try {
+      const databases = await this.dbclone.listDatabases(creds);
+      return { ok: true, databases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  @Post('clone')
+  async clone(
+    @Body()
+    body: {
+      sourceDb?: string;
+      destDb?: string;
+      host?: string;
+      port?: number | string;
+      user?: string;
+      password?: string;
+      stagingDir?: string;
+    },
+    @Req() req?: Request,
+  ) {
+    const sourceDb = body.sourceDb?.trim();
+    const destDb = body.destDb?.trim();
+    if (!sourceDb) throw new BadRequestException('Informe "sourceDb".');
+    if (!destDb) throw new BadRequestException('Informe "destDb".');
+    const creds = this.credsFrom(body);
+    const stagingDir = body.stagingDir?.trim() || undefined;
+    if (this.dbclone.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe um clone em andamento. Aguarde ele terminar antes de iniciar outro.',
+        busyEnvironments: this.dbclone.getBusyEnvironments(),
+      };
+    }
+    this.logger.log(
+      `Clone SQL solicitado: "${sourceDb}" -> "${destDb}" em "${creds.host}".`,
+    );
+    const clonePromise = this.dbclone.clone({
+      sourceDb,
+      destDb,
+      creds,
+      stagingDir,
+      actor: actorFromRequest(req ?? {}),
+    });
+    clonePromise.catch((e) =>
+      this.logger.error(`Clone em background falhou: ${String(e)}`),
+    );
+    const timeoutPromise = new Promise<{ timeout: true }>((resolve) =>
+      setTimeout(() => resolve({ timeout: true }), 8000),
+    );
+    const raced = await Promise.race([clonePromise, timeoutPromise]);
+    if (raced && typeof raced === 'object' && 'timeout' in raced) {
+      return {
+        ok: true,
+        started: true,
+        sourceDb,
+        destDb,
+        message: 'Clone iniciado. Acompanhe o progresso pelo log (polling).',
+      };
+    }
+    const result = raced;
+    if (result && !result.ok) {
+      return {
+        ok: false,
+        error: result.error || 'Falha no clone.',
+        log: result.log,
+        stamp: result.stamp,
+      };
+    }
+    return {
+      ok: true,
+      sourceDb,
+      destDb,
+      backupPath: result?.backupPath,
+      stamp: result?.stamp,
+      log: result?.log,
+      message: 'Clone concluído.',
+    };
+  }
+
+  @Get('status')
+  status(@Query('destDb') destDb?: string) {
+    if (!destDb) {
+      return {
+        ok: true,
+        busy: this.dbclone.isAnyBusy(),
+        anyBusy: this.dbclone.isAnyBusy(),
+        busyEnvironments: this.dbclone.getBusyEnvironments(),
+      };
+    }
+    const s = this.dbclone.getCloneStatus(destDb);
+    return { ok: true, destDb, ...s };
+  }
+
+  @Get('log')
+  async log(@Query('destDb') destDb?: string) {
+    if (!destDb) {
+      throw new BadRequestException('Informe "destDb".');
+    }
+    return this.dbclone.cloneLog(destDb);
+  }
+
+  @Get('last-result')
+  lastResult(@Query('destDb') destDb?: string) {
+    if (!destDb) {
+      throw new BadRequestException('Informe "destDb".');
+    }
+    const last = this.dbclone.getLastResult(destDb);
+    if (!last) {
+      return { ok: true, destDb, last: null };
+    }
+    return { ok: true, destDb, last };
+  }
+}
