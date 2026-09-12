@@ -45,16 +45,16 @@ export class EnvironmentsController {
   ) {}
 
   @Get('scan')
-  async scan(@Query('path') path?: string, @Req() req?: Request) {
-    return this.doScan(path, 'environments.scan', actorFromRequest(req ?? {}));
+  async scan(@Query('path') path?: string) {
+    return this.doScan(path, 'environments.scan');
   }
 
   @Get('refresh')
-  async refresh(@Query('path') path?: string, @Req() req?: Request) {
-    return this.doScan(path, 'environments.refresh', actorFromRequest(req ?? {}));
+  async refresh(@Query('path') path?: string) {
+    return this.doScan(path, 'environments.refresh');
   }
 
-  private async doScan(path: string | undefined, action: string, actor = 'web-ui') {
+  private async doScan(path: string | undefined, action: string) {
     if (!path) {
       throw new BadRequestException(
         'Informe o parâmetro "path" com a pasta bin do Protheus.',
@@ -72,13 +72,6 @@ export class EnvironmentsController {
     } catch {
       const msg = `O caminho "${path}" não existe ou não é acessível por este serviço.`;
       this.logger.warn(msg);
-      this.audit.record({
-        actor,
-        action,
-        target: path,
-        result: 'failure',
-        detail: { reason: msg },
-      });
       return {
         environments: [],
         ok: false,
@@ -95,13 +88,6 @@ export class EnvironmentsController {
     } catch (error) {
       const msg = `Não foi possível listar "${path}": ${String(error)}`;
       this.logger.warn(msg);
-      this.audit.record({
-        actor,
-        action,
-        target: path,
-        result: 'failure',
-        detail: { reason: msg },
-      });
       return {
         environments: [],
         ok: false,
@@ -115,14 +101,6 @@ export class EnvironmentsController {
     this.logger.log(
       `Varredura de "${path}": ${environments.length} ambiente(s).`,
     );
-
-    this.audit.record({
-      actor,
-      action,
-      target: path,
-      result: 'success',
-      detail: { found: environments.length, ...diagnostics },
-    });
 
     if (action === 'environments.scan') {
       this.settings.set('lastBinPath', path);
@@ -140,7 +118,6 @@ export class EnvironmentsController {
   async discover(
     @Query('kind') kindParam?: string,
     @Query('path') path?: string,
-    @Req() req?: Request,
   ) {
     const kind = kindParam as SpecialKind;
     if (!kind || !(kind in SETTING_FOR_KIND)) {
@@ -155,17 +132,6 @@ export class EnvironmentsController {
     this.logger.log(`Descobrindo ${SPECIAL_LABEL[kind]} em "${path}".`);
     const env = await this.discovery.discoverSpecial(kind, path);
     this.settings.set(SETTING_FOR_KIND[kind], path);
-    this.audit.record({
-      actor: actorFromRequest(req ?? {}),
-      action: 'environments.discover',
-      target: path,
-      result: env ? 'success' : 'failure',
-      detail: {
-        kind,
-        found: Boolean(env),
-        service: env?.serviceName,
-      },
-    });
     return {
       ok: true,
       kind,
@@ -330,12 +296,12 @@ export class EnvironmentsController {
   }
 
   @Post('scan')
-  async scanBody(@Body('path') path: string, @Req() req?: Request) {
+  async scanBody(@Body('path') path: string) {
     if (!path) {
       throw new BadRequestException(
         'Informe o campo "path" com a pasta bin do Protheus.',
       );
     }
-    return this.doScan(path, 'environments.scan', actorFromRequest(req ?? {}));
+    return this.doScan(path, 'environments.scan');
   }
 }
