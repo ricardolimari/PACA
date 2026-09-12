@@ -324,7 +324,7 @@
       .stat-label { color: var(--muted); font-size: 10.5px; margin-top: 3px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
       .dash-grid { display: grid; grid-template-columns: 1.35fr 0.9fr; gap: 10px; margin-bottom: 10px; }
       /* ============================================================
-         Visão Executiva + dots de saúde (só variáveis de tema, sem CDN)
+         Página Inicial + dots de saúde (só variáveis de tema, sem CDN)
          ============================================================ */
       .exec-grid { grid-template-columns: repeat(5, 1fr); }
       .exec-sub { color: var(--muted); font-size: 11px; margin-top: 4px; font-family: var(--font-mono); line-height: 1.4; word-break: break-all; }
@@ -347,7 +347,7 @@
       #exclusive-banner-detail { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; font-weight: 400; }
       #exclusive-release { min-height: 44px; }
       .exec-updated { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
-      /* Servidor e PACA (dentro da Visão Executiva): cards compostos, número em destaque mono */
+      /* Servidor e PACA (dentro da Página Inicial): cards compostos, número em destaque mono */
       .sys-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
       .sys-card {
         background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -934,14 +934,14 @@
       </div>
     </div>
     <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
-<div class="brand">
+<div class="brand" data-goto="exec" role="link" tabindex="0" title="Ir para a Página Inicial" aria-label="PACA — ir para a Página Inicial" style="cursor:pointer;">
         <img src="/logo.png" alt="PACA — logo" width="120" height="80" style="height:56px;width:auto;display:block;" loading="eager" fetchpriority="high" decoding="async">
         <span class="tag" translate="no">Protheus Administration &amp; Control Agent</span>
       </div>
       <nav aria-label="Navegação principal">
         <button class="nav-item active" data-page="exec">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
-          Visão Executiva
+          Página Inicial
         </button>
         <button class="nav-item" data-page="environments">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
@@ -979,7 +979,7 @@
           </button>
           <button class="nav-item" data-page="dbclone">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-            Réplica SQL
+            Réplica de Base
           </button>
           <div class="nav-sep" aria-hidden="true"></div>
          <button class="nav-item" data-page="audit">
@@ -1038,11 +1038,11 @@
         </div>
       </div>
 
-      <!-- ==================== Visão Executiva ==================== -->
+      <!-- ==================== Página Inicial ==================== -->
       <section id="exec" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Visão Executiva</h2>
+            <h2>Página Inicial</h2>
             <p class="page-desc">Resumo operacional do servidor e dos serviços Protheus — leitura, atualiza sozinho a cada 10 segundos.</p>
           </div>
           <div class="actions">
@@ -1535,11 +1535,11 @@
         </div>
       </section>
 
-      <!-- ==================== Réplica de banco (SQL Server) ==================== -->
+      <!-- ==================== Réplica de Base (SQL Server) ==================== -->
       <section id="dbclone" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Réplica de banco</h2>
+            <h2>Réplica de Base</h2>
             <p class="page-desc">Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.</p>
           </div>
         </div>
@@ -2356,8 +2356,10 @@
         }
       }
       window.addEventListener('hashchange', () => {
-        const h = location.hash.slice(1);
-        if (VALID_PAGES.has(h)) goTo(h);
+        const h = location.hash ? location.hash.slice(1) : '';
+        if (h && VALID_PAGES.has(h)) goTo(h);
+        // hash vazio (barra limpa) ou inválido → Página Inicial; replaceState não dispara hashchange (sem loop)
+        else if (location.hash !== '#exec') goTo('exec');
       });
 
       /* ---------- Severidade de estado ---------- */
@@ -2623,7 +2625,7 @@
         return action;
       }
 
-      /* ---------- Atividade recente (Visão Executiva; mesmos dados de /api/audit) ----------
+      /* ---------- Atividade recente (Página Inicial; mesmos dados de /api/audit) ----------
          Sem toast: erro vira mensagem discreta no painel. */
       async function loadRecentActivity(elId) {
         const feed = $(elId);
@@ -2674,7 +2676,7 @@
         try { await refreshExclusiveStatus(); } catch {}
       }
 
-      /* ---------- Visão Executiva + dots de saúde (só leitura) ----------
+      /* ---------- Página Inicial + dots de saúde (só leitura) ----------
          GET /api/metrics (viewer ok; 401 volta ao login pelo wrapper global).
          Sem toast: falha vira aviso discreto na página. Gauges 100% inline
          em SVG (sem CDN — funciona offline). Poll a cada 10s só com a
@@ -4482,7 +4484,7 @@
           : '-';
       }
 
-      /* Servidor e PACA dentro da Visão Executiva (GET /api/system, só leitura).
+      /* Servidor e PACA dentro da Página Inicial (GET /api/system, só leitura).
          Mesma fonte da antiga página Sistema, agora em cards compostos. */
       async function loadExecSystem() {
         const box = $('exec-sys');
@@ -7048,20 +7050,15 @@
             try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
           }
         } catch {}
-        // manter página após F5 (hash + localStorage)
+        // deep-link via hash; hash vazio/ausente/inválido → Página Inicial (sem loop: replaceState não dispara hashchange)
         try {
-          let initial = location.hash.slice(1);
-          if (!initial) {
-            try { initial = localStorage.getItem(PAGE_KEY) || ''; } catch {}
-          }
-          if (VALID_PAGES.has(initial)) {
-            goTo(initial);
-          } else if (!location.hash) {
-            try { history.replaceState(null, '', '#exec'); } catch {}
-            goTo('exec');
+          const raw = location.hash ? location.hash.slice(1) : '';
+          if (raw && VALID_PAGES.has(raw)) {
+            goTo(raw);
           } else {
-            // Hash legado (ex.: #dashboard removido) → Visão Executiva.
-            try { history.replaceState(null, '', '#exec'); } catch {}
+            if (location.hash !== '#exec') {
+              try { history.replaceState(null, '', '#exec'); } catch {}
+            }
             goTo('exec');
           }
         } catch {}
@@ -7118,6 +7115,14 @@
         if (g) {
           e.preventDefault();
           goTo(g.dataset.goto);
+        }
+      });
+      // Teclado: Enter/Espaço no logo da sidebar (role=link) navega para a Página Inicial
+      document.addEventListener('keydown', (e) => {
+        const t = e.target && e.target.closest ? e.target.closest('.brand[data-goto]') : null;
+        if (t && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          goTo(t.dataset.goto);
         }
       });
 
@@ -8561,7 +8566,7 @@
           if (btn) btn.disabled = false;
         }
       }
-      /* ---------- Réplica SQL Server (dbclone) ----------
+      /* ---------- Réplica de Base (dbclone) ----------
          Backend: src/web/dbclone.controller.ts
          - GET /api/dbclone/databases?host=&port=&user=&password= (viewer ok)
          - POST /api/dbclone/clone (operate; fire-and-forget com polling, padrão do RPO)
