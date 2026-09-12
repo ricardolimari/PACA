@@ -553,19 +553,19 @@
       button.sgbd-opt.active .ico { color: var(--accent); }
       button.sgbd-opt:disabled { opacity: 0.55; cursor: not-allowed; }
       button.sgbd-opt .ico { width: 22px; height: 22px; flex: 0 0 auto; }
-      button.sgbd-opt .sgbd-logo { height: 28px; width: auto; display: block; flex: 0 0 auto; background: #f1f5f9; padding: 2px 6px; border-radius: 8px; }
+      button.sgbd-opt .sgbd-logo { width: 96px; height: 36px; max-width: 96px; max-height: 36px; object-fit: contain; object-position: center; display: block; flex: 0 0 auto; background: #f1f5f9; padding: 2px 6px; border-radius: 8px; box-sizing: border-box; }
       .dbclone-eng-badge { display: inline-flex; align-items: center; justify-content: center; width: auto; height: auto; min-width: 40px; min-height: 44px; padding: 2px 6px; border-radius: 10px; border: 1px solid var(--accent); background: #f1f5f9; color: var(--accent); flex: 0 0 auto; }
       .dbclone-eng-badge .ico { width: 24px; height: 24px; }
-      .dbclone-eng-badge .sgbd-logo { height: 36px; width: auto; display: block; border-radius: 8px; }
+      .dbclone-eng-badge .sgbd-logo { width: 96px; height: 36px; max-width: 96px; max-height: 36px; object-fit: contain; object-position: center; display: block; border-radius: 8px; box-sizing: border-box; }
       /* Cabeçalho da Réplica de Base — logo + texto lado a lado à esquerda, sem vão */
       #dbclone .page-head { justify-content: flex-start; align-items: center; flex-wrap: nowrap; }
       #dbclone .page-head > div { min-width: 0; flex: 1 1 auto; }
       #dbclone-engine-icon { min-height: 88px; padding: 4px 10px; }
-      #dbclone-engine-icon .sgbd-logo { height: 80px; }
+      #dbclone-engine-icon .sgbd-logo { width: 192px; height: 72px; max-width: 192px; max-height: 72px; }
       @media (max-width: 640px) {
         #dbclone .page-head { align-items: flex-start; flex-wrap: wrap; }
         #dbclone-engine-icon { min-height: 64px; }
-        #dbclone-engine-icon .sgbd-logo { height: 56px; }
+        #dbclone-engine-icon .sgbd-logo { width: 150px; height: 56px; max-width: 150px; max-height: 56px; }
       }
       /* ============================================================
          Barra de progresso — fina, sem animação decorativa
