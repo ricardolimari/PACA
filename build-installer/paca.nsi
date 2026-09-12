@@ -166,6 +166,10 @@ Section "Instalar PACA" SEC_MAIN
   SetOutPath "$INSTDIR\app\bin\advpls"
   File /r "content\app\bin\advpls\*"
 
+  ; --- Postgres client embarcado (psql/pg_dump/pg_restore + DLLs) ---
+  SetOutPath "$INSTDIR\app\bin\pgsql"
+  File /r "content\app\bin\pgsql\*"
+
   ; --- Runtime Node e NSSM ---
   SetOutPath "$INSTDIR\runtime"
   File "content\runtime\node.exe"

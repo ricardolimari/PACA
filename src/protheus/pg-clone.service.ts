@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -67,15 +68,50 @@ export const PG_CLONE_DEFAULT_PORT = 5432;
 export const PG_CLONE_DEFAULT_MAINTENANCE_DB = 'postgres';
 
 /**
- * Erro amigável quando os binários cliente Postgres não estão no servidor.
- * O PACA nunca tenta baixar/instalar esses binários (licença/origem do
- * cliente) — apenas detecta e orienta.
+ * Erro amigável quando os binários cliente Postgres não estão no servidor
+ * (nem embarcados, nem no PATH). O PACA embarca o client oficial no
+ * instalador (`app/bin/pgsql`) e nunca tenta baixar/instalar nada por conta
+ * própria — apenas detecta e orienta.
  */
 export const PG_CLIENT_TOOLS_MISSING_ERROR =
   'ferramentas cliente Postgres não encontradas no servidor ' +
-  '(pg_dump/pg_restore/psql): instale o PostgreSQL client no servidor do PACA ' +
-  'ou ajuste o PATH do serviço para incluí-los, e tente novamente. ' +
+  '(nem os binários embarcados em app\\bin\\pgsql, nem pg_dump/pg_restore/psql no PATH do serviço): ' +
+  'reinstale o PACA ou ajuste o PATH do serviço para incluí-los, e tente novamente. ' +
   'O PACA não baixa nem instala esses binários.';
+
+/** Ferramentas cliente Postgres usadas pelo PACA (embarcadas no instalador). */
+export type PgClientTool = 'psql' | 'pg_dump' | 'pg_restore';
+
+/**
+ * Caminho absoluto onde o binário embarcado deveria estar
+ * (`app/bin/pgsql/<tool>.exe`) — puro, sem checar o disco (para specs
+ * criarem/removerem o dummy como no spec do advpls embarcado).
+ */
+export function pgBinInstallPath(tool: PgClientTool): string {
+  const exe = process.platform === 'win32' ? `${tool}.exe` : tool;
+  return join(__dirname, '..', '..', 'bin', 'pgsql', exe);
+}
+
+/**
+ * Caminho absoluto do binário embarcado (`app/bin/pgsql/<tool>.exe`) —
+ * mesmo padrão do advpls embarcado (`RpoDeployService`: a partir do
+ * `__dirname` em `dist/protheus`, `join(__dirname, '..', '..', 'bin', ...)`
+ * sobe até `app/`). Retorna null quando o embarque não existe (ex.: dev sem
+ * os binários extraídos).
+ */
+export function pgBinEmbeddedPath(tool: PgClientTool): string | null {
+  const full = pgBinInstallPath(tool);
+  return existsSync(full) ? full : null;
+}
+
+/**
+ * Binário efetivo: o embarcado tem precedência (determinismo — é a versão
+ * que o PACA testou e distribui) e o PATH do sistema é fallback. Nunca
+ * tenta baixar/instalar nada.
+ */
+export function resolvePgBin(tool: PgClientTool): string {
+  return pgBinEmbeddedPath(tool) ?? tool;
+}
 
 /** Execução real via `execFile` (senha só via env `PGPASSWORD`). */
 async function defaultRunner(
@@ -224,7 +260,7 @@ function requireCreds(raw: unknown): Required<PgCloneCreds> {
 }
 
 @Injectable()
-export class PgCloneService {
+export class PgCloneService implements OnModuleInit {
   private readonly logger = new Logger(PgCloneService.name);
   private readonly busy = new Set<string>();
   private readonly lastResult = new Map<
@@ -240,6 +276,32 @@ export class PgCloneService {
   runner: PgCloneRunner = defaultRunner;
 
   constructor(private readonly audit: AuditLogService) {}
+
+  /**
+   * Boot: testa `--version` no pg_dump embarcado (log) para provar que o
+   * embarque viajou no instalador. Nunca falha o boot — sem embarcado, cai
+   * no PATH do sistema; o erro amigável só aparece se ambos faltarem
+   * (em `ensureClientTools`, na hora de usar).
+   */
+  async onModuleInit(): Promise<void> {
+    const embedded = pgBinEmbeddedPath('pg_dump');
+    if (!embedded) {
+      this.logger.log(
+        'Postgres embarcado ausente em app/bin/pgsql — usando o PATH do sistema (fallback).',
+      );
+      return;
+    }
+    try {
+      const { stdout } = await this.runner(embedded, ['--version'], {
+        timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
+      });
+      this.logger.log(`Postgres embarcado OK: ${stdout.trim()} (${embedded}).`);
+    } catch (err) {
+      this.logger.warn(
+        `Postgres embarcado falhou (${embedded}): ${safeMessage(err, null)} — usando o PATH do sistema (fallback).`,
+      );
+    }
+  }
 
   isAnyBusy(): boolean {
     return this.busy.size > 0;
@@ -299,13 +361,17 @@ export class PgCloneService {
   }
 
   /**
-   * Verifica se os binários cliente existem (`<bin> --version`).
-   * Ausência vira o erro amigável — nunca tenta baixar/instalar.
+   * Verifica se os binários cliente existem (`<bin> --version`), preferindo
+   * o embarcado (`app/bin/pgsql`) com fallback para o PATH do sistema.
+   * Ausência nos dois vira o erro amigável — nunca tenta baixar/instalar.
    */
-  async ensureClientTools(bins: string[] = ['pg_dump', 'pg_restore']): Promise<void> {
+  async ensureClientTools(
+    bins: PgClientTool[] = ['pg_dump', 'pg_restore'],
+  ): Promise<void> {
     for (const bin of bins) {
+      const resolved = resolvePgBin(bin);
       try {
-        await this.runner(bin, ['--version'], {
+        await this.runner(resolved, ['--version'], {
           timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
         });
       } catch (err) {
@@ -519,7 +585,7 @@ export class PgCloneService {
     creds: Required<PgCloneCreds>,
     args: string[],
   ): Promise<PgCloneRunResult> {
-    return this.runner('psql', args, {
+    return this.runner(resolvePgBin('psql'), args, {
       env: { ...process.env, PGPASSWORD: creds.password },
       timeoutMs: PG_CLONE_COMMAND_TIMEOUT_MS,
     });
@@ -531,7 +597,7 @@ export class PgCloneService {
     bin: 'pg_dump' | 'pg_restore',
     args: string[],
   ): Promise<PgCloneRunResult> {
-    return this.runner(bin, args, {
+    return this.runner(resolvePgBin(bin), args, {
       env: { ...process.env, PGPASSWORD: creds.password },
       timeoutMs: PG_CLONE_COMMAND_TIMEOUT_MS,
     });

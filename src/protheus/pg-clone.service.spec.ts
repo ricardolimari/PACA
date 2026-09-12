@@ -1,5 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   buildListDatabasesArgs,
@@ -7,9 +7,12 @@ import {
   buildPgRestoreArgs,
   buildPsqlExecArgs,
   escapePgIdent,
+  pgBinEmbeddedPath,
+  pgBinInstallPath,
   PG_CLIENT_TOOLS_MISSING_ERROR,
   PG_CLONE_COMMAND_TIMEOUT_MS,
   PgCloneService,
+  resolvePgBin,
   type PgCloneCreds,
   type PgCloneRunResult,
 } from './pg-clone.service';
@@ -287,5 +290,118 @@ describe('PgCloneService', () => {
     for (const n of [1, 2, 3, 4, 5, 6]) {
       expect(content).toMatch(new RegExp(`Etapa ${n}/6`));
     }
+  });
+
+  describe('binário embarcado (app/bin/pgsql, padrão advpls)', () => {
+    const tools = ['pg_dump', 'pg_restore', 'psql'] as const;
+
+    /** Cria dummies no caminho real do embarque (como o spec do advpls). */
+    function createEmbeddedDummies(): string[] {
+      const created: string[] = [];
+      for (const tool of tools) {
+        const full = pgBinInstallPath(tool);
+        mkdirSync(dirname(full), { recursive: true });
+        writeFileSync(full, 'dummy');
+        created.push(full);
+      }
+      return created;
+    }
+
+    function removeEmbeddedDummies(created: string[]): void {
+      for (const full of created) rmSync(full, { force: true });
+      try {
+        rmSync(dirname(created[0]), { recursive: true, force: true });
+      } catch {
+        /* melhor esforço */
+      }
+    }
+
+    it('prefere o embarcado quando existe, com fallback para o PATH', () => {
+      // Sem embarcado (dev sem binários): nome puro → resolve pelo PATH.
+      expect(pgBinEmbeddedPath('pg_dump')).toBeNull();
+      expect(resolvePgBin('pg_dump')).toBe('pg_dump');
+      expect(resolvePgBin('psql')).toBe('psql');
+
+      const created = createEmbeddedDummies();
+      try {
+        // Com embarcado: caminho absoluto tem precedência (determinismo).
+        expect(pgBinEmbeddedPath('pg_dump')).toBe(created[0]);
+        expect(resolvePgBin('pg_dump')).toBe(created[0]);
+        expect(resolvePgBin('pg_restore')).toBe(created[1]);
+        expect(resolvePgBin('psql')).toBe(created[2]);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+
+      // Removido de novo: volta ao PATH.
+      expect(pgBinEmbeddedPath('pg_dump')).toBeNull();
+      expect(resolvePgBin('pg_dump')).toBe('pg_dump');
+    });
+
+    it('ensureClientTools chama o embarcado (--version) quando existe', async () => {
+      const created = createEmbeddedDummies();
+      const seen: string[] = [];
+      service.runner = jest.fn(async (bin: string) => {
+        seen.push(bin);
+        return { stdout: `${bin} (PostgreSQL) 17.11`, stderr: '' };
+      });
+      try {
+        await service.ensureClientTools(['pg_dump', 'pg_restore']);
+        expect(seen).toEqual([created[0], created[1]]);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('onModuleInit testa --version no embarcado no boot e nunca falha o boot', async () => {
+      // Sem embarcado: só loga o fallback, sem chamar runner, sem throw.
+      const noCalls = jest.fn(async () => ({ stdout: '', stderr: '' }));
+      service.runner = noCalls;
+      await expect(service.onModuleInit()).resolves.toBeUndefined();
+      expect(noCalls).not.toHaveBeenCalled();
+
+      // Com embarcado: chama --version no caminho absoluto.
+      const created = createEmbeddedDummies();
+      const calls: { bin: string; args: string[] }[] = [];
+      service.runner = jest.fn(async (bin: string, args: string[]) => {
+        calls.push({ bin, args });
+        return { stdout: 'pg_dump (PostgreSQL) 17.11', stderr: '' };
+      });
+      try {
+        await expect(service.onModuleInit()).resolves.toBeUndefined();
+        expect(calls).toEqual([{ bin: created[0], args: ['--version'] }]);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+
+      // Embarcado quebrado: loga warn e segue (fallback para o PATH).
+      const broken = createEmbeddedDummies();
+      service.runner = jest.fn(async () => {
+        throw new Error('spawn EACCES');
+      });
+      try {
+        await expect(service.onModuleInit()).resolves.toBeUndefined();
+      } finally {
+        removeEmbeddedDummies(broken);
+      }
+    });
+
+    it('embarcado + PATH ambos ausentes → erro amigável (sem baixar nada)', async () => {
+      expect(pgBinEmbeddedPath('pg_dump')).toBeNull();
+      const { runner } = makeFake({ missingBin: 'pg_dump' });
+      service.runner = runner;
+      await expect(service.ensureClientTools(['pg_dump'])).rejects.toThrow(
+        'ferramentas cliente Postgres não encontradas no servidor',
+      );
+      const result = await service.clone({
+        sourceDb: 'orig',
+        destDb: 'replica',
+        creds: CREDS,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error ?? '').toContain(
+        'ferramentas cliente Postgres não encontradas no servidor',
+      );
+    });
   });
 });
