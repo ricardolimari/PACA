@@ -13,6 +13,9 @@ build-installer/content/nssm.exe
 build-installer/out/
 dist-install/
 *.exe
+!build-installer/content/app/bin/pgsql/pg_dump.exe
+!build-installer/content/app/bin/pgsql/pg_restore.exe
+!build-installer/content/app/bin/pgsql/psql.exe
 
 # graphify generated output (regenerate with /graphify)
 graphify-out/
