@@ -977,6 +977,10 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 6v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6"/><path d="M8 10h8M8 14h5"/></svg>
             Logs
           </button>
+          <button class="nav-item" data-page="dbclone">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+            Réplica SQL
+          </button>
           <div class="nav-sep" aria-hidden="true"></div>
          <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
@@ -1528,6 +1532,67 @@
             <button id="svclogs-cleanup" class="danger-ghost" data-require="operate">Apagar</button>
           </div>
           <div id="svclogs-cleanup-result" class="empty" aria-live="polite">Nenhuma limpeza executada.</div>
+        </div>
+      </section>
+
+      <!-- ==================== Réplica de banco (SQL Server) ==================== -->
+      <section id="dbclone" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Réplica de banco</h2>
+            <p class="page-desc">Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.</p>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>1. Conexão <span class="h3-note">— SQL Server de origem e destino</span></h3>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-host">Servidor (host)</label>
+            <input type="text" id="dbclone-host" placeholder="Ex.: 192.168.0.10…" aria-label="Servidor SQL Server" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;" />
+            <label class="path-label" for="dbclone-port" style="width:auto;">Porta</label>
+            <input type="number" id="dbclone-port" min="1" max="65535" step="1" placeholder="1433" aria-label="Porta do SQL Server" style="flex:0 0 100px;" />
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-user">Usuário</label>
+            <input type="text" id="dbclone-user" placeholder="Usuário do SQL Server…" aria-label="Usuário do SQL Server" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
+            <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
+            <input type="password" id="dbclone-password" placeholder="Senha (só desta operação, nunca é salva)…" aria-label="Senha do SQL Server" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
+          </div>
+          <div class="form-row">
+            <button id="dbclone-list" class="ghost" data-require="operate">Listar bancos</button>
+            <button id="dbclone-save" class="ghost" data-require="config.manage" title="Salva servidor, porta, usuário e staging nas configurações (só admin; a senha nunca é salva)">Salvar conexão</button>
+            <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <p class="field-hint">Listar bancos preenche as listas de origem e destino abaixo. Salvar conexão guarda servidor, porta, usuário e staging (a senha nunca é salva nem exibida de volta).</p>
+        </div>
+
+        <div class="config-section">
+          <h3>2. Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h3>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-source">Banco de origem</label>
+            <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"></select>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-dest">Banco de destino</label>
+            <select id="dbclone-dest" disabled title="Clique em Listar bancos primeiro"></select>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-staging">Pasta de staging (.bak)</label>
+            <div class="path-group">
+              <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
+              <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <button id="dbclone-run" class="danger-ghost" data-require="operate">Clonar</button>
+          </div>
+          <div id="dbclone-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
+          <div id="dbclone-result" class="empty" aria-live="polite">Informe a conexão, liste os bancos e escolha origem e destino.</div>
+        </div>
+
+        <div class="config-section">
+          <h3>Saída do clone <span class="h3-note">— atualização em tempo real</span></h3>
+          <pre id="dbclone-log" class="log deploy-log">(nenhum clone iniciado)</pre>
         </div>
       </section>
 
@@ -2229,7 +2294,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','compile','dictionary','ini','logs','audit','config','users']);
+      const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','compile','dictionary','ini','logs','dbclone','audit','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'exec';
         if (page === 'users' && !isAdmin()) page = 'exec';
@@ -2262,6 +2327,7 @@
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); void loadExecSystem(); void loadRecentActivity('exec-audit'); }
         if (page === 'users') loadUsers();
         if (page === 'logs') { fillSvcLogsSelect(); }
+        if (page === 'dbclone') { void loadDbClonePage(); }
         if (page === 'ini') {
           try {
             const f = $('ini-folder');
@@ -8495,6 +8561,323 @@
           if (btn) btn.disabled = false;
         }
       }
+      /* ---------- Réplica SQL Server (dbclone) ----------
+         Backend: src/web/dbclone.controller.ts
+         - GET /api/dbclone/databases?host=&port=&user=&password= (viewer ok)
+         - POST /api/dbclone/clone (operate; fire-and-forget com polling, padrão do RPO)
+         - GET /api/dbclone/status|log|last-result?destDb= (viewer ok)
+         401/403 via wrapper global; viewer só consulta (botões exigem
+         operate/config.manage via data-require); senha por chamada, nunca
+         salva nem exibida de volta. */
+      const DBCLONE_SETTINGS_KEYS = { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', stagingDir: 'dbclone.stagingDir' };
+      function dbCloneShowError(msg) {
+        const el = $('dbclone-error');
+        if (!el) return;
+        if (!msg) {
+          el.classList.add('hidden');
+          el.style.display = 'none';
+          el.textContent = '';
+          return;
+        }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        el.style.display = 'block';
+      }
+      function dbCloneCreds() {
+        const host = ($('dbclone-host') && $('dbclone-host').value.trim()) || '';
+        const portRaw = ($('dbclone-port') && String($('dbclone-port').value).trim()) || '';
+        const user = ($('dbclone-user') && $('dbclone-user').value.trim()) || '';
+        const password = ($('dbclone-password') && $('dbclone-password').value) || '';
+        if (!host) return { ok: false, error: 'Informe o servidor (host) do SQL Server.' };
+        let port = 1433;
+        if (portRaw !== '') {
+          port = Number(portRaw);
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            return { ok: false, error: 'Porta inválida (1-65535).' };
+          }
+        }
+        if (!user) return { ok: false, error: 'Informe o usuário do SQL Server.' };
+        if (!password) return { ok: false, error: 'Informe a senha do SQL Server (usada só nesta operação).' };
+        return { ok: true, creds: { host: host, port: port, user: user, password: password } };
+      }
+      function dbCloneFillDbSelects(databases) {
+        const list = Array.isArray(databases) ? databases.slice().sort() : [];
+        for (const id of ['dbclone-source', 'dbclone-dest']) {
+          const sel = $(id);
+          if (!sel) continue;
+          const prev = sel.value;
+          sel.innerHTML = list.length
+            ? list.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')
+            : '<option value="">Nenhum banco encontrado</option>';
+          sel.disabled = !list.length;
+          if (prev && list.indexOf(prev) >= 0) sel.value = prev;
+        }
+      }
+      function dbCloneRenderResult(last) {
+        const box = $('dbclone-result');
+        if (!box) return;
+        if (!last || !last.result) {
+          box.className = 'empty';
+          box.textContent = 'Informe a conexão, liste os bancos e escolha origem e destino.';
+          return;
+        }
+        const r = last.result;
+        box.className = '';
+        const pill = r.ok ? '<span class="pill ok">ok</span>' : '<span class="pill bad">falha</span>';
+        const summary = r.ok
+          ? 'Clone concluído.'
+          : ('Clone falhou: ' + (r.error || 'ver log.'));
+        let html = '<div class="patch-summary">' + pill + ' <span>' + escapeHtml(summary) + '</span></div>';
+        if (r.backupPath) {
+          html += '<div class="env-meta" style="font-family:var(--font-mono);">Backup: ' + escapeHtml(r.backupPath) + '</div>';
+        }
+        box.innerHTML = html;
+      }
+      function dbCloneProgressFromLog(log) {
+        const text = String(log || '');
+        if (/Clone concluído\./.test(text)) return { pct: 100, label: 'Clone concluído.' };
+        const matches = text.match(/Etapa\s+(\d+)\s*\/\s*6/g);
+        if (matches && matches.length) {
+          const last = matches[matches.length - 1].match(/(\d+)/);
+          const n = last ? Number(last[1]) : 0;
+          if (n >= 1 && n <= 6) return { pct: Math.round((n / 6) * 100), label: 'Clonando: etapa ' + n + ' de 6…' };
+        }
+        return null;
+      }
+      async function dbCloneList() {
+        const c = dbCloneCreds();
+        if (!c.ok) {
+          setStatus(c.error, 'error');
+          dbCloneShowError(c.error);
+          return;
+        }
+        dbCloneShowError('');
+        const btn = $('dbclone-list');
+        if (btn) btn.disabled = true;
+        showProgress('Listando bancos…', null);
+        try {
+          const q = '/api/dbclone/databases?host=' + encodeURIComponent(c.creds.host) +
+            '&port=' + encodeURIComponent(String(c.creds.port)) +
+            '&user=' + encodeURIComponent(c.creds.user) +
+            '&password=' + encodeURIComponent(c.creds.password);
+          const res = await fetch(q);
+          if (res.status === 401) return;
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || 'Não foi possível listar os bancos.');
+          dbCloneFillDbSelects(data.databases);
+          const n = (data.databases || []).length;
+          const st = $('dbclone-conn-status');
+          if (st) st.textContent = n === 1 ? '1 banco encontrado.' : n + ' bancos encontrados.';
+          void dbCloneLoadLast();
+        } catch (e) {
+          const m = (e && e.message) || 'Não foi possível listar os bancos.';
+          dbCloneShowError(m);
+          setStatus(m, 'error');
+        } finally {
+          hideProgress();
+          if (btn) btn.disabled = false;
+        }
+      }
+      async function dbCloneSave() {
+        const btn = $('dbclone-save');
+        if (btn) btn.disabled = true;
+        try {
+          const pairs = [
+            [DBCLONE_SETTINGS_KEYS.host, ($('dbclone-host') && $('dbclone-host').value.trim()) || ''],
+            [DBCLONE_SETTINGS_KEYS.port, ($('dbclone-port') && String($('dbclone-port').value).trim()) || ''],
+            [DBCLONE_SETTINGS_KEYS.user, ($('dbclone-user') && $('dbclone-user').value.trim()) || ''],
+            [DBCLONE_SETTINGS_KEYS.stagingDir, ($('dbclone-staging') && $('dbclone-staging').value.trim()) || ''],
+          ];
+          for (const [key, value] of pairs) {
+            const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: value }) });
+            if (res.status === 401) return;
+            const data = await res.json();
+            if (!res.ok || (data.ok !== undefined && !data.ok)) throw new Error((data && (data.message || data.error)) || 'falha ao salvar ' + key);
+          }
+          setStatus('Conexão da réplica salva (sem a senha).', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar conexão: ' + ((e && e.message) || String(e)), 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+      async function dbCloneLoadLast() {
+        const dest = ($('dbclone-dest') && $('dbclone-dest').value) || '';
+        if (!dest) return;
+        try {
+          const res = await fetch('/api/dbclone/last-result?destDb=' + encodeURIComponent(dest));
+          if (res.status === 401) return;
+          const data = await res.json();
+          if (data && data.last) dbCloneRenderResult(data.last);
+        } catch {}
+        try {
+          const res = await fetch('/api/dbclone/log?destDb=' + encodeURIComponent(dest));
+          if (res.status === 401) return;
+          const data = await res.json();
+          const logEl = $('dbclone-log');
+          if (logEl && data && data.ok && data.log) {
+            logEl.textContent = data.log;
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+        } catch {}
+      }
+      async function dbCloneRun() {
+        const c = dbCloneCreds();
+        if (!c.ok) {
+          setStatus(c.error, 'error');
+          dbCloneShowError(c.error);
+          return;
+        }
+        const sourceDb = ($('dbclone-source') && $('dbclone-source').value) || '';
+        const destDb = ($('dbclone-dest') && $('dbclone-dest').value) || '';
+        if (!sourceDb || !destDb) {
+          const m = 'Clique em Listar bancos e escolha a origem e o destino.';
+          setStatus(m, 'error');
+          dbCloneShowError(m);
+          return;
+        }
+        if (sourceDb.toLowerCase() === destDb.toLowerCase()) {
+          const m = 'Origem e destino são o mesmo banco — escolha um destino diferente.';
+          setStatus(m, 'error');
+          dbCloneShowError(m);
+          return;
+        }
+        const stagingDir = ($('dbclone-staging') && $('dbclone-staging').value.trim()) || '';
+        const yes = await confirmAction({
+          title: 'Clonar "' + sourceDb + '" sobre "' + destDb + '"?',
+          body: 'O banco de destino será sobrescrito e o conteúdo atual dele será perdido. Durante o clone o destino fica em SINGLE_USER, derrubando as conexões ativas nele.',
+          detailHtml: '<div class="field-hint">Origem: <strong>' + escapeHtml(sourceDb) + '</strong> → Destino: <strong>' + escapeHtml(destDb) + '</strong> em <span style="font-family:var(--font-mono);">' + escapeHtml(c.creds.host + ':' + c.creds.port) + '</span>.</div>' +
+            '<div class="field-hint">Staging do backup (.bak): <span style="font-family:var(--font-mono);">' + escapeHtml(stagingDir || 'padrão do servidor (dbclone-staging)') + '</span>.</div>',
+          variant: 'danger',
+          okLabel: 'Clonar e sobrescrever',
+          cancelLabel: 'Cancelar',
+        });
+        if (!yes) return;
+        try {
+          const stRes = await fetch('/api/dbclone/status?destDb=' + encodeURIComponent(destDb));
+          if (stRes.status === 401) return;
+          const stData = await stRes.json();
+          if (stData && (stData.busy || stData.anyBusy)) {
+            const m = 'Já existe um clone em andamento. Aguarde ele terminar antes de iniciar outro.';
+            setStatus(m, 'error');
+            dbCloneShowError(m);
+            return;
+          }
+        } catch {}
+        dbCloneShowError('');
+        const btn = $('dbclone-run');
+        if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
+        const logEl = $('dbclone-log');
+        if (logEl) logEl.textContent = '';
+        showProgress('Iniciando clone…', null);
+        let seenLen = 0;
+        async function pollLog() {
+          try {
+            const res = await fetch('/api/dbclone/log?destDb=' + encodeURIComponent(destDb));
+            if (res.status === 401) return;
+            const data = await res.json();
+            if (data && data.ok && typeof data.log === 'string') {
+              if (data.log.length < seenLen) seenLen = 0;
+              if (data.log.length > seenLen && logEl) {
+                const chunk = data.log.slice(seenLen);
+                logEl.textContent = (logEl.textContent === '' || logEl.textContent === '(nenhum clone iniciado)') ? chunk : logEl.textContent + chunk;
+                logEl.scrollTop = logEl.scrollHeight;
+              }
+              seenLen = data.log.length;
+              const p = dbCloneProgressFromLog(data.log);
+              if (p) showProgress(p.label, p.pct);
+            }
+          } catch {}
+        }
+        async function pollBusy() {
+          try {
+            const res = await fetch('/api/dbclone/status?destDb=' + encodeURIComponent(destDb));
+            if (res.status === 401) return false;
+            const data = await res.json();
+            return !!(data && (data.busy || data.anyBusy));
+          } catch { return false; }
+        }
+        const timer = setInterval(pollLog, 2000);
+        try {
+          const payload = {
+            sourceDb: sourceDb,
+            destDb: destDb,
+            host: c.creds.host,
+            port: c.creds.port,
+            user: c.creds.user,
+            password: c.creds.password,
+          };
+          if (stagingDir) payload.stagingDir = stagingDir;
+          const res = await fetch('/api/dbclone/clone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          if (res.status === 401) return;
+          const data = await res.json();
+          if (data && data.ok === false && !data.log) {
+            const m = data.error || 'Falha no clone.';
+            dbCloneShowError(m);
+            dbCloneRenderResult({ result: { ok: false, error: m } });
+            setStatus(m, 'error');
+            return;
+          }
+          if (data && data.ok && data.started) {
+            await pollLog();
+            for (let i = 0; i < 10800; i++) {
+              await new Promise((r) => setTimeout(r, 2000));
+              await pollLog();
+              if (!(await pollBusy())) break;
+            }
+            await pollLog();
+          } else if (data && data.ok && data.log) {
+            if (logEl) {
+              logEl.textContent = data.log;
+              logEl.scrollTop = logEl.scrollHeight;
+            }
+            seenLen = String(data.log).length;
+            const p = dbCloneProgressFromLog(data.log);
+            if (p) showProgress(p.label, p.pct);
+          }
+          const lr = await fetch('/api/dbclone/last-result?destDb=' + encodeURIComponent(destDb)).then((r) => r.json());
+          const last = lr && lr.last ? lr.last : null;
+          if (last && last.result && last.result.ok) {
+            dbCloneRenderResult(last);
+            showProgress('Clone concluído.', 100);
+          } else {
+            const m = (last && last.result && last.result.error) || 'Falha no clone — ver log.';
+            if (last) dbCloneRenderResult(last);
+            else dbCloneRenderResult({ result: { ok: false, error: m } });
+            dbCloneShowError(m);
+            setStatus(m, 'error');
+          }
+        } catch (e) {
+          const m = 'Erro no clone: ' + ((e && e.message) || e);
+          dbCloneShowError(m);
+          setStatus(m, 'error');
+        } finally {
+          clearInterval(timer);
+          hideProgress();
+          if (btn) { btn.disabled = false; btn.textContent = 'Clonar'; }
+          try { if ($('dbclone-password')) $('dbclone-password').value = ''; } catch {}
+        }
+      }
+      async function loadDbClonePage() {
+        try {
+          const res = await fetch('/api/settings');
+          if (res.status === 401) return;
+          const s = await res.json();
+          if (s) {
+            if (s[DBCLONE_SETTINGS_KEYS.host] && $('dbclone-host') && !$('dbclone-host').value) $('dbclone-host').value = String(s[DBCLONE_SETTINGS_KEYS.host]);
+            if ((s[DBCLONE_SETTINGS_KEYS.port] ?? '') !== '' && $('dbclone-port') && !$('dbclone-port').value) $('dbclone-port').value = String(s[DBCLONE_SETTINGS_KEYS.port]);
+            if (s[DBCLONE_SETTINGS_KEYS.user] && $('dbclone-user') && !$('dbclone-user').value) $('dbclone-user').value = String(s[DBCLONE_SETTINGS_KEYS.user]);
+            if (s[DBCLONE_SETTINGS_KEYS.stagingDir] && $('dbclone-staging') && !$('dbclone-staging').value) $('dbclone-staging').value = String(s[DBCLONE_SETTINGS_KEYS.stagingDir]);
+          }
+        } catch {}
+        try {
+          const ro = !canPerm('operate');
+          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging']) {
+            const el = $(id);
+            if (el) el.readOnly = ro;
+          }
+        } catch {}
+      }
       $('svclogs-refresh').addEventListener('click', () => void loadSvcLogs());
       $('svclogs-service').addEventListener('change', () => void loadSvcLogs());
       $('svclogs-lines').addEventListener('change', () => {
@@ -8509,6 +8892,11 @@
       });
       $('svclogs-preview').addEventListener('click', () => void svcLogsDryRun());
       $('svclogs-cleanup').addEventListener('click', () => void svcLogsCleanup());
+      $('dbclone-list').addEventListener('click', () => void dbCloneList());
+      $('dbclone-save').addEventListener('click', () => void dbCloneSave());
+      $('dbclone-run').addEventListener('click', () => void dbCloneRun());
+      $('dbclone-browse').addEventListener('click', () => void browseAuto('dbclone-staging', 'folder'));
+      $('dbclone-dest').addEventListener('change', () => void dbCloneLoadLast());
       $('audit-apply')?.addEventListener('click', () => { auditReadFilters(); auditState.offset = 0; void loadAudit(); });
       $('audit-clear')?.addEventListener('click', () => {
         for (const id of ['audit-f-action', 'audit-f-actor', 'audit-f-result', 'audit-f-since', 'audit-f-until', 'audit-f-q']) {
