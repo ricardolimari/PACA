@@ -551,8 +551,10 @@
       button.sgbd-opt.active .ico { color: var(--accent); }
       button.sgbd-opt:disabled { opacity: 0.55; cursor: not-allowed; }
       button.sgbd-opt .ico { width: 22px; height: 22px; flex: 0 0 auto; }
-      .dbclone-eng-badge { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-dim); color: var(--accent); flex: 0 0 auto; }
+      button.sgbd-opt .sgbd-logo { height: 28px; width: auto; display: block; flex: 0 0 auto; background: #f1f5f9; padding: 2px 6px; border-radius: 8px; }
+      .dbclone-eng-badge { display: inline-flex; align-items: center; justify-content: center; width: auto; height: auto; min-width: 40px; min-height: 44px; padding: 2px 6px; border-radius: 10px; border: 1px solid var(--accent); background: #f1f5f9; color: var(--accent); flex: 0 0 auto; }
       .dbclone-eng-badge .ico { width: 24px; height: 24px; }
+      .dbclone-eng-badge .sgbd-logo { height: 36px; width: auto; display: block; border-radius: 8px; }
       /* ============================================================
          Barra de progresso — fina, sem animação decorativa
          ============================================================ */
@@ -1549,7 +1551,7 @@
       <!-- ==================== Réplica de Base (SQL Server / Postgres) ==================== -->
       <section id="dbclone" class="page hidden">
         <div class="page-head">
-          <span id="dbclone-engine-icon" class="dbclone-eng-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span>
+          <span id="dbclone-engine-icon" class="dbclone-eng-badge" aria-hidden="true"><img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" /></span>
           <div>
             <h2>Réplica de Base <span id="dbclone-engine-label" class="pill neutral">SQL Server</span></h2>
             <p class="page-desc" id="dbclone-desc">Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.</p>
@@ -1560,15 +1562,15 @@
           <h3>0. Banco de dados <span class="h3-note">— escolha o SGBD de origem e destino</span></h3>
           <div class="sgbd-picker" role="group" aria-label="Sistema gerenciador de banco de dados">
             <button type="button" id="dbclone-eng-mssql" class="sgbd-opt" data-engine="mssql" aria-pressed="true" title="Clonar bancos SQL Server (BACKUP + RESTORE)">
-              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+              <img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" />
               SQL Server
             </button>
             <button type="button" id="dbclone-eng-pg" class="sgbd-opt" data-engine="pg" aria-pressed="false" title="Clonar bancos Postgres (pg_dump + pg_restore)">
-              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="11" r="8"/><path d="M12 6v6a4.5 4.5 0 0 1-4.5 4.5"/><circle cx="14.5" cy="9.5" r="1" fill="currentColor" stroke="none"/></svg>
+              <img class="sgbd-logo" src="/img/postgres.png" alt="Postgres" />
               Postgres
             </button>
             <button type="button" id="dbclone-eng-oracle" class="sgbd-opt" disabled aria-disabled="true" title="Réplica Oracle ainda não disponível">
-              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/></svg>
+              <img class="sgbd-logo" src="/img/oracle.png" alt="Oracle" />
               Oracle <span class="pill mute">em breve</span>
             </button>
           </div>
@@ -8619,7 +8621,7 @@
           stagingName: 'dbclone-staging', artifactExt: '.bak', artifactLabel: 'Backup',
           desc: 'Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— SQL Server de origem e destino',
-          icon: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+          icon: '<img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server">',
         },
         pg: {
           label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432,
@@ -8627,7 +8629,7 @@
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— Postgres de origem e destino',
-          icon: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="11" r="8"/><path d="M12 6v6a4.5 4.5 0 0 1-4.5 4.5"/><circle cx="14.5" cy="9.5" r="1" fill="currentColor" stroke="none"/></svg>',
+          icon: '<img class="sgbd-logo" src="/img/postgres.png" alt="Postgres">',
         },
       };
       let dbCloneEngine = 'mssql';
