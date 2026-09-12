@@ -554,19 +554,6 @@
       button.sgbd-opt:disabled { opacity: 0.55; cursor: not-allowed; }
       button.sgbd-opt .ico { width: 22px; height: 22px; flex: 0 0 auto; }
       button.sgbd-opt .sgbd-logo { width: 96px; height: 36px; max-width: 96px; max-height: 36px; object-fit: contain; object-position: center; display: block; flex: 0 0 auto; background: #f1f5f9; padding: 2px 6px; border-radius: 8px; box-sizing: border-box; }
-      .dbclone-eng-badge { display: inline-flex; align-items: center; justify-content: center; width: auto; height: auto; min-width: 40px; min-height: 44px; padding: 2px 6px; border-radius: 10px; border: 1px solid var(--accent); background: #f1f5f9; color: var(--accent); flex: 0 0 auto; }
-      .dbclone-eng-badge .ico { width: 24px; height: 24px; }
-      .dbclone-eng-badge .sgbd-logo { width: 96px; height: 36px; max-width: 96px; max-height: 36px; object-fit: contain; object-position: center; display: block; border-radius: 8px; box-sizing: border-box; }
-      /* Cabeçalho da Réplica de Base — logo + texto lado a lado à esquerda, sem vão */
-      #dbclone .page-head { justify-content: flex-start; align-items: center; flex-wrap: nowrap; }
-      #dbclone .page-head > div { min-width: 0; flex: 1 1 auto; }
-      #dbclone-engine-icon { min-height: 88px; padding: 4px 10px; }
-      #dbclone-engine-icon .sgbd-logo { width: 192px; height: 72px; max-width: 192px; max-height: 72px; }
-      @media (max-width: 640px) {
-        #dbclone .page-head { align-items: flex-start; flex-wrap: wrap; }
-        #dbclone-engine-icon { min-height: 64px; }
-        #dbclone-engine-icon .sgbd-logo { width: 150px; height: 56px; max-width: 150px; max-height: 56px; }
-      }
       /* ============================================================
          Barra de progresso — fina, sem animação decorativa
          ============================================================ */
@@ -1563,7 +1550,6 @@
       <!-- ==================== Réplica de Base (SQL Server / Postgres / Oracle) ==================== -->
       <section id="dbclone" class="page hidden">
         <div class="page-head">
-          <span id="dbclone-engine-icon" class="dbclone-eng-badge" aria-hidden="true"><img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" /></span>
           <div>
             <h2>Réplica de Base <span id="dbclone-engine-label" class="pill neutral">SQL Server</span></h2>
             <p class="page-desc" id="dbclone-desc">Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.</p>
@@ -8644,7 +8630,6 @@
           stagingName: 'dbclone-staging', artifactExt: '.bak', artifactLabel: 'Backup',
           desc: 'Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— SQL Server de origem e destino',
-          icon: '<img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server">',
         },
         pg: {
           label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432,
@@ -8652,7 +8637,6 @@
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— Postgres de origem e destino',
-          icon: '<img class="sgbd-logo" src="/img/postgres.png" alt="Postgres">',
         },
         oracle: {
           label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521,
@@ -8660,7 +8644,6 @@
           stagingName: 'oracleclone-staging', artifactExt: '.dmp', artifactLabel: 'Dump',
           desc: 'Clona um schema Oracle sobre outro no mesmo banco via Data Pump (expdp + impdp com remap_schema; o usuário destino é recriado — DROP CASCADE + CREATE — e o conteúdo atual dele é perdido; nomes de schema seguem o padrão Oracle, em maiúsculas). Exige o cliente Oracle (expdp/impdp/sqlplus) no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— Oracle de origem e destino (mesmo banco/serviço)',
-          icon: '<img class="sgbd-logo" src="/img/oracle.png" alt="Oracle">',
         },
       };
       let dbCloneEngine = 'mssql';
@@ -8676,8 +8659,6 @@
           btn.classList.toggle('active', on);
           btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         }
-        const badge = $('dbclone-engine-icon');
-        if (badge) badge.innerHTML = eng.icon;
         const pill = $('dbclone-engine-label');
         if (pill) pill.textContent = eng.label;
         const desc = $('dbclone-desc');
