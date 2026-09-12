@@ -237,6 +237,33 @@ if ($distIntegrityFailed) {
 }
 Write-Host "[5/6] cópia OK e integridade verificada (robocopy código $rc) — $verifiedDistCount arquivos confirmados" -ForegroundColor Green
 
+# 5b. Sincroniza binários embarcados (advpls, pgsql) — deploy-local nunca levava bin/,
+#     então ferramentas novas (ex.: pg_dump) não chegavam à instalação viva.
+Write-Host "[5b/6] Sincronizando binários embarcados (content/app/bin -> instalação viva) ..." -ForegroundColor Cyan
+$binSrc = Join-Path $projectRoot "build-installer\content\app\bin"
+$binDst = Join-Path $liveAppDir "bin"
+if (Test-Path $binSrc) {
+  if (-not (Test-Path $binDst)) { New-Item -ItemType Directory -Path $binDst -Force | Out-Null }
+  & robocopy $binSrc $binDst /MIR /NFL /NDL /NJH /NP /R:2 /W:1 | Out-Null
+  $rcBin = $LASTEXITCODE
+  if ($rcBin -ge 8) { throw "robocopy bin falhou com código $rcBin" }
+  Write-Host "[5b/6] bin sincronizado (robocopy /MIR código $rcBin)" -ForegroundColor Green
+  $pgDump = Join-Path $binDst "pgsql\pg_dump.exe"
+  if (Test-Path $pgDump) {
+    try {
+      $pgVer = & $pgDump --version 2>&1 | Out-String
+      if ($LASTEXITCODE -ne 0) { throw "pg_dump embarcado falhou (exit $LASTEXITCODE): $pgVer" }
+      Write-Host "  OK: pg_dump embarcado ($($pgVer.Trim()))" -ForegroundColor Green
+    } catch {
+      Write-Host "  AVISO: pg_dump embarcado não executou: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+  } else {
+    Write-Host "  AVISO: pgsql/pg_dump.exe ausente na fonte, pulando verificação." -ForegroundColor Yellow
+  }
+} else {
+  Write-Host "  Aviso: $binSrc não existe, pulando sincronização de binários." -ForegroundColor Yellow
+}
+
 # 6. Iniciar serviço
 Write-Host "[6/6] Iniciando serviço PACA (sc.exe start PACA) ..." -ForegroundColor Cyan
 & sc.exe start PACA | Out-Null
