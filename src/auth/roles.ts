@@ -39,6 +39,7 @@
  * - GET /api/dictionary/status, /log, /last-result
   * - GET /api/dbclone/databases, /status, /log, /last-result
   * - GET /api/dbclone/pg/databases, /status, /log, /last-result
+  * - GET /api/dbclone/oracle/databases, /status, /log, /last-result
  * - GET /api/metrics
  * - GET /api/ini/list, /api/ini/content
  *
@@ -50,6 +51,7 @@
  * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
   * - POST /api/dbclone/clone
   * - POST /api/dbclone/pg/clone
+  * - POST /api/dbclone/oracle/clone
  * - POST /api/schedules, DELETE /api/schedules/:id
  * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff
  *

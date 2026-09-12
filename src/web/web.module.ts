@@ -19,6 +19,7 @@ import { MaintenanceController } from './maintenance.controller';
 import { SvcLogsController } from './svc-logs.controller';
 import { DbcloneController } from './dbclone.controller';
 import { PgcloneController } from './pgclone.controller';
+import { OraclecloneController } from './oracleclone.controller';
 import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
 
@@ -45,6 +46,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     SvcLogsController,
     DbcloneController,
     PgcloneController,
+    OraclecloneController,
   ],
 })
 export class WebModule {}

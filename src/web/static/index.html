@@ -245,6 +245,8 @@
       .page-head .page-desc { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; max-width: 680px; line-height: 1.5; }
       .page-head .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
       .hidden { display: none !important; }
+      /* [hidden] (atributo) perde para display:flex da .form-row — garante o hide */
+      .form-row[hidden] { display: none !important; }
       /* ---------- Assistente de configuração (passo a passo sobre Configurações) ---------- */
       .wizard-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--panel); border-top: 1px solid var(--border); box-shadow: 0 -8px 24px rgba(0,0,0,0.18); }
       .wizard-bar.hidden { display: none; }
@@ -542,7 +544,7 @@
       .pill.bad { background: var(--critical-bg); color: var(--critical); border-color: rgba(239,68,68,0.14); }
       .pill.warn { background: var(--warn-bg); color: var(--warn); border-color: rgba(245,158,11,0.14); }
       .pill.mute { background: var(--neutral-bg); color: var(--faint); }
-      /* Seletor de SGBD da Réplica de Base — 3 opções, Oracle desabilitado */
+      /* Seletor de SGBD da Réplica de Base — 3 opções (SQL Server, Postgres, Oracle) */
       .sgbd-picker { display: flex; gap: 10px; flex-wrap: wrap; }
       button.sgbd-opt { display: inline-flex; align-items: center; gap: 10px; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); min-height: 44px; }
       button.sgbd-opt:hover:not(:disabled) { border-color: var(--border-2); background: var(--panel-2); filter: none; }
@@ -555,6 +557,16 @@
       .dbclone-eng-badge { display: inline-flex; align-items: center; justify-content: center; width: auto; height: auto; min-width: 40px; min-height: 44px; padding: 2px 6px; border-radius: 10px; border: 1px solid var(--accent); background: #f1f5f9; color: var(--accent); flex: 0 0 auto; }
       .dbclone-eng-badge .ico { width: 24px; height: 24px; }
       .dbclone-eng-badge .sgbd-logo { height: 36px; width: auto; display: block; border-radius: 8px; }
+      /* Cabeçalho da Réplica de Base — logo + texto lado a lado à esquerda, sem vão */
+      #dbclone .page-head { justify-content: flex-start; align-items: center; flex-wrap: nowrap; }
+      #dbclone .page-head > div { min-width: 0; flex: 1 1 auto; }
+      #dbclone-engine-icon { min-height: 88px; padding: 4px 10px; }
+      #dbclone-engine-icon .sgbd-logo { height: 80px; }
+      @media (max-width: 640px) {
+        #dbclone .page-head { align-items: flex-start; flex-wrap: wrap; }
+        #dbclone-engine-icon { min-height: 64px; }
+        #dbclone-engine-icon .sgbd-logo { height: 56px; }
+      }
       /* ============================================================
          Barra de progresso — fina, sem animação decorativa
          ============================================================ */
@@ -1548,7 +1560,7 @@
         </div>
       </section>
 
-      <!-- ==================== Réplica de Base (SQL Server / Postgres) ==================== -->
+      <!-- ==================== Réplica de Base (SQL Server / Postgres / Oracle) ==================== -->
       <section id="dbclone" class="page hidden">
         <div class="page-head">
           <span id="dbclone-engine-icon" class="dbclone-eng-badge" aria-hidden="true"><img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" /></span>
@@ -1569,9 +1581,9 @@
               <img class="sgbd-logo" src="/img/postgres.png" alt="Postgres" />
               Postgres
             </button>
-            <button type="button" id="dbclone-eng-oracle" class="sgbd-opt" disabled aria-disabled="true" title="Réplica Oracle ainda não disponível">
+            <button type="button" id="dbclone-eng-oracle" class="sgbd-opt" data-engine="oracle" aria-pressed="false" title="Clonar schemas Oracle (expdp + impdp com remap_schema)">
               <img class="sgbd-logo" src="/img/oracle.png" alt="Oracle" />
-              Oracle <span class="pill mute">em breve</span>
+              Oracle
             </button>
           </div>
         </div>
@@ -1594,6 +1606,10 @@
             <label class="path-label" for="dbclone-maint">Banco de manutenção</label>
             <input type="text" id="dbclone-maint" placeholder="postgres" aria-label="Banco de manutenção do Postgres" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
+          <div class="form-row" id="dbclone-service-row" hidden>
+            <label class="path-label" for="dbclone-service">Serviço (service name)</label>
+            <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
+          </div>
           <div class="form-row">
             <button id="dbclone-list" class="ghost" data-require="operate">Listar bancos</button>
             <button id="dbclone-save" class="ghost" data-require="config.manage" title="Salva servidor, porta, usuário e staging nas configurações (só admin; a senha nunca é salva)">Salvar conexão</button>
@@ -1601,17 +1617,22 @@
           </div>
           <p class="field-hint">Listar bancos preenche as listas de origem e destino abaixo. Salvar conexão guarda servidor, porta, usuário e staging (a senha nunca é salva nem exibida de volta).</p>
           <p class="field-hint" id="dbclone-pg-req" hidden>Pré-requisito no servidor do PACA: ferramentas cliente Postgres (<code>pg_dump</code>, <code>pg_restore</code>, <code>psql</code>) instaladas e no PATH do serviço. O PACA não baixa nem instala esses binários — sem elas, listar e clonar falham com aviso.</p>
+          <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
         </div>
 
         <div class="config-section">
           <h3>2. Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h3>
           <div class="form-row">
-            <label class="path-label" for="dbclone-source">Banco de origem</label>
+            <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
             <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"></select>
           </div>
           <div class="form-row">
-            <label class="path-label" for="dbclone-dest">Banco de destino</label>
+            <label class="path-label" for="dbclone-dest" id="dbclone-dest-label">Banco de destino</label>
             <select id="dbclone-dest" disabled title="Clique em Listar bancos primeiro"></select>
+          </div>
+          <div class="form-row" id="dbclone-dp-row" hidden>
+            <label class="path-label" for="dbclone-dpdir">Diretório DP (DIRECTORY)</label>
+            <input type="text" id="dbclone-dpdir" placeholder="PACA_DP" aria-label="Objeto DIRECTORY do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div class="form-row">
             <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta de staging (.bak)</label>
@@ -8604,16 +8625,18 @@
         }
       }
       /* ---------- Réplica de Base (dbclone) ----------
-         Backend: src/web/dbclone.controller.ts (SQL Server) e
-         src/web/pgclone.controller.ts (Postgres).
-         - GET <base>/databases?host=&port=&user=&password=[&maintenanceDb=] (viewer ok)
+         Backend: src/web/dbclone.controller.ts (SQL Server),
+         src/web/pgclone.controller.ts (Postgres) e
+         src/web/oracleclone.controller.ts (Oracle via Data Pump).
+         - GET <base>/databases?host=&port=&user=&password=[&maintenanceDb=|&service=] (viewer ok)
          - POST <base>/clone (operate; fire-and-forget com polling, padrão do RPO)
          - GET <base>/status|log|last-result?destDb= (viewer ok)
-         base = /api/dbclone (SQL) ou /api/dbclone/pg (Postgres).
+         base = /api/dbclone (SQL), /api/dbclone/pg (Postgres) ou
+         /api/dbclone/oracle (Oracle).
          401/403 via wrapper global; viewer só consulta (botões exigem
          operate/config.manage via data-require); senha por chamada, nunca
          salva nem exibida de volta; settings separados por SGBD
-         (dbclone.* vs pgclone.*). Oracle: desabilitado, "em breve". */
+         (dbclone.* vs pgclone.* vs oracleclone.*). */
       const DBCLONE_ENGINES = {
         mssql: {
           label: 'SQL Server', base: '/api/dbclone', defaultPort: 1433,
@@ -8630,6 +8653,14 @@
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— Postgres de origem e destino',
           icon: '<img class="sgbd-logo" src="/img/postgres.png" alt="Postgres">',
+        },
+        oracle: {
+          label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521,
+          settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', stagingDir: 'oracleclone.stagingDir', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory' },
+          stagingName: 'oracleclone-staging', artifactExt: '.dmp', artifactLabel: 'Dump',
+          desc: 'Clona um schema Oracle sobre outro no mesmo banco via Data Pump (expdp + impdp com remap_schema; o usuário destino é recriado — DROP CASCADE + CREATE — e o conteúdo atual dele é perdido; nomes de schema seguem o padrão Oracle, em maiúsculas). Exige o cliente Oracle (expdp/impdp/sqlplus) no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
+          connNote: '— Oracle de origem e destino (mesmo banco/serviço)',
+          icon: '<img class="sgbd-logo" src="/img/oracle.png" alt="Oracle">',
         },
       };
       let dbCloneEngine = 'mssql';
@@ -8663,6 +8694,16 @@
         if (maintRow) maintRow.hidden = engine !== 'pg';
         const pgReq = $('dbclone-pg-req');
         if (pgReq) pgReq.hidden = engine !== 'pg';
+        const svcRow = $('dbclone-service-row');
+        if (svcRow) svcRow.hidden = engine !== 'oracle';
+        const dpRow = $('dbclone-dp-row');
+        if (dpRow) dpRow.hidden = engine !== 'oracle';
+        const oracleReq = $('dbclone-oracle-req');
+        if (oracleReq) oracleReq.hidden = engine !== 'oracle';
+        const srcLabel = $('dbclone-source-label');
+        if (srcLabel) srcLabel.textContent = engine === 'oracle' ? 'Schema de origem' : 'Banco de origem';
+        const dstLabel = $('dbclone-dest-label');
+        if (dstLabel) dstLabel.textContent = engine === 'oracle' ? 'Schema de destino' : 'Banco de destino';
         const stLabel = $('dbclone-staging-label');
         if (stLabel) stLabel.textContent = 'Pasta de staging (' + eng.artifactExt + ')';
         const staging = $('dbclone-staging');
@@ -8709,6 +8750,10 @@
         if (dbCloneEngine === 'pg') {
           creds.maintenanceDb = (($('dbclone-maint') && $('dbclone-maint').value.trim()) || 'postgres');
         }
+        if (dbCloneEngine === 'oracle') {
+          creds.service = (($('dbclone-service') && $('dbclone-service').value.trim()) || 'ORCL');
+          creds.dpDirectory = (($('dbclone-dpdir') && $('dbclone-dpdir').value.trim()) || 'PACA_DP');
+        }
         return { ok: true, creds: creds };
       }
       function dbCloneFillDbSelects(databases) {
@@ -8743,6 +8788,9 @@
         if (artifact) {
           html += '<div class="env-meta" style="font-family:var(--font-mono);">' + escapeHtml(dbCloneEng().artifactLabel) + ': ' + escapeHtml(artifact) + '</div>';
         }
+        if (r.destPassword) {
+          html += '<div class="field-hint" style="margin:6px 0 0;">Nova senha do usuário destino: <strong style="font-family:var(--font-mono);">' + escapeHtml(r.destPassword) + '</strong> (anote agora — não fica salva em log nem auditoria).</div>';
+        }
         box.innerHTML = html;
       }
       function dbCloneProgressFromLog(log) {
@@ -8775,6 +8823,9 @@
           if (dbCloneEngine === 'pg' && c.creds.maintenanceDb) {
             q += '&maintenanceDb=' + encodeURIComponent(c.creds.maintenanceDb);
           }
+          if (dbCloneEngine === 'oracle' && c.creds.service) {
+            q += '&service=' + encodeURIComponent(c.creds.service);
+          }
           const res = await fetch(q);
           if (res.status === 401) return;
           const data = await res.json();
@@ -8806,6 +8857,12 @@
           ];
           if (keys.maintenanceDb) {
             pairs.push([keys.maintenanceDb, ($('dbclone-maint') && $('dbclone-maint').value.trim()) || '']);
+          }
+          if (keys.service) {
+            pairs.push([keys.service, ($('dbclone-service') && $('dbclone-service').value.trim()) || '']);
+          }
+          if (keys.dpDirectory) {
+            pairs.push([keys.dpDirectory, ($('dbclone-dpdir') && $('dbclone-dpdir').value.trim()) || '']);
           }
           for (const [key, value] of pairs) {
             const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: value }) });
@@ -8865,7 +8922,9 @@
         const eng = dbCloneEng();
         const cloneBody = dbCloneEngine === 'pg'
           ? 'O banco de destino será recriado (DROP + CREATE) e o conteúdo atual dele será perdido. Durante o clone as conexões ativas no destino são encerradas (pg_terminate_backend).'
-          : 'O banco de destino será sobrescrito e o conteúdo atual dele será perdido. Durante o clone o destino fica em SINGLE_USER, derrubando as conexões ativas nele.';
+          : dbCloneEngine === 'oracle'
+            ? 'O usuário de destino será APAGADO (DROP USER "' + destDb.toUpperCase() + '" CASCADE) e recriado vazio antes da importação (expdp + impdp com remap_schema). Todo o conteúdo atual do schema destino será perdido.'
+            : 'O banco de destino será sobrescrito e o conteúdo atual dele será perdido. Durante o clone o destino fica em SINGLE_USER, derrubando as conexões ativas nele.';
         const yes = await confirmAction({
           title: 'Clonar "' + sourceDb + '" sobre "' + destDb + '" (' + eng.label + ')?',
           body: cloneBody,
@@ -8932,6 +8991,12 @@
           };
           if (stagingDir) payload.stagingDir = stagingDir;
           if (dbCloneEngine === 'pg' && c.creds.maintenanceDb) payload.maintenanceDb = c.creds.maintenanceDb;
+          if (dbCloneEngine === 'oracle') {
+            payload.sourceSchema = sourceDb.toUpperCase();
+            payload.destSchema = destDb.toUpperCase();
+            if (c.creds.service) payload.service = c.creds.service;
+            if (c.creds.dpDirectory) payload.dpDirectory = c.creds.dpDirectory;
+          }
           const res = await fetch(dbCloneEng().base + '/clone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           if (res.status === 401) return;
           const data = await res.json();
@@ -9001,13 +9066,15 @@
           put('dbclone-user', keys.user);
           put('dbclone-staging', keys.stagingDir);
           put('dbclone-maint', keys.maintenanceDb);
+          put('dbclone-service', keys.service);
+          put('dbclone-dpdir', keys.dpDirectory);
         } catch {}
       }
       async function loadDbClonePage() {
         await dbCloneLoadSettings(false);
         try {
           const ro = !canPerm('operate');
-          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-maint']) {
+          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-maint', 'dbclone-service', 'dbclone-dpdir']) {
             const el = $(id);
             if (el) el.readOnly = ro;
           }
@@ -9029,6 +9096,7 @@
       $('svclogs-cleanup').addEventListener('click', () => void svcLogsCleanup());
       $('dbclone-eng-mssql').addEventListener('click', () => dbCloneSetEngine('mssql'));
       $('dbclone-eng-pg').addEventListener('click', () => dbCloneSetEngine('pg'));
+      $('dbclone-eng-oracle').addEventListener('click', () => dbCloneSetEngine('oracle'));
       $('dbclone-list').addEventListener('click', () => void dbCloneList());
       $('dbclone-save').addEventListener('click', () => void dbCloneSave());
       $('dbclone-run').addEventListener('click', () => void dbCloneRun());
