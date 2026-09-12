@@ -270,10 +270,8 @@
       .bulk-actions .bulk-svc[data-bulk="start"]:hover { background: var(--ok-bg); border-color: rgba(16,185,129,0.22); }
       .bulk-actions .bulk-svc[data-bulk="stop"] { color: var(--critical); }
       .bulk-actions .bulk-svc[data-bulk="stop"]:hover { background: var(--critical-bg); border-color: rgba(239,68,68,0.22); }
-      .bulk-actions .bulk-svc[data-bulk="restart"] { color: var(--warn); }
-      .bulk-actions .bulk-svc[data-bulk="restart"]:hover { background: var(--warn-bg); border-color: rgba(245,158,11,0.22); }
-      .bulk-actions #exclusive-btn { color: var(--warn); font-weight: 600; }
-      .bulk-actions #exclusive-btn:hover { background: var(--warn-bg); border-color: rgba(245,158,11,0.22); }
+      .bulk-actions .bulk-svc[data-bulk="restart"], .bulk-actions #exclusive-btn { color: var(--warn); }
+      .bulk-actions .bulk-svc[data-bulk="restart"]:hover, .bulk-actions #exclusive-btn:hover { background: var(--warn-bg); border-color: rgba(245,158,11,0.22); }
       .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
       .quick-card {
         background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -317,15 +315,29 @@
       /* Banner persistente do modo exclusivo (manutenção) */
       #exclusive-banner {
         display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-        margin: 0 0 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 650;
-        letter-spacing: 0.02em; line-height: 1.5;
-        color: var(--critical); background: var(--critical-bg);
-        border: 1px solid var(--critical-border); border-radius: var(--radius-sm);
+        margin: 0 0 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 600;
+        letter-spacing: 0.01em; line-height: 1.5;
+        color: var(--warn); background: var(--warn-bg);
+        border: 1px solid var(--warn-border, rgba(245,158,11,0.22)); border-radius: var(--radius-sm);
       }
       #exclusive-banner.hidden { display: none; }
-      #exclusive-banner-text { flex: 1; min-width: 200px; font-family: var(--font-mono); font-size: 12px; }
+      #exclusive-banner-text { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
+      #exclusive-banner-title { font-size: 12.5px; }
+      #exclusive-banner-detail { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; font-weight: 400; }
       #exclusive-release { min-height: 44px; }
       .exec-updated { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      /* Servidor e PACA (dentro da Visão Executiva): cards compostos, número em destaque mono */
+      .sys-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+      .sys-card {
+        background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+        padding: 10px 12px; min-width: 0;
+      }
+      .sys-card .sys-k { color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 4px; }
+      .sys-card .sys-v { font-family: var(--font-mono); font-size: 13px; font-weight: 700; word-break: break-all; line-height: 1.35; }
+      .sys-card .sys-sub { color: var(--muted); font-family: var(--font-mono); font-size: 11px; margin-top: 3px; word-break: break-all; line-height: 1.5; }
+      .sys-card .sys-v .pill { font-size: 10px; }
+      @media (max-width: 900px) { .sys-grid { grid-template-columns: repeat(2, 1fr); } }
+      @media (max-width: 640px) { .sys-grid { grid-template-columns: 1fr; } }
       .gauge-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
       .gauge-card {
         background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -922,12 +934,8 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
           Auditoria
         </button>
-         <button class="nav-item" data-page="system">
-           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M9 20h6M12 16v4"/></svg>
-           Sistema
-         </button>
-         <div class="nav-sep" aria-hidden="true"></div>
-          <button class="nav-item" data-page="config">
+          <div class="nav-sep" aria-hidden="true"></div>
+           <button class="nav-item" data-page="config">
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>
            Configurações
          </button>
@@ -982,6 +990,10 @@
         <div class="panel">
           <div class="panel-head"><h3>Métricas do servidor</h3></div>
           <div id="exec-gauges" class="gauge-grid" aria-live="polite"></div>
+        </div>
+        <div class="panel" style="margin-top:10px;">
+          <div class="panel-head"><h3>Servidor e PACA</h3><span class="exec-updated" id="exec-sys-updated" aria-live="polite">—</span></div>
+          <div id="exec-sys" aria-live="polite"><div class="empty">Carregando…</div></div>
         </div>
       </section>
 
@@ -1042,10 +1054,10 @@
           <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
           <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
           <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
-          <button class="ghost" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo Exclusivo</button>
+          <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo Exclusivo</button>
         </div>
-        <div id="exclusive-banner" class="hidden" role="alert">
-          <span id="exclusive-banner-text">MODO EXCLUSIVO — produção parada para manutenção.</span>
+        <div id="exclusive-banner" class="hidden" role="status">
+          <span id="exclusive-banner-text"><span id="exclusive-banner-title">Modo Exclusivo — produção parada para manutenção.</span><span id="exclusive-banner-detail"></span></span>
           <button id="exclusive-release" class="small" data-require="operate" title="Restaura os serviços parados pelo modo exclusivo">Liberar</button>
         </div>
         <div id="env-body">
@@ -1550,17 +1562,6 @@
         </div>
       </section>
 
-      <!-- ==================== Sistema ==================== -->
-      <section id="system" class="page hidden">
-        <div class="page-head">
-          <div>
-            <h2>Sistema</h2>
-            <p class="page-desc">Informações da máquina onde o PACA está instalado.</p>
-          </div>
-        </div>
-        <div id="system-card" class="empty">Carregando…</div>
-      </section>
-
       <!-- ==================== Configurações ==================== -->
       <section id="config" class="page hidden">
         <div class="page-head">
@@ -1670,6 +1671,20 @@
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-retencao-save" data-require="config.manage">Salvar</button>
+          </div>
+        </div>
+
+        <div class="config-section" id="cfg-exclusivo">
+          <h3>Modo exclusivo</h3>
+          <p class="field-hint">Serviço que fica no ar quando o modo exclusivo é ativado. O modal do Modo Exclusivo já abre com ele pré-selecionado — ainda dá para trocar na hora.</p>
+          <div class="form-row">
+            <label class="path-label" for="config-exclusive-service">Serviço exclusivo</label>
+            <select id="config-exclusive-service" aria-label="Serviço mantido no modo exclusivo" style="flex:1;min-width:240px;">
+              <option value="">— Escaneie os ambientes primeiro —</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-exclusivo-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
       </section>
@@ -2177,7 +2192,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','compile','dictionary','ini','logs','audit','system','config','users']);
+      const VALID_PAGES = new Set(['exec','dashboard','environments','schedules','patch','rpo','compile','dictionary','ini','logs','audit','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'dashboard';
         if (page === 'users' && !isAdmin()) page = 'dashboard';
@@ -2193,7 +2208,6 @@
         }
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
-        if (page === 'system') loadSystem();
         if (page === 'patch') loadBackups();
         if (page === 'environments') renderEnvironments();
         if (page === 'rpo') {
@@ -2209,7 +2223,7 @@
         }
         if (page === 'compile') { void loadCompilePage(); }
         if (page === 'dashboard') renderDashboard();
-        if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); }
+        if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); void loadExecSystem(); }
         if (page === 'users') loadUsers();
         if (page === 'logs') { fillSvcLogsSelect(); }
         if (page === 'ini') {
@@ -3464,7 +3478,24 @@
               }
             } else {
               // env não estava em cache (ex.: navegação direta) — força re-scan leve via re-render
-              try { renderEnvironments(); } catch {}
+            // Serviço exclusivo (modo exclusivo) — settings `maintenance.exclusiveService`
+            try {
+              const exclEl = $('config-exclusive-service');
+              const savedExcl = (_settings['maintenance.exclusiveService'] || '').trim();
+              if (savedExcl) exclusiveServiceSaved = savedExcl;
+              if (exclEl && savedExcl) {
+                const hasOpt = Array.from(exclEl.options || []).some((o) => o.value === savedExcl);
+                if (!hasOpt) {
+                  const opt = document.createElement('option');
+                  opt.value = savedExcl;
+                  opt.textContent = savedExcl;
+                  exclEl.appendChild(opt);
+                }
+                exclEl.value = savedExcl;
+              }
+            } catch {}
+            try { fillExclusiveServiceSelect(); } catch {}
+            try { renderEnvironments(); } catch {}
             }
           } else {
             setStatus(`${label} ${decodeURIComponent(serviceName)} falhou: ` + (data.error || 'falha desconhecida'), 'error');
@@ -3615,12 +3646,21 @@
             const snap = data.snapshot;
             const stopped = Array.isArray(snap.stopped) ? snap.stopped.length : 0;
             const failed = Array.isArray(snap.failed) ? snap.failed.length : 0;
-            $('exclusive-banner-text').textContent =
-              'MODO EXCLUSIVO — produção parada para manutenção.' +
-              ' Mantido: ' + (snap.keepService || '—') +
-              ' | Parados: ' + stopped +
-              (failed ? ' | Falhas: ' + failed + ' (retomar manualmente)' : '') +
-              ' | Desde: ' + (snap.startedAt || '?');
+            let since = '—';
+            try {
+              if (snap.startedAt) {
+                const d = new Date(snap.startedAt);
+                since = isNaN(d.getTime()) ? String(snap.startedAt)
+                  : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+              }
+            } catch { since = String(snap.startedAt || '—'); }
+            $('exclusive-banner-title').textContent =
+              'Modo Exclusivo — produção parada para manutenção.';
+            $('exclusive-banner-detail').textContent =
+              'Mantido: ' + (snap.keepService || '—') +
+              ' · Parados: ' + stopped +
+              (failed ? ' · Falhas: ' + failed + ' (retomar manualmente)' : '') +
+              ' · Desde: ' + since;
             banner.classList.remove('hidden');
           } else {
             banner.classList.add('hidden');
@@ -3761,12 +3801,28 @@
           return;
         }
         const running = list.filter((e) => e.state === 'RUNNING');
+        // Serviço mantido: pré-seleciona o salvo em Configurações
+        // (`maintenance.exclusiveService`); cai para o primeiro em execução.
+        let preferred = (exclusiveServiceSaved || '').trim();
+        try {
+          const sRes = await fetch('/api/settings');
+          const sData = await sRes.json();
+          const saved = sData ? String(sData['maintenance.exclusiveService'] || '').trim() : '';
+          if (saved) {
+            preferred = saved;
+            exclusiveServiceSaved = saved;
+          }
+        } catch { /* mantém preferência em memória */ }
+        const known = list.map((e) => e.serviceName);
+        const selected = preferred && known.includes(preferred)
+          ? preferred
+          : (running.length ? running[0].serviceName : list[0].serviceName);
         // Serviço mantido: usa confirm com select? Simplifica: mantém o primeiro
         // em execução por padrão e permite trocar via prompt nativo? Não — usa
         // confirmAction com lista e mantém escolha via select embutido no detailHtml.
         const opts = list.map((e) =>
           '<option value="' + escapeHtml(e.serviceName) + '"' +
-          (running.length && e.serviceName === running[0].serviceName ? ' selected' : '') +
+          (e.serviceName === selected ? ' selected' : '') +
           '>' + escapeHtml(serviceDisplay(e)) + ' (' + escapeHtml(e.state) + ')</option>'
         ).join('');
         const ok = await confirmAction({
@@ -3857,8 +3913,7 @@
       }
 
       function fillScheduleSelect() {
-        const sel = $('sched-env');
-        sel.disabled = envCache.length === 0;
+        const sel = $('sched-env');        sel.disabled = envCache.length === 0;
         sel.innerHTML = envCache.length
           ? envCache
               .map(
@@ -3871,6 +3926,53 @@
         try { fillDictSelects(); } catch {}
         // Logs de serviço idem.
         try { fillSvcLogsSelect(); } catch {}
+        // Serviço exclusivo (Configurações) acompanha os ambientes conhecidos.
+        try { fillExclusiveServiceSelect(); } catch {}
+      }
+
+      /* ---------- Serviço exclusivo (modo exclusivo) ----------
+         Select em Configurações com os serviços conhecidos, persistido em
+         settings `maintenance.exclusiveService` (chave-valor simples, padrão
+         /api/settings). O modal do modo exclusivo pré-seleciona esse valor. */
+      function fillExclusiveServiceSelect() {
+        const sel = $('config-exclusive-service');
+        if (!sel) return;
+        const list = mergedEnvironments().filter((e) => e.serviceFound);
+        const prev = sel.value || exclusiveServiceSaved;
+        if (!list.length) {
+          sel.innerHTML = '<option value="">— Escaneie os ambientes primeiro —</option>';
+          if (exclusiveServiceSaved) {
+            const opt = document.createElement('option');
+            opt.value = exclusiveServiceSaved;
+            opt.textContent = exclusiveServiceSaved;
+            sel.appendChild(opt);
+            sel.value = exclusiveServiceSaved;
+          }
+          return;
+        }
+        sel.innerHTML = '<option value="">— Selecione o serviço mantido —</option>' +
+          list.map((e) =>
+            '<option value="' + escapeHtml(e.serviceName) + '">' + escapeHtml(serviceDisplay(e)) + ' (' + escapeHtml(e.state) + ')</option>'
+          ).join('');
+        const all = list.map((e) => e.serviceName);
+        if (prev && all.includes(prev)) sel.value = prev;
+        else if (exclusiveServiceSaved && all.includes(exclusiveServiceSaved)) sel.value = exclusiveServiceSaved;
+      }
+
+      async function saveExclusivo() {
+        const btn = $('config-exclusivo-save');
+        const el = $('config-exclusive-service');
+        if (btn) btn.disabled = true;
+        try {
+          const val = el ? String(el.value || '').trim() : '';
+          exclusiveServiceSaved = val;
+          const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'maintenance.exclusiveService', value: val }) });
+          const data = await res.json();
+          if (!data.ok && data.ok !== undefined) throw new Error(data.message || 'falha');
+          setStatus(val ? 'Serviço exclusivo salvo: ' + val + '.' : 'Serviço exclusivo limpo — o modal volta a sugerir o primeiro em execução.', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar serviço exclusivo: ' + (e.message || String(e)), 'error');
+        } finally { if (btn) btn.disabled = false; }
       }
 
       function fillPatchSelect() {
@@ -4367,37 +4469,42 @@
           : '-';
       }
 
-      async function loadSystem() {
-        const card = $('system-card');
-        card.className = 'empty';
-        card.textContent = 'Carregando…';
+      /* Servidor e PACA dentro da Visão Executiva (GET /api/system, só leitura).
+         Mesma fonte da antiga página Sistema, agora em cards compostos. */
+      async function loadExecSystem() {
+        const box = $('exec-sys');
+        if (!box) return;
         try {
           const res = await fetch('/api/system');
           const s = await res.json();
           if (!res.ok || s.ok === false) {
-            card.textContent = 'Erro: ' + (s.error || 'resposta inválida');
+            box.innerHTML = '<div class="empty">Sistema indisponível: ' + escapeHtml((s && (s.error || s.message)) || ('HTTP ' + res.status)) + '</div>';
             return;
           }
+          let since = '—';
+          try {
+            if (s.processUptimeSeconds != null) {
+              since = new Date(Date.now() - s.processUptimeSeconds * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            }
+          } catch { since = '—'; }
           const diskRows = (s.disks || [])
             .map(
               (d) =>
                 `<tr><td>${escapeHtml(d.fs)}</td><td>${escapeHtml(d.mount)}</td><td>${fmtGb(d.sizeGb)}</td><td>${fmtGb(d.usedGb)}</td><td>${d.percentUsed}%</td></tr>`,
             )
             .join('');
-          card.className = '';
-          card.innerHTML = `
-            <table class="sched">
-              <tbody>
-                <tr><td>PACA</td><td>v${escapeHtml(s.version)} — porta ${s.port} — serviço: ${pillFor(String((s.serviceState || {}).state))}</td></tr>
-                <tr><td>Servidor</td><td>${escapeHtml(s.hostname)} — ${escapeHtml(s.platform)}</td></tr>
-                <tr><td>No ar desde</td><td>${escapeHtml(new Date(Date.now() - (s.processUptimeSeconds || 0) * 1000).toLocaleString('pt-BR'))}</td></tr>
-                <tr><td>CPU</td><td>${escapeHtml((s.cpu || {}).model)} — ${(s.cpu || {}).cores || '-'} núcleos — carga ${(s.cpu || {}).loadPercent ?? '-'}%</td></tr>
-                <tr><td>Memória</td><td>${fmtGb((s.memory || {}).totalGb)} total — ${fmtGb((s.memory || {}).freeGb)} livre — ${(s.memory || {}).percentUsed ?? '-'}% em uso</td></tr>
-              </tbody>
-            </table>
-            ${diskRows ? `<table class="sched"><thead><tr><th>Disco</th><th>Mount</th><th>Tamanho</th><th>Usado</th><th>Uso</th></tr></thead><tbody>${diskRows}</tbody></table>` : ''}`;
+          box.innerHTML =
+            '<div class="sys-grid">'
+            + '<div class="sys-card"><div class="sys-k">PACA</div><div class="sys-v">v' + escapeHtml(s.version) + '</div><div class="sys-sub">porta ' + escapeHtml(String(s.port)) + ' · no ar desde ' + escapeHtml(since) + '<br>' + pillFor(String((s.serviceState || {}).state)) + '</div></div>'
+            + '<div class="sys-card"><div class="sys-k">Servidor</div><div class="sys-v">' + escapeHtml(s.hostname || '—') + '</div><div class="sys-sub">' + escapeHtml(s.platform || '') + '</div></div>'
+            + '<div class="sys-card"><div class="sys-k">CPU</div><div class="sys-v">' + escapeHtml(String(((s.cpu || {}).loadPercent ?? '—'))) + '% carga</div><div class="sys-sub">' + escapeHtml((s.cpu || {}).model || '') + ' · ' + escapeHtml(String(((s.cpu || {}).cores ?? '—'))) + ' núcleos</div></div>'
+            + '<div class="sys-card"><div class="sys-k">Memória</div><div class="sys-v">' + escapeHtml(String(((s.memory || {}).percentUsed ?? '—'))) + '% em uso</div><div class="sys-sub">' + fmtGb((s.memory || {}).totalGb) + ' total · ' + fmtGb((s.memory || {}).freeGb) + ' livre</div></div>'
+            + '</div>'
+            + (diskRows ? `<table class="sched"><thead><tr><th>Disco</th><th>Mount</th><th>Tamanho</th><th>Usado</th><th>Uso</th></tr></thead><tbody>${diskRows}</tbody></table>` : '<div class="empty">Sem dados de disco.</div>');
+          const t = $('exec-sys-updated');
+          if (t) t.textContent = 'Atualizado em ' + new Date().toLocaleTimeString('pt-BR');
         } catch (e) {
-          card.textContent = 'Erro: ' + e.message;
+          box.innerHTML = '<div class="empty">Sistema indisponível: ' + escapeHtml((e && e.message) || String(e)) + '</div>';
         }
       }
 
@@ -4663,6 +4770,7 @@
       // ---------------------------------------------------- Patch
 
       let rpoEnv = '';
+      let exclusiveServiceSaved = '';
       const rpoConfig = {
         compilaService: '',
         compilaIni: '',
@@ -7098,9 +7206,9 @@
         if ($('path').value.trim()) scan();
       });
       $('dash-scan').addEventListener('click', () => void scanAll());
-      $('exec-refresh').addEventListener('click', () => void loadExecMetrics());
+      $('exec-refresh').addEventListener('click', () => { void loadExecMetrics(); void loadExecSystem(); });
       
-      document.querySelectorAll('.bulk-svc').forEach((btn) => {
+      document.querySelectorAll('.bulk-svc[data-bulk]').forEach((btn) => {
         btn.addEventListener('click', () => void bulkAction(btn.dataset.bulk));
       });
       
@@ -7619,6 +7727,8 @@
       if (cfgFerramentasSave) cfgFerramentasSave.addEventListener('click', () => void saveFerramentas());
       const cfgRetencaoSave = $('config-retencao-save');
       if (cfgRetencaoSave) cfgRetencaoSave.addEventListener('click', () => void saveRetencao());
+      const cfgExclusivoSave = $('config-exclusivo-save');
+      if (cfgExclusivoSave) cfgExclusivoSave.addEventListener('click', () => void saveExclusivo());
       // compat: botão geral antigo removido
       const cfgSave = $('config-rpo-save');
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
