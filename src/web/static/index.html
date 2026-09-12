@@ -272,6 +272,8 @@
       .bulk-actions .bulk-svc[data-bulk="stop"]:hover { background: var(--critical-bg); border-color: rgba(239,68,68,0.22); }
       .bulk-actions .bulk-svc[data-bulk="restart"] { color: var(--warn); }
       .bulk-actions .bulk-svc[data-bulk="restart"]:hover { background: var(--warn-bg); border-color: rgba(245,158,11,0.22); }
+      .bulk-actions #exclusive-btn { color: var(--warn); font-weight: 600; }
+      .bulk-actions #exclusive-btn:hover { background: var(--warn-bg); border-color: rgba(245,158,11,0.22); }
       .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
       .quick-card {
         background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -1040,8 +1042,7 @@
           <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
           <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
           <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
-          <button class="ghost" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo exclusivo…</button>
-          <button class="ghost" id="env-create-btn" data-require="operate" title="Cria um ambiente duplicando uma seção do .ini">Criar ambiente…</button>
+          <button class="ghost" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo Exclusivo</button>
         </div>
         <div id="exclusive-banner" class="hidden" role="alert">
           <span id="exclusive-banner-text">MODO EXCLUSIVO — produção parada para manutenção.</span>
@@ -7112,7 +7113,6 @@
       });
       $('exclusive-btn').addEventListener('click', () => void openExclusive());
       $('exclusive-release').addEventListener('click', () => void releaseExclusive());
-      $('env-create-btn').addEventListener('click', () => void openEnvCreate());
       $('env-create-cancel').addEventListener('click', () => closeEnvCreate());
       $('env-create-ok').addEventListener('click', () => void submitEnvCreate());
       $('env-create-ini').addEventListener('change', () => void loadEnvCreateSections());
