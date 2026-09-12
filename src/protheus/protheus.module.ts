@@ -13,6 +13,7 @@ import { EnvironmentCreateService } from './environment-create.service';
 import { MaintenanceService } from './maintenance.service';
 import { SvcLogsService } from './svc-logs.service';
 import { DbCloneService } from './db-clone.service';
+import { PgCloneService } from './pg-clone.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -32,6 +33,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MaintenanceService,
     SvcLogsService,
     DbCloneService,
+    PgCloneService,
   ],
   exports: [
     ScService,
@@ -48,6 +50,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MaintenanceService,
     SvcLogsService,
     DbCloneService,
+    PgCloneService,
   ],
 })
 export class ProtheusModule {}
