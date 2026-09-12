@@ -245,6 +245,27 @@
       .page-head .page-desc { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; max-width: 680px; line-height: 1.5; }
       .page-head .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
       .hidden { display: none !important; }
+      /* ---------- Assistente de configuração (passo a passo sobre Configurações) ---------- */
+      .wizard-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--panel); border-top: 1px solid var(--border); box-shadow: 0 -8px 24px rgba(0,0,0,0.18); }
+      .wizard-bar.hidden { display: none; }
+      .wizard-inner { max-width: 1100px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+      .wizard-steps { display: flex; gap: 6px; align-items: center; }
+      .wz-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--border-2, var(--border)); background: transparent; }
+      .wz-dot.done { background: var(--accent-dim); border-color: var(--accent); }
+      .wz-dot.on { background: var(--accent); border-color: var(--accent); }
+      .wizard-text { flex: 1 1 280px; min-width: 0; }
+      .wizard-text strong { display: block; font-size: 13.5px; }
+      .wizard-text p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+      .wizard-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-left: auto; }
+      .wizard-actions button { min-height: 44px; }
+      body.wizard-open #main-content { padding-bottom: 150px; }
+      .config-section.wizard-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); scroll-margin-top: 12px; }
+      @media (max-width: 640px) {
+        .wizard-inner { flex-direction: column; align-items: stretch; gap: 10px; }
+        .wizard-actions { margin-left: 0; }
+        .wizard-actions button { flex: 1; }
+        body.wizard-open #main-content { padding-bottom: 230px; }
+      }
       /* ============================================================
          Dashboard — semカード genérico, hierarquia cirúrgica
          ============================================================ */
@@ -939,6 +960,10 @@
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>
            Configurações
          </button>
+          <button class="nav-item" id="nav-wizard" data-page="config" title="Assistente de configuração inicial (passo a passo)">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5l-1.7 4.3-4.3 1.7 1.7-4.3z"/></svg>
+            Assistente
+          </button>
           <button class="nav-item" data-page="users" data-require="users.manage">
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
            Usuários
@@ -965,6 +990,21 @@
       <div id="action-progress" class="progress-wrap hidden" role="status" aria-live="polite" aria-atomic="true">
         <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="progress-text" id="progress-text"></div>
+      </div>
+      <div id="wizard-bar" class="wizard-bar hidden" role="dialog" aria-labelledby="wizard-title" aria-describedby="wizard-desc">
+        <div class="wizard-inner">
+          <div class="wizard-steps" id="wizard-steps" aria-hidden="true"></div>
+          <div class="wizard-text">
+            <strong id="wizard-title" tabindex="-1">Assistente de configuração</strong>
+            <p id="wizard-desc"></p>
+          </div>
+          <div class="wizard-actions">
+            <button id="wizard-back" class="ghost small">Voltar</button>
+            <button id="wizard-skip" class="ghost small" data-require="operate">Pular assistente</button>
+            <button id="wizard-next" class="primary small">Salvar e continuar</button>
+            <button id="wizard-close" class="ghost small">Fechar</button>
+          </div>
+        </div>
       </div>
 
       <!-- ==================== Visão Executiva ==================== -->
@@ -1004,11 +1044,6 @@
             <h2>Painel de controle <span class="pill ok">ao vivo</span></h2>
             <p style="text-wrap:balance;">Visão geral dos ambientes Protheus gerenciados pelo PACA — tudo pronto para você decidir com segurança.</p>
           </div>
-          <div class="actions">
-            <button id="dash-scan" class="primary" data-require="operate" aria-label="Escanear todos os ambientes">Escanear tudo</button>
-            <button id="dash-refresh" class="ghost" data-require="operate" aria-label="Atualizar estados dos serviços">Atualizar estados</button>
-            <button class="ghost" data-goto="config" aria-label="Ir para configurações de pastas">Configurar pastas</button>
-          </div>
         </div>
 
         <div class="stat-grid" style="margin-top:16px;">
@@ -1045,8 +1080,6 @@
             <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
           </div>
           <div class="actions">
-            <button id="refresh-btn" class="ghost" data-require="operate" title="Repete a varredura da pasta bin (atualiza estados)">Atualizar estados</button>
-            <button id="scan-all-btn" class="ghost" data-require="operate" title="Escaneia bin, DBAccess, License e TSS de uma vez">Escanear tudo</button>
             <button class="ghost" data-goto="config">Configurar pastas</button>
           </div>
         </div>
@@ -2660,6 +2693,16 @@
         }
       }
 
+      /* Atualização de estados sem polling nem botão manual: após qualquer
+         ação iniciar/parar/reiniciar (individual, em massa ou modo
+         exclusivo on/off) a tela reflete o estado final devolvido pelo
+         backend + o status do modo exclusivo. */
+      async function refreshStates() {
+        try { renderEnvironments(); } catch {}
+        try { refreshDash(); } catch {}
+        try { await refreshExclusiveStatus(); } catch {}
+      }
+
       /* ---------- Visão Executiva + dots de saúde (só leitura) ----------
          GET /api/metrics (viewer ok; 401 volta ao login pelo wrapper global).
          Sem toast: falha vira aviso discreto na página. Gauges 100% inline
@@ -3504,13 +3547,7 @@
           setStatus(`${label} ${decodeURIComponent(serviceName)} falhou: ` + e.message, 'error');
         }
         hideProgress();
-        refreshDash();
-        // se Ambientes visível, ensure re-render também após refreshDash
-        try {
-          if (!document.getElementById('environments').classList.contains('hidden')) {
-            renderEnvironments();
-          }
-        } catch {}
+        await refreshStates();
       }
 
       /* ---------- Ações em massa (todos os serviços) ---------- */
@@ -3583,8 +3620,7 @@
           : `${label} concluído: ${total} serviço(s).`;
         setStatus(msg, failed ? 'error' : 'ok');
         hideProgress();
-        renderEnvironments();
-        refreshDash();
+        await refreshStates();
         document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
       }
 
@@ -3869,6 +3905,7 @@
           await refreshExclusiveStatus();
           if ($('path').value.trim()) await scan({ silent: true });
           else renderEnvironments();
+          await refreshStates();
         }
       }
       async function releaseExclusive() {
@@ -3909,6 +3946,7 @@
           await refreshExclusiveStatus();
           if ($('path').value.trim()) await scan({ silent: true });
           else renderEnvironments();
+          await refreshStates();
         }
       }
 
@@ -4672,12 +4710,16 @@
          } else { step++; }
 
            try { fillRpoEnvSelect(); } catch {}
+           // Descoberta completa automática após salvar: reaproveita o fluxo
+           // scanAll (progresso + toast final com N ambientes). O toast de
+           // conclusão do scanAll substitui o "Pastas salvas" (sem toast duplo).
+           let runPostSaveScan = false;
            if (attempted === 0) {
-             setStatus('Nada a salvar: preencha pelo menos uma pasta.', 'warn');
-             await showSaveResult({ title: 'Nada a salvar', body: 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.', detail: '', variant: 'neutral' });
-           } else if (succeeded === attempted) {
-             setStatus('Pastas salvas com sucesso.', 'ok');
-           } else if (details.length) {
+              setStatus('Nada a salvar: preencha pelo menos uma pasta.', 'warn');
+              await showSaveResult({ title: 'Nada a salvar', body: 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.', detail: '', variant: 'neutral' });
+            } else if (succeeded === attempted) {
+              runPostSaveScan = true;
+            } else if (details.length) {
              const detailText = details.map(d => {
                if (d.includes('falha') || d.includes('erro') || d.includes('não encontrado')) return '✗ ' + d;
                return '• ' + d;
@@ -4689,9 +4731,11 @@
              const variant = succeeded > 0 ? 'warn' : 'error';
              setStatus(body, variant === 'warn' ? 'warn' : 'error');
              await showSaveResult({ title, body, detail: detailText, variant });
+             if (succeeded > 0) runPostSaveScan = true;
            } else {
-             setStatus('Pastas salvas com sucesso.', 'ok');
+             runPostSaveScan = true;
            }
+           if (runPostSaveScan) await scanAll();
          } catch (e) {
            setStatus('Erro ao salvar pastas: ' + (e.message || String(e)), 'error');
            try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as pastas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
@@ -7022,6 +7066,17 @@
             try { history.replaceState(null, '', '#dashboard'); } catch {}
           }
         } catch {}
+        // Assistente de configuração: abre sozinho no primeiro acesso
+        // (settings sem a flag setup.wizardDone). Fechado nesta sessão não reabre.
+        try {
+          const wRes = await fetch('/api/settings');
+          const wData = await wRes.json().catch(() => ({}));
+          if (!wData || !wData[WIZARD_KEY]) {
+            let wClosed = false;
+            try { wClosed = sessionStorage.getItem('paca.wizardClosed') === '1'; } catch {}
+            if (!wClosed) startWizard();
+          }
+        } catch { /* sem settings: segue sem assistente */ }
       }
 
       initTheme();
@@ -7197,15 +7252,9 @@
        const legacyTss = $('scan-tss-btn'); if (legacyTss) legacyTss.addEventListener('click', () => void scanSpecial('tss'));
        $('path').addEventListener('keydown', (e) => e.key === 'Enter' && scan());
 
-      /* ---------- Ambientes ---------- */
-      $('refresh-btn').addEventListener('click', () => {
-        if ($('path').value.trim()) scan();
-      });
-      $('scan-all-btn').addEventListener('click', () => void scanAll());
-      $('dash-refresh').addEventListener('click', () => {
-        if ($('path').value.trim()) scan();
-      });
-      $('dash-scan').addEventListener('click', () => void scanAll());
+      /* ---------- Ambientes (sem botões manuais de varredura/refresh:
+         descoberta roda sozinha após Salvar em Configurações; estados
+         atualizam sozinhos após cada ação) ---------- */
       $('exec-refresh').addEventListener('click', () => { void loadExecMetrics(); void loadExecSystem(); });
       
       document.querySelectorAll('.bulk-svc[data-bulk]').forEach((btn) => {
@@ -7745,6 +7794,100 @@
         const btn = e.target.closest('[data-rpo-rollback]');
         if (btn) void rpoRollback(btn.dataset.rpoRollback);
       });
+
+      /* ---------- Assistente de configuração (passo a passo) ----------
+         Guia sobre a página Configurações, seção por seção; cada avanço
+         salva a etapa reaproveitando os saves existentes (sem duplicar
+         inputs nem lógica). Flag `setup.wizardDone` em settings via
+         GET/POST /api/settings existente (sem backend novo): sem flag =
+         abre sozinho no primeiro acesso. POST é config.manage (só admin);
+         403 de operator cai no wrapper global padrão. */
+      const WIZARD_KEY = 'setup.wizardDone';
+      const WIZARD_STEPS = [
+        { id: 'pastas', sections: ['cfg-pastas'], title: 'Passo 1 de 6 — Pastas do ambiente', desc: 'Informe a pasta bin do Protheus e, se houver, DBAccess, License, TSS e Includes. Ao continuar, o PACA salva e roda a descoberta completa sozinho.', next: 'Salvar e continuar', save: () => savePastasUnificado() },
+        { id: 'compila', sections: ['cfg-pipeline'], title: 'Passo 2 de 6 — Compilação', desc: 'Escolha o AppServer de compilação e marque os RPOs de produção que serão atualizados (e qual é o Principal, com histórico para rollback).', next: 'Salvar e continuar', save: () => savePipeline() },
+        { id: 'conexao', sections: ['cfg-conexao'], title: 'Passo 3 de 6 — Conexão Protheus', desc: 'Usuário e senha usados pelo TDS-CLI para validar e aplicar. Servidor fixo em localhost, porta lida do appserver.ini do compila.', next: 'Salvar e continuar', save: () => saveConexao() },
+        { id: 'ferramentas', sections: ['cfg-ferramentas'], title: 'Passo 4 de 6 — Ferramentas', desc: 'Caminho do advpls (TDS-CLI). Vazio usa o embarcado; Detectar procura na extensão TDS e na pasta TOTVS.', next: 'Salvar e continuar', save: () => saveFerramentas() },
+        { id: 'ajustes', sections: ['cfg-retencao', 'cfg-exclusivo'], title: 'Passo 5 de 6 — Ajustes finais', desc: 'Quantas versões de RPO manter para rollback e qual serviço fica no ar quando o modo exclusivo é ativado.', next: 'Salvar e continuar', save: async () => { await saveRetencao(); await saveExclusivo(); } },
+        { id: 'fim', sections: [], title: 'Passo 6 de 6 — Tudo pronto', desc: 'Ao concluir, a descoberta completa roda e o painel mostra quantos ambientes foram encontrados.', next: 'Concluir', save: null },
+      ];
+      let wizardIndex = -1;
+      function wizardOpen() { return wizardIndex >= 0; }
+      function startWizard(step) {
+        wizardIndex = (typeof step === 'number' && step >= 0 && step < WIZARD_STEPS.length) ? step : 0;
+        try { goTo('config'); } catch {}
+        $('wizard-bar').classList.remove('hidden');
+        document.body.classList.add('wizard-open');
+        paintWizard();
+      }
+      function closeWizard() {
+        wizardIndex = -1;
+        const bar = $('wizard-bar');
+        if (bar) bar.classList.add('hidden');
+        document.body.classList.remove('wizard-open');
+        document.querySelectorAll('.config-section.wizard-active').forEach((el) => el.classList.remove('wizard-active'));
+        try { sessionStorage.setItem('paca.wizardClosed', '1'); } catch {}
+      }
+      function paintWizard() {
+        if (!wizardOpen()) return;
+        const step = WIZARD_STEPS[wizardIndex];
+        const last = wizardIndex === WIZARD_STEPS.length - 1;
+        document.querySelectorAll('.config-section.wizard-active').forEach((el) => el.classList.remove('wizard-active'));
+        const dots = $('wizard-steps');
+        if (dots) dots.innerHTML = WIZARD_STEPS.map((s, i) => '<span class="wz-dot' + (i === wizardIndex ? ' on' : i < wizardIndex ? ' done' : '') + '"></span>').join('');
+        const titleEl = $('wizard-title');
+        titleEl.textContent = step.title;
+        $('wizard-desc').textContent = step.desc;
+        $('wizard-back').disabled = wizardIndex === 0;
+        $('wizard-next').textContent = canPerm('operate') ? step.next : (last ? 'Fechar' : 'Continuar');
+        $('wizard-skip').classList.toggle('hidden', last);
+        let first = null;
+        for (const id of step.sections) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.classList.add('wizard-active');
+          if (!first) first = el;
+        }
+        if (first) { try { first.scrollIntoView({ block: 'center' }); } catch {} }
+        try { titleEl.focus({ preventScroll: true }); } catch { try { titleEl.focus(); } catch {} }
+      }
+      async function wizardNext() {
+        if (!wizardOpen()) return;
+        const step = WIZARD_STEPS[wizardIndex];
+        const last = wizardIndex === WIZARD_STEPS.length - 1;
+        if (!canPerm('operate')) {
+          // viewer: só vê — avança sem salvar; no fim, fecha localmente.
+          if (last) closeWizard();
+          else { wizardIndex++; paintWizard(); }
+          return;
+        }
+        if (step.save) { try { await step.save(); } catch {} }
+        if (last) { await finishWizard(); return; }
+        wizardIndex++;
+        paintWizard();
+      }
+      async function markWizardDone() {
+        try {
+          const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: WIZARD_KEY, value: '1' }) });
+          return !!res.ok;
+        } catch { return false; }
+      }
+      async function finishWizard() {
+        await markWizardDone();
+        closeWizard();
+        await scanAll();
+        try { goTo('dashboard'); } catch {}
+      }
+      async function skipWizard() {
+        await markWizardDone();
+        closeWizard();
+        setStatus('Assistente de configuração pulado. Reabra quando quiser pelo menu Assistente.', '');
+      }
+      $('nav-wizard').addEventListener('click', () => startWizard());
+      $('wizard-back').addEventListener('click', () => { if (wizardIndex > 0) { wizardIndex--; paintWizard(); } });
+      $('wizard-next').addEventListener('click', () => void wizardNext());
+      $('wizard-skip').addEventListener('click', () => void skipWizard());
+      $('wizard-close').addEventListener('click', () => closeWizard());
 
       /* ---------- Auth FASE B: bindings ---------- */
       $('auth-login-form').addEventListener('submit', (e) => {
