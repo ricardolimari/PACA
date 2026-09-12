@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
 import {
+  AUDIT_RETENTION_DEFAULT_DAYS,
   AuditLogService,
   auditRowsToCsv,
   clampAuditLimit,
+  sanitizeAuditRetentionDays,
 } from './audit-log.service';
 import type { DatabaseService } from './database.service';
 
@@ -156,5 +158,40 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     ]);
     const lines = csv.split('\r\n');
     expect(lines[1]).toBe('2;2026-09-10T10:00:00.000Z;ana;patch.apply;ENV1;success;');
+  });
+
+  it('sanitizeAuditRetentionDays: inteiro, mín. 1, inválido cai no default 90', () => {
+    expect(sanitizeAuditRetentionDays(30)).toBe(30);
+    expect(sanitizeAuditRetentionDays('45')).toBe(45);
+    expect(sanitizeAuditRetentionDays(30.9)).toBe(30);
+    // Piso de segurança: nunca 0 (nunca apaga tudo).
+    expect(sanitizeAuditRetentionDays(0)).toBe(1);
+    expect(sanitizeAuditRetentionDays(-5)).toBe(1);
+    expect(sanitizeAuditRetentionDays('abc')).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
+    expect(sanitizeAuditRetentionDays('')).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
+    expect(sanitizeAuditRetentionDays(undefined)).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
+    expect(sanitizeAuditRetentionDays(99999)).toBe(3650);
+  });
+
+  it('purgeOlderThanDays apaga só o mais antigo que N dias', () => {
+    const { service, insert } = makeService();
+    const now = Date.now();
+    const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+    const day = 24 * 60 * 60 * 1000;
+    insert(iso(100 * day), 'a', 'antigo1', null, 'success', null);
+    insert(iso(100 * day), 'a', 'antigo2', null, 'success', null);
+    insert(iso(10 * day), 'a', 'recente', null, 'success', null);
+    const removed = service.purgeOlderThanDays(90);
+    expect(removed).toBe(2);
+    const rest = service.list();
+    expect(rest.map((r) => r.action)).toEqual(['recente']);
+  });
+
+  it('purgeOlderThanDays com 0 dias usa o piso de 1 dia (nunca apaga tudo)', () => {
+    const { service } = makeService();
+    service.record({ actor: 'a', action: 'agora', result: 'success' });
+    const removed = service.purgeOlderThanDays(0);
+    expect(removed).toBe(0);
+    expect(service.list()).toHaveLength(1);
   });
 });

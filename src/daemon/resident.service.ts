@@ -1,5 +1,11 @@
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
-import { AuditLogService, ScheduleRepository } from '../persistence';
+import {
+  AUDIT_RETENTION_DEFAULT_DAYS,
+  AUDIT_RETENTION_SETTING_KEY,
+  AuditLogService,
+  ScheduleRepository,
+  SettingsRepository,
+} from '../persistence';
 import { ScService } from '../protheus/sc.service';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
@@ -9,11 +15,14 @@ import { DictionaryService } from '../protheus/dictionary.service';
 export class ResidentService implements OnApplicationShutdown {
   private readonly logger = new Logger(ResidentService.name);
   private timer: NodeJS.Timeout | undefined;
+  private auditPurgeTimer: NodeJS.Timeout | undefined;
   private readonly tickMs = 30_000;
+  private readonly auditPurgeMs = 24 * 60 * 60 * 1000;
 
   constructor(
     private readonly schedules: ScheduleRepository,
     private readonly audit: AuditLogService,
+    private readonly settings: SettingsRepository,
     private readonly sc: ScService,
     private readonly patch: PatchService,
     private readonly rpo: RpoDeployService,
@@ -26,6 +35,29 @@ export class ResidentService implements OnApplicationShutdown {
     this.timer = setInterval(() => {
       void this.tick();
     }, this.tickMs);
+    // Purge da auditoria: no boot + a cada 24h (retenção configurável,
+    // default 90 dias; mín. 1 dia — nunca apaga tudo).
+    this.purgeAudit();
+    this.auditPurgeTimer = setInterval(() => {
+      this.purgeAudit();
+    }, this.auditPurgeMs);
+  }
+
+  /** Apaga da auditoria o que for mais antigo que a retenção configurada. */
+  purgeAudit(): void {
+    try {
+      const raw = this.settings.get(AUDIT_RETENTION_SETTING_KEY);
+      const days =
+        raw === null || raw.trim() === ''
+          ? AUDIT_RETENTION_DEFAULT_DAYS
+          : raw;
+      const removed = this.audit.purgeOlderThanDays(days);
+      this.logger.log(
+        `Purge da auditoria: ${removed} registro(s) removido(s) (retidos ${raw === null || raw.trim() === '' ? AUDIT_RETENTION_DEFAULT_DAYS : raw} dia(s)).`,
+      );
+    } catch (error) {
+      this.logger.warn(`Falha no purge da auditoria: ${String(error)}`);
+    }
   }
 
   private async tick(): Promise<void> {
@@ -230,6 +262,9 @@ export class ResidentService implements OnApplicationShutdown {
   onApplicationShutdown(): void {
     if (this.timer) {
       clearInterval(this.timer);
+    }
+    if (this.auditPurgeTimer) {
+      clearInterval(this.auditPurgeTimer);
     }
     this.logger.log('Serviço residente parado.');
   }

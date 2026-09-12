@@ -31,6 +31,31 @@ export const AUDIT_LIST_DEFAULT_LIMIT = 100;
 export const AUDIT_LIST_MAX_LIMIT = 1000;
 export const AUDIT_EXPORT_MAX_LIMIT = 5000;
 
+/** Retenção padrão da auditoria (dias) quando nada está configurado. */
+export const AUDIT_RETENTION_DEFAULT_DAYS = 90;
+/** Chave em `settings` para a retenção configurada da auditoria (dias). */
+export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
+/** Piso de segurança: nunca apaga com menos de 1 dia (nunca apaga tudo). */
+export const AUDIT_RETENTION_MIN_DAYS = 1;
+/** Teto de sanidade para o purge (evita valor absurdo manter lixo eterno). */
+export const AUDIT_RETENTION_MAX_DAYS = 3650;
+
+/**
+ * Sanitiza o nº de dias de retenção: inteiro, mín. 1 (nunca apaga tudo),
+ * máx. 3650; inválido/vazio cai no default de 90 dias.
+ */
+export function sanitizeAuditRetentionDays(raw: unknown): number {
+  if (raw === null || raw === undefined) return AUDIT_RETENTION_DEFAULT_DAYS;
+  if (typeof raw === 'string' && raw.trim() === '')
+    return AUDIT_RETENTION_DEFAULT_DAYS;
+  const n = typeof raw === 'string' ? Number(raw.trim()) : Number(raw);
+  if (!Number.isFinite(n)) return AUDIT_RETENTION_DEFAULT_DAYS;
+  return Math.min(
+    AUDIT_RETENTION_MAX_DAYS,
+    Math.max(AUDIT_RETENTION_MIN_DAYS, Math.floor(n)),
+  );
+}
+
 /** Escapa um campo para CSV com `;` (aspas duplas quando há `;`, `"` ou quebra). */
 export function escapeAuditCsvField(value: unknown): string {
   const text =
@@ -164,6 +189,22 @@ export class AuditLogService {
 
   list(limit = 200): Array<Record<string, unknown>> {
     return this.listFiltered({ limit }).rows;
+  }
+
+  /**
+   * Apaga registros mais antigos que `days` dias (comparação sobre
+   * `timestamp` ISO). O nº de dias é sanitizado (mín. 1 — nunca apaga
+   * tudo). Retorna quantas linhas foram removidas.
+   */
+  purgeOlderThanDays(days: unknown): number {
+    const safeDays = sanitizeAuditRetentionDays(days);
+    const cutoff = new Date(
+      Date.now() - safeDays * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    const result = this.db.instance
+      .prepare(`DELETE FROM audit_log WHERE timestamp < ?`)
+      .run(cutoff);
+    return Number(result.changes ?? 0);
   }
 
   /**

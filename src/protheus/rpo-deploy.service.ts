@@ -4492,6 +4492,7 @@ export class RpoDeployService {
           distinctPaths: distinctFolders.length,
           newFolders: newFolders.length,
           inis: inis.length,
+          restart,
           restartPending: !restart,
           buildKillUsers: manifest.buildKillUsers,
           connectionsKilled: manifest.connectionsKilled,
