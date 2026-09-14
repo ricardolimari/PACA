@@ -82,35 +82,71 @@ export const PG_CLIENT_TOOLS_MISSING_ERROR =
 /** Ferramentas cliente Postgres usadas pelo PACA (embarcadas no instalador). */
 export type PgClientTool = 'psql' | 'pg_dump' | 'pg_restore';
 
+/** Majors Postgres homologados no PACA (embarcados no instalador). */
+export const SUPPORTED_PG_MAJORS = [15, 16, 17] as const;
+export type SupportedPgMajor = (typeof SUPPORTED_PG_MAJORS)[number];
+
 /**
- * Caminho absoluto onde o binário embarcado deveria estar
- * (`app/bin/pgsql/<tool>.exe`) — puro, sem checar o disco (para specs
- * criarem/removerem o dummy como no spec do advpls embarcado).
+ * Erro amigável (PT-BR) quando o major do servidor não é homologado.
+ * Formato exigido: "Versão do servidor PostgreSQL (X) não homologada
+ * no PACA (suportados: 15, 16, 17)."
  */
-export function pgBinInstallPath(tool: PgClientTool): string {
+export function pgUnsupportedServerMajorError(serverMajor: number): string {
+  return (
+    `Versão do servidor PostgreSQL (${serverMajor}) não homologada no PACA ` +
+    `(suportados: ${SUPPORTED_PG_MAJORS.join(', ')}).`
+  );
+}
+
+/**
+ * Caminho absoluto onde o binário embarcado deveria estar.
+ * Sem major: legado (`app/bin/pgsql/<tool>.exe`) — puro, sem checar o
+ * disco (para specs criarem/removerem o dummy como no spec do advpls
+ * embarcado). Com major: versionado
+ * (`app/bin/pgsql/<major>/<tool>.exe`).
+ */
+export function pgBinInstallPath(tool: PgClientTool, major?: number): string {
   const exe = process.platform === 'win32' ? `${tool}.exe` : tool;
+  if (major !== undefined && major !== null) {
+    return join(__dirname, '..', '..', 'bin', 'pgsql', String(major), exe);
+  }
   return join(__dirname, '..', '..', 'bin', 'pgsql', exe);
 }
 
 /**
- * Caminho absoluto do binário embarcado (`app/bin/pgsql/<tool>.exe`) —
- * mesmo padrão do advpls embarcado (`RpoDeployService`: a partir do
- * `__dirname` em `dist/protheus`, `join(__dirname, '..', '..', 'bin', ...)`
- * sobe até `app/`). Retorna null quando o embarque não existe (ex.: dev sem
- * os binários extraídos).
+ * Caminho absoluto do binário embarcado — mesmo padrão do advpls
+ * embarcado (`RpoDeployService`: a partir do `__dirname` em
+ * `dist/protheus`, `join(__dirname, '..', '..', 'bin', ...)` sobe até
+ * `app/`). Sem major: legado (`app/bin/pgsql/<tool>.exe`); com major:
+ * versionado (`app/bin/pgsql/<major>/<tool>.exe`). Retorna null quando
+ * o embarque não existe (ex.: dev sem os binários extraídos).
  */
-export function pgBinEmbeddedPath(tool: PgClientTool): string | null {
-  const full = pgBinInstallPath(tool);
+export function pgBinEmbeddedPath(
+  tool: PgClientTool,
+  major?: number,
+): string | null {
+  const full = pgBinInstallPath(tool, major);
   return existsSync(full) ? full : null;
 }
 
 /**
  * Binário efetivo: o embarcado tem precedência (determinismo — é a versão
  * que o PACA testou e distribui) e o PATH do sistema é fallback. Nunca
- * tenta baixar/instalar nada.
+ * tenta baixar/instalar nada. Com major: embarcado desse major; sem
+ * major: legado, senão o embarcado versionado mais novo disponível,
+ * senão o nome puro (PATH).
  */
-export function resolvePgBin(tool: PgClientTool): string {
-  return pgBinEmbeddedPath(tool) ?? tool;
+export function resolvePgBin(tool: PgClientTool, major?: number): string {
+  if (major !== undefined && major !== null) {
+    return pgBinEmbeddedPath(tool, major) ?? tool;
+  }
+  return (
+    pgBinEmbeddedPath(tool) ??
+    pgBinEmbeddedPath(tool, 17) ??
+    pgBinEmbeddedPath(tool, 16) ??
+    pgBinEmbeddedPath(tool, 15) ??
+    tool
+  );
 }
 
 /**
@@ -355,28 +391,37 @@ export class PgCloneService implements OnModuleInit {
   constructor(private readonly audit: AuditLogService) {}
 
   /**
-   * Boot: testa `--version` no pg_dump embarcado (log) para provar que o
-   * embarque viajou no instalador. Nunca falha o boot — sem embarcado, cai
-   * no PATH do sistema; o erro amigável só aparece se ambos faltarem
-   * (em `ensureClientTools`, na hora de usar).
+   * Boot: testa `--version` nos pg_dump embarcados (log) para provar que o
+   * embarque viajou no instalador (um por major homologado + legado).
+   * Nunca falha o boot — sem embarcado, cai no PATH do sistema; o erro
+   * amigável só aparece se ambos faltarem (em `ensureClientTools`, na
+   * hora de usar).
    */
   async onModuleInit(): Promise<void> {
-    const embedded = pgBinEmbeddedPath('pg_dump');
-    if (!embedded) {
+    const candidates: string[] = [];
+    for (const major of SUPPORTED_PG_MAJORS) {
+      const embedded = pgBinEmbeddedPath('pg_dump', major);
+      if (embedded) candidates.push(embedded);
+    }
+    const legacy = pgBinEmbeddedPath('pg_dump');
+    if (legacy && !candidates.includes(legacy)) candidates.push(legacy);
+    if (candidates.length === 0) {
       this.logger.log(
         'Postgres embarcado ausente em app/bin/pgsql — usando o PATH do sistema (fallback).',
       );
       return;
     }
-    try {
-      const { stdout } = await this.runner(embedded, ['--version'], {
-        timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
-      });
-      this.logger.log(`Postgres embarcado OK: ${stdout.trim()} (${embedded}).`);
-    } catch (err) {
-      this.logger.warn(
-        `Postgres embarcado falhou (${embedded}): ${safeMessage(err, null)} — usando o PATH do sistema (fallback).`,
-      );
+    for (const embedded of candidates) {
+      try {
+        const { stdout } = await this.runner(embedded, ['--version'], {
+          timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
+        });
+        this.logger.log(`Postgres embarcado OK: ${stdout.trim()} (${embedded}).`);
+      } catch (err) {
+        this.logger.warn(
+          `Postgres embarcado falhou (${embedded}): ${safeMessage(err, null)} — usando o PATH do sistema (fallback).`,
+        );
+      }
     }
   }
 
@@ -730,28 +775,43 @@ export class PgCloneService implements OnModuleInit {
 
   /**
    * Binário compatível com o major do servidor para uma ferramenta
-   * (`psql`/`pg_dump`/`pg_restore`): se o major do embarcado é o do
-   * servidor, usa o embarcado; senão procura o binário do major do
-   * servidor na instalação oficial (`C:\Program Files\PostgreSQL\<major>\bin`)
-   * e no PATH, usando o primeiro cujo `--version` tenha o major igual.
-   * Sem alternativa compatível, segue com o embarcado (fallback) — quem
-   * chama (`ensureCompatibleBins`) transforma o mismatch inevitável no
-   * erro amigável. Nunca baixa/instala nada.
+   * (`psql`/`pg_dump`/`pg_restore`): se o major não é homologado
+   * ({15, 16, 17}), lança o erro amigável de versão não homologada. Se o
+   * embarcado desse major existe (`app/bin/pgsql/<major>/<tool>.exe`),
+   * usa ele com determinismo total (sem nem sondar alternativas). Senão
+   * procura o binário do major do servidor na instalação oficial
+   * (`C:\Program Files\PostgreSQL\<major>\bin`) e no PATH, usando o
+   * primeiro cujo `--version` tenha o major igual. Sem alternativa
+   * compatível, segue com o embarcado (fallback) — quem chama
+   * (`ensureCompatibleBins`) transforma o mismatch inevitável no erro
+   * amigável. Nunca baixa/instala nada.
    */
   async resolveCompatiblePgBin(
     tool: PgClientTool,
     serverMajor: number,
   ): Promise<string> {
-    const embedded = pgBinEmbeddedPath(tool);
-    if (embedded) {
+    if (
+      !Number.isInteger(serverMajor) ||
+      !(SUPPORTED_PG_MAJORS as readonly number[]).includes(serverMajor)
+    ) {
+      throw new Error(pgUnsupportedServerMajorError(serverMajor));
+    }
+    const embeddedVersioned = pgBinEmbeddedPath(tool, serverMajor);
+    if (embeddedVersioned) return embeddedVersioned;
+    // Compat legada (instalador antigo com layout plano
+    // `app/bin/pgsql/<tool>.exe`): usa se o major coincidir.
+    const legacyEmbedded = pgBinEmbeddedPath(tool);
+    if (legacyEmbedded) {
       try {
-        if ((await this.getToolMajor(embedded)) === serverMajor) return embedded;
+        if ((await this.getToolMajor(legacyEmbedded)) === serverMajor) {
+          return legacyEmbedded;
+        }
       } catch {
-        /* embarcado ilegível: tenta as alternativas */
+        /* legado ilegível: tenta as alternativas */
       }
     }
     const versioned = this.versionedBinPath(tool, serverMajor);
-    if (versioned !== embedded && this.fileExists(versioned)) {
+    if (versioned !== embeddedVersioned && this.fileExists(versioned)) {
       try {
         if ((await this.getToolMajor(versioned)) === serverMajor) return versioned;
       } catch {
@@ -763,7 +823,7 @@ export class PgCloneService implements OnModuleInit {
     } catch {
       /* PATH sem a ferramenta: cai no fallback abaixo */
     }
-    return embedded ?? tool;
+    return embeddedVersioned ?? legacyEmbedded ?? tool;
   }
 
   /**
@@ -852,6 +912,7 @@ function isFriendlyPgError(err: unknown): boolean {
   return (
     err.message === PG_CLIENT_TOOLS_MISSING_ERROR ||
     err.message.startsWith('Binários cliente Postgres incompatíveis com o servidor') ||
+    err.message.startsWith('Versão do servidor PostgreSQL (') ||
     err.message.startsWith('Falha ao detectar a versão do servidor Postgres') ||
     err.message.startsWith('Falha ao verificar "')
   );

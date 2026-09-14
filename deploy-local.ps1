@@ -248,17 +248,19 @@ if (Test-Path $binSrc) {
   $rcBin = $LASTEXITCODE
   if ($rcBin -ge 8) { throw "robocopy bin falhou com código $rcBin" }
   Write-Host "[5b/6] bin sincronizado (robocopy /MIR código $rcBin)" -ForegroundColor Green
-  $pgDump = Join-Path $binDst "pgsql\pg_dump.exe"
-  if (Test-Path $pgDump) {
-    try {
-      $pgVer = & $pgDump --version 2>&1 | Out-String
-      if ($LASTEXITCODE -ne 0) { throw "pg_dump embarcado falhou (exit $LASTEXITCODE): $pgVer" }
-      Write-Host "  OK: pg_dump embarcado ($($pgVer.Trim()))" -ForegroundColor Green
-    } catch {
-      Write-Host "  AVISO: pg_dump embarcado não executou: $($_.Exception.Message)" -ForegroundColor Yellow
+  foreach ($pgMajor in @('15', '16', '17')) {
+    $pgDump = Join-Path $binDst "pgsql\$pgMajor\pg_dump.exe"
+    if (Test-Path $pgDump) {
+      try {
+        $pgVer = & $pgDump --version 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "pg_dump embarcado $pgMajor falhou (exit $LASTEXITCODE): $pgVer" }
+        Write-Host "  OK: pg_dump embarcado $pgMajor ($($pgVer.Trim()))" -ForegroundColor Green
+      } catch {
+        Write-Host "  AVISO: pg_dump embarcado $pgMajor não executou: $($_.Exception.Message)" -ForegroundColor Yellow
+      }
+    } else {
+      Write-Host "  AVISO: pgsql\$pgMajor\pg_dump.exe ausente na fonte, pulando verificação." -ForegroundColor Yellow
     }
-  } else {
-    Write-Host "  AVISO: pgsql/pg_dump.exe ausente na fonte, pulando verificação." -ForegroundColor Yellow
   }
 } else {
   Write-Host "  Aviso: $binSrc não existe, pulando sincronização de binários." -ForegroundColor Yellow

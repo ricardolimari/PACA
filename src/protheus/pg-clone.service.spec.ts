@@ -13,10 +13,12 @@ import {
   pgBinInstallPath,
   pgMajorMismatchError,
   pgServerVersionedPath,
+  pgUnsupportedServerMajorError,
   PG_CLIENT_TOOLS_MISSING_ERROR,
   PG_CLONE_COMMAND_TIMEOUT_MS,
   PgCloneService,
   resolvePgBin,
+  SUPPORTED_PG_MAJORS,
   type PgCloneCreds,
   type PgCloneRunResult,
 } from './pg-clone.service';
@@ -116,6 +118,22 @@ function removeEmbeddedDummies(created: string[]): void {
   } catch {
     /* melhor esforço */
   }
+}
+
+/** Cria dummies versionados (`app/bin/pgsql/<major>/<tool>.exe`). */
+function createEmbeddedDummiesForMajor(major: number): string[] {
+  const tools = ['pg_dump', 'pg_restore', 'psql'] as const;
+  const created: string[] = [];
+  for (const tool of tools) {
+    const full = pgBinInstallPath(
+      tool as 'pg_dump' | 'pg_restore' | 'psql',
+      major,
+    );
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, 'dummy');
+    created.push(full);
+  }
+  return created;
 }
 
 describe('PgCloneService', () => {
@@ -670,6 +688,113 @@ describe('PgCloneService', () => {
       } finally {
         removeEmbeddedDummies(created);
       }
+    });
+  });
+
+  describe('embarcado versionado 15/16/17 (seleção por major)', () => {
+    it('SUPPORTED_PG_MAJORS é [15, 16, 17]', () => {
+      expect([...SUPPORTED_PG_MAJORS]).toEqual([15, 16, 17]);
+    });
+
+    it.each([15, 16, 17])(
+      'pgBinEmbeddedPath(tool, %i) aponta pgsql/<major>/<tool>.exe',
+      (major) => {
+        const created = createEmbeddedDummiesForMajor(major);
+        try {
+          for (const tool of ['pg_dump', 'pg_restore', 'psql'] as const) {
+            const expected = pgBinInstallPath(tool, major);
+            expect(pgBinEmbeddedPath(tool, major)).toBe(expected);
+            expect(expected).toContain(String(major));
+          }
+          expect(resolvePgBin('pg_dump', major)).toBe(created[0]);
+        } finally {
+          removeEmbeddedDummies(created);
+        }
+        expect(pgBinEmbeddedPath('pg_dump', major)).toBeNull();
+      },
+    );
+
+    it.each([15, 16, 17])(
+      'resolveCompatiblePgBin usa o embarcado do major %i com determinismo total (sem sondar PATH)',
+      async (major) => {
+        const created = createEmbeddedDummiesForMajor(major);
+        try {
+          const { runner } = makeFake({ defaultToolVersion: '99.0' });
+          service.runner = runner;
+          (runner as jest.Mock).mockClear();
+          for (const tool of ['pg_dump', 'pg_restore', 'psql'] as const) {
+            const bin = await service.resolveCompatiblePgBin(tool, major);
+            const expected = pgBinInstallPath(tool, major);
+            expect(bin).toBe(expected);
+          }
+          // Determinismo: nenhum --version foi sondado (retorno direto).
+          expect(runner).not.toHaveBeenCalled();
+          expect(created).toHaveLength(3);
+        } finally {
+          removeEmbeddedDummies(created);
+        }
+      },
+    );
+
+    it('fallback para o PATH quando o embarcado do major não existe', async () => {
+      expect(pgBinEmbeddedPath('pg_dump', 16)).toBeNull();
+      expect(pgBinEmbeddedPath('pg_dump')).toBeNull();
+      const { runner } = makeFake({
+        toolVersions: { pg_dump: '16.9', pg_restore: '16.9', psql: '16.9' },
+      });
+      service.runner = runner;
+      expect(await service.resolveCompatiblePgBin('pg_dump', 16)).toBe(
+        'pg_dump',
+      );
+      expect(await service.resolveCompatiblePgBin('pg_restore', 16)).toBe(
+        'pg_restore',
+      );
+      expect(await service.resolveCompatiblePgBin('psql', 16)).toBe('psql');
+    });
+
+    it('fallback para C:\\Program Files do major quando embarcado ausente', async () => {
+      const fake16 = join(base, 'pgsql16', 'pg_dump.exe');
+      mkdirSync(dirname(fake16), { recursive: true });
+      writeFileSync(fake16, 'dummy');
+      service.versionedBinPath = () => fake16;
+      service.fileExists = (resolved) => resolved === fake16;
+      const { runner } = makeFake({
+        toolVersions: { [fake16]: '16.9', pg_dump: '17.11' },
+      });
+      service.runner = runner;
+      expect(pgBinEmbeddedPath('pg_dump', 16)).toBeNull();
+      const bin = await service.resolveCompatiblePgBin('pg_dump', 16);
+      expect(bin).toBe(fake16);
+    });
+
+    it.each([14, 18, 13, 99])(
+      'major não homologado (%i) vira erro amigável exato',
+      async (major) => {
+        const expected = `Versão do servidor PostgreSQL (${major}) não homologada no PACA (suportados: 15, 16, 17).`;
+        expect(pgUnsupportedServerMajorError(major)).toBe(expected);
+        await expect(
+          service.resolveCompatiblePgBin('pg_dump', major),
+        ).rejects.toThrow(expected);
+        await expect(
+          service.ensureCompatibleBins(major, ['pg_dump']),
+        ).rejects.toThrow(expected);
+      },
+    );
+
+    it('clone com servidor não homologado retorna o erro amigável (sem vazar senha)', async () => {
+      const { runner } = makeFake({ serverVersionNum: '140024\n' });
+      service.runner = runner;
+      const result = await service.clone({
+        sourceDb: 'orig',
+        destDb: 'replica',
+        creds: CREDS,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error ?? '').toBe(
+        'Versão do servidor PostgreSQL (14) não homologada no PACA (suportados: 15, 16, 17).',
+      );
+      expect(result.error ?? '').not.toContain(SECRET);
+      expect(JSON.stringify(audit.record.mock.calls)).not.toContain(SECRET);
     });
   });
 });
