@@ -7,8 +7,12 @@ import {
   buildPgRestoreArgs,
   buildPsqlExecArgs,
   escapePgIdent,
+  parsePgServerMajorVersion,
+  parsePgToolMajorVersion,
   pgBinEmbeddedPath,
   pgBinInstallPath,
+  pgMajorMismatchError,
+  pgServerVersionedPath,
   PG_CLIENT_TOOLS_MISSING_ERROR,
   PG_CLONE_COMMAND_TIMEOUT_MS,
   PgCloneService,
@@ -42,9 +46,16 @@ function makeFake(
     failOnArgs: RegExp;
     failMessage: string;
     missingBin: string;
+    /** Saída de `SHOW server_version_num` (default: PG17). */
+    serverVersionNum: string;
+    /** Saída de `--version` por bin exato (só o número, ex.: '16.9'). */
+    toolVersions: Record<string, string>;
+    /** Número de versão default para `--version` (default: '17.11'). */
+    defaultToolVersion: string;
   }>,
 ) {
   const seen: SeenCall[] = [];
+  const versionDefault = behavior?.defaultToolVersion ?? '17.11';
   const runner = jest.fn(
     async (
       bin: string,
@@ -52,18 +63,29 @@ function makeFake(
       opts?: { env?: NodeJS.ProcessEnv },
     ): Promise<PgCloneRunResult> => {
       seen.push({ bin, args, env: opts?.env });
-      if (behavior?.missingBin === bin && args.includes('--version')) {
+      if (behavior?.missingBin === bin) {
         const err = new Error(`spawn ${bin} ENOENT`) as Error & {
           code: string;
         };
         err.code = 'ENOENT';
         throw err;
       }
+      // failBin vale para a operação real, nunca para sondagem --version
+      // (a resolução precisa enxergar a versão mesmo no teste de vazamento).
       if (
         behavior?.failBin === bin &&
+        !args.includes('--version') &&
         (!behavior.failOnArgs || behavior.failOnArgs.test(args.join(' ')))
       ) {
         throw new Error(behavior.failMessage ?? 'falha simulada');
+      }
+      if (args.join(' ').includes('server_version_num')) {
+        return { stdout: behavior?.serverVersionNum ?? '170011\n', stderr: '' };
+      }
+      if (args.includes('--version')) {
+        const version = behavior?.toolVersions?.[bin] ?? versionDefault;
+        const tool = bin.split(/[\\/]/).pop()?.replace(/\.exe$/, '') ?? bin;
+        return { stdout: `${tool} (PostgreSQL) ${version}`, stderr: '' };
       }
       if (bin === 'psql' && args.includes('-tAc')) {
         return { stdout: behavior?.databases ?? 'orig\nreplica\n', stderr: '' };
@@ -72,6 +94,28 @@ function makeFake(
     },
   );
   return { runner, seen };
+}
+
+/** Cria dummies no caminho real do embarque (como o spec do advpls). */
+function createEmbeddedDummies(): string[] {
+  const tools = ['pg_dump', 'pg_restore', 'psql'] as const;
+  const created: string[] = [];
+  for (const tool of tools) {
+    const full = pgBinInstallPath(tool);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, 'dummy');
+    created.push(full);
+  }
+  return created;
+}
+
+function removeEmbeddedDummies(created: string[]): void {
+  for (const full of created) rmSync(full, { force: true });
+  try {
+    rmSync(dirname(created[0]), { recursive: true, force: true });
+  } catch {
+    /* melhor esforço */
+  }
 }
 
 describe('PgCloneService', () => {
@@ -87,6 +131,10 @@ describe('PgCloneService', () => {
     pacaConfig.dataDir = dataDir;
     audit = { record: jest.fn() };
     service = new PgCloneService(audit as unknown as AuditLogService);
+    // Hermético: sem isso, uma instalação real de Postgres na máquina
+    // (C:\Program Files\PostgreSQL\<major>\bin) mudaria a resolução de
+    // binários entre ambientes. Testes de caminho alternativo sobrescrevem.
+    service.fileExists = () => false;
   });
 
   afterEach(() => {
@@ -293,29 +341,6 @@ describe('PgCloneService', () => {
   });
 
   describe('binário embarcado (app/bin/pgsql, padrão advpls)', () => {
-    const tools = ['pg_dump', 'pg_restore', 'psql'] as const;
-
-    /** Cria dummies no caminho real do embarque (como o spec do advpls). */
-    function createEmbeddedDummies(): string[] {
-      const created: string[] = [];
-      for (const tool of tools) {
-        const full = pgBinInstallPath(tool);
-        mkdirSync(dirname(full), { recursive: true });
-        writeFileSync(full, 'dummy');
-        created.push(full);
-      }
-      return created;
-    }
-
-    function removeEmbeddedDummies(created: string[]): void {
-      for (const full of created) rmSync(full, { force: true });
-      try {
-        rmSync(dirname(created[0]), { recursive: true, force: true });
-      } catch {
-        /* melhor esforço */
-      }
-    }
-
     it('prefere o embarcado quando existe, com fallback para o PATH', () => {
       // Sem embarcado (dev sem binários): nome puro → resolve pelo PATH.
       expect(pgBinEmbeddedPath('pg_dump')).toBeNull();
@@ -402,6 +427,249 @@ describe('PgCloneService', () => {
       expect(result.error ?? '').toContain(
         'ferramentas cliente Postgres não encontradas no servidor',
       );
+    });
+  });
+
+  describe('seleção de binários por major do servidor', () => {
+    const REQUIRED = { ...CREDS, port: 5432, maintenanceDb: 'postgres' };
+
+    it('parse de --version extrai o major (função pura)', () => {
+      expect(parsePgToolMajorVersion('pg_restore (PostgreSQL) 17.11')).toBe(17);
+      expect(parsePgToolMajorVersion('psql (PostgreSQL) 16.9')).toBe(16);
+      expect(parsePgToolMajorVersion('pg_dump (PostgreSQL) 10.23')).toBe(10);
+      expect(parsePgToolMajorVersion('')).toBeNull();
+      expect(parsePgToolMajorVersion('sem versão aqui')).toBeNull();
+    });
+
+    it('parse de server_version_num extrai o major (função pura)', () => {
+      expect(parsePgServerMajorVersion('170011\n')).toBe(17);
+      expect(parsePgServerMajorVersion('160002')).toBe(16);
+      expect(parsePgServerMajorVersion('90601')).toBe(9);
+      expect(parsePgServerMajorVersion('')).toBeNull();
+      expect(parsePgServerMajorVersion('lixo')).toBeNull();
+    });
+
+    it('pgServerVersionedPath aponta a instalação oficial do major', () => {
+      const resolved = pgServerVersionedPath('pg_restore', 16);
+      expect(resolved).toContain('16');
+      expect(resolved).toContain('pg_restore');
+    });
+
+    it('pgMajorMismatchError cita os majors e orienta sem baixar nada', () => {
+      const message = pgMajorMismatchError('pg_restore', 17, 16);
+      expect(message).toContain('17');
+      expect(message).toContain('16');
+      expect(message).toContain('pg_restore');
+      expect(message).toMatch(/client tools/i);
+      expect(message).toMatch(/não baixa/i);
+    });
+
+    it('getServerMajorVersion lê SHOW server_version_num (senha só via env)', async () => {
+      const { runner, seen } = makeFake({ serverVersionNum: '160002\n' });
+      service.runner = runner;
+      const major = await service.getServerMajorVersion(REQUIRED);
+      expect(major).toBe(16);
+      const show = seen.find((s) => s.args.join(' ').includes('server_version_num'));
+      expect(show).toBeDefined();
+      expect(show?.env?.PGPASSWORD).toBe(SECRET);
+      expect(show?.args).not.toContain(SECRET);
+      expect(JSON.stringify(show?.args)).not.toContain(SECRET);
+    });
+
+    it('getServerMajorVersion falha sem vazar a senha', async () => {
+      service.runner = jest.fn(async () => {
+        throw new Error(`password authentication failed for ${SECRET}`);
+      });
+      const error = await service
+        .getServerMajorVersion(REQUIRED)
+        .catch((err) => err);
+      expect(String(error?.message ?? error)).toMatch(/versão do servidor/i);
+      expect(String(error?.message ?? error)).not.toContain(SECRET);
+      expect(String(error?.message ?? error)).toContain('***');
+    });
+
+    it('getServerMajorVersion sem psql vira erro amigável de ferramentas ausentes', async () => {
+      const { runner } = makeFake({ missingBin: 'psql' });
+      service.runner = runner;
+      await expect(service.getServerMajorVersion(REQUIRED)).rejects.toThrow(
+        'ferramentas cliente Postgres não encontradas no servidor',
+      );
+    });
+
+    it('usa o embarcado quando os majors são iguais', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const { runner, seen } = makeFake({
+          serverVersionNum: '170011\n',
+          toolVersions: { [created[0]]: '17.11' },
+        });
+        service.runner = runner;
+        const bin = await service.resolveCompatiblePgBin('pg_dump', 17);
+        expect(bin).toBe(created[0]);
+        const result = await service.clone({
+          sourceDb: 'orig',
+          destDb: 'replica',
+          creds: CREDS,
+        });
+        expect(result.ok).toBe(true);
+        const dump = seen.find(
+          (s) => !s.args.includes('--version') && s.args.includes('-Fc'),
+        );
+        expect(dump?.bin).toBe(created[0]);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('usa o binário do major do servidor quando o embarcado diverge', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const fake16 = join(base, 'pgsql16', 'pg_dump.exe');
+        mkdirSync(dirname(fake16), { recursive: true });
+        writeFileSync(fake16, 'dummy');
+        service.versionedBinPath = () => fake16;
+        service.fileExists = (resolved) => resolved === fake16;
+        const { runner } = makeFake({
+          serverVersionNum: '160002\n',
+          toolVersions: {
+            [created[0]]: '17.11',
+            [fake16]: '16.9',
+            pg_dump: '17.11',
+          },
+        });
+        service.runner = runner;
+        const bin = await service.resolveCompatiblePgBin('pg_dump', 16);
+        expect(bin).toBe(fake16);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('usa o PATH quando ele tem o major do servidor', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const { runner } = makeFake({
+          serverVersionNum: '160002\n',
+          toolVersions: { [created[0]]: '17.11', pg_dump: '16.4' },
+        });
+        service.runner = runner;
+        const bin = await service.resolveCompatiblePgBin('pg_dump', 16);
+        expect(bin).toBe('pg_dump');
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('sem alternativa compatível: segue com o embarcado e o clone falha com erro amigável', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const { runner, seen } = makeFake({
+          serverVersionNum: '160002\n',
+          defaultToolVersion: '17.11',
+        });
+        service.runner = runner;
+        // Seleção cai no fallback (embarcado 17, sem alternativa 16).
+        const fallback = await service.resolveCompatiblePgBin('pg_restore', 16);
+        expect(fallback).toBe(created[1]);
+        const result = await service.clone({
+          sourceDb: 'orig',
+          destDb: 'replica',
+          creds: CREDS,
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error ?? '').toContain('17');
+        expect(result.error ?? '').toContain('16');
+        expect(result.error ?? '').toMatch(/client tools/i);
+        expect(result.error ?? '').toMatch(/não baixa/i);
+        expect(result.error ?? '').not.toContain(SECRET);
+        expect(JSON.stringify(audit.record.mock.calls)).not.toContain(SECRET);
+        // Nenhum dump/restore chegou a rodar com binário incompatível.
+        expect(
+          seen.some((s) => s.bin === 'pg_dump' && !s.args.includes('--version')),
+        ).toBe(false);
+        expect(
+          seen.some((s) => s.bin === 'pg_restore' && !s.args.includes('--version')),
+        ).toBe(false);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('clone usa os binários do major do servidor de ponta a ponta', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const dir16 = join(base, 'pgsql16');
+        mkdirSync(dir16, { recursive: true });
+        const dump16 = join(dir16, 'pg_dump.exe');
+        const restore16 = join(dir16, 'pg_restore.exe');
+        writeFileSync(dump16, 'dummy');
+        writeFileSync(restore16, 'dummy');
+        service.versionedBinPath = (tool) => join(dir16, `${tool}.exe`);
+        service.fileExists = (resolved) =>
+          resolved === dump16 || resolved === restore16;
+        const { runner, seen } = makeFake({
+          serverVersionNum: '160002\n',
+          toolVersions: {
+            [created[0]]: '17.11',
+            [created[1]]: '17.11',
+            [created[2]]: '17.11',
+            [dump16]: '16.9',
+            [restore16]: '16.9',
+            pg_dump: '17.11',
+            pg_restore: '17.11',
+            psql: '16.9',
+          },
+        });
+        service.runner = runner;
+        const result = await service.clone({
+          sourceDb: 'orig',
+          destDb: 'replica',
+          creds: CREDS,
+          actor: 'tester',
+        });
+        expect(result.ok).toBe(true);
+        const dump = seen.find(
+          (s) => !s.args.includes('--version') && s.args.includes('-Fc'),
+        );
+        expect(dump?.bin).toBe(dump16);
+        const restore = seen.find(
+          (s) =>
+            !s.args.includes('--version') &&
+            s.bin !== 'psql' &&
+            s.args.includes('replica'),
+        );
+        expect(restore?.bin).toBe(restore16);
+        const psqlCalls = seen.filter(
+          (s) => s.bin === 'psql' && !s.args.includes('--version'),
+        );
+        expect(psqlCalls.length).toBeGreaterThan(0);
+        for (const call of seen) {
+          if (call.args.includes('--version')) continue;
+          expect(call.env?.PGPASSWORD).toBe(SECRET);
+          expect(call.args).not.toContain(SECRET);
+        }
+        expect(JSON.stringify(audit.record.mock.calls)).not.toContain(SECRET);
+      } finally {
+        removeEmbeddedDummies(created);
+      }
+    });
+
+    it('listDatabases usa o psql do major do servidor', async () => {
+      const created = createEmbeddedDummies();
+      try {
+        const { runner, seen } = makeFake({
+          serverVersionNum: '160002\n',
+          databases: 'orig\nreplica\n',
+          toolVersions: { [created[2]]: '17.11', psql: '16.9' },
+        });
+        service.runner = runner;
+        const names = await service.listDatabases(CREDS);
+        expect(names).toEqual(['orig', 'replica']);
+        const listing = seen.find((s) => s.args.includes('-tAc'));
+        expect(listing?.bin).toBe('psql');
+      } finally {
+        removeEmbeddedDummies(created);
+      }
     });
   });
 });

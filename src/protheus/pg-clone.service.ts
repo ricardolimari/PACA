@@ -113,6 +113,73 @@ export function resolvePgBin(tool: PgClientTool): string {
   return pgBinEmbeddedPath(tool) ?? tool;
 }
 
+/**
+ * Major de um binário cliente a partir da saída de `<tool> --version`
+ * (ex.: `pg_restore (PostgreSQL) 17.11` -> 17). Função pura e testável —
+ * retorna null quando a saída não tem número legível.
+ */
+export function parsePgToolMajorVersion(output: string): number | null {
+  const text = String(output ?? '');
+  const dotted = text.match(/(\d+)\.(\d+)/);
+  if (dotted) {
+    const major = Number(dotted[1]);
+    return Number.isInteger(major) && major > 0 ? major : null;
+  }
+  const single = text.match(/(\d+)/);
+  if (single) {
+    const major = Number(single[1]);
+    return Number.isInteger(major) && major > 0 ? major : null;
+  }
+  return null;
+}
+
+/**
+ * Major do servidor a partir da saída de `SHOW server_version_num`
+ * (ex.: `170011` -> 17, `160003` -> 16, `90601` -> 9). Função pura e
+ * testável — retorna null quando a saída não é um número válido.
+ */
+export function parsePgServerMajorVersion(versionNumOutput: string): number | null {
+  const num = Number(String(versionNumOutput ?? '').trim());
+  if (!Number.isInteger(num) || num <= 0) return null;
+  const major = Math.floor(num / 10000);
+  return major > 0 ? major : null;
+}
+
+/**
+ * Caminho da instalação oficial do PostgreSQL para um major específico
+ * (`C:\Program Files\PostgreSQL\<major>\bin\<tool>.exe` no Windows).
+ * Puro (sem checar o disco) — a existência é verificada na resolução.
+ */
+export function pgServerVersionedPath(tool: PgClientTool, major: number): string {
+  if (process.platform === 'win32') {
+    return `C:\\Program Files\\PostgreSQL\\${major}\\bin\\${tool}.exe`;
+  }
+  return `/usr/lib/postgresql/${major}/bin/${tool}`;
+}
+
+/**
+ * Erro amigável (PT-BR) para mismatch inevitável entre o binário cliente
+ * disponível e o major do servidor. Cita os dois majors e orienta a
+ * instalar as client tools do major correspondente no servidor — nunca
+ * baixa/instala nada por conta própria.
+ */
+export function pgMajorMismatchError(
+  tool: PgClientTool,
+  clientMajor: number | null,
+  serverMajor: number,
+): string {
+  const clientLabel = clientMajor === null ? 'desconhecida' : String(clientMajor);
+  return (
+    `Binários cliente Postgres incompatíveis com o servidor ` +
+    `(${tool}: cliente ${clientLabel} x servidor ${serverMajor}): ` +
+    `o pg_restore 17 contra servidor 16, por exemplo, emite comandos que o servidor não conhece ` +
+    `(como SET transaction_timeout) e falha mesmo com os dados restaurados. ` +
+    `Instale as client tools do PostgreSQL ${serverMajor} neste servidor ` +
+    `(pasta C:\\Program Files\\PostgreSQL\\${serverMajor}\\bin ou no PATH do serviço) ` +
+    `e tente novamente. O PACA não baixa nem instala esses binários.`
+  );
+}
+
 /** Execução real via `execFile` (senha só via env `PGPASSWORD`). */
 async function defaultRunner(
   bin: string,
@@ -275,6 +342,16 @@ export class PgCloneService implements OnModuleInit {
    */
   runner: PgCloneRunner = defaultRunner;
 
+  /**
+   * Costuras para specs (resolução version-aware): existência de binários
+   * versionados no disco e caminho versionado por major. Defaults usam o
+   * disco real e a instalação oficial; specs sobrescrevem com fakes sem
+   * tocar em `C:\Program Files`.
+   */
+  fileExists: (path: string) => boolean = (p) => existsSync(p);
+  versionedBinPath: (tool: PgClientTool, major: number) => string =
+    pgServerVersionedPath;
+
   constructor(private readonly audit: AuditLogService) {}
 
   /**
@@ -386,17 +463,23 @@ export class PgCloneService implements OnModuleInit {
   /** Lista os bancos do servidor (`pg_database`, sem templates). */
   async listDatabases(rawCreds: unknown): Promise<string[]> {
     const creds = requireCreds(rawCreds);
-    await this.ensureClientTools(['psql']);
     try {
-      const { stdout } = await this.runPsql(creds, buildListDatabasesArgs(creds));
+      // O psql de listagem usa o mesmo major do servidor (seleção
+      // versão-consciente, como dump/restore/manutenção).
+      const serverMajor = await this.getServerMajorVersion(creds);
+      const bins = await this.ensureCompatibleBins(serverMajor, ['psql']);
+      const bin = bins.get('psql') ?? resolvePgBin('psql');
+      const { stdout } = await this.runPsqlBin(
+        bin,
+        creds,
+        buildListDatabasesArgs(creds),
+      );
       return stdout
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
     } catch (err) {
-      if (err instanceof Error && err.message === PG_CLIENT_TOOLS_MISSING_ERROR) {
-        throw err;
-      }
+      if (isFriendlyPgError(err)) throw err;
       // Mensagem de erro nunca carrega a senha.
       throw new Error(`Falha ao listar bancos: ${safeMessage(err, creds.password)}`);
     }
@@ -504,13 +587,33 @@ export class PgCloneService implements OnModuleInit {
       await progress(
         `Etapa 1/6: verificando ferramentas cliente Postgres (pg_dump/pg_restore) no servidor.`,
       );
-      await this.ensureClientTools(['pg_dump', 'pg_restore']);
+      // Seleção versão-consciente: o major do embarcado (17) nem sempre é
+      // o do servidor (ex.: 16) — e o pg_restore 17 contra servidor 16
+      // falha com `SET transaction_timeout = 0` (GUC do PG17) mesmo
+      // restaurando os dados. Detecta o major do servidor e resolve cada
+      // ferramenta para um binário compatível (nunca baixa/instala nada).
+      const serverMajor = await this.getServerMajorVersion(creds);
+      const bins = await this.ensureCompatibleBins(serverMajor, [
+        'pg_dump',
+        'pg_restore',
+        'psql',
+      ]);
+      const pgDumpBin = bins.get('pg_dump') ?? resolvePgBin('pg_dump');
+      const pgRestoreBin = bins.get('pg_restore') ?? resolvePgBin('pg_restore');
+      const psqlBin = bins.get('psql') ?? resolvePgBin('psql');
+      await progress(
+        `Ferramentas cliente Postgres ${serverMajor} localizadas (compatíveis com o servidor).`,
+      );
 
       await progress(
         `Etapa 2/6: DUMP do banco ${sourceDb} (pg_dump -Fc) em ${creds.host}:${creds.port} como ${creds.user}.`,
       );
       try {
-        await this.runPg(creds, 'pg_dump', buildPgDumpArgs(creds, sourceDb, dumpPath));
+        await this.runPgBin(
+          pgDumpBin,
+          creds,
+          buildPgDumpArgs(creds, sourceDb, dumpPath),
+        );
       } catch (err) {
         return finish({
           ok: false,
@@ -523,7 +626,8 @@ export class PgCloneService implements OnModuleInit {
         `Etapa 3/6: desconectando sessões ativas do destino ${destDb} (pg_terminate_backend).`,
       );
       try {
-        await this.runPsql(
+        await this.runPsqlBin(
+          psqlBin,
           creds,
           buildPsqlExecArgs(
             creds,
@@ -540,11 +644,13 @@ export class PgCloneService implements OnModuleInit {
 
       await progress(`Etapa 4/6: recriando o destino ${destDb} (DROP + CREATE).`);
       try {
-        await this.runPsql(
+        await this.runPsqlBin(
+          psqlBin,
           creds,
           buildPsqlExecArgs(creds, `DROP DATABASE IF EXISTS ${escapePgIdent(destDb)}`),
         );
-        await this.runPsql(
+        await this.runPsqlBin(
+          psqlBin,
           creds,
           buildPsqlExecArgs(
             creds,
@@ -561,7 +667,11 @@ export class PgCloneService implements OnModuleInit {
 
       await progress(`Etapa 5/6: RESTORE em ${destDb} (pg_restore).`);
       try {
-        await this.runPg(creds, 'pg_restore', buildPgRestoreArgs(creds, destDb, dumpPath));
+        await this.runPgBin(
+          pgRestoreBin,
+          creds,
+          buildPgRestoreArgs(creds, destDb, dumpPath),
+        );
       } catch (err) {
         return finish({
           ok: false,
@@ -580,24 +690,143 @@ export class PgCloneService implements OnModuleInit {
     }
   }
 
-  /** Roda `psql` com a senha via env `PGPASSWORD` (nunca em args). */
+  /**
+   * Major do servidor Postgres via `psql SHOW server_version_num`
+   * (funciona em qualquer versão; a senha vai só via env `PGPASSWORD`,
+   * nunca em args/log/auditoria). Usa o psql baseline (embarcado ou PATH)
+   * porque a consulta é trivial e tolera mismatch de versão — a seleção
+   * versão-consciente das ferramentas vem depois, com esse major.
+   */
+  async getServerMajorVersion(creds: Required<PgCloneCreds>): Promise<number> {
+    try {
+      const { stdout } = await this.runPsql(
+        creds,
+        buildPsqlExecArgs(creds, 'SHOW server_version_num'),
+        PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
+      );
+      const major = parsePgServerMajorVersion(stdout);
+      if (major === null) {
+        throw new Error(
+          `resposta inesperada do servidor (${String(stdout ?? '').trim().slice(0, 80) || 'vazia'}).`,
+        );
+      }
+      return major;
+    } catch (err) {
+      if (isFriendlyPgError(err)) throw err;
+      if (isMissingBinary(err)) throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
+      throw new Error(
+        `Falha ao detectar a versão do servidor Postgres: ${safeMessage(err, creds.password)}`,
+      );
+    }
+  }
+
+  /** Major de um binário cliente via `<bin> --version` (null se ilegível). */
+  async getToolMajor(bin: string): Promise<number | null> {
+    const { stdout } = await this.runner(bin, ['--version'], {
+      timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
+    });
+    return parsePgToolMajorVersion(stdout);
+  }
+
+  /**
+   * Binário compatível com o major do servidor para uma ferramenta
+   * (`psql`/`pg_dump`/`pg_restore`): se o major do embarcado é o do
+   * servidor, usa o embarcado; senão procura o binário do major do
+   * servidor na instalação oficial (`C:\Program Files\PostgreSQL\<major>\bin`)
+   * e no PATH, usando o primeiro cujo `--version` tenha o major igual.
+   * Sem alternativa compatível, segue com o embarcado (fallback) — quem
+   * chama (`ensureCompatibleBins`) transforma o mismatch inevitável no
+   * erro amigável. Nunca baixa/instala nada.
+   */
+  async resolveCompatiblePgBin(
+    tool: PgClientTool,
+    serverMajor: number,
+  ): Promise<string> {
+    const embedded = pgBinEmbeddedPath(tool);
+    if (embedded) {
+      try {
+        if ((await this.getToolMajor(embedded)) === serverMajor) return embedded;
+      } catch {
+        /* embarcado ilegível: tenta as alternativas */
+      }
+    }
+    const versioned = this.versionedBinPath(tool, serverMajor);
+    if (versioned !== embedded && this.fileExists(versioned)) {
+      try {
+        if ((await this.getToolMajor(versioned)) === serverMajor) return versioned;
+      } catch {
+        /* segue para o PATH */
+      }
+    }
+    try {
+      if ((await this.getToolMajor(tool)) === serverMajor) return tool;
+    } catch {
+      /* PATH sem a ferramenta: cai no fallback abaixo */
+    }
+    return embedded ?? tool;
+  }
+
+  /**
+   * Resolve e valida os binários compatíveis com o major do servidor.
+   * Binário ausente vira o erro amigável de ferramentas ausentes; major
+   * diferente do servidor (sem alternativa compatível) vira o erro
+   * amigável de mismatch (cita os majors, orienta a instalar as client
+   * tools do major correspondente, sem baixar nada).
+   */
+  async ensureCompatibleBins(
+    serverMajor: number,
+    bins: PgClientTool[],
+  ): Promise<Map<PgClientTool, string>> {
+    const resolved = new Map<PgClientTool, string>();
+    for (const tool of bins) {
+      const bin = await this.resolveCompatiblePgBin(tool, serverMajor);
+      let major: number | null;
+      try {
+        major = await this.getToolMajor(bin);
+      } catch (err) {
+        if (isMissingBinary(err)) throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
+        throw new Error(`Falha ao verificar "${tool}": ${safeMessage(err, null)}`);
+      }
+      if (major === null) {
+        throw new Error(`Falha ao verificar "${tool}": versão ilegível (${bin}).`);
+      }
+      if (major !== serverMajor) {
+        throw new Error(pgMajorMismatchError(tool, major, serverMajor));
+      }
+      resolved.set(tool, bin);
+    }
+    return resolved;
+  }
+
+  /** Roda `psql` (baseline: embarcado ou PATH) com a senha via env `PGPASSWORD`. */
   private runPsql(
     creds: Required<PgCloneCreds>,
     args: string[],
+    timeoutMs = PG_CLONE_COMMAND_TIMEOUT_MS,
   ): Promise<PgCloneRunResult> {
-    return this.runner(resolvePgBin('psql'), args, {
+    return this.runPsqlBin(resolvePgBin('psql'), creds, args, timeoutMs);
+  }
+
+  /** Roda `psql` num binário explícito, com a senha via env `PGPASSWORD` (nunca em args). */
+  private runPsqlBin(
+    bin: string,
+    creds: Required<PgCloneCreds>,
+    args: string[],
+    timeoutMs = PG_CLONE_COMMAND_TIMEOUT_MS,
+  ): Promise<PgCloneRunResult> {
+    return this.runner(bin, args, {
       env: { ...process.env, PGPASSWORD: creds.password },
-      timeoutMs: PG_CLONE_COMMAND_TIMEOUT_MS,
+      timeoutMs,
     });
   }
 
-  /** Roda `pg_dump`/`pg_restore` com a senha via env `PGPASSWORD`. */
-  private runPg(
+  /** Roda `pg_dump`/`pg_restore` num binário explícito, com a senha via env `PGPASSWORD`. */
+  private runPgBin(
+    bin: string,
     creds: Required<PgCloneCreds>,
-    bin: 'pg_dump' | 'pg_restore',
     args: string[],
   ): Promise<PgCloneRunResult> {
-    return this.runner(resolvePgBin(bin), args, {
+    return this.runner(bin, args, {
       env: { ...process.env, PGPASSWORD: creds.password },
       timeoutMs: PG_CLONE_COMMAND_TIMEOUT_MS,
     });
@@ -612,6 +841,20 @@ function isMissingBinary(err: unknown): boolean {
     (err as { message?: unknown } | null)?.message ?? err ?? '',
   );
   return /ENOENT|not recognized|not found|não é reconhecido/i.test(message);
+}
+
+/**
+ * Erros já amigáveis e sem senha (ausência de ferramentas, mismatch de
+ * major, falha de detecção/verificação): repassa sem embrulhar de novo.
+ */
+function isFriendlyPgError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.message === PG_CLIENT_TOOLS_MISSING_ERROR ||
+    err.message.startsWith('Binários cliente Postgres incompatíveis com o servidor') ||
+    err.message.startsWith('Falha ao detectar a versão do servidor Postgres') ||
+    err.message.startsWith('Falha ao verificar "')
+  );
 }
 
 /** Mensagem segura: nunca carrega a senha (redação defensiva). */
