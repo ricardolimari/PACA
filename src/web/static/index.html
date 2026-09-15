@@ -3040,7 +3040,7 @@
             ? env.rpoEnvironments.map(function(re){ return re.name; }).join(', ')
             : '';
           const isLicense = String(env.type || '').toLowerCase() === 'license';
-          const envSuffix = (!isLicense && envList) ? ' - ' + escapeHtml(envList) : '';
+          const envSuffix = (!isLicense && envList) ? ' - (' + escapeHtml(envList) + ')' : '';
           return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
