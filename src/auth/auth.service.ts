@@ -140,48 +140,20 @@ export class AuthService {
       // Comparação falsa + atraso para não revelar se o usuário existe.
       verifyPassword(password, hashPassword(password));
       await sleep(FAILED_LOGIN_DELAY_MS);
-      this.audit.record({
-        actor: name || 'desconhecido',
-        action: 'auth.login',
-        target: name || undefined,
-        result: 'failure',
-        detail: { reason: 'credenciais inválidas' },
-      });
       throw new UnauthorizedException('Usuário ou senha inválidos.');
     }
     const ok = verifyPassword(password, row.password_hash);
     if (!ok) {
       await sleep(FAILED_LOGIN_DELAY_MS);
-      this.audit.record({
-        actor: row.username,
-        action: 'auth.login',
-        target: row.username,
-        result: 'failure',
-        detail: { reason: 'credenciais inválidas' },
-      });
       throw new UnauthorizedException('Usuário ou senha inválidos.');
     }
     // Conta desativada: senha confere, mas o acesso foi revogado (403, não 401).
     if (Number(row.active) === 0) {
-      this.audit.record({
-        actor: row.username,
-        action: 'auth.login',
-        target: row.username,
-        result: 'failure',
-        detail: { reason: 'usuário desativado' },
-      });
       throw new ForbiddenException(
         'Usuário desativado. Fale com um administrador.',
       );
     }
     const issued = this.issueTokenFor(row);
-    this.audit.record({
-      actor: row.username,
-      action: 'auth.login',
-      target: row.username,
-      result: 'success',
-      detail: {},
-    });
     return { user: toPublicUser(row), ...issued };
   }
 

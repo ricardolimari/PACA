@@ -106,12 +106,14 @@ describe('AuthService (setup/login/sessão)', () => {
     expect(settings.get('auth.secret')).toBe(first);
   });
 
-  it('auditoria registra o nome do usuário logado (actor)', async () => {
+  it('auditoria registra o setup e login não grava auth.login', async () => {
     const { service, auditSpy } = makeAuth();
     await service.setup('admin', 'senha-secreta-123');
     await service.login('admin', 'senha-secreta-123');
     const actors = auditSpy.mock.calls.map((call) => call[0].actor);
     expect(actors).toContain('admin');
+    const actions = auditSpy.mock.calls.map((call) => call[0].action);
+    expect(actions).not.toContain('auth.login');
   });
 
   it('gestão de usuários: criar, trocar papel e desativar/reativar', async () => {
