@@ -465,6 +465,9 @@ describe('PgCloneService', () => {
       expect(parsePgServerMajorVersion('90601')).toBe(9);
       expect(parsePgServerMajorVersion('')).toBeNull();
       expect(parsePgServerMajorVersion('lixo')).toBeNull();
+      // Saída real do psql com cabeçalho e rodapé
+      expect(parsePgServerMajorVersion('server_version_num\n--------------------\n160015\n(1 row)\n')).toBe(16);
+      expect(parsePgServerMajorVersion('server_version_num\n------------------\n170011\n(1 row)\n')).toBe(17);
     });
 
     it('pgServerVersionedPath aponta a instalação oficial do major', () => {

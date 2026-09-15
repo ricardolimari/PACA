@@ -171,11 +171,20 @@ export function parsePgToolMajorVersion(output: string): number | null {
 
 /**
  * Major do servidor a partir da saída de `SHOW server_version_num`
- * (ex.: `170011` -> 17, `160003` -> 16, `90601` -> 9). Função pura e
- * testável — retorna null quando a saída não é um número válido.
+ * (ex.: `170011` -> 17, `160003` -> 16, `90601` -> 9).
+ * Aceita saída bruta do psql com cabeçalho/rodapé:
+ *   server_version_num
+ *   --------------------
+ *   160015
+ *   (1 row)
+ * Função pura e testável — retorna null quando não encontra número válido.
  */
 export function parsePgServerMajorVersion(versionNumOutput: string): number | null {
-  const num = Number(String(versionNumOutput ?? '').trim());
+  const text = String(versionNumOutput ?? '');
+  // Extrai o primeiro número inteiro positivo da saída (ignora cabeçalho/rodapé)
+  const match = text.match(/\b(\d+)\b/);
+  if (!match) return null;
+  const num = Number(match[1]);
   if (!Number.isInteger(num) || num <= 0) return null;
   const major = Math.floor(num / 10000);
   return major > 0 ? major : null;
