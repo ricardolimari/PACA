@@ -159,23 +159,9 @@ export class AuthService {
 
   async logout(token: string | null | undefined): Promise<void> {
     if (!token) return;
-    let username = 'desconhecido';
-    try {
-      const owner = this.peekTokenOwner(token);
-      if (owner) username = owner.username;
-    } catch {
-      /* mantém o padrão */
-    }
     this.db.instance
       .prepare(`DELETE FROM sessions WHERE token_hash = ?`)
       .run(sha256Hex(token));
-    this.audit.record({
-      actor: username,
-      action: 'auth.logout',
-      target: username,
-      result: 'success',
-      detail: {},
-    });
   }
 
   /** Gestão de usuários (FASE B): só admin chega aqui (AuthGuard). */
