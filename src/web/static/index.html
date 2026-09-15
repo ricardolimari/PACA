@@ -3039,7 +3039,8 @@
           const envList = Array.isArray(env.rpoEnvironments) && env.rpoEnvironments.length
             ? env.rpoEnvironments.map(function(re){ return re.name; }).join(', ')
             : '';
-          const envSuffix = envList ? ' - ' + escapeHtml(envList) : '';
+          const isLicense = String(env.type || '').toLowerCase() === 'license';
+          const envSuffix = (!isLicense && envList) ? ' - ' + escapeHtml(envList) : '';
           return `
                 <tr id="card-${encodeURIComponent(env.serviceName)}" class="${rowCls}">
                   <td data-label="Serviço">
