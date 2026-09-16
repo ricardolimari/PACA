@@ -361,6 +361,12 @@
       .sys-card .sys-v .pill { font-size: 10px; }
       @media (max-width: 900px) { .sys-grid { grid-template-columns: repeat(2, 1fr); } }
       @media (max-width: 640px) { .sys-grid { grid-template-columns: 1fr; } }
+      /* Barra de uso por disco (estilo Disco Local do Windows): trecho ocupado + restante, só variáveis de tema */
+      .paca-diskuse { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .paca-diskuse-track { flex: 1 1 120px; min-width: 90px; max-width: 220px; height: 10px; border-radius: 999px; background: var(--border); overflow: hidden; }
+      .paca-diskuse-fill { height: 100%; width: 0; background: var(--accent); border-radius: 999px; }
+      .paca-diskuse-label { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+      @media (max-width: 640px) { .paca-diskuse-track { min-width: 56px; } .paca-diskuse-label { white-space: normal; } }
       .gauge-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
       .gauge-card {
         background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -4549,10 +4555,12 @@
             }
           } catch { since = '—'; }
           const diskRows = (s.disks || [])
-            .map(
-              (d) =>
-                `<tr><td>${escapeHtml(d.fs)}</td><td>${escapeHtml(d.mount)}</td><td>${fmtGb(d.sizeGb)}</td><td>${fmtGb(d.usedGb)}</td><td>${d.percentUsed}%</td></tr>`,
-            )
+            .map((d) => {
+              const pct = Math.min(100, Math.max(0, Number(d.percentUsed) || 0));
+              const freeGb = typeof d.sizeGb === 'number' && typeof d.usedGb === 'number' ? d.sizeGb - d.usedGb : null;
+              const freeLabel = escapeHtml(fmtGb(freeGb) + ' livres de ' + fmtGb(d.sizeGb));
+              return `<tr><td>${escapeHtml(d.fs)}</td><td>${escapeHtml(d.mount)}</td><td>${fmtGb(d.sizeGb)}</td><td>${fmtGb(d.usedGb)}</td><td><div class="paca-diskuse"><div class="paca-diskuse-track" role="img" aria-label="${freeLabel} (${pct}%)"><div class="paca-diskuse-fill" style="width: ${pct}%"></div></div><span class="paca-diskuse-label">${freeLabel}</span></div></td></tr>`;
+            })
             .join('');
           box.innerHTML =
             '<div class="sys-grid">'
