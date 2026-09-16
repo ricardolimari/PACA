@@ -1612,8 +1612,7 @@
           <h3>2. Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h3>
           <div class="form-row">
             <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
-            <input type="text" id="dbclone-source" list="dbclone-source-opts" placeholder="Opcional — tenta postgres/template1" title="Opcional na listagem (tenta postgres/template1); obrigatório no clone; após Listar bancos, as opções aparecem como sugestão" autocomplete="off" spellcheck="false" />
-            <datalist id="dbclone-source-opts"></datalist>
+            <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"><option value="">Selecione a origem…</option></select>
           </div>
           <div class="form-row">
             <label class="path-label" for="dbclone-dest" id="dbclone-dest-label">Banco de destino</label>
@@ -8715,10 +8714,9 @@
         if (oracleReq) oracleReq.hidden = engine !== 'oracle';
         const srcLabel = $('dbclone-source-label');
         if (srcLabel) srcLabel.textContent = engine === 'oracle' ? 'Schema de origem' : 'Banco de origem';
-        const srcInput = $('dbclone-source');
-        if (srcInput) {
-          srcInput.placeholder = engine === 'pg' ? 'Opcional — tenta postgres/template1' : (engine === 'oracle' ? 'Digite o schema de origem…' : 'Digite o banco de origem…');
-          srcInput.title = engine === 'pg' ? 'Opcional na listagem (tenta postgres/template1); obrigatório no clone; após Listar bancos, as opções aparecem como sugestão' : 'Digite a origem; após Listar bancos, as opções aparecem como sugestão';
+        const srcSel = $('dbclone-source');
+        if (srcSel) {
+          srcSel.title = engine === 'pg' ? 'Obrigatório no clone; opcional na listagem (vazio tenta postgres/template1)' : 'Escolha a origem após Listar bancos';
         }
         const dstLabel = $('dbclone-dest-label');
         if (dstLabel) dstLabel.textContent = engine === 'oracle' ? 'Schema de destino' : 'Banco de destino';
@@ -8773,12 +8771,18 @@
       }
       function dbCloneFillDbSelects(databases) {
         const list = Array.isArray(databases) ? databases.slice().sort() : [];
-        // Origem é digitável (input + datalist): nunca sobrescreve o que o
-        // operador digitou (no Postgres a listagem tenta postgres/template1
-        // quando vazia); só atualiza as sugestões.
-        const srcOpts = $('dbclone-source-opts');
-        if (srcOpts) {
-          srcOpts.innerHTML = list.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('');
+        // Origem e destino são <select> com as mesmas opções (no Postgres
+        // a listagem funciona sem origem — vazio tenta postgres/template1
+        // no servidor; o clone exige origem e destino diferentes).
+        const src = $('dbclone-source');
+        if (src) {
+          const prev = src.value;
+          src.innerHTML = list.length
+            ? '<option value="">Selecione a origem…</option>' + list.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')
+            : '<option value="">Nenhum banco encontrado</option>';
+          src.disabled = !list.length;
+          if (prev && list.indexOf(prev) >= 0) src.value = prev;
+          else if (list.length === 1) src.value = list[0];
         }
         const sel = $('dbclone-dest');
         if (sel) {
@@ -8788,6 +8792,12 @@
             : '<option value="">Nenhum banco encontrado</option>';
           sel.disabled = !list.length;
           if (prev && list.indexOf(prev) >= 0) sel.value = prev;
+          // Com 1 só banco não há destino válido diferente da origem:
+          // pré-seleciona e trava (o clone bloqueia origem == destino).
+          if (list.length === 1) {
+            sel.value = list[0];
+            sel.disabled = true;
+          }
         }
       }
       function dbCloneRenderResult(last) {
