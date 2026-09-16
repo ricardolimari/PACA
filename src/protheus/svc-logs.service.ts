@@ -365,7 +365,7 @@ export class SvcLogsService {
     );
     this.audit.record({
       actor,
-      action: 'svc-logs.cleanup',
+      action: 'Limpeza de logs',
       target: name,
       result: 'success',
       detail: {

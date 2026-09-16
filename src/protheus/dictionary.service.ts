@@ -260,7 +260,7 @@ export class DictionaryService {
       this.logger.warn(`Prepare do dicionário falhou: ${error}`);
       this.audit.record({
         actor,
-        action: 'dictionary.prepare',
+        action: 'Preparação dicionário',
         target: environmentId,
         result: 'failure',
         detail: { error, uploadDir },
@@ -366,7 +366,7 @@ export class DictionaryService {
       }
       this.audit.record({
         actor,
-        action: 'dictionary.prepare',
+        action: 'Preparação dicionário',
         target: environmentId,
         result: 'success',
         detail: { backupDir, removed: removed.length, copied: copied.length },
@@ -722,7 +722,7 @@ export class DictionaryService {
       });
       this.audit.record({
         actor,
-        action: 'dictionary.run',
+        action: 'Execução dicionário',
         target: environmentId,
         result: full.ok ? 'success' : 'failure',
         detail: {
@@ -735,7 +735,7 @@ export class DictionaryService {
       });
       await this.notify.notify(
         environmentId,
-        'dictionary.run',
+        'Execução dicionário',
         full.ok,
         full.ok
           ? `Dicionário atualizado com sucesso (${stamp}).`

@@ -99,7 +99,7 @@ describe('EnvironmentCreateService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'environments.create',
+        action: 'Criação de ambiente',
         result: 'success',
       }),
     );

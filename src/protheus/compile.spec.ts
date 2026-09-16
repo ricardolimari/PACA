@@ -118,7 +118,7 @@ describe('RpoDeployService.compile', () => {
     expect(scriptsSeen[0]).toContain('program=');
     expect(scriptsSeen[0]).toContain('minha.prw');
     expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'compile.run', result: 'success' }),
+      expect.objectContaining({ action: 'Compilação', result: 'success' }),
     );
     // log em arquivo no padrão do deploy
     expect(
@@ -154,7 +154,7 @@ describe('RpoDeployService.compile', () => {
     expect(byName['b.prw'].excerpt).toContain('b.prw');
     expect(byName['a.prw'].ok).toBe(false);
     expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'compile.run', result: 'failure' }),
+      expect.objectContaining({ action: 'Compilação', result: 'failure' }),
     );
   });
 

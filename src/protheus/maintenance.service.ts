@@ -145,7 +145,7 @@ export class MaintenanceService {
 
     this.audit.record({
       actor,
-      action: 'maintenance.exclusive.on',
+      action: 'Ativação modo exclusivo',
       target: keepService || '(nenhum mantido)',
       result: failed.length ? 'failure' : 'success',
       detail: {
@@ -210,7 +210,7 @@ export class MaintenanceService {
 
     this.audit.record({
       actor,
-      action: 'maintenance.exclusive.off',
+      action: 'Desativação modo exclusivo',
       target: current.keepService || '(nenhum mantido)',
       result: failed.length ? 'failure' : 'success',
       detail: {

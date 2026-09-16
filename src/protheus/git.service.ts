@@ -141,7 +141,7 @@ export class GitService {
       this.logger.warn(`Git pull falhou em "${localPath}": ${message}`);
       this.audit.record({
         actor,
-        action: 'git.pull',
+        action: 'Atualização Git',
         target: localPath,
         result: 'failure',
         detail: { branch: branch || undefined, error: message.slice(0, 500) },
@@ -161,7 +161,7 @@ export class GitService {
     };
     this.audit.record({
       actor,
-      action: 'git.pull',
+      action: 'Atualização Git',
       target: localPath,
       result: 'success',
       detail: {

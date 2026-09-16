@@ -216,7 +216,7 @@ describe('OracleCloneService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'oracleclone.clone',
+        action: 'Réplica Oracle',
         target: 'ORIG -> REPLICA',
         result: 'success',
       }),

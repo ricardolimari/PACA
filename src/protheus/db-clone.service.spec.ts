@@ -133,7 +133,7 @@ describe('DbCloneService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'dbclone.clone',
+        action: 'Réplica SQL Server',
         target: 'PROD -> REPLICA',
         result: 'success',
       }),

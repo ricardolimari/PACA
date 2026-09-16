@@ -23,7 +23,7 @@ export class BrowseController {
     const result = await this.picker.pick(mode, body.startPath, body.multi === true);
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
-      action: 'browse.native',
+      action: 'Navegação de arquivos',
       target: result.path ?? '',
       result: result.ok && !result.cancelled ? 'success' : 'aborted',
       detail: {

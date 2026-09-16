@@ -135,7 +135,7 @@ describe('DictionaryService', () => {
     expect(result.copied).toHaveLength(3);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'dictionary.prepare',
+        action: 'Preparação dicionário',
         result: 'success',
       }),
     );
@@ -147,7 +147,7 @@ describe('DictionaryService', () => {
     expect(result.error).toMatch(/não encontrada/i);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'dictionary.prepare',
+        action: 'Preparação dicionário',
         result: 'failure',
       }),
     );
@@ -229,13 +229,13 @@ describe('DictionaryService', () => {
     expect(sc.restart).toHaveBeenCalledWith('job-svc');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'dictionary.run',
+        action: 'Execução dicionário',
         result: 'success',
       }),
     );
     expect(notify.notify).toHaveBeenCalledWith(
       'ENV1',
-      'dictionary.run',
+      'Execução dicionário',
       true,
       expect.anything(),
     );
@@ -263,7 +263,7 @@ describe('DictionaryService', () => {
     expect(result.error).toMatch(/falha no log do job/i);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'dictionary.run',
+        action: 'Execução dicionário',
         result: 'failure',
       }),
     );
@@ -290,13 +290,13 @@ describe('DictionaryService', () => {
     expect(sc.restart).toHaveBeenCalledWith('job-svc');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'dictionary.run',
+        action: 'Execução dicionário',
         result: 'failure',
       }),
     );
     expect(notify.notify).toHaveBeenCalledWith(
       'ENV3',
-      'dictionary.run',
+      'Execução dicionário',
       false,
       expect.anything(),
     );

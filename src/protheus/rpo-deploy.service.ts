@@ -585,7 +585,7 @@ export class RpoDeployService {
     this.settings.set(`rpo.${environmentId}`, JSON.stringify(normalized));
     this.audit.record({
       actor: 'web-ui',
-      action: 'rpo.config',
+      action: 'Configuração RPO',
       target: environmentId,
       result: 'success',
       detail: {
@@ -1160,14 +1160,14 @@ export class RpoDeployService {
     };
     this.audit.record({
       actor,
-      action: 'compile.run',
+      action: 'Compilação',
       target: environmentId,
       result: ok ? 'success' : 'failure',
       detail: { stamp, action, files: paths.length, exitCode: ran.exitCode },
     });
     await this.notify.notify(
       environmentId,
-      'compile.run',
+      'Compilação',
       ok,
       ok
         ? `Compilação concluída (${paths.length} fonte(s), ${stamp}).`
@@ -3576,14 +3576,14 @@ export class RpoDeployService {
         this.logger.error(`Deploy de "${environmentId}" abortado: ${message}`);
         this.audit.record({
           actor,
-          action: 'rpo.deploy',
+          action: 'Aplicação de patch',
           target: environmentId,
           result: 'failure',
           detail: { reason: message, rolledBack: false },
         });
         await this.notify.notify(
           environmentId,
-          'rpo.deploy',
+          'Aplicação de patch',
           false,
           `Deploy abortado: ${message}`,
         );
@@ -3602,14 +3602,14 @@ export class RpoDeployService {
         );
         this.audit.record({
           actor,
-          action: 'rpo.deploy',
+          action: 'Aplicação de patch',
           target: environmentId,
           result: 'failure',
           detail: { reason: message, rolledBack: false },
         });
         await this.notify.notify(
           environmentId,
-          'rpo.deploy',
+          'Aplicação de patch',
           false,
           `Deploy abortado: ${message}`,
         );
@@ -3693,14 +3693,14 @@ export class RpoDeployService {
             );
             this.audit.record({
               actor,
-              action: 'rpo.deploy',
+              action: 'Aplicação de patch',
               target: environmentId,
               result: 'failure',
               detail: { reason: message, rolledBack: false },
             });
             await this.notify.notify(
               environmentId,
-              'rpo.deploy',
+              'Aplicação de patch',
               false,
               `Falha no deploy: ${message}`,
             );
@@ -3760,14 +3760,14 @@ export class RpoDeployService {
           if (auth) await progress(rawOut.trim());
           this.audit.record({
             actor,
-            action: 'rpo.deploy',
+            action: 'Aplicação de patch',
             target: environmentId,
             result: 'failure',
             detail: { reason: message, rolledBack: false },
           });
           await this.notify.notify(
             environmentId,
-            'rpo.deploy',
+            'Aplicação de patch',
             false,
             `Falha no deploy: ${message}`,
           );
@@ -3784,14 +3784,14 @@ export class RpoDeployService {
           if (auth) await progress(rawOut.trim());
           this.audit.record({
             actor,
-            action: 'rpo.deploy',
+            action: 'Aplicação de patch',
             target: environmentId,
             result: 'failure',
             detail: { reason: message, rolledBack: false },
           });
           await this.notify.notify(
             environmentId,
-            'rpo.deploy',
+            'Aplicação de patch',
             false,
             `Falha no deploy: ${message}`,
           );
@@ -3803,14 +3803,14 @@ export class RpoDeployService {
         if (auth) await progress(`${auth.stdout}\n${auth.stderr}`.trim());
         this.audit.record({
           actor,
-          action: 'rpo.deploy',
+          action: 'Aplicação de patch',
           target: environmentId,
           result: 'failure',
           detail: { reason: message, rolledBack: false },
         });
         await this.notify.notify(
           environmentId,
-          'rpo.deploy',
+          'Aplicação de patch',
           false,
           `Falha no deploy: ${message}`,
         );
@@ -4146,14 +4146,14 @@ export class RpoDeployService {
         );
         this.audit.record({
           actor,
-          action: 'rpo.deploy',
+          action: 'Aplicação de patch',
           target: environmentId,
           result: 'failure',
           detail: { reason: message, rolledBack: true },
         });
         await this.notify.notify(
           environmentId,
-          'rpo.deploy',
+          'Aplicação de patch',
           false,
           `${message} Reversão concluída (tudo ou nada).`,
         );
@@ -4483,7 +4483,7 @@ export class RpoDeployService {
       await this.saveManifest(manifest);
       this.audit.record({
         actor,
-        action: 'rpo.deploy',
+        action: 'Aplicação de patch',
         target: environmentId,
         result: 'success',
         detail: {
@@ -4500,7 +4500,7 @@ export class RpoDeployService {
       });
       await this.notify.notify(
         environmentId,
-        'rpo.deploy',
+        'Aplicação de patch',
         true,
         `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
           restart ? ', reiniciados.' : ' — aplicado sem reinício (hot patch).'
@@ -4551,7 +4551,7 @@ export class RpoDeployService {
       );
       this.audit.record({
         actor,
-        action: 'rpo.deploy',
+        action: 'Aplicação de patch',
         target: environmentId,
         result: 'failure',
         detail: {
@@ -4564,7 +4564,7 @@ export class RpoDeployService {
       });
       await this.notify.notify(
         environmentId,
-        'rpo.deploy',
+        'Aplicação de patch',
         false,
         `Falha no deploy: ${message} Reversão concluída (tudo ou nada).`,
       );
@@ -5188,7 +5188,7 @@ export class RpoDeployService {
         );
         this.audit.record({
           actor,
-          action: 'rpo.rollback',
+          action: 'Rollback de RPO',
           target: environmentId,
           result: 'success',
           detail: {
@@ -5200,7 +5200,7 @@ export class RpoDeployService {
         });
         await this.notify.notify(
           environmentId,
-          'rpo.rollback',
+          'Rollback de RPO',
           true,
           `Rollback (físico) para ${stamp} concluído (compila realinhado).`,
         );
@@ -5232,14 +5232,14 @@ export class RpoDeployService {
       } catch (error) {
         this.audit.record({
           actor,
-          action: 'rpo.rollback',
+          action: 'Rollback de RPO',
           target: environmentId,
           result: 'failure',
           detail: { stamp, reason: String(error), physical: true },
         });
         await this.notify.notify(
           environmentId,
-          'rpo.rollback',
+          'Rollback de RPO',
           false,
           `Falha no rollback físico: ${String(error)}`,
         );
@@ -5396,7 +5396,7 @@ export class RpoDeployService {
       );
       this.audit.record({
         actor,
-        action: 'rpo.rollback',
+        action: 'Rollback de RPO',
         target: environmentId,
         result: 'success',
         detail: {
@@ -5408,7 +5408,7 @@ export class RpoDeployService {
       });
       await this.notify.notify(
         environmentId,
-        'rpo.rollback',
+        'Rollback de RPO',
         true,
         `Rollback para ${manifest.rpoFolder} concluído${effectiveSecondaries.length ? ` + ${effectiveSecondaries.length} secundário(s) sobrescrito(s)` : ''} (compila realinhado).`,
       );
@@ -5416,14 +5416,14 @@ export class RpoDeployService {
     } catch (error) {
       this.audit.record({
         actor,
-        action: 'rpo.rollback',
+        action: 'Rollback de RPO',
         target: environmentId,
         result: 'failure',
         detail: { stamp, reason: String(error) },
       });
       await this.notify.notify(
         environmentId,
-        'rpo.rollback',
+        'Rollback de RPO',
         false,
         `Falha no rollback: ${String(error)}`,
       );
@@ -5500,7 +5500,7 @@ export class RpoDeployService {
             : '.');
         this.audit.record({
           actor,
-          action: 'rpo.restart',
+          action: 'Reinicialização de serviços',
           target: environmentId,
           result: 'failure',
           detail: {
@@ -5512,7 +5512,7 @@ export class RpoDeployService {
         });
         await this.notify.notify(
           environmentId,
-          'rpo.restart',
+          'Reinicialização de serviços',
           false,
           `Falha ao concluir reinício: ${error}`,
         );
@@ -5523,14 +5523,14 @@ export class RpoDeployService {
       await this.saveManifest(manifest);
       this.audit.record({
         actor,
-        action: 'rpo.restart',
+        action: 'Reinicialização de serviços',
         target: environmentId,
         result: 'success',
         detail: { stamp, services: serviceNames },
       });
       await this.notify.notify(
         environmentId,
-        'rpo.restart',
+        'Reinicialização de serviços',
         true,
         `Reinício do deploy ${stamp} concluído (${serviceNames.join(', ')}).`,
       );
@@ -5538,14 +5538,14 @@ export class RpoDeployService {
     } catch (error) {
       this.audit.record({
         actor,
-        action: 'rpo.restart',
+        action: 'Reinicialização de serviços',
         target: environmentId,
         result: 'failure',
         detail: { stamp, reason: String(error) },
       });
       await this.notify.notify(
         environmentId,
-        'rpo.restart',
+        'Reinicialização de serviços',
         false,
         `Falha ao concluir reinício: ${String(error)}`,
       );

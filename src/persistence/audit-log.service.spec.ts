@@ -44,7 +44,7 @@ function makeService() {
 describe('AuditLogService (filtros + paginação + CSV)', () => {
   it('list() legado continua devolvendo array direto', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', null);
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', null);
     const rows = service.list();
     expect(Array.isArray(rows)).toBe(true);
     expect(rows).toHaveLength(1);
@@ -52,13 +52,13 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
 
   it('filtros combinados (action + actor + result + q) com COUNT total', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', '{"env":"ENV1"}');
-    insert('2026-09-10T11:00:00.000Z', 'ana', 'rpo.rollback', 'ENV1', 'success', null);
-    insert('2026-09-10T12:00:00.000Z', 'bruno', 'rpo.deploy', 'ENV2', 'failure', 'falhou feio');
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', '{"env":"ENV1"}');
+    insert('2026-09-10T11:00:00.000Z', 'ana', 'Rollback de RPO', 'ENV1', 'success', null);
+    insert('2026-09-10T12:00:00.000Z', 'bruno', 'Aplicação de patch', 'ENV2', 'failure', 'falhou feio');
     insert('2026-09-10T13:00:00.000Z', 'ana', 'patch.apply', 'ENV1', 'success', null);
 
     const page = service.listFiltered({
-      action: 'rpo',
+      action: 'de',
       actor: 'ana',
       result: 'success',
       q: 'ENV1',
@@ -66,14 +66,14 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     expect(page.total).toBe(2);
     expect(page.rows).toHaveLength(2);
     const actions = page.rows.map((r) => r.action).sort();
-    expect(actions).toEqual(['rpo.deploy', 'rpo.rollback']);
+    expect(actions).toEqual(['Aplicação de patch', 'Rollback de RPO']);
   });
 
   it('q busca em target e em detail (texto bruto)', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'rpo.deploy', 'ENV1', 'success', null);
-    insert('2026-09-10T11:00:00.000Z', 'ana', 'rpo.deploy', 'OUTRO', 'success', 'motivo: ENV1 divergente');
-    insert('2026-09-10T12:00:00.000Z', 'ana', 'rpo.deploy', 'NADA', 'success', 'sem relação');
+    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', null);
+    insert('2026-09-10T11:00:00.000Z', 'ana', 'Aplicação de patch', 'OUTRO', 'success', 'motivo: ENV1 divergente');
+    insert('2026-09-10T12:00:00.000Z', 'ana', 'Aplicação de patch', 'NADA', 'success', 'sem relação');
 
     const page = service.listFiltered({ q: 'env1' });
     expect(page.total).toBe(2);
@@ -128,7 +128,7 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
         id: 1,
         timestamp: '2026-09-10T10:00:00.000Z',
         actor: 'ana',
-        action: 'rpo.deploy',
+        action: 'Aplicação de patch',
         target: 'ENV1; filial "01"',
         result: 'success',
         detail: { motivo: 'confira; "tudo"' },

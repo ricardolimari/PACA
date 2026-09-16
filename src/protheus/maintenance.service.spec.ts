@@ -67,7 +67,7 @@ describe('MaintenanceService (modo exclusivo)', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'maintenance.exclusive.on',
+        action: 'Ativação modo exclusivo',
       }),
     );
     // Foto persistida para retomada manual.

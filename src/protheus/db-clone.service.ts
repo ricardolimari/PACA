@@ -348,7 +348,7 @@ export class DbCloneService {
       });
       this.audit.record({
         actor,
-        action: 'dbclone.clone',
+        action: 'Réplica SQL Server',
         target: `${sourceDb} -> ${destDb}`,
         result: full.ok ? 'success' : 'failure',
         detail: {

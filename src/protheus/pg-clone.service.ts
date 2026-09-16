@@ -664,7 +664,7 @@ export class PgCloneService implements OnModuleInit {
       });
       this.audit.record({
         actor,
-        action: 'pgclone.clone',
+        action: 'Réplica PostgreSQL',
         target: `${sourceDb} -> ${destDb}`,
         result: full.ok ? 'success' : 'failure',
         detail: {

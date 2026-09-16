@@ -84,7 +84,7 @@ export class ResidentService implements OnApplicationShutdown {
           );
           this.audit.record({
             actor: 'resident-service',
-            action: 'schedule.execute',
+            action: 'Execução de agendamento',
             target: serviceName,
             result: 'failure',
             detail: {
@@ -236,7 +236,7 @@ export class ResidentService implements OnApplicationShutdown {
           );
           this.audit.record({
             actor: 'resident-service',
-            action: 'schedule.execute',
+            action: 'Execução de agendamento',
             target: serviceName,
             result: outcome.ok ? 'success' : 'failure',
             detail: { scheduleId: id, action, ...outcome.detail },
@@ -247,7 +247,7 @@ export class ResidentService implements OnApplicationShutdown {
           });
           this.audit.record({
             actor: 'resident-service',
-            action: 'schedule.execute',
+            action: 'Execução de agendamento',
             target: serviceName,
             result: 'failure',
             detail: { scheduleId: id, action, reason: String(error) },

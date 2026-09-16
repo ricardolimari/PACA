@@ -91,7 +91,7 @@ describe('GitService', () => {
       expect.any(Function),
     );
     expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'git.pull', result: 'success' }),
+      expect.objectContaining({ action: 'Atualização Git', result: 'success' }),
     );
   });
 

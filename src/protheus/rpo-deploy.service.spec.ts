@@ -262,11 +262,11 @@ describe('RpoDeployService', () => {
 
     // auditoria + notificação
     expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'rpo.deploy', result: 'success' }),
+      expect.objectContaining({ action: 'Aplicação de patch', result: 'success' }),
     );
     expect(notify.notify).toHaveBeenCalledWith(
       'ENV1',
-      'rpo.deploy',
+      'Aplicação de patch',
       true,
       expect.any(String),
     );

@@ -512,7 +512,7 @@ export class OracleCloneService {
       });
       this.audit.record({
         actor,
-        action: 'oracleclone.clone',
+        action: 'Réplica Oracle',
         target: `${sourceSchema} -> ${destSchema}`,
         result: full.ok ? 'success' : 'failure',
         detail: {

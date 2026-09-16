@@ -324,7 +324,7 @@ describe('PgCloneService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'pgclone.clone',
+        action: 'Réplica PostgreSQL',
         target: 'orig -> replica',
         result: 'success',
       }),

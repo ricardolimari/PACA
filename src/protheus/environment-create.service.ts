@@ -304,7 +304,7 @@ export class EnvironmentCreateService {
 
     this.audit.record({
       actor,
-      action: 'environments.create',
+      action: 'Criação de ambiente',
       target: full,
       result: 'success',
       detail: {

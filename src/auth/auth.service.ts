@@ -121,7 +121,7 @@ export class AuthService {
     const issued = this.issueTokenFor(row);
     this.audit.record({
       actor: row.username,
-      action: 'auth.setup',
+      action: 'Configuração inicial',
       target: row.username,
       result: 'success',
       detail: {},
@@ -194,7 +194,7 @@ export class AuthService {
     const row = this.users.create(name, hashPassword(password), role);
     this.audit.record({
       actor: actor.username,
-      action: 'auth.users.create',
+      action: 'Criação de usuário',
       target: row.username,
       result: 'success',
       detail: { role },
@@ -226,7 +226,7 @@ export class AuthService {
     this.users.updateRole(target.id, role);
     this.audit.record({
       actor: actor.username,
-      action: 'auth.users.role',
+      action: 'Alteração de papel',
       target: target.username,
       result: 'success',
       detail: { from: target.role, to: role },
@@ -251,7 +251,7 @@ export class AuthService {
     if (!active) this.deleteSessionsOfUser(target.id);
     this.audit.record({
       actor: actor.username,
-      action: active ? 'auth.users.activate' : 'auth.users.deactivate',
+      action: active ? 'Ativação de usuário' : 'Desativação de usuário',
       target: target.username,
       result: 'success',
       detail: {},
@@ -270,7 +270,7 @@ export class AuthService {
     this.users.remove(target.id);
     this.audit.record({
       actor: actor.username,
-      action: 'auth.users.delete',
+      action: 'Exclusão de usuário',
       target: target.username,
       result: 'success',
       detail: {},

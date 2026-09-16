@@ -62,7 +62,7 @@ describe('IniEditService (FS temporário)', () => {
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
       actor: 'ana',
-      action: 'ini.write',
+      action: 'Edição de .ini',
       target: full,
       result: 'success',
     });
@@ -112,7 +112,7 @@ describe('IniEditService (FS temporário)', () => {
     expect(res.backups[0]).not.toBe(res.backups[1]);
     expect(iconv.decode(readFileSync(a), 'cp1252')).toBe('[Service]\nName=A\n');
     expect(iconv.decode(readFileSync(b), 'cp1252')).toBe('[Service]\nName=B\n');
-    expect(recorded[0]).toMatchObject({ actor: 'beto', action: 'ini.batch' });
+    expect(recorded[0]).toMatchObject({ actor: 'beto', action: 'Edição em lote .ini' });
   });
 
   it('diff aceita caminhos e textos, com linhas same/add/del', async () => {

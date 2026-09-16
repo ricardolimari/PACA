@@ -170,7 +170,7 @@ describe('SvcLogsService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'svc-logs.cleanup',
+        action: 'Limpeza de logs',
         target: 'SVC',
         result: 'success',
       }),

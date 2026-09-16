@@ -58,7 +58,7 @@ export class IniEditService {
     this.logger.log(`INI editado: "${full}" (backup em "${backupPath}").`);
     this.audit.record({
       actor,
-      action: 'ini.write',
+      action: 'Edição de .ini',
       target: full,
       result: 'success',
       detail: { backupPath },
@@ -100,7 +100,7 @@ export class IniEditService {
     this.logger.log(`INI em lote: ${paths.length} arquivo(s) gravado(s).`);
     this.audit.record({
       actor,
-      action: 'ini.batch',
+      action: 'Edição em lote .ini',
       target: paths.join(', '),
       result: 'success',
       detail: { count: paths.length, paths, backups },
