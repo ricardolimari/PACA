@@ -1594,10 +1594,6 @@
             <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
             <input type="password" id="dbclone-password" placeholder="Senha (só desta operação, nunca é salva)…" aria-label="Senha do banco" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
           </div>
-          <div class="form-row" id="dbclone-maint-row" hidden>
-            <label class="path-label" for="dbclone-maint">Banco de manutenção</label>
-            <input type="text" id="dbclone-maint" placeholder="postgres" aria-label="Banco de manutenção do Postgres" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
-          </div>
           <div class="form-row" id="dbclone-service-row" hidden>
             <label class="path-label" for="dbclone-service">Serviço (service name)</label>
             <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
@@ -1607,7 +1603,7 @@
             <button id="dbclone-save" class="ghost" data-require="config.manage" title="Salva servidor, porta, usuário e staging nas configurações (só admin; a senha nunca é salva)">Salvar conexão</button>
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
-          <p class="field-hint">Listar bancos preenche as listas de origem e destino abaixo. Salvar conexão guarda servidor, porta, usuário e staging (a senha nunca é salva nem exibida de volta).</p>
+          <p class="field-hint">Listar bancos preenche as opções de origem e destino abaixo. No Postgres, digite o banco de origem antes de listar (a listagem conecta na origem, sem banco de manutenção separado). Salvar conexão guarda servidor, porta, usuário e staging (a senha nunca é salva nem exibida de volta).</p>
           <p class="field-hint" id="dbclone-pg-req" hidden>Pré-requisito no servidor do PACA: ferramentas cliente Postgres (<code>pg_dump</code>, <code>pg_restore</code>, <code>psql</code>) instaladas e no PATH do serviço. O PACA não baixa nem instala esses binários — sem elas, listar e clonar falham com aviso.</p>
           <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
         </div>
@@ -1616,7 +1612,8 @@
           <h3>2. Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h3>
           <div class="form-row">
             <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
-            <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"></select>
+            <input type="text" id="dbclone-source" list="dbclone-source-opts" placeholder="Digite o banco de origem…" title="Digite a origem; após Listar bancos, as opções aparecem como sugestão" autocomplete="off" spellcheck="false" />
+            <datalist id="dbclone-source-opts"></datalist>
           </div>
           <div class="form-row">
             <label class="path-label" for="dbclone-dest" id="dbclone-dest-label">Banco de destino</label>
@@ -8651,7 +8648,7 @@
          Backend: src/web/dbclone.controller.ts (SQL Server),
          src/web/pgclone.controller.ts (Postgres) e
          src/web/oracleclone.controller.ts (Oracle via Data Pump).
-         - GET <base>/databases?host=&port=&user=&password=[&maintenanceDb=|&service=] (viewer ok)
+          - GET <base>/databases?host=&port=&user=&password=[&sourceDb=|&service=] (viewer ok; Postgres exige sourceDb: conecta na origem)
          - POST <base>/clone (operate; fire-and-forget com polling, padrão do RPO)
          - GET <base>/status|log|last-result?destDb= (viewer ok)
          base = /api/dbclone (SQL), /api/dbclone/pg (Postgres) ou
@@ -8670,7 +8667,7 @@
         },
         pg: {
           label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432,
-          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', stagingDir: 'pgclone.stagingDir', maintenanceDb: 'pgclone.maintenanceDb' },
+          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', stagingDir: 'pgclone.stagingDir' },
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. A senha é informada a cada uso e nunca é salva nem exibida de volta.',
           connNote: '— Postgres de origem e destino',
@@ -8708,8 +8705,6 @@
         if (user) { user.placeholder = 'Usuário ' + eng.label + '…'; user.setAttribute('aria-label', 'Usuário ' + eng.label); }
         const host = $('dbclone-host');
         if (host) host.setAttribute('aria-label', 'Servidor ' + eng.label);
-        const maintRow = $('dbclone-maint-row');
-        if (maintRow) maintRow.hidden = engine !== 'pg';
         const pgReq = $('dbclone-pg-req');
         if (pgReq) pgReq.hidden = engine !== 'pg';
         const svcRow = $('dbclone-service-row');
@@ -8765,9 +8760,6 @@
         if (!user) return { ok: false, error: 'Informe o usuário ' + eng.label + '.' };
         if (!password) return { ok: false, error: 'Informe a senha ' + eng.label + ' (usada só nesta operação).' };
         const creds = { host: host, port: port, user: user, password: password };
-        if (dbCloneEngine === 'pg') {
-          creds.maintenanceDb = (($('dbclone-maint') && $('dbclone-maint').value.trim()) || 'postgres');
-        }
         if (dbCloneEngine === 'oracle') {
           creds.service = (($('dbclone-service') && $('dbclone-service').value.trim()) || 'ORCL');
           creds.dpDirectory = (($('dbclone-dpdir') && $('dbclone-dpdir').value.trim()) || 'PACA_DP');
@@ -8776,9 +8768,15 @@
       }
       function dbCloneFillDbSelects(databases) {
         const list = Array.isArray(databases) ? databases.slice().sort() : [];
-        for (const id of ['dbclone-source', 'dbclone-dest']) {
-          const sel = $(id);
-          if (!sel) continue;
+        // Origem é digitável (input + datalist): nunca sobrescreve o que o
+        // operador digitou (no Postgres a listagem conecta na origem, então a
+        // origem precisa existir antes de listar); só atualiza as sugestões.
+        const srcOpts = $('dbclone-source-opts');
+        if (srcOpts) {
+          srcOpts.innerHTML = list.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('');
+        }
+        const sel = $('dbclone-dest');
+        if (sel) {
           const prev = sel.value;
           sel.innerHTML = list.length
             ? list.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')
@@ -8838,8 +8836,17 @@
             '&port=' + encodeURIComponent(String(c.creds.port)) +
             '&user=' + encodeURIComponent(c.creds.user) +
             '&password=' + encodeURIComponent(c.creds.password);
-          if (dbCloneEngine === 'pg' && c.creds.maintenanceDb) {
-            q += '&maintenanceDb=' + encodeURIComponent(c.creds.maintenanceDb);
+          if (dbCloneEngine === 'pg') {
+            // A listagem conecta no banco de origem (sem banco de manutenção
+            // separado): a origem precisa estar digitada antes de listar.
+            const src = (($('dbclone-source') && $('dbclone-source').value.trim()) || '');
+            if (!src) {
+              const m = 'Digite o banco de origem antes de listar (a listagem conecta na origem).';
+              dbCloneShowError(m);
+              setStatus(m, 'error');
+              return;
+            }
+            q += '&sourceDb=' + encodeURIComponent(src);
           }
           if (dbCloneEngine === 'oracle' && c.creds.service) {
             q += '&service=' + encodeURIComponent(c.creds.service);
@@ -8873,9 +8880,6 @@
             [keys.user, ($('dbclone-user') && $('dbclone-user').value.trim()) || ''],
             [keys.stagingDir, ($('dbclone-staging') && $('dbclone-staging').value.trim()) || ''],
           ];
-          if (keys.maintenanceDb) {
-            pairs.push([keys.maintenanceDb, ($('dbclone-maint') && $('dbclone-maint').value.trim()) || '']);
-          }
           if (keys.service) {
             pairs.push([keys.service, ($('dbclone-service') && $('dbclone-service').value.trim()) || '']);
           }
@@ -8931,7 +8935,7 @@
           return;
         }
         if (sourceDb.toLowerCase() === destDb.toLowerCase()) {
-          const m = 'Origem e destino são o mesmo banco — escolha um destino diferente.';
+          const m = 'Banco de origem e destino não podem ser iguais — escolha um destino diferente.';
           setStatus(m, 'error');
           dbCloneShowError(m);
           return;
@@ -9008,7 +9012,6 @@
             password: c.creds.password,
           };
           if (stagingDir) payload.stagingDir = stagingDir;
-          if (dbCloneEngine === 'pg' && c.creds.maintenanceDb) payload.maintenanceDb = c.creds.maintenanceDb;
           if (dbCloneEngine === 'oracle') {
             payload.sourceSchema = sourceDb.toUpperCase();
             payload.destSchema = destDb.toUpperCase();
@@ -9085,7 +9088,6 @@
           put('dbclone-port', keys.port);
           put('dbclone-user', keys.user);
           put('dbclone-staging', keys.stagingDir);
-          put('dbclone-maint', keys.maintenanceDb);
           put('dbclone-service', keys.service);
           put('dbclone-dpdir', keys.dpDirectory);
         } catch {}
@@ -9094,7 +9096,7 @@
         await dbCloneLoadSettings(false);
         try {
           const ro = !canPerm('operate');
-          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-maint', 'dbclone-service', 'dbclone-dpdir']) {
+          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-service', 'dbclone-dpdir']) {
             const el = $(id);
             if (el) el.readOnly = ro;
           }

@@ -31,7 +31,6 @@ const CREDS: PgCloneCreds = {
   port: 5432,
   user: 'postgres',
   password: SECRET,
-  maintenanceDb: 'postgres',
 };
 
 interface SeenCall {
@@ -160,20 +159,46 @@ describe('PgCloneService', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('listDatabases monta psql -tAc e devolve os nomes', async () => {
+  it('listDatabases conecta na origem e devolve os nomes', async () => {
     const { runner, seen } = makeFake({ databases: 'orig\nreplica\n' });
     service.runner = runner;
-    const names = await service.listDatabases(CREDS);
+    const names = await service.listDatabases(CREDS, 'orig');
     expect(names).toEqual(['orig', 'replica']);
     const psql = seen.find((s) => s.bin === 'psql' && s.args.includes('-tAc'));
     expect(psql).toBeDefined();
     expect(psql?.args).toContain('-tAc');
     expect(psql?.args.join(' ')).toMatch(/pg_database/i);
+    // Conexão na origem (sem banco de manutenção): -d orig.
+    expect(psql?.args[psql.args.indexOf('-d') + 1]).toBe('orig');
     // Senha via PGPASSWORD env (nunca em args).
     expect(psql?.env?.PGPASSWORD).toBe(SECRET);
     expect(JSON.stringify(seen.map((s) => ({ bin: s.bin, args: s.args })))).not.toContain(
       SECRET,
     );
+  });
+
+  it('listDatabases ignora chave antiga de maintenanceDb (sem -d maintenanceDb)', async () => {
+    const { runner, seen } = makeFake({ databases: 'orig\nreplica\n' });
+    service.runner = runner;
+    const legacy = { ...CREDS, maintenanceDb: 'postgres' };
+    const names = await service.listDatabases(legacy, 'orig');
+    expect(names).toEqual(['orig', 'replica']);
+    for (const call of seen) {
+      if (call.args.includes('--version')) continue;
+      const dIdx = call.args.indexOf('-d');
+      if (dIdx >= 0) expect(call.args[dIdx + 1]).not.toBe('postgres');
+    }
+    const listing = seen.find((s) => s.args.includes('-tAc'));
+    expect(listing?.args[listing.args.indexOf('-d') + 1]).toBe('orig');
+  });
+
+  it('listDatabases sem origem falha antes de qualquer comando', async () => {
+    const { runner, seen } = makeFake();
+    service.runner = runner;
+    await expect(service.listDatabases(CREDS, '')).rejects.toThrow(
+      'Informe "sourceDb"',
+    );
+    expect(seen).toHaveLength(0);
   });
 
   it('clone monta pg_dump -Fc, DROP/CREATE e pg_restore na ordem', async () => {
@@ -246,6 +271,64 @@ describe('PgCloneService', () => {
     expect(JSON.stringify(log)).not.toContain(SECRET);
   });
 
+  it('DROP/CREATE e terminate conectam na origem (sem -d maintenanceDb)', async () => {
+    const { runner, seen } = makeFake();
+    service.runner = runner;
+    const result = await service.clone({
+      sourceDb: 'orig',
+      destDb: 'replica',
+      creds: CREDS,
+      actor: 'tester',
+    });
+    expect(result.ok).toBe(true);
+    const maintenance = seen.filter(
+      (s) =>
+        s.bin === 'psql' &&
+        !s.args.includes('--version') &&
+        !s.args.includes('-tAc') &&
+        !s.args.join(' ').includes('server_version_num'),
+    );
+    // terminate + DROP + CREATE: todos via -d orig.
+    expect(maintenance.length).toBeGreaterThanOrEqual(3);
+    for (const call of maintenance) {
+      const dIdx = call.args.indexOf('-d');
+      expect(dIdx).toBeGreaterThanOrEqual(0);
+      expect(call.args[dIdx + 1]).toBe('orig');
+    }
+    expect(
+      maintenance.some((s) => /pg_terminate_backend/i.test(s.args.join(' '))),
+    ).toBe(true);
+    expect(
+      maintenance.some((s) => /DROP DATABASE/i.test(s.args.join(' '))),
+    ).toBe(true);
+    expect(
+      maintenance.some((s) => /CREATE DATABASE/i.test(s.args.join(' '))),
+    ).toBe(true);
+    // Nenhum comando usa banco de manutenção como conexão.
+    for (const call of seen) {
+      if (call.args.includes('--version')) continue;
+      const dIdx = call.args.indexOf('-d');
+      if (dIdx >= 0) expect(call.args[dIdx + 1]).not.toBe('postgres');
+    }
+  });
+
+  it('origem igual ao destino (case-insensitive) aborta antes de qualquer comando', async () => {
+    const { runner, seen } = makeFake();
+    service.runner = runner;
+    const result = await service.clone({
+      sourceDb: 'Orig',
+      destDb: 'oRiG',
+      creds: CREDS,
+      actor: 'tester',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error ?? '').toMatch(
+      /banco de origem e destino não podem ser iguais/i,
+    );
+    expect(seen).toHaveLength(0);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
   it('destino existente prossegue (DROP + CREATE + RESTORE, sem confirmação no serviço)', async () => {
     const { runner, seen } = makeFake();
     service.runner = runner;
@@ -281,7 +364,7 @@ describe('PgCloneService', () => {
   it('listDatabases sem psql vira o mesmo erro amigável', async () => {
     const { runner } = makeFake({ missingBin: 'psql' });
     service.runner = runner;
-    await expect(service.listDatabases(CREDS)).rejects.toThrow(
+    await expect(service.listDatabases(CREDS, 'orig')).rejects.toThrow(
       'ferramentas cliente Postgres não encontradas no servidor',
     );
   });
@@ -323,16 +406,19 @@ describe('PgCloneService', () => {
 
   it('escapa identificadores contra injeção via nome de banco', () => {
     expect(escapePgIdent('X"; DROP TABLE users; --')).toBe('"X""; DROP TABLE users; --"');
-    const required = { ...CREDS, port: 5432, maintenanceDb: 'postgres' };
+    const required = { ...CREDS, port: 5432 };
     const dump = buildPgDumpArgs(required, 'orig', 'C:\\x\\a.dump');
     expect(dump[0]).toBe('-h');
     expect(dump).toContain('-Fc');
     const restore = buildPgRestoreArgs(required, 'replica', 'C:\\x\\a.dump');
     expect(restore).toContain('replica');
-    const list = buildListDatabasesArgs(required);
+    // psql (listagem e manutenção) conecta na origem, sem maintenanceDb.
+    const list = buildListDatabasesArgs(required, 'orig');
     expect(list).toContain('-tAc');
-    const exec = buildPsqlExecArgs(required, 'SELECT 1');
+    expect(list[list.indexOf('-d') + 1]).toBe('orig');
+    const exec = buildPsqlExecArgs(required, 'SELECT 1', 'orig');
     expect(exec).toContain('-c');
+    expect(exec[exec.indexOf('-d') + 1]).toBe('orig');
   });
 
   it('timeouts longos (DUMP/RESTORE de bases grandes)', () => {
@@ -449,7 +535,7 @@ describe('PgCloneService', () => {
   });
 
   describe('seleção de binários por major do servidor', () => {
-    const REQUIRED = { ...CREDS, port: 5432, maintenanceDb: 'postgres' };
+    const REQUIRED = { ...CREDS, port: 5432 };
 
     it('parse de --version extrai o major (função pura)', () => {
       expect(parsePgToolMajorVersion('pg_restore (PostgreSQL) 17.11')).toBe(17);
@@ -485,13 +571,14 @@ describe('PgCloneService', () => {
       expect(message).toMatch(/não baixa/i);
     });
 
-    it('getServerMajorVersion lê SHOW server_version_num (senha só via env)', async () => {
+    it('getServerMajorVersion lê SHOW server_version_num na origem (senha só via env)', async () => {
       const { runner, seen } = makeFake({ serverVersionNum: '160002\n' });
       service.runner = runner;
-      const major = await service.getServerMajorVersion(REQUIRED);
+      const major = await service.getServerMajorVersion(REQUIRED, 'orig');
       expect(major).toBe(16);
       const show = seen.find((s) => s.args.join(' ').includes('server_version_num'));
       expect(show).toBeDefined();
+      expect(show?.args[show.args.indexOf('-d') + 1]).toBe('orig');
       expect(show?.env?.PGPASSWORD).toBe(SECRET);
       expect(show?.args).not.toContain(SECRET);
       expect(JSON.stringify(show?.args)).not.toContain(SECRET);
@@ -502,7 +589,7 @@ describe('PgCloneService', () => {
         throw new Error(`password authentication failed for ${SECRET}`);
       });
       const error = await service
-        .getServerMajorVersion(REQUIRED)
+        .getServerMajorVersion(REQUIRED, 'orig')
         .catch((err) => err);
       expect(String(error?.message ?? error)).toMatch(/versão do servidor/i);
       expect(String(error?.message ?? error)).not.toContain(SECRET);
@@ -512,7 +599,7 @@ describe('PgCloneService', () => {
     it('getServerMajorVersion sem psql vira erro amigável de ferramentas ausentes', async () => {
       const { runner } = makeFake({ missingBin: 'psql' });
       service.runner = runner;
-      await expect(service.getServerMajorVersion(REQUIRED)).rejects.toThrow(
+      await expect(service.getServerMajorVersion(REQUIRED, 'orig')).rejects.toThrow(
         'ferramentas cliente Postgres não encontradas no servidor',
       );
     });
@@ -675,7 +762,7 @@ describe('PgCloneService', () => {
       }
     });
 
-    it('listDatabases usa o psql do major do servidor', async () => {
+    it('listDatabases usa o psql do major do servidor (conectado na origem)', async () => {
       const created = createEmbeddedDummies();
       try {
         const { runner, seen } = makeFake({
@@ -684,10 +771,11 @@ describe('PgCloneService', () => {
           toolVersions: { [created[2]]: '17.11', psql: '16.9' },
         });
         service.runner = runner;
-        const names = await service.listDatabases(CREDS);
+        const names = await service.listDatabases(CREDS, 'orig');
         expect(names).toEqual(['orig', 'replica']);
         const listing = seen.find((s) => s.args.includes('-tAc'));
         expect(listing?.bin).toBe('psql');
+        expect(listing?.args[listing.args.indexOf('-d') + 1]).toBe('orig');
       } finally {
         removeEmbeddedDummies(created);
       }

@@ -15,8 +15,6 @@ export interface PgCloneCreds {
   port?: number;
   user: string;
   password: string;
-  /** Banco de manutenção para conectar/listar (default: `postgres`). */
-  maintenanceDb?: string;
 }
 
 export interface PgCloneOptions {
@@ -65,7 +63,6 @@ export const PG_CLONE_COMMAND_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 export const PG_CLONE_LOG_DIR = 'pgclone-logs';
 export const PG_CLONE_DEFAULT_STAGING_DIR = 'pgclone-staging';
 export const PG_CLONE_DEFAULT_PORT = 5432;
-export const PG_CLONE_DEFAULT_MAINTENANCE_DB = 'postgres';
 
 /**
  * Erro amigável quando os binários cliente Postgres não estão no servidor
@@ -290,26 +287,14 @@ export function buildPgRestoreArgs(
   ];
 }
 
-/** Args do `psql` para listar bancos (`pg_database`, sem templates). */
-export function buildListDatabasesArgs(creds: Required<PgCloneCreds>): string[] {
-  return [
-    '-h',
-    creds.host,
-    '-p',
-    String(creds.port),
-    '-U',
-    creds.user,
-    '-d',
-    creds.maintenanceDb,
-    '-tAc',
-    'SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname',
-  ];
-}
-
-/** Args do `psql` para executar um SQL de manutenção (DROP/CREATE/etc). */
-export function buildPsqlExecArgs(
+/**
+ * Args do `psql` para listar bancos (`pg_database`, sem templates).
+ * Conecta no banco de origem (mesmo servidor) — sem banco de manutenção
+ * separado, sem fallback para `postgres`/`template1`.
+ */
+export function buildListDatabasesArgs(
   creds: Required<PgCloneCreds>,
-  sql: string,
+  sourceDb: string,
 ): string[] {
   return [
     '-h',
@@ -319,7 +304,31 @@ export function buildPsqlExecArgs(
     '-U',
     creds.user,
     '-d',
-    creds.maintenanceDb,
+    sourceDb,
+    '-tAc',
+    'SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname',
+  ];
+}
+
+/**
+ * Args do `psql` para executar um SQL de manutenção (DROP/CREATE/etc).
+ * Conecta no banco de origem (mesmo servidor) — sem banco de manutenção
+ * separado, sem fallback para `postgres`/`template1`.
+ */
+export function buildPsqlExecArgs(
+  creds: Required<PgCloneCreds>,
+  sql: string,
+  sourceDb: string,
+): string[] {
+  return [
+    '-h',
+    creds.host,
+    '-p',
+    String(creds.port),
+    '-U',
+    creds.user,
+    '-d',
+    sourceDb,
     '-v',
     'ON_ERROR_STOP=1',
     '-c',
@@ -353,13 +362,9 @@ function requireCreds(raw: unknown): Required<PgCloneCreds> {
   const host = String(c.host ?? '').trim();
   const user = String(c.user ?? '').trim();
   const password = String(c.password ?? '');
-  const maintenanceDb = String(
-    c.maintenanceDb ?? PG_CLONE_DEFAULT_MAINTENANCE_DB,
-  ).trim();
   if (!host) throw new Error('Informe "host" do Postgres.');
   if (!user) throw new Error('Informe "user" do Postgres.');
   if (!password) throw new Error('Informe "password" do Postgres.');
-  if (!maintenanceDb) throw new Error('Informe "maintenanceDb" do Postgres.');
   const rawPort: unknown = c.port;
   const port =
     rawPort === undefined || rawPort === null || rawPort === ''
@@ -368,7 +373,7 @@ function requireCreds(raw: unknown): Required<PgCloneCreds> {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Porta inválida (1-65535).');
   }
-  return { host, port, user, password, maintenanceDb };
+  return { host, port, user, password };
 }
 
 @Injectable()
@@ -514,19 +519,27 @@ export class PgCloneService implements OnModuleInit {
     }
   }
 
-  /** Lista os bancos do servidor (`pg_database`, sem templates). */
-  async listDatabases(rawCreds: unknown): Promise<string[]> {
+  /**
+   * Lista os bancos do servidor (`pg_database`, sem templates).
+   * Conecta no banco de origem informado (mesmo servidor) — sem banco de
+   * manutenção separado, sem fallback para `postgres`/`template1`.
+   */
+  async listDatabases(
+    rawCreds: unknown,
+    sourceDbRaw: unknown,
+  ): Promise<string[]> {
     const creds = requireCreds(rawCreds);
+    const sourceDb = requireDbName(sourceDbRaw, 'sourceDb');
     try {
       // O psql de listagem usa o mesmo major do servidor (seleção
       // versão-consciente, como dump/restore/manutenção).
-      const serverMajor = await this.getServerMajorVersion(creds);
+      const serverMajor = await this.getServerMajorVersion(creds, sourceDb);
       const bins = await this.ensureCompatibleBins(serverMajor, ['psql']);
       const bin = bins.get('psql') ?? resolvePgBin('psql');
       const { stdout } = await this.runPsqlBin(
         bin,
         creds,
-        buildListDatabasesArgs(creds),
+        buildListDatabasesArgs(creds, sourceDb),
       );
       return stdout
         .split(/\r?\n/)
@@ -558,7 +571,8 @@ export class PgCloneService implements OnModuleInit {
     if (sourceDb.toLowerCase() === destDb.toLowerCase()) {
       return {
         ok: false,
-        error: 'Origem e destino são o mesmo banco — informe um "destDb" diferente.',
+        error:
+          'Banco de origem e destino não podem ser iguais — informe um destino diferente.',
       };
     }
     if (this.busy.size > 0) {
@@ -611,7 +625,6 @@ export class PgCloneService implements OnModuleInit {
       host: creds.host,
       port: creds.port,
       user: creds.user,
-      maintenanceDb: creds.maintenanceDb,
     };
     const finish = (result: PgCloneResult): PgCloneResult => {
       const full = { ...result, stamp, log: tail.join('\n') };
@@ -646,7 +659,7 @@ export class PgCloneService implements OnModuleInit {
       // falha com `SET transaction_timeout = 0` (GUC do PG17) mesmo
       // restaurando os dados. Detecta o major do servidor e resolve cada
       // ferramenta para um binário compatível (nunca baixa/instala nada).
-      const serverMajor = await this.getServerMajorVersion(creds);
+      const serverMajor = await this.getServerMajorVersion(creds, sourceDb);
       const bins = await this.ensureCompatibleBins(serverMajor, [
         'pg_dump',
         'pg_restore',
@@ -687,6 +700,7 @@ export class PgCloneService implements OnModuleInit {
             creds,
             `SELECT pg_terminate_backend(pid) FROM pg_stat_activity ` +
               `WHERE datname = ${escapePgLiteral(destDb)} AND pid <> pg_backend_pid()`,
+            sourceDb,
           ),
         );
       } catch (err) {
@@ -701,7 +715,11 @@ export class PgCloneService implements OnModuleInit {
         await this.runPsqlBin(
           psqlBin,
           creds,
-          buildPsqlExecArgs(creds, `DROP DATABASE IF EXISTS ${escapePgIdent(destDb)}`),
+          buildPsqlExecArgs(
+            creds,
+            `DROP DATABASE IF EXISTS ${escapePgIdent(destDb)}`,
+            sourceDb,
+          ),
         );
         await this.runPsqlBin(
           psqlBin,
@@ -709,6 +727,7 @@ export class PgCloneService implements OnModuleInit {
           buildPsqlExecArgs(
             creds,
             `CREATE DATABASE ${escapePgIdent(destDb)} TEMPLATE template0`,
+            sourceDb,
           ),
         );
       } catch (err) {
@@ -747,15 +766,20 @@ export class PgCloneService implements OnModuleInit {
   /**
    * Major do servidor Postgres via `psql SHOW server_version_num`
    * (funciona em qualquer versão; a senha vai só via env `PGPASSWORD`,
-   * nunca em args/log/auditoria). Usa o psql baseline (embarcado ou PATH)
+   * nunca em args/log/auditoria). Conecta no banco de origem (mesmo
+   * servidor) — sem banco de manutenção separado, sem fallback para
+   * `postgres`/`template1`. Usa o psql baseline (embarcado ou PATH)
    * porque a consulta é trivial e tolera mismatch de versão — a seleção
    * versão-consciente das ferramentas vem depois, com esse major.
    */
-  async getServerMajorVersion(creds: Required<PgCloneCreds>): Promise<number> {
+  async getServerMajorVersion(
+    creds: Required<PgCloneCreds>,
+    sourceDb: string,
+  ): Promise<number> {
     try {
       const { stdout } = await this.runPsql(
         creds,
-        buildPsqlExecArgs(creds, 'SHOW server_version_num'),
+        buildPsqlExecArgs(creds, 'SHOW server_version_num', sourceDb),
         PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
       );
       const major = parsePgServerMajorVersion(stdout);

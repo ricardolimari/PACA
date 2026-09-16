@@ -12,7 +12,6 @@ import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import {
   PgCloneService,
-  PG_CLONE_DEFAULT_MAINTENANCE_DB,
   PG_CLONE_DEFAULT_PORT,
   type PgCloneCreds,
 } from '../protheus/pg-clone.service';
@@ -20,9 +19,11 @@ import {
 /**
  * Réplica Postgres — pg_dump (-Fc) + pg_restore (DROP + CREATE + RESTORE).
  * Credenciais por chamada (nunca persistidas; senha só via PGPASSWORD env,
- * nunca logada).
+ * nunca logada). Toda conexão psql (listagem, detecção de versão,
+ * DROP/CREATE) usa o banco de origem (mesmo servidor) — sem banco de
+ * manutenção separado, sem fallback para `postgres`/`template1`.
  *
- * - GET /api/dbclone/pg/databases?host=&user=&password=[&port=][&maintenanceDb=]
+ * - GET /api/dbclone/pg/databases?host=&user=&password=&sourceDb=[&port=]
  * - POST /api/dbclone/pg/clone: DUMP + RESTORE (fire-and-forget com polling
  *   em GET /api/dbclone/pg/status|log|last-result, padrão do RPO/SQL).
  *
@@ -36,16 +37,11 @@ export class PgcloneController {
   constructor(private readonly pgclone: PgCloneService) {}
 
   private credsFrom(
-    parts: Partial<
-      Record<'host' | 'port' | 'user' | 'password' | 'maintenanceDb', unknown>
-    >,
+    parts: Partial<Record<'host' | 'port' | 'user' | 'password', unknown>>,
   ): PgCloneCreds {
     const host = String(parts.host ?? '').trim();
     const user = String(parts.user ?? '').trim();
     const password = String(parts.password ?? '');
-    const maintenanceDb =
-      String(parts.maintenanceDb ?? PG_CLONE_DEFAULT_MAINTENANCE_DB).trim() ||
-      PG_CLONE_DEFAULT_MAINTENANCE_DB;
     if (!host) throw new BadRequestException('Informe "host".');
     if (!user) throw new BadRequestException('Informe "user".');
     if (!password) throw new BadRequestException('Informe "password".');
@@ -57,7 +53,7 @@ export class PgcloneController {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException('Porta inválida (1-65535).');
     }
-    return { host, port, user, password, maintenanceDb };
+    return { host, port, user, password };
   }
 
   @Get('databases')
@@ -66,11 +62,13 @@ export class PgcloneController {
     @Query('port') port?: string,
     @Query('user') user?: string,
     @Query('password') password?: string,
-    @Query('maintenanceDb') maintenanceDb?: string,
+    @Query('sourceDb') sourceDb?: string,
   ) {
-    const creds = this.credsFrom({ host, port, user, password, maintenanceDb });
+    const creds = this.credsFrom({ host, port, user, password });
+    const source = sourceDb?.trim();
+    if (!source) throw new BadRequestException('Informe "sourceDb".');
     try {
-      const databases = await this.pgclone.listDatabases(creds);
+      const databases = await this.pgclone.listDatabases(creds, source);
       return { ok: true, databases };
     } catch (err) {
       return {
@@ -90,7 +88,6 @@ export class PgcloneController {
       port?: number | string;
       user?: string;
       password?: string;
-      maintenanceDb?: string;
       stagingDir?: string;
     },
     @Req() req?: Request,
