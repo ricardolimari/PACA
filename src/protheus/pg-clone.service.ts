@@ -521,35 +521,64 @@ export class PgCloneService implements OnModuleInit {
 
   /**
    * Lista os bancos do servidor (`pg_database`, sem templates).
-   * Conecta no banco de origem informado (mesmo servidor) — sem banco de
-   * manutenção separado, sem fallback para `postgres`/`template1`.
+   * Com origem informada, conecta nela (mesmo servidor). Sem origem
+   * (vazio/undefined), tenta automaticamente `postgres` e depois
+   * `template1` (`psql -d postgres/template1`); se ambos falharem, lança
+   * erro amigável pedindo o nome de um banco existente.
    */
   async listDatabases(
     rawCreds: unknown,
-    sourceDbRaw: unknown,
+    sourceDbRaw?: unknown,
   ): Promise<string[]> {
     const creds = requireCreds(rawCreds);
-    const sourceDb = requireDbName(sourceDbRaw, 'sourceDb');
-    try {
-      // O psql de listagem usa o mesmo major do servidor (seleção
-      // versão-consciente, como dump/restore/manutenção).
-      const serverMajor = await this.getServerMajorVersion(creds, sourceDb);
-      const bins = await this.ensureCompatibleBins(serverMajor, ['psql']);
-      const bin = bins.get('psql') ?? resolvePgBin('psql');
-      const { stdout } = await this.runPsqlBin(
-        bin,
-        creds,
-        buildListDatabasesArgs(creds, sourceDb),
-      );
-      return stdout
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-    } catch (err) {
-      if (isFriendlyPgError(err)) throw err;
-      // Mensagem de erro nunca carrega a senha.
-      throw new Error(`Falha ao listar bancos: ${safeMessage(err, creds.password)}`);
+    const trimmed = String(sourceDbRaw ?? '').trim();
+    if (trimmed) {
+      const sourceDb = requireDbName(trimmed, 'sourceDb');
+      try {
+        return await this.listDatabasesOnDb(creds, sourceDb);
+      } catch (err) {
+        if (isFriendlyPgError(err)) throw err;
+        // Mensagem de erro nunca carrega a senha.
+        throw new Error(`Falha ao listar bancos: ${safeMessage(err, creds.password)}`);
+      }
     }
+    const candidates = ['postgres', 'template1'];
+    let lastErr: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        return await this.listDatabasesOnDb(creds, candidate);
+      } catch (err) {
+        if (isFriendlyPgError(err)) throw err;
+        lastErr = err;
+      }
+    }
+    const detail = lastErr ? `: ${safeMessage(lastErr, creds.password)}` : '';
+    throw new Error(
+      'Não foi possível listar os bancos com "postgres" nem "template1" — ' +
+        'informe o nome de um banco existente em "Banco de origem" para listar' +
+        detail,
+    );
+  }
+
+  /** Listagem numa base específica (detecção de major + `psql -tAc`). */
+  private async listDatabasesOnDb(
+    creds: Required<PgCloneCreds>,
+    sourceDb: string,
+  ): Promise<string[]> {
+    // O psql de listagem usa o mesmo major do servidor (seleção
+    // versão-consciente, como dump/restore/manutenção).
+    const serverMajor = await this.getServerMajorVersion(creds, sourceDb);
+    const bins = await this.ensureCompatibleBins(serverMajor, ['psql']);
+    const bin = bins.get('psql') ?? resolvePgBin('psql');
+    const { stdout } = await this.runPsqlBin(
+      bin,
+      creds,
+      buildListDatabasesArgs(creds, sourceDb),
+    );
+    return stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
 
   /**

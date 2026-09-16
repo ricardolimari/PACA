@@ -192,12 +192,78 @@ describe('PgCloneService', () => {
     expect(listing?.args[listing.args.indexOf('-d') + 1]).toBe('orig');
   });
 
-  it('listDatabases sem origem falha antes de qualquer comando', async () => {
-    const { runner, seen } = makeFake();
+  it('listDatabases sem sourceDb tenta postgres e devolve os nomes', async () => {
+    const { runner, seen } = makeFake({ databases: 'orig\nreplica\n' });
+    service.runner = runner;
+    const names = await service.listDatabases(CREDS, '');
+    expect(names).toEqual(['orig', 'replica']);
+    const listing = seen.find((s) => s.args.includes('-tAc'));
+    expect(listing?.args[listing.args.indexOf('-d') + 1]).toBe('postgres');
+    expect(listing?.env?.PGPASSWORD).toBe(SECRET);
+  });
+
+  it('listDatabases sem sourceDb cai para template1 quando postgres falha', async () => {
+    const seen: SeenCall[] = [];
+    service.runner = jest.fn(
+      async (
+        bin: string,
+        args: string[],
+        opts?: { env?: NodeJS.ProcessEnv },
+      ): Promise<PgCloneRunResult> => {
+        seen.push({ bin, args, env: opts?.env });
+        if (args.join(' ').includes('server_version_num')) {
+          return { stdout: '170011\n', stderr: '' };
+        }
+        if (args.includes('--version')) {
+          const tool = bin.split(/[\\/]/).pop()?.replace(/\.exe$/, '') ?? bin;
+          return { stdout: `${tool} (PostgreSQL) 17.11`, stderr: '' };
+        }
+        if (args.includes('-tAc')) {
+          const dIdx = args.indexOf('-d');
+          if (args[dIdx + 1] === 'postgres') {
+            throw new Error('database "postgres" does not exist');
+          }
+          return { stdout: 'orig\nreplica\n', stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    );
+    const names = await service.listDatabases(CREDS, undefined);
+    expect(names).toEqual(['orig', 'replica']);
+    const listings = seen.filter((s) => s.args.includes('-tAc'));
+    expect(listings.map((s) => s.args[s.args.indexOf('-d') + 1])).toEqual([
+      'postgres',
+      'template1',
+    ]);
+  });
+
+  it('listDatabases sem sourceDb e com os dois falhando pede um banco existente', async () => {
+    const { runner, seen } = makeFake({
+      failBin: 'psql',
+      failOnArgs: /-tAc/,
+      failMessage: 'connection failed',
+    });
     service.runner = runner;
     await expect(service.listDatabases(CREDS, '')).rejects.toThrow(
-      'Informe "sourceDb"',
+      'informe o nome de um banco existente',
     );
+    const listings = seen.filter((s) => s.args.includes('-tAc'));
+    expect(listings.map((s) => s.args[s.args.indexOf('-d') + 1])).toEqual([
+      'postgres',
+      'template1',
+    ]);
+  });
+
+  it('clone ainda exige sourceDb', async () => {
+    const { runner, seen } = makeFake();
+    service.runner = runner;
+    const result = await service.clone({
+      sourceDb: '',
+      destDb: 'replica',
+      creds: CREDS,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error ?? '').toMatch(/Informe "sourceDb"/);
     expect(seen).toHaveLength(0);
   });
 

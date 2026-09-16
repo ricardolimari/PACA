@@ -19,11 +19,13 @@ import {
 /**
  * Réplica Postgres — pg_dump (-Fc) + pg_restore (DROP + CREATE + RESTORE).
  * Credenciais por chamada (nunca persistidas; senha só via PGPASSWORD env,
- * nunca logada). Toda conexão psql (listagem, detecção de versão,
- * DROP/CREATE) usa o banco de origem (mesmo servidor) — sem banco de
- * manutenção separado, sem fallback para `postgres`/`template1`.
+ * nunca logada). A listagem (`psql -tAc`) usa a origem quando informada e,
+ * sem ela, tenta `postgres` e depois `template1`; detecção de versão e
+ * DROP/CREATE usam o banco de origem (mesmo servidor) — o clone exige a
+ * origem. Sem banco de manutenção separado.
  *
- * - GET /api/dbclone/pg/databases?host=&user=&password=&sourceDb=[&port=]
+ * - GET /api/dbclone/pg/databases?host=&user=&password=[&sourceDb=][&port=]
+ *   (sourceDb opcional na listagem; obrigatório no clone)
  * - POST /api/dbclone/pg/clone: DUMP + RESTORE (fire-and-forget com polling
  *   em GET /api/dbclone/pg/status|log|last-result, padrão do RPO/SQL).
  *
@@ -65,8 +67,7 @@ export class PgcloneController {
     @Query('sourceDb') sourceDb?: string,
   ) {
     const creds = this.credsFrom({ host, port, user, password });
-    const source = sourceDb?.trim();
-    if (!source) throw new BadRequestException('Informe "sourceDb".');
+    const source = sourceDb?.trim() ?? '';
     try {
       const databases = await this.pgclone.listDatabases(creds, source);
       return { ok: true, databases };
