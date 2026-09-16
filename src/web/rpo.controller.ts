@@ -25,6 +25,34 @@ import {
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
 
+/** Configuração segura para respostas HTTP: sem `tdsPsw`, com `hasTdsPsw`. */
+export type SafeRpoConfig = Omit<RpoConfig, 'tdsPsw'> & {
+  hasTdsPsw: boolean;
+};
+
+export function toSafeRpoConfig(
+  config: RpoConfig | null,
+): SafeRpoConfig | null {
+  if (!config) return null;
+  const { tdsPsw, ...rest } = config;
+  return { ...rest, hasTdsPsw: Boolean(tdsPsw) };
+}
+
+/**
+ * Senha recebida só vale quando não-vazia (write-only): campo vazio ou
+ * `"***"` nunca apagam a senha salva.
+ */
+function resolveTdsPsw(incoming: unknown, current: string | undefined): string {
+  if (
+    typeof incoming === 'string' &&
+    incoming.trim() !== '' &&
+    incoming !== '***'
+  ) {
+    return incoming;
+  }
+  return current ?? '';
+}
+
 @Controller('api/rpo')
 export class RpoController {
   private readonly logger = new Logger(RpoController.name);
@@ -37,7 +65,12 @@ export class RpoController {
       throw new BadRequestException('Informe "environmentId".');
     }
     const config = this.rpo.getConfig(environmentId);
-    return { ok: true, environmentId, configured: Boolean(config), config };
+    return {
+      ok: true,
+      environmentId,
+      configured: Boolean(config),
+      config: toSafeRpoConfig(config),
+    };
   }
 
   @Post('config')
@@ -81,7 +114,7 @@ export class RpoController {
       applyAction:
         body.config?.applyAction?.trim() ?? current?.applyAction ?? 'compile',
       tdsUser: body.config?.tdsUser?.trim() ?? current?.tdsUser ?? '',
-      tdsPsw: body.config?.tdsPsw ?? current?.tdsPsw ?? '',
+      tdsPsw: resolveTdsPsw(body.config?.tdsPsw, current?.tdsPsw),
       includesDir:
         body.config?.includesDir?.trim() ?? current?.includesDir ?? '',
       applyOldProgram:
@@ -94,7 +127,7 @@ export class RpoController {
           : (current?.primaryProdIni ?? undefined),
     };
     this.rpo.saveConfig(environmentId, merged);
-    return { ok: true, environmentId, config: merged };
+    return { ok: true, environmentId, config: toSafeRpoConfig(merged) };
   }
 
   @Get('detect')

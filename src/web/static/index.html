@@ -1782,6 +1782,7 @@
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)…" aria-label="Usuário Protheus" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="config-rpo-tds-psw" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</label>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
+            <span id="config-rpo-tds-saved" class="field-hint" style="margin:0;" role="status"></span>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-conexao-save" data-require="config.manage">Salvar</button>
@@ -4725,8 +4726,8 @@
                rpoConfig.includesDir = incPath;
                const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
                const data = await res.json();
-               if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
-               else { succeeded++; Object.assign(rpoConfig, data.config || {}); }
+                if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
+                else { succeeded++; Object.assign(rpoConfig, data.config || {}); try { paintTdsPswSaved(); } catch {} }
              }
            } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
          } else { step++; }
@@ -4859,10 +4860,18 @@
         applyAction: 'compile',
         tdsUser: '',
         tdsPsw: '',
+        hasTdsPsw: false,
         includesDir: '',
         applyOldProgram: false,
         primaryProdIni: '',
       };
+      // Senha Protheus é write-only: nunca volta do servidor; o indicador
+      // mostra se há senha salva (hasTdsPsw) sem exibir valor.
+      function paintTdsPswSaved() {
+        const el = $('config-rpo-tds-saved');
+        if (!el) return;
+        el.textContent = rpoConfig.hasTdsPsw ? 'Senha salva no servidor (deixe em branco para manter).' : '';
+      }
       function fillRpoEnvSelect() {
         const sel = $('config-rpo-compila');
         if (!sel) return;
@@ -4911,9 +4920,12 @@
            const res = await fetch(
              '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
            );
-           const data = await res.json();
-            Object.assign(rpoConfig, data.config || {});
-            rpoConfig.compilaService = rpoEnv;
+            const data = await res.json();
+             Object.assign(rpoConfig, data.config || {});
+             // write-only: a senha nunca volta do servidor; o campo começa vazio
+             rpoConfig.tdsPsw = '';
+             rpoConfig.hasTdsPsw = !!(data.config && data.config.hasTdsPsw);
+             rpoConfig.compilaService = rpoEnv;
             // Se usuário escolheu ambiente específico, reflete no config; senão mantém o salvo
             if (chosenEnv) rpoConfig.compilaEnvironment = chosenEnv;
             {
@@ -4938,7 +4950,8 @@
             rpoConfig.compilaServer = 'localhost';
             const advplsEl = $('config-rpo-advpls'); if (advplsEl) advplsEl.value = rpoConfig.advplsPath || '';
             const tdsUserEl = $('config-rpo-tds-user'); if (tdsUserEl) tdsUserEl.value = rpoConfig.tdsUser || '';
-            const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = rpoConfig.tdsPsw || '';
+            const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = '';
+            paintTdsPswSaved();
             const includesEl = $('config-rpo-includes'); if (includesEl) includesEl.value = rpoConfig.includesDir || '';
             const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
@@ -5117,8 +5130,12 @@
         rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
         const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        // write-only: só leva a senha ao POST quando o usuário digitar;
+        // nunca envia vazio nem '***' (o backend mantém a salva nesses casos)
         const tdsPswEl = $('config-rpo-tds-psw');
-        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        const typedPsw = tdsPswEl ? tdsPswEl.value : '';
+        if (typedPsw && typedPsw !== '***') rpoConfig.tdsPsw = typedPsw;
+        else delete rpoConfig.tdsPsw;
         const includesEl = $('config-rpo-includes');
         rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
         const applyOldEl = $('config-rpo-apply-old') || $('rpo-apply-old-action');
@@ -5162,8 +5179,9 @@
             setStatus('Erro ao salvar: ' + (data.message || 'falha'), 'error');
             return;
           }
-          Object.assign(rpoConfig, data.config);
-          setStatus('Configuração de ' + rpoEnv + ' salva.', 'ok');
+           Object.assign(rpoConfig, data.config);
+           try { paintTdsPswSaved(); } catch {}
+           setStatus('Configuração de ' + rpoEnv + ' salva.', 'ok');
         } catch (e) {
           setStatus('Erro ao salvar: ' + e.message, 'error');
         }
@@ -5211,8 +5229,9 @@
             await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Definições de Compilação: ' + (data.message || 'erro desconhecido') + '. Verifique os campos e tente novamente.', detail: '', variant: 'error' });
             return;
           }
-          Object.assign(rpoConfig, data.config);
-          setStatus('Definições de Compilação salvas com sucesso.', 'ok');
+           Object.assign(rpoConfig, data.config);
+           try { paintTdsPswSaved(); } catch {}
+           setStatus('Definições de Compilação salvas com sucesso.', 'ok');
         } catch (e) {
           setStatus('Erro ao salvar Definições de Compilação: ' + (e.message || String(e)), 'error');
           try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Definições de Compilação: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
@@ -5233,8 +5252,12 @@
         rpoConfig.compilaServer = 'localhost';
         const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
+        // write-only: só leva a senha ao POST quando o usuário digitar;
+        // nunca envia vazio nem '***' (o backend mantém a salva nesses casos)
         const tdsPswEl = $('config-rpo-tds-psw');
-        rpoConfig.tdsPsw = tdsPswEl ? tdsPswEl.value : '';
+        const typedCnxPsw = tdsPswEl ? tdsPswEl.value : '';
+        if (typedCnxPsw && typedCnxPsw !== '***') rpoConfig.tdsPsw = typedCnxPsw;
+        else delete rpoConfig.tdsPsw;
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
           if (!data.ok) {
@@ -5242,8 +5265,9 @@
             await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar a Conexão Protheus: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
             return;
           }
-          Object.assign(rpoConfig, data.config);
-          setStatus('Conexão Protheus salva com sucesso.', 'ok');
+           Object.assign(rpoConfig, data.config);
+           try { paintTdsPswSaved(); } catch {}
+           setStatus('Conexão Protheus salva com sucesso.', 'ok');
         } catch (e) {
           setStatus('Erro ao salvar Conexão: ' + (e.message || String(e)), 'error');
           try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar a Conexão Protheus: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
@@ -5270,8 +5294,9 @@
             await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
             return;
           }
-          Object.assign(rpoConfig, data.config);
-          setStatus('Ferramentas salvas com sucesso.', 'ok');
+           Object.assign(rpoConfig, data.config);
+           try { paintTdsPswSaved(); } catch {}
+           setStatus('Ferramentas salvas com sucesso.', 'ok');
         } catch (e) {
           setStatus('Erro ao salvar Ferramentas: ' + (e.message || String(e)), 'error');
           try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
@@ -5766,8 +5791,10 @@
         }
         const confirmCloneCompilaInitial = needsClone;
         let creds;
-        if (rpoConfig.tdsUser && rpoConfig.tdsPsw) {
-          creds = { tdsUser: rpoConfig.tdsUser, tdsPsw: rpoConfig.tdsPsw, saveCredentials: false };
+        // Senha salva no servidor nunca volta (write-only): com hasTdsPsw o
+        // backend usa a salva sem precisar trafegá-la; sem ela, pede na hora.
+        if (rpoConfig.tdsUser && rpoConfig.hasTdsPsw) {
+          creds = {};
         } else {
           creds = await credsAction({
             title: `Credenciais TDS para ${rpoEnv}`,
@@ -6266,7 +6293,7 @@
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
-        if (!rpoConfig.tdsUser || !rpoConfig.tdsPsw) {
+        if (!rpoConfig.tdsUser || !rpoConfig.hasTdsPsw) {
           const creds = await credsAction({
             title: `Credenciais TDS para ${rpoEnv}`,
             body: 'O deploy agendado roda pelo daemon, sem tela. As credenciais precisam ficar SALVAS na configuração.',
@@ -6285,11 +6312,12 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }),
           });
-          const scData = await sc.json();
-          if (!scData.ok) {
-            setStatus('Erro ao salvar credenciais: ' + (scData.message || 'falha'), 'error');
-            return;
-          }
+           const scData = await sc.json();
+           if (!scData.ok) {
+             setStatus('Erro ao salvar credenciais: ' + (scData.message || 'falha'), 'error');
+             return;
+           }
+           try { rpoConfig.hasTdsPsw = !!(scData.config && scData.config.hasTdsPsw); paintTdsPswSaved(); } catch {}
         }
         const when = await openRpoScheduleModal();
         if (!when) return;
@@ -9036,13 +9064,15 @@
           const s = await res.json();
           if (!s) return;
           const keys = dbCloneEng().settings;
-          const put = (id, key) => {
-            if (!key) return;
-            const el = $(id);
-            if (!el || s[key] === undefined || s[key] === null) return;
-            if (!overwrite && el.value) return;
-            el.value = String(s[key]);
-          };
+           const put = (id, key) => {
+             if (!key) return;
+             const el = $(id);
+             if (!el || s[key] === undefined || s[key] === null) return;
+             // segredo redigido ('***') nunca preenche campo nem é reenviado
+             if (s[key] === '***') return;
+             if (!overwrite && el.value) return;
+             el.value = String(s[key]);
+           };
           put('dbclone-host', keys.host);
           put('dbclone-port', keys.port);
           put('dbclone-user', keys.user);
