@@ -192,7 +192,7 @@ export class EnvironmentsController {
     this.settings.set('rpoPath', path);
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
-      action: 'environments.rpo',
+      action: 'Definição da pasta RPO',
       target: path,
       result: 'success',
       detail: {},
@@ -241,6 +241,11 @@ export class EnvironmentsController {
     action: 'start' | 'stop' | 'restart',
     actor = 'web-ui',
   ) {
+    const labels = {
+      start: 'Inicialização de serviço',
+      stop: 'Parada de serviço',
+      restart: 'Reinício de serviço',
+    };
     this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
       const result =
@@ -263,7 +268,7 @@ export class EnvironmentsController {
           : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
       this.audit.record({
         actor,
-        action: `environments.${action}`,
+        action: labels[action],
         target: serviceName,
         result: ok ? 'success' : 'failure',
         detail: {
@@ -286,7 +291,7 @@ export class EnvironmentsController {
       this.logger.warn(msg);
       this.audit.record({
         actor,
-        action: `environments.${action}`,
+        action: labels[action],
         target: serviceName,
         result: 'failure',
         detail: { reason: msg },

@@ -55,7 +55,7 @@ export class PatchController {
 
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
-      action: 'patch.restore',
+      action: 'Restauração de backup de binários',
       target: result.targetPath ?? backupPath,
       result: result.ok ? 'success' : 'failure',
       detail: {
@@ -93,7 +93,7 @@ export class PatchController {
 
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
-      action: 'patch.apply',
+      action: 'Atualização de binários',
       target: targetPath,
       result: result.ok ? 'success' : 'failure',
       detail: {
