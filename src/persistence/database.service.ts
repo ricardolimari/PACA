@@ -4,6 +4,63 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { pacaConfig } from '../config/paca.config';
 
+/**
+ * Backfill de rótulos amigáveis da auditoria: código técnico gravado no
+ * histórico → mesmo texto PT-BR das gravações novas. Chave = valor antigo
+ * exato em `audit_log.action`, valor = rótulo novo. Alinhado aos `action:`
+ * literais já usados nos services/controllers.
+ */
+export const AUDIT_ACTION_BACKFILL: Readonly<Record<string, string>> = {
+  'environments.discover': 'Descoberta de ambientes',
+  'environments.scan': 'Varredura de ambientes',
+  'environments.refresh': 'Varredura de ambientes',
+  'environments.start': 'Inicialização de serviço',
+  'environments.stop': 'Parada de serviço',
+  'environments.restart': 'Reinício de serviço',
+  'environments.rpo': 'Definição da pasta RPO',
+  'environments.create': 'Criação de ambiente',
+  'rpo.deploy': 'Aplicação de patch',
+  'rpo.rollback': 'Rollback de RPO',
+  'rpo.config': 'Configuração RPO',
+  'rpo.restart': 'Reinicialização de serviços',
+  'schedule.execute': 'Execução de agendamento',
+  'pgclone.clone': 'Réplica PostgreSQL',
+  'oracleclone.clone': 'Réplica Oracle',
+  'dbclone.clone': 'Réplica SQL Server',
+  'maintenance.exclusive.on': 'Ativação modo exclusivo',
+  'maintenance.exclusive.off': 'Desativação modo exclusivo',
+  'ini.write': 'Edição de .ini',
+  'ini.batch': 'Edição em lote .ini',
+  'patch.apply': 'Atualização de binários',
+  'patch.restore': 'Restauração de backup de binários',
+  'auth.setup': 'Configuração inicial',
+  'auth.users.create': 'Criação de usuário',
+  'auth.users.activate': 'Ativação de usuário',
+  'auth.users.deactivate': 'Desativação de usuário',
+  'auth.users.delete': 'Exclusão de usuário',
+  'auth.users.role': 'Alteração de papel',
+  'browse.native': 'Navegação de arquivos',
+  'compile.run': 'Compilação',
+  'git.pull': 'Atualização Git',
+  'svc-logs.cleanup': 'Limpeza de logs',
+  'dictionary.prepare': 'Preparação dicionário',
+  'dictionary.run': 'Execução dicionário',
+};
+
+/**
+ * Aplica o backfill de rótulos na `audit_log`. Idempotente: o WHERE casa só
+ * o código técnico exato, então linhas já amigáveis (ou já convertidas)
+ * nunca são tocadas — rodar N vezes dá o mesmo resultado.
+ */
+export function backfillAuditActionLabels(db: Database.Database): void {
+  const stmt = db.prepare(
+    `UPDATE audit_log SET action = ? WHERE action = ?`,
+  );
+  for (const [from, to] of Object.entries(AUDIT_ACTION_BACKFILL)) {
+    stmt.run(to, from);
+  }
+}
+
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
@@ -69,6 +126,9 @@ export class DatabaseService implements OnModuleDestroy {
     if (!userCols.some((c) => c.name === 'active')) {
       this.db.exec(`ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`);
     }
+    // Backfill idempotente dos rótulos amigáveis da auditoria (histórico
+    // com códigos técnicos → mesmos textos PT-BR das gravações novas).
+    backfillAuditActionLabels(this.db);
   }
 
   get instance(): Database.Database {
