@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { OperationLogService } from '../logging/operation-log.service';
 import { DatabaseService } from './database.service';
 
 export interface AuditEntry {
@@ -169,7 +170,10 @@ function parseAuditRows(rows: unknown): Array<Record<string, unknown>> {
 
 @Injectable()
 export class AuditLogService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly oplog?: OperationLogService,
+  ) {}
 
   record(entry: AuditEntry): void {
     this.db.instance
@@ -185,6 +189,14 @@ export class AuditLogService {
         entry.result,
         entry.detail !== undefined ? JSON.stringify(entry.detail) : null,
       );
+    // Espelho dev-only no log operacional em arquivo (origem `audit`,
+    // com `detail` redigido). A SQLite continua sendo a auditoria oficial;
+    // aqui é só a fonte paralela legível em disco. Nunca quebra o record.
+    try {
+      this.oplog?.auditLine(entry);
+    } catch {
+      /* log em arquivo é best-effort */
+    }
   }
 
   list(limit = 200): Array<Record<string, unknown>> {

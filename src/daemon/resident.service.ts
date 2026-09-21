@@ -10,6 +10,7 @@ import { ScService } from '../protheus/sc.service';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
+import { OperationLogService } from '../logging/operation-log.service';
 
 @Injectable()
 export class ResidentService implements OnApplicationShutdown {
@@ -27,10 +28,12 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly patch: PatchService,
     private readonly rpo: RpoDeployService,
     private readonly dictionary: DictionaryService,
+    private readonly oplog: OperationLogService,
   ) {}
 
   start(): void {
     this.logger.log('Serviço residente iniciado.');
+    this.oplog.info('daemon', 'residente iniciado (tick 30s, purge auditoria 24h)');
     void this.tick();
     this.timer = setInterval(() => {
       void this.tick();
@@ -55,8 +58,13 @@ export class ResidentService implements OnApplicationShutdown {
       this.logger.log(
         `Purge da auditoria: ${removed} registro(s) removido(s) (retidos ${raw === null || raw.trim() === '' ? AUDIT_RETENTION_DEFAULT_DAYS : raw} dia(s)).`,
       );
+      this.oplog.info(
+        'audit',
+        `purge auditoria: ${removed} registro(s) removido(s)`,
+      );
     } catch (error) {
       this.logger.warn(`Falha no purge da auditoria: ${String(error)}`);
+      this.oplog.warn('audit', `purge auditoria falhou: ${String(error)}`);
     }
   }
 
@@ -82,6 +90,10 @@ export class ResidentService implements OnApplicationShutdown {
           this.logger.warn(
             `Agendamento #${id} adiado: operação em andamento para "${busy.join(', ')}". Reagendado para ${newTime}.`,
           );
+          this.oplog.warn(
+            'schedule',
+            `agendamento #${id} (${action} em "${serviceName}") adiado: operação em andamento para "${busy.join(', ')}", reagendado para ${newTime}`,
+          );
           this.audit.record({
             actor: 'resident-service',
             action: 'Execução de agendamento',
@@ -101,6 +113,10 @@ export class ResidentService implements OnApplicationShutdown {
         this.schedules.markRunning(id);
         this.logger.log(
           `Executando agendamento #${id}: ${action} em "${serviceName}".`,
+        );
+        this.oplog.info(
+          'schedule',
+          `executando agendamento #${id}: ${action} em "${serviceName}"`,
         );
 
         try {
@@ -234,6 +250,12 @@ export class ResidentService implements OnApplicationShutdown {
             outcome.ok ? 'done' : 'failed',
             outcome.detail,
           );
+          this.oplog.log(
+            outcome.ok ? 'INFO' : 'WARN',
+            'schedule',
+            `agendamento #${id} (${action} em "${serviceName}") concluído: ${outcome.ok ? 'ok' : 'falha'}`,
+            outcome.detail,
+          );
           this.audit.record({
             actor: 'resident-service',
             action: 'Execução de agendamento',
@@ -245,6 +267,14 @@ export class ResidentService implements OnApplicationShutdown {
           this.schedules.finish(id, 'failed', {
             error: String(error),
           });
+          this.oplog.error(
+            'schedule',
+            `agendamento #${id} (${action} em "${serviceName}") falhou com exceção`,
+            {
+              error: String(error),
+              stack: error instanceof Error ? error.stack : undefined,
+            },
+          );
           this.audit.record({
             actor: 'resident-service',
             action: 'Execução de agendamento',
@@ -256,6 +286,10 @@ export class ResidentService implements OnApplicationShutdown {
       }
     } catch (error) {
       this.logger.error(`Erro no ciclo do serviço residente: ${String(error)}`);
+      this.oplog.error('daemon', 'erro no ciclo do residente', {
+        error: String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
     }
   }
 
@@ -267,5 +301,6 @@ export class ResidentService implements OnApplicationShutdown {
       clearInterval(this.auditPurgeTimer);
     }
     this.logger.log('Serviço residente parado.');
+    this.oplog.info('daemon', 'residente parado');
   }
 }
