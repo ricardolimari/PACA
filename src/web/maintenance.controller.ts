@@ -26,7 +26,8 @@ export class MaintenanceController {
 
   /**
    * Liga/desliga o modo exclusivo.
-   * - on:true para TUDO exceto `keepService` (paralelo, padrão bulk).
+   * - on:true para tudo fora do trio {License, DBAccess, keepService} e
+   *   garante os três rodando (sobe License → DBAccess → keep se parados).
    * - on:false (ou off) restaura exatamente a foto.
    */
   @Post('exclusive')
@@ -34,8 +35,7 @@ export class MaintenanceController {
     @Body() body: { on?: boolean; off?: boolean; keepService?: string },
     @Req() req?: Request,
   ) {
-    const on =
-      body.on === true ? true : body.off === true ? false : body.on;
+    const on = body.on === true ? true : body.off === true ? false : body.on;
     if (typeof on !== 'boolean') {
       throw new BadRequestException(
         'Informe "on" (true para ativar, false para liberar).',

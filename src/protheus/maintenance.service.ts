@@ -9,6 +9,15 @@ export interface ExclusiveSnapshotEntry {
   wasRunning: boolean;
 }
 
+export type ExclusiveRole = 'license' | 'dbaccess' | 'keep';
+
+export interface BootstrappedEntry {
+  service: string;
+  role: ExclusiveRole;
+  /** true = subiu por causa do modo exclusivo; false = já rodava. */
+  startedByExclusive: boolean;
+}
+
 export interface ExclusiveSnapshot {
   active: boolean;
   keepService: string;
@@ -16,6 +25,8 @@ export interface ExclusiveSnapshot {
   actor: string;
   snapshot: ExclusiveSnapshotEntry[];
   stopped: string[];
+  started: string[];
+  bootstrapped: BootstrappedEntry[];
   failed: Array<{ service: string; reason: string }>;
 }
 
@@ -25,6 +36,7 @@ export interface ExclusiveResult {
   keepService: string;
   stopped: string[];
   started?: string[];
+  bootstrapped?: BootstrappedEntry[];
   failed: Array<{ service: string; reason: string }>;
   snapshot: ExclusiveSnapshotEntry[];
   error?: string;
@@ -33,11 +45,18 @@ export interface ExclusiveResult {
 const SETTINGS_KEY = 'maintenance.exclusive';
 
 /**
- * Modo Exclusivo: para TUDO exceto o serviço mantido (paralelo, padrão
- * bulk) e restaura exatamente a foto ao liberar.
+ * Modo Exclusivo como "estado desejado": ao ativar, para tudo que está
+ * rodando fora do trio {License, DBAccess, appserver exclusivo} e garante
+ * que os três do trio terminem RODANDO (sobe em sequência License →
+ * DBAccess → exclusivo quem estiver parado; quem já roda não é tocado).
  *
  * A foto (snapshot) persiste em `settings` para retomada manual via
- * `GET /api/maintenance/status` mesmo se o desligamento travar no meio.
+ * `GET /api/maintenance/status` mesmo se a operação travar no meio.
+ *
+ * LIBERAÇÃO (intencional, não muda): restaura exatamente a foto — inicia
+ * só quem estava rodando e foi parado. Serviços que subiram SÓ por causa
+ * do modo exclusivo (wasRunning=false no snapshot) SEGUEM RODANDO após
+ * liberar; a liberação nunca para nada.
  */
 @Injectable()
 export class MaintenanceService {
@@ -77,21 +96,41 @@ export class MaintenanceService {
         `Modo exclusivo já ativo desde ${current.startedAt} (mantido: ${current.keepService || '—'}). Libere antes de ativar de novo.`,
       );
     }
-    const services = await this.listManagedServices();
+    const managed = await this.listManagedServices();
+    const services = managed.all;
     if (services.length === 0) {
       throw new BadRequestException(
         'Nenhum serviço Protheus encontrado — escaneie a pasta bin em Ambientes antes de ativar o modo exclusivo.',
       );
     }
-    const keepLower = keepService.toLowerCase();
-    if (keepService) {
-      const known = services.some((s) => s.toLowerCase() === keepLower);
-      if (!known) {
-        throw new BadRequestException(
-          `Serviço mantido "${keepService}" não encontrado entre os ${services.length} serviço(s) descobertos.`,
-        );
-      }
+    if (!keepService) {
+      throw new BadRequestException(
+        'Informe o appserver exclusivo a manter (keepService é obrigatório).',
+      );
     }
+    const keepLower = keepService.toLowerCase();
+    const known = services.some((s) => s.toLowerCase() === keepLower);
+    if (!known) {
+      throw new BadRequestException(
+        `Serviço mantido "${keepService}" não encontrado entre os ${services.length} serviço(s) descobertos.`,
+      );
+    }
+
+    // Trio desejado em ordem de subida: License → DBAccess → exclusivo.
+    // (keep sobrescreve o papel se por acaso repetir um nome do trio.)
+    const desiredByLower = new Map<string, BootstrappedEntry>();
+    const pushDesired = (name: string | undefined, role: ExclusiveRole) => {
+      const trimmed = (name ?? '').trim();
+      if (!trimmed) return;
+      desiredByLower.set(trimmed.toLowerCase(), {
+        service: trimmed,
+        role,
+        startedByExclusive: false,
+      });
+    };
+    pushDesired(managed.license, 'license');
+    pushDesired(managed.dbaccess, 'dbaccess');
+    pushDesired(keepService, 'keep');
 
     // Snapshot dos estados (quais rodando) antes de tocar em nada.
     const queries = await Promise.all(
@@ -106,10 +145,19 @@ export class MaintenanceService {
     );
 
     const toStop = queries
-      .filter((q) => q.wasRunning && q.service.toLowerCase() !== keepLower)
+      .filter(
+        (q) => q.wasRunning && !desiredByLower.has(q.service.toLowerCase()),
+      )
       .map((q) => q.service);
 
-    // Persiste a foto ANTES de parar (travou no meio => retomada manual).
+    // Trio parado que precisa subir (ordem License → DBAccess → keep).
+    const byLower = new Map(queries.map((q) => [q.service.toLowerCase(), q]));
+    const toBoot = [...desiredByLower.values()].filter((d) => {
+      const q = byLower.get(d.service.toLowerCase());
+      return q && !q.wasRunning;
+    });
+
+    // Persiste a foto ANTES de mexer (travou no meio => retomada manual).
     const snap: ExclusiveSnapshot = {
       active: true,
       keepService,
@@ -117,17 +165,19 @@ export class MaintenanceService {
       actor,
       snapshot: queries,
       stopped: [],
+      started: [],
+      bootstrapped: [...desiredByLower.values()],
       failed: [],
     };
     this.writeSnapshot(snap);
 
-    // Para tudo exceto o mantido, em paralelo (padrão bulk).
-    const outcomes = await Promise.allSettled(
+    // Para tudo fora do trio, em paralelo (padrão bulk).
+    const stopOutcomes = await Promise.allSettled(
       toStop.map((service) => this.sc.stop(service)),
     );
     const stopped: string[] = [];
     const failed: Array<{ service: string; reason: string }> = [];
-    outcomes.forEach((o, i) => {
+    stopOutcomes.forEach((o, i) => {
       const service = toStop[i];
       if (o.status === 'fulfilled') {
         stopped.push(service);
@@ -136,9 +186,28 @@ export class MaintenanceService {
       }
     });
 
+    // Sobe o trio que estava parado, em SEQUÊNCIA (ordem importa).
+    const started: string[] = [];
+    for (const d of toBoot) {
+      try {
+        await this.sc.start(d.service);
+        started.push(d.service);
+      } catch (err) {
+        failed.push({ service: d.service, reason: String(err) });
+      }
+    }
+    const bootstrapped: BootstrappedEntry[] = [...desiredByLower.values()].map(
+      (d) => ({
+        ...d,
+        startedByExclusive: started.includes(d.service),
+      }),
+    );
+
     const updated: ExclusiveSnapshot = {
       ...snap,
       stopped,
+      started,
+      bootstrapped,
       failed,
     };
     this.writeSnapshot(updated);
@@ -152,11 +221,13 @@ export class MaintenanceService {
         keepService,
         snapshot: queries,
         stopped,
+        started,
         failed,
+        bootstrapped,
       },
     });
     this.logger.log(
-      `Modo exclusivo ATIVADO por "${actor}" (mantido: "${keepService || '—'}"): ${stopped.length} parado(s), ${failed.length} falha(s).`,
+      `Modo exclusivo ATIVADO por "${actor}" (mantido: "${keepService || '—'}"): ${stopped.length} parado(s), ${started.length} iniciado(s), ${failed.length} falha(s).`,
     );
 
     return {
@@ -164,6 +235,8 @@ export class MaintenanceService {
       active: true,
       keepService,
       stopped,
+      started,
+      bootstrapped,
       failed,
       snapshot: queries,
       error:
@@ -180,12 +253,14 @@ export class MaintenanceService {
         'Nenhum modo exclusivo ativo — nada a liberar.',
       );
     }
-    const keepLower = current.keepService.toLowerCase();
+    const keepLower = (current.keepService ?? '').toLowerCase();
     // Restaura exatamente a foto: só quem estava rodando e foi parado.
-    const toStart = current.snapshot
-      .filter(
-        (s) => s.wasRunning && s.service.toLowerCase() !== keepLower,
-      )
+    // INTENCIONAL: serviços que subiram SÓ por causa do modo exclusivo
+    // (wasRunning=false no snapshot — License/DBAccess/exclusivo
+    // bootstrapped) seguem rodando; a liberação nunca para nada.
+    const entries = Array.isArray(current.snapshot) ? current.snapshot : [];
+    const toStart = entries
+      .filter((s) => s.wasRunning && s.service.toLowerCase() !== keepLower)
       .map((s) => s.service);
 
     const outcomes = await Promise.allSettled(
@@ -239,16 +314,65 @@ export class MaintenanceService {
     };
   }
 
-  /** Serviços gerenciados: varredura da última pasta bin configurada. */
-  private async listManagedServices(): Promise<string[]> {
+  /**
+   * Conjunto completo de serviços gerenciados: appservers da última pasta
+   * bin + License (via `lastLicensePath`) + DBAccess (via `lastDbaPath`).
+   * Caminhos de License/DBAccess vazios ou ilegíveis são pulados sem
+   * falhar (cliente pode não usar).
+   */
+  private async listManagedServices(): Promise<{
+    all: string[];
+    license?: string;
+    dbaccess?: string;
+  }> {
     const binPath = this.settings.get('lastBinPath')?.trim();
-    if (!binPath) return [];
+    let appservers: string[] = [];
+    if (binPath) {
+      try {
+        const envs = await this.discovery.discoverFolder(binPath);
+        const names = envs.map((e) => e.serviceName?.trim()).filter(Boolean);
+        appservers = [...new Set(names)];
+      } catch {
+        appservers = [];
+      }
+    }
+    const license = await this.discoverSpecialName(
+      'license',
+      this.settings.get('lastLicensePath')?.trim(),
+    );
+    const dbaccess = await this.discoverSpecialName(
+      'dbaccess',
+      this.settings.get('lastDbaPath')?.trim(),
+    );
+    // União dedupada (case-insensitive), preservando a primeira grafia.
+    const seen = new Set<string>();
+    const all: string[] = [];
+    for (const name of [
+      ...appservers,
+      ...(license ? [license] : []),
+      ...(dbaccess ? [dbaccess] : []),
+    ]) {
+      const lower = name.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        all.push(name);
+      }
+    }
+    return { all, license, dbaccess };
+  }
+
+  private async discoverSpecialName(
+    kind: 'license' | 'dbaccess',
+    rootPath: string | undefined | null,
+  ): Promise<string | undefined> {
+    const trimmed = (rootPath ?? '').trim();
+    if (!trimmed) return undefined;
     try {
-      const envs = await this.discovery.discoverFolder(binPath);
-      const names = envs.map((e) => e.serviceName?.trim()).filter(Boolean);
-      return [...new Set(names)];
+      const env = await this.discovery.discoverSpecial(kind, trimmed);
+      const name = env?.serviceName?.trim();
+      return name || undefined;
     } catch {
-      return [];
+      return undefined;
     }
   }
 
@@ -256,7 +380,21 @@ export class MaintenanceService {
     const raw = this.settings.get(SETTINGS_KEY);
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as ExclusiveSnapshot;
+      const parsed = JSON.parse(raw) as Partial<ExclusiveSnapshot>;
+      // Defensivo: snapshots antigos não têm `started`/`bootstrapped`.
+      return {
+        active: parsed.active ?? false,
+        keepService: parsed.keepService ?? '',
+        startedAt: parsed.startedAt ?? '',
+        actor: parsed.actor ?? '',
+        snapshot: Array.isArray(parsed.snapshot) ? parsed.snapshot : [],
+        stopped: Array.isArray(parsed.stopped) ? parsed.stopped : [],
+        started: Array.isArray(parsed.started) ? parsed.started : [],
+        bootstrapped: Array.isArray(parsed.bootstrapped)
+          ? parsed.bootstrapped
+          : [],
+        failed: Array.isArray(parsed.failed) ? parsed.failed : [],
+      };
     } catch {
       return null;
     }

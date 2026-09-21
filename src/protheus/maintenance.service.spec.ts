@@ -11,12 +11,16 @@ function makeSettings(initial?: Record<string, string>) {
       map.set(key, value);
     },
     all: () => Object.fromEntries(map),
-  } as unknown as SettingsRepository;
+    _map: map,
+  } as unknown as SettingsRepository & { _map: Map<string, string> };
 }
 
 function makeService(opts?: {
   envs?: Array<{ serviceName: string }>;
   states?: Record<string, 'RUNNING' | 'STOPPED'>;
+  licenseService?: string | null;
+  dbaccessService?: string | null;
+  settingsExtra?: Record<string, string>;
 }) {
   const envs = opts?.envs ?? [
     { serviceName: 'APP_A' },
@@ -28,9 +32,19 @@ function makeService(opts?: {
     APP_B: 'RUNNING',
     APP_KEEP: 'RUNNING',
   };
+  const licenseService =
+    opts?.licenseService === undefined ? 'LIC_SRVC' : opts.licenseService;
+  const dbaccessService =
+    opts?.dbaccessService === undefined ? 'DBA_SRVC' : opts.dbaccessService;
+  const startOrder: string[] = [];
   const discovery = {
     discoverFolder: jest.fn().mockResolvedValue(envs),
-  } as unknown as ProtheusDiscoveryService;
+    discoverSpecial: jest.fn((kind: string) => {
+      const name = kind === 'license' ? licenseService : dbaccessService;
+      if (!name) return Promise.resolve(null);
+      return Promise.resolve({ serviceName: name });
+    }),
+  } as unknown as ProtheusDiscoveryService & { discoverSpecial: jest.Mock };
   const sc = {
     query: jest.fn((name: string) =>
       Promise.resolve({
@@ -39,23 +53,34 @@ function makeService(opts?: {
       }),
     ),
     stop: jest.fn(() => Promise.resolve({ found: true, state: 'STOPPED' })),
-    start: jest.fn(() => Promise.resolve({ found: true, state: 'RUNNING' })),
+    start: jest.fn((name: string) => {
+      startOrder.push(name);
+      return Promise.resolve({ found: true, state: 'RUNNING' });
+    }),
   } as unknown as ScService & {
     query: jest.Mock;
     stop: jest.Mock;
     start: jest.Mock;
   };
-  const settings = makeSettings({ lastBinPath: 'C:\\TOTVS\\BIN' });
+  const settings = makeSettings({
+    lastBinPath: 'C:\\TOTVS\\BIN',
+    ...(licenseService ? { lastLicensePath: 'C:\\TOTVS\\LICENSE' } : {}),
+    ...(dbaccessService ? { lastDbaPath: 'C:\\TOTVS\\DBACCESS' } : {}),
+    ...(opts?.settingsExtra ?? {}),
+  });
   const audit = { record: jest.fn() } as unknown as AuditLogService & {
     record: jest.Mock;
   };
   const service = new MaintenanceService(discovery, sc, settings, audit);
-  return { service, discovery, sc, settings, audit };
+  return { service, discovery, sc, settings, audit, startOrder };
 }
 
 describe('MaintenanceService (modo exclusivo)', () => {
-  it('on: snapshot dos estados e para tudo exceto o mantido (paralelo)', async () => {
-    const { service, sc, audit } = makeService();
+  it('on: snapshot dos estados e para tudo fora do trio (paralelo)', async () => {
+    const { service, sc, audit } = makeService({
+      licenseService: null,
+      dbaccessService: null,
+    });
     const result = await service.setExclusive(true, 'APP_KEEP', 'tester');
     expect(result.ok).toBe(true);
     expect(result.active).toBe(true);
@@ -79,6 +104,8 @@ describe('MaintenanceService (modo exclusivo)', () => {
 
   it('off: restaura exatamente a foto (só quem estava rodando)', async () => {
     const { service, sc } = makeService({
+      licenseService: null,
+      dbaccessService: null,
       states: { APP_A: 'RUNNING', APP_B: 'STOPPED', APP_KEEP: 'RUNNING' },
     });
     await service.setExclusive(true, 'APP_KEEP', 'tester');
@@ -95,7 +122,10 @@ describe('MaintenanceService (modo exclusivo)', () => {
   });
 
   it('status mostra a foto para retomada manual após falha parcial', async () => {
-    const { service, sc } = makeService();
+    const { service, sc } = makeService({
+      licenseService: null,
+      dbaccessService: null,
+    });
     sc.stop.mockImplementation((name: string) => {
       if (name === 'APP_B') return Promise.reject(new Error('sc travou'));
       return Promise.resolve({ found: true, state: 'STOPPED' });
@@ -115,14 +145,15 @@ describe('MaintenanceService (modo exclusivo)', () => {
 
   it('off sem modo ativo falha com erro amigável', async () => {
     const { service } = makeService();
-    await expect(service.setExclusive(false, undefined, 'tester')).rejects.toThrow(
-      /Nenhum modo exclusivo ativo/,
-    );
+    await expect(
+      service.setExclusive(false, undefined, 'tester'),
+    ).rejects.toThrow(/Nenhum modo exclusivo ativo/);
   });
 
   it('on sem varredura prévia falha com erro amigável', async () => {
     const discovery = {
       discoverFolder: jest.fn().mockResolvedValue([]),
+      discoverSpecial: jest.fn().mockResolvedValue(null),
     } as unknown as ProtheusDiscoveryService;
     const sc = {
       query: jest.fn(),
@@ -132,8 +163,174 @@ describe('MaintenanceService (modo exclusivo)', () => {
     const settings = makeSettings({ lastBinPath: 'C:\\TOTVS\\BIN' });
     const audit = { record: jest.fn() } as unknown as AuditLogService;
     const service = new MaintenanceService(discovery, sc, settings, audit);
+    await expect(
+      service.setExclusive(true, 'APP_KEEP', 'tester'),
+    ).rejects.toThrow(/escaneie a pasta bin/);
+  });
+
+  it('on sem keepService falha (obrigatório)', async () => {
+    const { service } = makeService();
     await expect(service.setExclusive(true, '', 'tester')).rejects.toThrow(
-      /escaneie a pasta bin/,
+      /keepService é obrigatório/,
     );
+  });
+
+  it('(a) tudo parado: sobe o trio na ordem License → DBAccess → keep', async () => {
+    const { service, sc, startOrder, audit } = makeService({
+      states: {
+        APP_A: 'STOPPED',
+        APP_B: 'STOPPED',
+        APP_KEEP: 'STOPPED',
+        LIC_SRVC: 'STOPPED',
+        DBA_SRVC: 'STOPPED',
+      },
+    });
+    const result = await service.setExclusive(true, 'APP_KEEP', 'tester');
+    expect(result.ok).toBe(true);
+    expect(result.stopped).toEqual([]);
+    expect(sc.stop).not.toHaveBeenCalled();
+    expect(result.started).toEqual(['LIC_SRVC', 'DBA_SRVC', 'APP_KEEP']);
+    expect(startOrder).toEqual(['LIC_SRVC', 'DBA_SRVC', 'APP_KEEP']);
+    expect(result.bootstrapped).toEqual([
+      { service: 'LIC_SRVC', role: 'license', startedByExclusive: true },
+      { service: 'DBA_SRVC', role: 'dbaccess', startedByExclusive: true },
+      { service: 'APP_KEEP', role: 'keep', startedByExclusive: true },
+    ]);
+    // Auditoria registra stopped/started/bootstrapped.
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Ativação modo exclusivo',
+        detail: expect.objectContaining({
+          stopped: [],
+          started: ['LIC_SRVC', 'DBA_SRVC', 'APP_KEEP'],
+          bootstrapped: expect.arrayContaining([
+            expect.objectContaining({
+              service: 'LIC_SRVC',
+              startedByExclusive: true,
+            }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it('(b) 1 do trio parado + outro rodando fora: sobe o que falta, para o outro', async () => {
+    const { service, sc } = makeService({
+      states: {
+        APP_A: 'RUNNING',
+        APP_B: 'STOPPED',
+        APP_KEEP: 'RUNNING',
+        LIC_SRVC: 'STOPPED',
+        DBA_SRVC: 'RUNNING',
+      },
+    });
+    const result = await service.setExclusive(true, 'APP_KEEP', 'tester');
+    expect(result.ok).toBe(true);
+    expect(result.stopped).toEqual(['APP_A']);
+    expect(sc.stop).toHaveBeenCalledTimes(1);
+    expect(result.started).toEqual(['LIC_SRVC']);
+    expect(result.bootstrapped).toEqual([
+      { service: 'LIC_SRVC', role: 'license', startedByExclusive: true },
+      { service: 'DBA_SRVC', role: 'dbaccess', startedByExclusive: false },
+      { service: 'APP_KEEP', role: 'keep', startedByExclusive: false },
+    ]);
+  });
+
+  it('(c) trio todo rodando: só para o que for diferente, sem subir nada', async () => {
+    const { service, sc } = makeService({
+      states: {
+        APP_A: 'RUNNING',
+        APP_B: 'STOPPED',
+        APP_KEEP: 'RUNNING',
+        LIC_SRVC: 'RUNNING',
+        DBA_SRVC: 'RUNNING',
+      },
+    });
+    const result = await service.setExclusive(true, 'APP_KEEP', 'tester');
+    expect(result.ok).toBe(true);
+    expect(result.stopped).toEqual(['APP_A']);
+    expect(result.started).toEqual([]);
+    expect(sc.start).not.toHaveBeenCalled();
+    expect(result.bootstrapped?.every((b) => !b.startedByExclusive)).toBe(true);
+  });
+
+  it('(d) lastLicensePath/lastDbaPath vazios: segue só com appservers', async () => {
+    const discovery = {
+      discoverFolder: jest
+        .fn()
+        .mockResolvedValue([
+          { serviceName: 'APP_A' },
+          { serviceName: 'APP_KEEP' },
+        ]),
+      discoverSpecial: jest.fn(),
+    } as unknown as ProtheusDiscoveryService & { discoverSpecial: jest.Mock };
+    const sc = {
+      query: jest.fn(() => Promise.resolve({ found: true, state: 'RUNNING' })),
+      stop: jest.fn(() => Promise.resolve({ found: true, state: 'STOPPED' })),
+      start: jest.fn(() => Promise.resolve({ found: true, state: 'RUNNING' })),
+    } as unknown as ScService & { stop: jest.Mock; start: jest.Mock };
+    const settings = makeSettings({ lastBinPath: 'C:\\TOTVS\\BIN' });
+    const audit = { record: jest.fn() } as unknown as AuditLogService;
+    const service = new MaintenanceService(discovery, sc, settings, audit);
+    const result = await service.setExclusive(true, 'APP_KEEP', 'tester');
+    expect(result.ok).toBe(true);
+    expect(result.stopped).toEqual(['APP_A']);
+    expect(discovery.discoverSpecial).not.toHaveBeenCalled();
+    expect(result.bootstrapped).toEqual([
+      { service: 'APP_KEEP', role: 'keep', startedByExclusive: false },
+    ]);
+  });
+
+  it('liberação não derruba o trio que subiu só pelo modo exclusivo', async () => {
+    const { service, sc } = makeService({
+      states: {
+        APP_A: 'STOPPED',
+        APP_B: 'STOPPED',
+        APP_KEEP: 'STOPPED',
+        LIC_SRVC: 'STOPPED',
+        DBA_SRVC: 'STOPPED',
+      },
+    });
+    await service.setExclusive(true, 'APP_KEEP', 'tester');
+    sc.start.mockClear();
+    sc.stop.mockClear();
+    const result = await service.setExclusive(false, undefined, 'tester2');
+    expect(result.ok).toBe(true);
+    // Nada estava rodando na foto: nada volta, e nada é parado.
+    expect(result.started).toEqual([]);
+    expect(sc.start).not.toHaveBeenCalled();
+    expect(sc.stop).not.toHaveBeenCalled();
+  });
+
+  it('snapshot antigo sem started/bootstrapped: lê e libera sem quebrar', async () => {
+    const { service, settings, sc } = makeService({
+      licenseService: null,
+      dbaccessService: null,
+      states: { APP_A: 'RUNNING', APP_B: 'STOPPED', APP_KEEP: 'RUNNING' },
+    });
+    settings._map.set(
+      'maintenance.exclusive',
+      JSON.stringify({
+        active: true,
+        keepService: 'APP_KEEP',
+        startedAt: new Date().toISOString(),
+        actor: 'alguem',
+        snapshot: [
+          { service: 'APP_A', state: 'RUNNING', wasRunning: true },
+          { service: 'APP_B', state: 'STOPPED', wasRunning: false },
+          { service: 'APP_KEEP', state: 'RUNNING', wasRunning: true },
+        ],
+        stopped: ['APP_A'],
+        failed: [],
+      }),
+    );
+    const { active, snapshot } = service.status();
+    expect(active).toBe(true);
+    expect(snapshot?.started).toEqual([]);
+    expect(snapshot?.bootstrapped).toEqual([]);
+    const result = await service.setExclusive(false, undefined, 'tester2');
+    expect(result.ok).toBe(true);
+    expect(result.started).toEqual(['APP_A']);
+    expect(sc.start).toHaveBeenCalledWith('APP_A');
   });
 });

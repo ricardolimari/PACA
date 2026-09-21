@@ -1105,7 +1105,7 @@
           <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
           <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
           <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
-          <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo exceto um serviço mantido, para manutenção">Modo Exclusivo</button>
+          <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo e deixa rodando: License + DBAccess + appserver exclusivo (ms config)">Modo Exclusivo</button>
         </div>
         <div id="exclusive-banner" class="hidden" role="status">
           <span id="exclusive-banner-text"><span id="exclusive-banner-title">Modo Exclusivo — produção parada para manutenção.</span><span id="exclusive-banner-detail"></span></span>
@@ -3888,11 +3888,11 @@
         ).join('');
         const ok = await confirmAction({
           title: 'Ativar MODO EXCLUSIVO (' + list.length + ' serviços)',
-          body: 'Isso vai PARAR todos os serviços Protheus exceto o mantido, para manutenção. Escolha o serviço mantido:',
-          detailHtml: '<label for="exclusive-keep" style="display:block;margin-bottom:4px;">Serviço mantido no ar:</label>' +
+          body: 'Para tudo e deixa rodando: License + DBAccess + appserver exclusivo. Quem do trio estiver parado sobe (License → DBAccess → exclusivo). Escolha o appserver exclusivo:',
+          detailHtml: '<label for="exclusive-keep" style="display:block;margin-bottom:4px;">Appserver exclusivo no ar:</label>' +
             '<select id="exclusive-keep" style="width:100%;">' + opts + '</select>' +
-            '<div style="margin-top:8px;">' + running.length + ' em execução serão parados (fora o mantido). Para liberar depois, use o botão Liberar no banner.</div>',
-          okLabel: 'Parar tudo exceto mantido',
+            '<div style="margin-top:8px;">' + running.length + ' em execução fora do trio serão parados. Para liberar depois, use o botão Liberar no banner.</div>',
+          okLabel: 'Parar tudo e subir trio exclusivo',
         });
         if (!ok) { setStatus('Modo exclusivo cancelado.'); return; }
         const keepEl = document.getElementById('exclusive-keep');
@@ -3915,7 +3915,7 @@
               );
             } else {
               setStatus(
-                'Modo exclusivo ativo: ' + (data.stopped || []).length + ' parado(s), mantido ' + (keepService || '—') + '.',
+                'Modo exclusivo ativo: ' + (data.stopped || []).length + ' parado(s), ' + (data.started || []).length + ' iniciado(s) (License + DBAccess + exclusivo), mantido ' + (keepService || '—') + '.',
                 'ok',
               );
             }
