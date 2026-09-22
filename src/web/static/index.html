@@ -2715,9 +2715,16 @@
 
       /* Atualização de estados sem polling nem botão manual: após qualquer
          ação iniciar/parar/reiniciar (individual, em massa ou modo
-         exclusivo on/off) a tela reflete o estado final devolvido pelo
-         backend + o status do modo exclusivo. */
+         exclusivo on/off) a tela reflete o estado real (nova consulta ao
+         backend, que faz `sc query`) em TODOS os grupos (bin + dbaccess +
+         license + tss) — não só re-render do cache em memória. Sem toast:
+         o feedback visual da tabela atualizada já é suficiente. */
+      async function refreshAllServiceStates() {
+        try { await silentRefreshServices(); } catch {}
+      }
       async function refreshStates() {
+        try { renderEnvironments(); } catch {}
+        try { await refreshAllServiceStates(); } catch {}
         try { renderEnvironments(); } catch {}
         try { refreshDash(); } catch {}
         try { await refreshExclusiveStatus(); } catch {}
