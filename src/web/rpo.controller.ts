@@ -496,7 +496,7 @@ export class RpoController {
     };
   }
 
-  @Post('upload')
+    @Post('upload')
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'files', maxCount: 50 }], {
       storage: diskStorage({
@@ -508,7 +508,6 @@ export class RpoController {
           try {
             if (!existsSync(uploadDir))
               mkdirSync(uploadDir, { recursive: true });
-            // eslint-disable-next-line no-empty
           } catch {}
           cb(null, uploadDir);
         },
@@ -520,45 +519,55 @@ export class RpoController {
   )
   // eslint-disable-next-line @typescript-eslint/require-await
   async upload(@UploadedFiles() files: { files?: MulterFile[] }) {
-    const uploadedFiles = files?.files ?? [];
-    if (uploadedFiles.length === 0) {
-      throw new BadRequestException('Nenhum arquivo enviado.');
-    }
-    const paths: string[] = [];
-    for (const file of uploadedFiles) {
-      const lower = file.originalname.toLowerCase();
-      if (lower.endsWith('.zip')) {
-        // Descompacta ZIP e extrai apenas .ptm/.upd/.pak
-        try {
-          const zip = new AdmZip(readFileSync(file.path));
-          const entries = zip.getEntries();
-          let extracted = 0;
-          for (const entry of entries) {
-            const ext = entry.entryName.toLowerCase();
-            if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak')) {
-              const destPath = join(file.destination, entry.entryName);
-              writeFileSync(destPath, entry.getData());
-              paths.push(destPath);
-              extracted++;
-            }
-          }
-          if (extracted === 0) {
-            throw new BadRequestException(
-              'ZIP não contém arquivos .ptm, .upd ou .pak.',
-            );
-          }
-        } catch (e) {
-          if (e instanceof BadRequestException) throw e;
-          throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
+        const uploadedFiles = files?.files ?? [];
+        if (uploadedFiles.length === 0) {
+            throw new BadRequestException('Nenhum arquivo enviado.');
         }
-      } else {
-        paths.push(file.path);
-      }
-    }
-    return { ok: true, paths };
-  }
-
-  @Post('dry-run')
+        const result: { 
+            path: string; 
+            fromZip: boolean; 
+            zipName?: string; 
+            entryName?: string; 
+        }[] = [];
+        for (const file of uploadedFiles) {
+            const lower = file.originalname.toLowerCase();
+            if (lower.endsWith('.zip')) {
+                try {
+                    const zip = new AdmZip(readFileSync(file.path));
+                    const entries = zip.getEntries();
+                    let extracted = 0;
+                    for (const entry of entries) {
+                        const ext = entry.entryName.toLowerCase();
+                        if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
+                            const destPath = join(file.destination, entry.entryName);
+                            writeFileSync(destPath, entry.getData());
+                            result.push({ 
+                                path: destPath, 
+                                fromZip: true, 
+                                zipName: file.originalname,
+                                entryName: entry.entryName
+                            });
+                            extracted++;
+                        }
+                    }
+                    if (extracted === 0) {
+                        throw new BadRequestException(
+                            'ZIP não contém arquivos .ptm, .upd, .pak ou .prw.',
+                        );
+                    }
+                } catch (e) {
+                    if (e instanceof BadRequestException) throw e;
+                    throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
+                }
+            } else {
+                result.push({ 
+                    path: file.path, 
+                    fromZip: false 
+                });
+            }
+        }
+        return { ok: true, files: result };
+  }@Post('dry-run')
   async dryRun(
     @Body()
     body: {

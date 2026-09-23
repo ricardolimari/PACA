@@ -632,8 +632,7 @@ export class RpoDeployService {
         );
         if (exact.length) sections = exact;
       } else {
-        const sel = this.selectSections(sections, environmentId);
-        if (sel.length) sections = sel;
+        // Não filtra por environmentId (serviço não é ambiente)
       }
       for (const s of sections) {
         if (s.folder) out.add(this.normalizeRpoPath(s.folder));
@@ -1274,7 +1273,7 @@ export class RpoDeployService {
         const { ini: iniPath, env } = parseProdIniEntry(rawIni);
         const doc = (await IniFile.read(iniPath)).document;
         const sections = this.sectionsWithFolder(doc);
-        // Se entrada tem ::ENV (irmão no mesmo .ini), filtra para esse ambiente; senão usa seleção por environmentId
+        // Se entrada tem ::ENV (irmão no mesmo .ini), filtra para esse ambiente; senão usa todas as seções
         let selected: RpoSectionRef[];
         if (env) {
           const exact = sections.filter(
@@ -1282,7 +1281,7 @@ export class RpoDeployService {
           );
           selected = exact.length ? exact : sections;
         } else {
-          selected = this.selectSections(sections, environmentId);
+          selected = sections;
         }
         const use = selected.length ? selected : sections;
         for (const s of use) {
@@ -2242,7 +2241,7 @@ export class RpoDeployService {
           );
           sections = exact.length ? exact : all;
         } else {
-          sections = this.selectSections(all, environmentId);
+          sections = all;
         }
         if (sections.length === 0) {
           items.push({
@@ -2353,10 +2352,8 @@ export class RpoDeployService {
           (s) => s.name.toLowerCase() === primaryEnv.toLowerCase(),
         );
         if (exact.length) pSecs = exact;
-      } else {
-        const sel = this.selectSections(pSecs, environmentId);
-        if (sel.length) pSecs = sel;
       }
+      // Não filtra por environmentId: o ambiente já foi definido pelo ::ENV no prodInis
       for (const s of pSecs)
         primaryFolders.add(this.normalizeRpoPath(s.folder));
     }
@@ -2364,8 +2361,7 @@ export class RpoDeployService {
     const out: RpoSeparateEnvironment[] = [];
     const seen = new Set<string>();
     for (const entry of prod) {
-      // Mesmo recorte do deploy: só as seções do ambiente no escopo.
-      const sections = this.selectSections(entry.sections, environmentId);
+      const sections = entry.sections;
       const svc = cfg.iniServices[entry.ini] ?? '';
       for (const s of sections) {
         const norm = this.normalizeRpoPath(s.folder);
@@ -2443,8 +2439,6 @@ export class RpoDeployService {
                 (s) => s.name.toLowerCase() === env.toLowerCase(),
               );
               if (exact.length) secs = exact;
-            } else {
-              secs = this.selectSections(secs, environmentId);
             }
             for (const s of secs) {
               const norm = s.folder.toLowerCase();
@@ -3654,8 +3648,7 @@ export class RpoDeployService {
               );
               primSections = [primSections[0]];
             }
-            const sel = this.selectSections(primSections, environmentId);
-            if (sel.length) primSections = sel;
+            // Não filtra por environmentId (serviço não é ambiente)
           }
           if (primSections.length) {
             prodPrimaryFolder = primSections[0].folder;
@@ -4101,20 +4094,14 @@ export class RpoDeployService {
               (s) => s.name.toLowerCase() === pEnv.toLowerCase(),
             );
             if (exact.length) pSecs = exact;
-          } else {
-            const sel = this.selectSections(pSecs, environmentId);
-            if (sel.length) pSecs = sel;
           }
+          // Não filtra por environmentId: o ambiente já foi definido pelo ::ENV no prodInis
           for (const s of pSecs) {
             primaryFoldersSet.add(normalizeForCompare(s.folder));
             primarySectionsForFolders.push(s);
           }
         } else if (primarySectionsForFolders.length === 0 && prod[0]) {
-          // fallback: usa primeira entrada
-          for (const s of this.selectSections(
-            prod[0].sections,
-            environmentId,
-          )) {
+          for (const s of prod[0].sections) {
             primaryFoldersSet.add(normalizeForCompare(s.folder));
             primarySectionsForFolders.push(s);
           }
@@ -4205,12 +4192,13 @@ export class RpoDeployService {
             entry.sections.length > 1
           ) {
             const candidatos = entry.sections.map((s) => s.name).join(', ');
-            throw new Error(
-              `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: ${candidatos} (ambiente "${environmentId}" não corresponde a nenhuma delas). Ajuste o .ini ou use o formato "caminho.ini::NOME_DO_AMBIENTE".`,
+            this.logger.warn(
+              `Serviço de produção tem múltiplos ambientes (${candidatos}). Usando o primeiro (${entry.sections[0].name}).`,
             );
+            entry.sections = [entry.sections[0]];
           }
         }
-        const sections = this.selectSections(entry.sections, environmentId);
+        const sections = entry.sections;
         if (sections.length === 0) {
           const message = `Nenhuma seção com RPO encontrada em "${entry.ini}" para o ambiente "${environmentId}".`;
           return await failAtomic(message);
@@ -4729,8 +4717,7 @@ export class RpoDeployService {
             );
             if (exact.length) secs = exact;
           } else {
-            const sel = this.selectSections(secs, environmentId);
-            if (sel.length) secs = sel;
+            // Não filtra por environmentId (serviço não é ambiente)
           }
           for (const s of secs) {
             activeFolders.add(
