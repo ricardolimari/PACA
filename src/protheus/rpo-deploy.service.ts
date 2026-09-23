@@ -2815,7 +2815,7 @@ export class RpoDeployService {
   private async resolveProd(
     cfg: RpoConfig,
   ): Promise<Array<{ ini: string; sections: RpoSectionRef[] }>> {
-    const results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
+    let results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
     for (const rawIni of cfg.prodInis) {
       const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       const file = await IniFile.read(iniPath);
@@ -2826,16 +2826,26 @@ export class RpoDeployService {
         );
         if (exact.length) sections = exact;
       }
+      // Filtra seções cuja pasta de RPO não existe (evita erro silencioso)
+      const validSections: RpoSectionRef[] = [];
+      for (const s of sections) {
+        if (existsSync(s.folder)) validSections.push(s);
+        else this.logger.warn(`Seção "${s.name}" (${iniPath}) ignorada: pasta de RPO não existe (${s.folder})`);
+      }
+      if (validSections.length === 0) {
+        this.logger.warn(`Arquivo ${iniPath} não tem seções com pasta de RPO válida.`);
+        continue;
+      }
       results.push({
         ini: iniPath,
-        sections,
+        sections: validSections,
       });
     }
     if (results.length === 0 || results[0].sections.length === 0) {
       throw new Error('Nenhum appserver de produção com RPO configurado.');
     }
     return results;
-  }
+    }
 
   private selectSections(
     sections: RpoSectionRef[],
@@ -3639,9 +3649,10 @@ export class RpoDeployService {
             );
             if (exact.length === 0 && primSections.length > 1) {
               const candidatos = primSections.map((s) => s.name).join(', ');
-              throw new Error(
-                `não foi possível determinar qual seção de ambiente usar — múltiplas candidatas encontradas: ${candidatos} (ambiente "${environmentId}" não corresponde a nenhuma delas). Ajuste o .ini ou selecione o ambiente explicitamente via "::ENV".`,
+              this.logger.warn(
+                `Serviço "${environmentId}" tem múltiplos ambientes de produção: (${candidatos}). Usando o primeiro.`,
               );
+              primSections = [primSections[0]];
             }
             const sel = this.selectSections(primSections, environmentId);
             if (sel.length) primSections = sel;
