@@ -16,8 +16,9 @@ import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { join } from 'path';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pacaConfig } from '../config/paca.config';
+import AdmZip from 'adm-zip';
 
 type MulterFile = Express.Multer.File;
 import {
@@ -523,7 +524,37 @@ export class RpoController {
     if (uploadedFiles.length === 0) {
       throw new BadRequestException('Nenhum arquivo enviado.');
     }
-    const paths = uploadedFiles.map((f) => f.path);
+    const paths: string[] = [];
+    for (const file of uploadedFiles) {
+      const lower = file.originalname.toLowerCase();
+      if (lower.endsWith('.zip')) {
+        // Descompacta ZIP e extrai apenas .ptm/.upd/.pak
+        try {
+          const zip = new AdmZip(readFileSync(file.path));
+          const entries = zip.getEntries();
+          let extracted = 0;
+          for (const entry of entries) {
+            const ext = entry.entryName.toLowerCase();
+            if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak')) {
+              const destPath = join(file.destination, entry.entryName);
+              writeFileSync(destPath, entry.getData());
+              paths.push(destPath);
+              extracted++;
+            }
+          }
+          if (extracted === 0) {
+            throw new BadRequestException(
+              'ZIP não contém arquivos .ptm, .upd ou .pak.',
+            );
+          }
+        } catch (e) {
+          if (e instanceof BadRequestException) throw e;
+          throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
+        }
+      } else {
+        paths.push(file.path);
+      }
+    }
     return { ok: true, paths };
   }
 

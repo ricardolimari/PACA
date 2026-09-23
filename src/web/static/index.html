@@ -1186,12 +1186,12 @@
           <div class="config-section">
             <h3>Aplicar patch / fonte</h3>
             <div id="rpo-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste o arquivo aqui ou clique para selecionar">
-              <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo" title="Selecione patch (.ptm/.upd/.pak) OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+              <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo,.zip" title="Selecione patch (.ptm/.upd/.pak), ZIP contendo patch, OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
               <div class="dropzone-content" aria-hidden="true">
                 <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
                 <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
-                <span class="dropzone-hint" style="white-space:nowrap;">.ptm .upd .pak .prw .tlpp .prx .ch .apo</span>
-                <span class="dropzone-hint-sub">um patch ou vários fontes</span>
+                <span class="dropzone-hint" style="white-space:nowrap;">.ptm .upd .pak .zip .prw .tlpp .prx .ch .apo</span>
+                <span class="dropzone-hint-sub">um patch, um ZIP com patch, ou vários fontes</span>
               </div>
             </div>
             <div class="dropzone-selected">
@@ -5713,12 +5713,14 @@
         }
         
         // Validate: block mixing patch (.ptm/.upd/.pak) with source (.prw/.tlpp/.prx/.ch/.apo)
+        // ZIP é neutro: descompactado no backend para .ptm/.upd/.pak
         const patchExts = ['.ptm', '.upd', '.pak'];
         const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
         let hasPatch = false;
         let hasSource = false;
         for (const file of files) {
           const lower = file.name.toLowerCase();
+          if (lower.endsWith('.zip')) { hasPatch = true; continue; }
           if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
           if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
         }
