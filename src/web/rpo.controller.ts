@@ -41,7 +41,7 @@ export function toSafeRpoConfig(
 
 /**
  * Senha recebida só vale quando não-vazia (write-only): campo vazio ou
- * `"***"` nunca apagam a senha salva.
+ * `\"***\"` nunca apagam a senha salva.
  */
 function resolveTdsPsw(incoming: unknown, current: string | undefined): string {
   if (
@@ -63,7 +63,7 @@ export class RpoController {
   @Get('config')
   config(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     const config = this.rpo.getConfig(environmentId);
     return {
@@ -80,7 +80,7 @@ export class RpoController {
   ) {
     const environmentId = body.environmentId?.trim();
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     const current = this.rpo.getConfig(environmentId);
     const rawEnv = body.config?.compilaEnvironment;
@@ -109,9 +109,7 @@ export class RpoController {
       advplsPath: body.config?.advplsPath?.trim() ?? current?.advplsPath ?? '',
       advplsArgs: body.config?.advplsArgs?.trim() ?? current?.advplsArgs ?? '',
       validateAction:
-        body.config?.validateAction?.trim() ??
-        current?.validateAction ??
-        'compile',
+        body.config?.validateAction?.trim() ?? current?.validateAction ?? 'compile',
       applyAction:
         body.config?.applyAction?.trim() ?? current?.applyAction ?? 'compile',
       tdsUser: body.config?.tdsUser?.trim() ?? current?.tdsUser ?? '',
@@ -139,7 +137,7 @@ export class RpoController {
   @Get('impact')
   async impact(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return {
       ok: true,
@@ -151,7 +149,7 @@ export class RpoController {
   @Get('check')
   async check(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return {
       ok: true,
@@ -163,7 +161,7 @@ export class RpoController {
   @Get('discover')
   async discover(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return {
       ok: true,
@@ -178,7 +176,7 @@ export class RpoController {
     @Query('stamp') stamp?: string,
   ) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return {
       ok: true,
@@ -193,7 +191,7 @@ export class RpoController {
   @Get('clone-preview')
   async clonePreview(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return {
       ok: true,
@@ -219,7 +217,7 @@ export class RpoController {
   @Get('deploy/last-result')
   deployLastResult(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     const last = this.rpo.getLastDeployResult(environmentId);
     if (!last) {
@@ -252,18 +250,18 @@ export class RpoController {
           ? [body.patchPath.trim()]
           : [];
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     if (patchPaths.length === 0) {
       throw new BadRequestException(
-        'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
+        'Informe \"patchPath\" ou \"patchPaths\" (arquivo(s) de patch/fonte).',
       );
     }
     // Trava concorrente global: se qualquer deploy em andamento, bloqueia
     if (this.rpo.isAnyBusy()) {
       const busy = this.rpo.getBusyEnvironments();
       this.logger.warn(
-        `Deploy bloqueado: já existe deploy em andamento para "${busy.join(', ')}", solicitado para "${environmentId}".`,
+        `Deploy bloqueado: já existe deploy em andamento para \"${busy.join(', ')}\", solicitado para \"${environmentId}\".`,
       );
       return {
         ok: false,
@@ -282,7 +280,7 @@ export class RpoController {
         };
         if (preview.needsConfirmation) {
           this.logger.log(
-            `Deploy de "${environmentId}" requer confirmação de cloneCompila (compila divergente).`,
+            `Deploy de \"${environmentId}\" requer confirmação de cloneCompila (compila divergente).`,
           );
           return {
             ok: false,
@@ -300,7 +298,7 @@ export class RpoController {
       }
     }
     this.logger.log(
-      `Deploy de RPO solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
+      `Deploy de RPO solicitado: \"${environmentId}\" patch(s) \"${patchPaths.join(', ')}\" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
     );
     // Tenta executar com timeout curto para capturar falhas rápidas (pré-condições,
     // autenticação rápida, etc.) e devolvê-las diretamente na resposta HTTP
@@ -313,12 +311,13 @@ export class RpoController {
       patchPaths,
       actorFromRequest(req ?? {}),
       {
-      restart: body.restart,
-      tdsUser: body.tdsUser,
-      tdsPsw: body.tdsPsw,
-      saveCredentials: body.saveCredentials,
-      confirmCloneCompila: body.confirmCloneCompila,
-    });
+        restart: body.restart,
+        tdsUser: body.tdsUser,
+        tdsPsw: body.tdsPsw,
+        saveCredentials: body.saveCredentials,
+        confirmCloneCompila: body.confirmCloneCompila,
+      },
+    );
     // Evita unhandledRejection quando o timeout vence antes do deploy terminar
     deployPromise.catch((e) =>
       this.logger.error(`Deploy background falhou: ${String(e)}`),
@@ -389,7 +388,7 @@ export class RpoController {
     const environmentId = body.environmentId?.trim();
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
-      throw new BadRequestException('Informe "environmentId" e "stamp".');
+      throw new BadRequestException('Informe \"environmentId\" e \"stamp\".');
     }
     if (this.rpo.isAnyBusy()) {
       return {
@@ -400,7 +399,7 @@ export class RpoController {
       };
     }
     this.logger.log(
-      `Reinício solicitado (deploy aplicado sem reinício): "${environmentId}" para "${stamp}".`,
+      `Reinício solicitado (deploy aplicado sem reinício): \"${environmentId}\" para \"${stamp}\".`,
     );
     return this.rpo.restartNow(
       environmentId,
@@ -417,7 +416,7 @@ export class RpoController {
     const environmentId = body.environmentId?.trim();
     const stamp = body.stamp?.trim();
     if (!environmentId || !stamp) {
-      throw new BadRequestException('Informe "environmentId" e "stamp".');
+      throw new BadRequestException('Informe \"environmentId\" e \"stamp\".');
     }
     if (this.rpo.isAnyBusy()) {
       return {
@@ -428,7 +427,7 @@ export class RpoController {
       };
     }
     this.logger.log(
-      `Rollback de RPO solicitado: "${environmentId}" para "${stamp}".`,
+      `Rollback de RPO solicitado: \"${environmentId}\" para \"${stamp}\".`,
     );
     return this.rpo.rollback(
       environmentId,
@@ -440,7 +439,7 @@ export class RpoController {
   @Get('log')
   async log(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     return this.rpo.deployLog(environmentId);
   }
@@ -448,12 +447,12 @@ export class RpoController {
   @Get('history')
   async history(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     const entries = await this.rpo.listHistory(environmentId);
     // Determina qual versão está ativa agora comparando SourcePath do Principal
     const normalize = (p: string) =>
-      p.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
+      p.replace(/\\+/g, '\\').replace(/\\$/, '').toLowerCase();
     let activeSet = new Set<string>();
     try {
       activeSet = await this.rpo.getPrincipalActiveFolders(environmentId);
@@ -519,55 +518,104 @@ export class RpoController {
   )
   // eslint-disable-next-line @typescript-eslint/require-await
   async upload(@UploadedFiles() files: { files?: MulterFile[] }) {
-        const uploadedFiles = files?.files ?? [];
-        if (uploadedFiles.length === 0) {
-            throw new BadRequestException('Nenhum arquivo enviado.');
-        }
-        const result: { 
-            path: string; 
-            fromZip: boolean; 
-            zipName?: string; 
-            entryName?: string; 
-        }[] = [];
-        for (const file of uploadedFiles) {
-            const lower = file.originalname.toLowerCase();
-            if (lower.endsWith('.zip')) {
-                try {
-                    const zip = new AdmZip(readFileSync(file.path));
-                    const entries = zip.getEntries();
-                    let extracted = 0;
-                    for (const entry of entries) {
-                        const ext = entry.entryName.toLowerCase();
-                        if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
-                            const destPath = join(file.destination, entry.entryName);
-                            writeFileSync(destPath, entry.getData());
-                            result.push({ 
-                                path: destPath, 
-                                fromZip: true, 
-                                zipName: file.originalname,
-                                entryName: entry.entryName
-                            });
-                            extracted++;
-                        }
-                    }
-                    if (extracted === 0) {
-                        throw new BadRequestException(
-                            'ZIP não contém arquivos .ptm, .upd, .pak ou .prw.',
-                        );
-                    }
-                } catch (e) {
-                    if (e instanceof BadRequestException) throw e;
-                    throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
+        try {
+            let uploadedFiles: MulterFile[] = [];
+            if (files && files.files) {
+                if (Array.isArray(files.files)) {
+                    uploadedFiles = files.files;
+                } else {
+                    throw new BadRequestException('Formato de arquivo inválido.');
                 }
-            } else {
-                result.push({ 
-                    path: file.path, 
-                    fromZip: false 
-                });
             }
+            if (uploadedFiles.length === 0) {
+                throw new BadRequestException('Nenhum arquivo enviado.');
+            }
+            const result: {
+                entryName: string;
+                size: number;
+                type: string;
+                zipName?: string;
+                fromZip: boolean;
+                path?: string;
+            }[] = [];
+            const paths: string[] = [];
+            
+            for (const file of uploadedFiles) {
+                const lower = file.originalname.toLowerCase();
+                if (lower.endsWith('.zip')) {
+                    try {
+                        const zip = new AdmZip(readFileSync(file.path));
+                        const entries = zip.getEntries();
+                        let extracted = 0;
+                        for (const entry of entries) {
+                            const ext = entry.entryName.toLowerCase();
+                            if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
+                                // Extract entry to temporary location
+                                const extractPath = join(file.destination, entry.entryName);
+                                zip.extractEntryTo(entry.entryName, file.destination, false, true);
+                                
+                                // Get entry size (uncompressed)
+                                const size = entry.header.size;
+                                // Get file extension (including dot)
+                                const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
+                                
+                                result.push({
+                                    entryName: entry.entryName,
+                                    size: size,
+                                    type: type,
+                                    zipName: file.originalname,
+                                    fromZip: true,
+                                    path: extractPath,
+                                });
+                                paths.push(extractPath);
+                                extracted++;
+                            }
+                        }
+                        if (extracted === 0) {
+                            throw new BadRequestException(
+                                'ZIP não contém arquivos .ptm, .upd, .pak ou .prw.',
+                            );
+                        }
+                    } catch (e) {
+                        if (e instanceof BadRequestException) throw e;
+                        throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
+                    }
+                } else {
+                    // For non-ZIP files, the file is already saved by multer
+                    if (typeof file.originalname !== 'string' || !file.originalname) {
+                        throw new BadRequestException('Nome de arquivo inválido.');
+                    }
+                    if (typeof file.destination !== 'string' || !file.destination) {
+                        throw new BadRequestException('Destino de arquivo inválido.');
+                    }
+                    const type = file.originalname.substring(file.originalname.lastIndexOf('.'));
+                    const destPath = join(file.destination, file.originalname);
+                    
+                    result.push({
+                        entryName: file.originalname,
+                        size: file.size,
+                        type: type,
+                        fromZip: false,
+                        path: destPath,
+                    });
+                    paths.push(destPath);
+                }
+            }
+            
+            return {
+                ok: true,
+                files: result,
+                paths: paths,
+            };
+        } catch (e) {
+            if (e instanceof BadRequestException) throw e;
+            // Log para debug (aparece no console do serviço)
+            this.logger.error('Erro inesperado no upload: ' + (e?.message || e));
+            throw new BadRequestException('Falha no upload: ' + (e?.message || e));
         }
-        return { ok: true, files: result };
-  }@Post('dry-run')
+  }
+
+  @Post('dry-run')
   async dryRun(
     @Body()
     body: {
@@ -578,7 +626,7 @@ export class RpoController {
   ) {
     const environmentId = body.environmentId?.trim();
     if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
+      throw new BadRequestException('Informe \"environmentId\".');
     }
     const patchPaths: string[] =
       Array.isArray(body.patchPaths) && body.patchPaths.length > 0
@@ -587,7 +635,7 @@ export class RpoController {
           ? [body.patchPath.trim()]
           : [];
     this.logger.log(
-      `Dry-run solicitado: "${environmentId}" patch(s) "${patchPaths.join(', ')}".`,
+      `Dry-run solicitado: \"${environmentId}\" patch(s) \"${patchPaths.join(', ')}\".`,
     );
     const result = await this.rpo.dryRun(environmentId, patchPaths);
     return { ok: true, environmentId, dryRun: result };
@@ -605,10 +653,10 @@ export class RpoController {
           ? [body.patchPath.trim()]
           : [];
     if (patchPaths.length === 0) {
-      throw new BadRequestException('Informe "patchPath" ou "patchPaths".');
+      throw new BadRequestException('Informe \"patchPath\" ou \"patchPaths\".');
     }
     this.logger.log(
-      `Limpeza explícita de upload solicitada: "${patchPaths.join(', ')}".`,
+      `Limpeza explícita de upload solicitada: \"${patchPaths.join(', ')}\".`,
     );
     this.rpo.cleanupPendingUpload(patchPaths);
     return { ok: true };

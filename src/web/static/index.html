@@ -1226,7 +1226,21 @@
             <h3>Resultado</h3>
             <div id="rpo-check-result" class="hidden"></div>
           </div>
-        </details>
+        </details><div id="rpo-file-selection-dialog" class="config-section hidden">
+  <h3>Selecione os arquivos para aplicar/compilar</h3>
+  <div id="rpo-file-list"></div>
+  <div class="form-row">
+    <label style="display:flex;align-items:center;gap:6px;">
+      <input type="checkbox" id="rpo-select-all" />
+      Selecionar todos
+    </label>
+  </div>
+  <div class="form-row">
+    <button id="rpo-confirm-selection" data-require="operate">Confirmar Seleção</button>
+    <button id="rpo-cancel-selection" class="ghost">Cancelar</button>
+  </div>
+</div>
+
 
         <div class="config-section">
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
@@ -5858,8 +5872,14 @@
           if (!data.ok || !data.paths) {
             throw new Error(data.error || 'Falha no upload');
           }
-          patchPaths = data.paths;
-          setStatus('Arquivos enviados. Iniciando deploy...', '', { silent: true });
+          // Let the user select which files to apply/compile
+          const selectedPaths = await showFileSelectionDialog(data.files);
+          if (selectedPaths === null) {
+            setStatus("Deploy cancelado pelo usuário.");
+            return;
+          }
+          patchPaths = selectedPaths;
+          setStatus("Arquivos enviados. Iniciando deploy...", "", { silent: true });
         } catch (e) {
           const m = 'Erro no upload: ' + e.message;
           setStatus(m, 'error');
@@ -9167,6 +9187,101 @@
 
       void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
-    </script>
+    
+/**
+ * Shows a dialog to let the user select which files to apply/compile.
+ * @param {Array<Object>} files - Array of file objects from the upload response, each with at least a 'path' property.
+ * @returns {Promise<Array<string>|null>} A promise that resolves to an array of selected file paths, or null if canceled.
+ */
+function showFileSelectionDialog(files) {
+  return new Promise((resolve) => {
+    const dialog = $('rpo-file-selection-dialog');
+    const fileList = $('rpo-file-list');
+    const selectAllCheckbox = $('rpo-select-all');
+    const confirmButton = $('rpo-confirm-selection');
+    const cancelButton = $('rpo-cancel-selection');
+    const errorDiv = document.createElement('div');
+    errorDiv.style.color = 'var(--critical)';
+    errorDiv.style.marginTop = '8px';
+    errorDiv.style.display = 'none';
+    fileList.parentNode.insertBefore(errorDiv, fileList.nextSibling);
+
+    // Clear the list
+    fileList.innerHTML = '';
+
+    // Add each file as a checkbox
+    files.forEach(file => {
+      const div = document.createElement('div');
+      div.style.display = 'flex';
+      div.style.alignItems = 'center';
+      div.style.gap = '8px';
+      div.style.marginBottom = '4px';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = true; // default to selected
+      checkbox.value = file.path; // store the path
+
+      const label = document.createElement('label');
+      label.textContent = file.entryName || file.path; // show the entry name if available, else the path
+      label.style.flex = '1';
+
+      div.appendChild(checkbox);
+      div.appendChild(label);
+      fileList.appendChild(div);
+    });
+
+    // Select all checkbox
+    selectAllCheckbox.checked = true;
+    selectAllCheckbox.onchange = () => {
+      const checkboxes = fileList.querySelectorAll('input[type="checkbox"]');
+      checkboxes.forEach(cb => cb.checked = selectAllCheckbox.checked);
+      // Hide error when changing selection
+      errorDiv.style.display = 'none';
+    };
+
+    // Confirm button
+    confirmButton.onclick = () => {
+      const selectedCheckboxes = fileList.querySelectorAll('input[type="checkbox"]:checked');
+      const selectedFiles = Array.from(selectedCheckboxes).map(cb => cb.value);
+      // Validate selection: no mixing of patch and source
+      const patchExts = ['.ptm', '.upd', '.pak'];
+      const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+      let hasPatch = false;
+      let hasSource = false;
+      for (const f of selectedFiles) {
+        const lower = f.toLowerCase();
+        if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
+        if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
+      }
+      if (hasPatch && hasSource) {
+        errorDiv.textContent = 'Não é possível selecionar tanto patch quanto fontes ao mesmo tempo. Por favor, escolha apenas um tipo.';
+        errorDiv.style.display = 'block';
+        return;
+      }
+      if (selectedFiles.length === 0) {
+        errorDiv.textContent = 'Por favor, selecione pelo menos um arquivo.';
+        errorDiv.style.display = 'block';
+        return;
+      }
+      // Hide error
+      errorDiv.style.display = 'none';
+      dialog.classList.add('hidden');
+      resolve(selectedFiles);
+    };
+
+    // Cancel button
+    cancelButton.onclick = () => {
+      errorDiv.style.display = 'none';
+      dialog.classList.add('hidden');
+      resolve(null);
+    };
+
+    // Show the dialog
+    dialog.classList.remove('hidden');
+  });
+}
+
+</script>
   </body>
 </html>
