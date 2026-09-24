@@ -2193,4 +2193,244 @@ describe('RpoDeployService', () => {
     expect(legacy.hasBaseline).toBe(false);
     expect(legacy.new).toHaveLength(1);
   });
+
+  // Fixture local dos testes de deploy misto: reescreve o ini de produção
+  // com seção única [ENV1]. O harness padrão declara [ENV2] → C:\outro\rpo
+  // (pasta inexistente), que o discover classifica como caminho distinto
+  // divergente e aborta qualquer deploy antes do advpls — falha
+  // pré-existente no HEAD, fora do escopo desta tarefa.
+  function singleSectionProdIni(): void {
+    const realBase = join(base, 'protheus-test');
+    const absProdRpo = join(realBase, 'prod', 'rpo');
+    writeFileSync(
+      join(realBase, 'prod', 'BIN', 'appserver.ini'),
+      '; comentário preservado\r\n[General]\r\nBuildKillUsers=1\r\nPort=9002\r\n[ENV1]\r\nSourcePath=' +
+        absProdRpo +
+        '\r\nRpoCustom=' +
+        join(absProdRpo, 'custom.rpo') +
+        '\r\n',
+    );
+  }
+
+  it('deploy misto (.ptm + fontes) valida/aplica o patch e compila os fontes com promoção única', async () => {
+    singleSectionProdIni();
+    const uploadDir = join(base, 'data', 'uploads', 'misto');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    const prwA = join(uploadDir, 'MATA103.prw');
+    const prwB = join(uploadDir, 'MATA104.prw');
+    writeFileSync(ptm, 'dummy-patch-misto');
+    writeFileSync(prwA, 'fonte-a');
+    writeFileSync(prwB, 'fonte-b');
+    // Compilação configurada (fontes usam compile; o patch usa patchValidate/patchApply)
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'compile',
+      applyAction: 'compile',
+    });
+
+    const result = await service.deploy('ENV1', [ptm, prwA, prwB], 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(true);
+    // auth + patchValidate + patchApply + compile
+    expect(advplsRuns).toHaveLength(4);
+    expect(scriptsSeen).toHaveLength(4);
+    const validate = scriptsSeen[1].toString('latin1');
+    expect(validate).toContain('action=patchValidate');
+    expect(validate).toContain(`patchFile=${ptm}`);
+    const apply = scriptsSeen[2].toString('latin1');
+    expect(apply).toContain('action=patchApply');
+    expect(apply).toContain(`patchFile=${ptm}`);
+    const compile = scriptsSeen[3].toString('latin1');
+    expect(compile).toContain('action=compile');
+    expect(compile).toContain(`program=${prwA},${prwB}`);
+    expect(compile).not.toContain('patchFile=');
+    // Promoção única: uma pasta nova + um manifest
+    const prodRpoDir = join(base, 'protheus-test', 'prod', 'rpo');
+    const newFolders = readdirSync(prodRpoDir).filter((n) =>
+      n.startsWith('rpo_'),
+    );
+    expect(newFolders).toHaveLength(1);
+    const manifests = await service.listManifests('ENV1');
+    expect(manifests).toHaveLength(1);
+    const manifest = await service.loadManifest('ENV1', result.stamp!);
+    expect(manifest?.appliedSources).toHaveLength(3);
+    const names = (manifest?.appliedSources ?? []).map((s) => s.name).sort();
+    expect(names).toEqual(['MATA103.prw', 'MATA104.prw', 'correcao.ptm'].sort());
+  });
+
+  it('deploy misto com falha no compile dos fontes aborta sem promover nada', async () => {
+    singleSectionProdIni();
+    const uploadDir = join(base, 'data', 'uploads', 'misto-falha-compile');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    const prwA = join(uploadDir, 'MATA103.prw');
+    const prwB = join(uploadDir, 'MATA104.prw');
+    writeFileSync(ptm, 'dummy-patch');
+    writeFileSync(prwA, 'fonte-a');
+    writeFileSync(prwB, 'fonte-b');
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'compile',
+      applyAction: 'compile',
+    });
+    let calls = 0;
+    service.runner = (command, args) => {
+      calls++;
+      advplsRuns.push({ command, args });
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      if (calls === 4) {
+        return Promise.resolve({
+          exitCode: 7,
+          stdout: '[LOG] erro de compilação nos fontes\n',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', [ptm, prwA, prwB], 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(advplsRuns).toHaveLength(4);
+    // Nenhuma pasta nova criada, nada promovido
+    const prodRpoDir = join(base, 'protheus-test', 'prod', 'rpo');
+    const newFolders = readdirSync(prodRpoDir).filter((n) =>
+      n.startsWith('rpo_'),
+    );
+    expect(newFolders).toHaveLength(0);
+    const content = readFileSync(
+      join(base, 'protheus-test', 'prod', 'BIN', 'appserver.ini'),
+      'utf8',
+    );
+    expect(content).not.toMatch(/rpo_\d/);
+    expect(await service.listManifests('ENV1')).toHaveLength(0);
+  });
+
+  it('deploy misto com patchValidate falhando aborta antes do compile', async () => {
+    singleSectionProdIni();
+    const uploadDir = join(base, 'data', 'uploads', 'misto-falha-validate');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    const prw = join(uploadDir, 'MATA103.prw');
+    writeFileSync(ptm, 'dummy-patch');
+    writeFileSync(prw, 'fonte-a');
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      tdsUser: 'admin',
+      tdsPsw: 'senha',
+      includesDir: '',
+      validateAction: 'compile',
+      applyAction: 'compile',
+    });
+    let calls = 0;
+    service.runner = (command, args) => {
+      calls++;
+      advplsRuns.push({ command, args });
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      if (calls === 2) {
+        return Promise.resolve({
+          exitCode: 7,
+          stdout: '[LOG] problema no patch\n',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', [ptm, prw], 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('patchValidate');
+    // auth + patchValidate que falhou: sem patchApply, sem compile
+    expect(advplsRuns).toHaveLength(2);
+    for (const bytes of scriptsSeen) {
+      expect(bytes.toString('latin1')).not.toContain('action=patchApply');
+      expect(bytes.toString('latin1')).not.toContain('action=compile');
+    }
+  });
+
+  it("normalizePatchFiles puro mantém retrocompat ('patch' e 'source')", async () => {
+    const uploadDir = join(base, 'data', 'uploads', 'normalize-puro');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    const prw = join(uploadDir, 'MATA103.prw');
+    writeFileSync(ptm, 'dummy-patch');
+    writeFileSync(prw, 'fonte-a');
+    const normalize = (
+      service as unknown as {
+        normalizePatchFiles: (
+          p: string[],
+        ) => {
+          type: string;
+          files: string[];
+          patchFiles: string[];
+          sourceFiles: string[];
+        };
+      }
+    ).normalizePatchFiles.bind(service);
+
+    const onlyPatch = normalize([ptm]);
+    expect(onlyPatch.type).toBe('patch');
+    expect(onlyPatch.files).toEqual([ptm]);
+    expect(onlyPatch.patchFiles).toEqual([ptm]);
+    expect(onlyPatch.sourceFiles).toEqual([]);
+
+    const onlySource = normalize([prw]);
+    expect(onlySource.type).toBe('source');
+    expect(onlySource.files).toEqual([prw]);
+    expect(onlySource.patchFiles).toEqual([]);
+    expect(onlySource.sourceFiles).toEqual([prw]);
+  });
+
+  it("normalizePatchFiles misto classifica patch e fontes sem lançar erro", async () => {
+    const uploadDir = join(base, 'data', 'uploads', 'normalize-misto');
+    mkdirSync(uploadDir, { recursive: true });
+    const ptm = join(uploadDir, 'correcao.ptm');
+    const prw = join(uploadDir, 'MATA103.prw');
+    writeFileSync(ptm, 'dummy-patch');
+    writeFileSync(prw, 'fonte-a');
+    const normalize = (
+      service as unknown as {
+        normalizePatchFiles: (
+          p: string[],
+        ) => {
+          type: string;
+          files: string[];
+          patchFiles: string[];
+          sourceFiles: string[];
+        };
+      }
+    ).normalizePatchFiles.bind(service);
+
+    const mixed = normalize([ptm, prw]);
+    expect(mixed.type).toBe('mixed');
+    expect(mixed.patchFiles).toEqual([ptm]);
+    expect(mixed.sourceFiles).toEqual([prw]);
+    expect(mixed.files).toEqual(expect.arrayContaining([ptm, prw]));
+  });
 });

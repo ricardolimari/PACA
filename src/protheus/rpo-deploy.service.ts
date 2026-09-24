@@ -1379,14 +1379,19 @@ export class RpoDeployService {
   private async collectAppliedSources(
     patchPaths: string[],
   ): Promise<RpoAppliedSource[]> {
-    let normalized: { type: 'patch' | 'source'; files: string[] };
+    let normalized: {
+      type: 'patch' | 'source' | 'mixed';
+      files: string[];
+      patchFiles: string[];
+      sourceFiles: string[];
+    };
     try {
       normalized = this.normalizePatchFiles(patchPaths);
     } catch {
       return [];
     }
     const out: RpoAppliedSource[] = [];
-    for (const file of normalized.files) {
+    for (const file of [...normalized.patchFiles, ...normalized.sourceFiles]) {
       try {
         const st = await stat(file);
         if (!st.isFile()) continue;
@@ -2507,6 +2512,98 @@ export class RpoDeployService {
 
   // ------------------------------------------------------- dry-run validation
 
+  /**
+   * Uma rodada de validação do dry-run (patchValidate OU compile) contra o
+   * compila. Classifica o resultado (ok / outdated-warn / block) e registra
+   * o item em blocks/warns/combinedItems com o prefixo do grupo
+   * ("Patch: "/"Fontes: " no deploy misto, vazio no fluxo puro).
+   */
+  private async runDryRunValidation(
+    cfg: RpoConfig,
+    server: string,
+    sectionName: string,
+    action: string,
+    paths: string[],
+    actionLabel: string,
+    prefix: string,
+    blocks: RpoCheckItem[],
+    warns: RpoCheckItem[],
+    combinedItems: RpoCheckItem[],
+  ): Promise<{
+    ok: boolean;
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    isOutdatedWarn: boolean;
+    error?: string;
+  }> {
+    const tag = (msg: string): string => (prefix ? `${prefix}: ${msg}` : msg);
+    const result = await this.runAdvplsWithCache(
+      cfg,
+      server,
+      sectionName,
+      action,
+      paths,
+    );
+    const output = `${result.stdout}\n${result.stderr}`;
+    const isOutdated = /older than RPO|outdated sources/i.test(output);
+    if (result.exitCode === 0) {
+      return {
+        ok: true,
+        exitCode: 0,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        isOutdatedWarn: false,
+      };
+    } else if (isOutdated) {
+      const warnMsg = tag(
+        'O patch contém fontes/recursos mais antigos que o RPO (outdated/older than RPO). A validação não é bloqueante nesse caso — o patchApply aplicará apenas os recursos novos ou todos se "Aplicar fontes antigas" estiver marcado.',
+      );
+      const warnItem: RpoCheckItem = { level: 'warn', message: warnMsg };
+      warns.push(warnItem);
+      combinedItems.push(warnItem);
+      return {
+        ok: false,
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        isOutdatedWarn: true,
+        error: warnMsg,
+      };
+    } else {
+      const timedOut = isTimeoutOutput(output);
+      const isConnExhausted = isAllConnectionAttemptsFailed(output);
+      const isConnFailure = isConnectionFailureOutput(output);
+      const codeStr = formatExitCode(result.exitCode);
+      let msg: string;
+      if (timedOut) {
+        msg = tag(
+          `${actionLabel} interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`,
+        );
+      } else if (
+        isConnExhausted ||
+        (isConnFailure && toSignedExitCode(result.exitCode) === -1)
+      ) {
+        msg = tag(FRIENDLY_CONNECTION_MSG);
+      } else {
+        msg = tag(
+          `${actionLabel} falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`,
+        );
+      }
+      const blockItem: RpoCheckItem = { level: 'block', message: msg };
+      blocks.push(blockItem);
+      combinedItems.push(blockItem);
+      return {
+        ok: false,
+        exitCode: toSignedExitCode(result.exitCode),
+        stdout: result.stdout,
+        stderr: result.stderr,
+        isOutdatedWarn: false,
+        error: msg,
+      };
+    }
+  }
+
   async dryRun(
     environmentId: string,
     patchPaths: string[],
@@ -2621,64 +2718,62 @@ export class RpoDeployService {
         const actions = this.resolvePatchActions(cfg, normalizedPaths);
         const compila = await this.resolveCompila(cfg);
         const server = await this.resolveCompilaServer(cfg);
-        const result = await this.runAdvplsWithCache(
-          cfg,
-          server,
-          compila.sectionName,
-          actions.validate,
-          normalizedPaths,
-        );
-        const output = `${result.stdout}\n${result.stderr}`;
-        const isOutdated = /older than RPO|outdated sources/i.test(output);
-        if (result.exitCode === 0) {
-          patchValidate = {
-            ok: true,
-            exitCode: 0,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            isOutdatedWarn: false,
-          };
-        } else if (isOutdated) {
-          const warnMsg =
-            'O patch contém fontes/recursos mais antigos que o RPO (outdated/older than RPO). A validação não é bloqueante nesse caso — o patchApply aplicará apenas os recursos novos ou todos se "Aplicar fontes antigas" estiver marcado.';
-          const warnItem: RpoCheckItem = { level: 'warn', message: warnMsg };
-          warns.push(warnItem);
-          combinedItems.push(warnItem);
-          patchValidate = {
-            ok: false,
-            exitCode: result.exitCode,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            isOutdatedWarn: true,
-            error: warnMsg,
-          };
-        } else {
-          const timedOut = isTimeoutOutput(output);
-          const isConnExhausted = isAllConnectionAttemptsFailed(output);
-          const isConnFailure = isConnectionFailureOutput(output);
-          const codeStr = formatExitCode(result.exitCode);
-          let msg: string;
-          if (timedOut) {
-            msg = `patchValidate interrompido: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min) — saída parcial: ${output.trim().slice(0, 800) || 'sem saída'}`;
-          } else if (
-            isConnExhausted ||
-            (isConnFailure && toSignedExitCode(result.exitCode) === -1)
-          ) {
-            msg = FRIENDLY_CONNECTION_MSG;
-          } else {
-            msg = `patchValidate falhou (exit code ${codeStr}): ${output.trim().slice(0, 800) || 'sem saída'}`;
+        let mixed: { patchFiles: string[]; sourceFiles: string[] } | null =
+          null;
+        try {
+          const n = this.normalizePatchFiles(normalizedPaths);
+          if (n.type === 'mixed') {
+            mixed = { patchFiles: n.patchFiles, sourceFiles: n.sourceFiles };
           }
-          const blockItem: RpoCheckItem = { level: 'block', message: msg };
-          blocks.push(blockItem);
-          combinedItems.push(blockItem);
-          patchValidate = {
-            ok: false,
-            exitCode: toSignedExitCode(result.exitCode),
-            stdout: result.stdout,
-            stderr: result.stderr,
-            isOutdatedWarn: false,
-            error: msg,
-          };
+        } catch {
+          mixed = null;
+        }
+        if (mixed) {
+          // Deploy misto: valida os dois grupos (patch + fontes).
+          const patchRes = await this.runDryRunValidation(
+            cfg,
+            server,
+            compila.sectionName,
+            'patchValidate',
+            mixed.patchFiles,
+            'patchValidate',
+            'Patch',
+            blocks,
+            warns,
+            combinedItems,
+          );
+          const sourceAction = cfg.validateAction || 'compile';
+          const sourceRes = await this.runDryRunValidation(
+            cfg,
+            server,
+            compila.sectionName,
+            sourceAction,
+            mixed.sourceFiles,
+            sourceAction,
+            'Fontes',
+            blocks,
+            warns,
+            combinedItems,
+          );
+          // Reflete a pior: falha bloqueante > outdated-warn > ok; empate fica com a última.
+          const rank = (r: { ok: boolean; isOutdatedWarn: boolean }): number =>
+            !r.ok && !r.isOutdatedWarn ? 2 : !r.ok ? 1 : 0;
+          patchValidate = (
+            rank(sourceRes) >= rank(patchRes) ? sourceRes : patchRes
+          ) as typeof patchValidate;
+        } else {
+          patchValidate = (await this.runDryRunValidation(
+            cfg,
+            server,
+            compila.sectionName,
+            actions.validate,
+            normalizedPaths,
+            'patchValidate',
+            '',
+            blocks,
+            warns,
+            combinedItems,
+          )) as typeof patchValidate;
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -2894,12 +2989,15 @@ export class RpoDeployService {
       // sem tocar em nenhum serviço (usado antes de parar/subir o compila).
     } else if (action === 'compile' || action === 'recompile') {
       const normalized = this.normalizePatchFiles(patchPaths);
-      if (normalized.type !== 'source') {
+      // Fluxo misto passa só os fontes aqui (type 'source'); o relaxamento
+      // para 'mixed' é defesa: usa só os fontes do grupo.
+      if (normalized.type !== 'source' && normalized.type !== 'mixed') {
         throw new Error(
           'Ação compile espera arquivos de fonte, não patch pronto.',
         );
       }
-      const sources = normalized.files;
+      const sources =
+        normalized.type === 'mixed' ? normalized.sourceFiles : normalized.files;
       if (sources.length === 0) {
         throw new Error('Nenhum fonte válido informado.');
       }
@@ -2917,12 +3015,17 @@ export class RpoDeployService {
       lines.push(...linesForCompile);
     } else {
       const normalized = this.normalizePatchFiles(patchPaths);
-      if (normalized.type !== 'patch') {
+      // Fluxo misto passa só os patches aqui (type 'patch'); o relaxamento
+      // para 'mixed' é defesa: usa o primeiro patch do grupo.
+      if (normalized.type !== 'patch' && normalized.type !== 'mixed') {
         throw new Error(
           'Ação de patch espera arquivo .ptm/.upd/.pak, não fontes avulsas.',
         );
       }
-      const patchFile = normalized.files[0];
+      const patchFile =
+        normalized.type === 'mixed'
+          ? normalized.patchFiles[0]
+          : normalized.files[0];
       const applyOld = cfg.applyOldProgram ? ['applyOldProgram=True'] : [];
       lines.push(
         `[${action}]`,
@@ -2954,12 +3057,16 @@ export class RpoDeployService {
 
   /**
    * Valida e normaliza uma lista de arquivos de patch/fonte.
-   * Retorna { type: 'patch' | 'source', files: string[] }
-   * Lança erro se misturar patch pronto (.ptm/.upd/.pak) com fontes (.prw/.tlpp/etc).
+   * Retorna { type: 'patch' | 'source' | 'mixed', files, patchFiles, sourceFiles }
+   * 'mixed' = patch pronto (.ptm/.upd/.pak) + fontes (.prw/.tlpp/etc) no mesmo
+   * deploy: o patch é validado/aplicado via patchValidate/patchApply e os
+   * fontes via compile, com uma única promoção no final.
    */
   private normalizePatchFiles(patchPaths: string[]): {
-    type: 'patch' | 'source';
+    type: 'patch' | 'source' | 'mixed';
     files: string[];
+    patchFiles: string[];
+    sourceFiles: string[];
   } {
     if (!patchPaths || patchPaths.length === 0) {
       throw new Error('Nenhum arquivo informado.');
@@ -2971,6 +3078,8 @@ export class RpoDeployService {
     let hasSource = false;
     let hasPatch = false;
     const validFiles: string[] = [];
+    const patchFiles: string[] = [];
+    const sourceFiles: string[] = [];
 
     for (const p of patchPaths) {
       if (!existsSync(p)) {
@@ -2984,12 +3093,14 @@ export class RpoDeployService {
           if (target) {
             hasPatch = true;
             validFiles.push(target);
+            patchFiles.push(target);
             continue;
           }
           const sources = this.listPatchSources(p);
           if (sources.length && sources[0] !== p) {
             hasSource = true;
             validFiles.push(...sources);
+            sourceFiles.push(...sources);
             continue;
           }
           // diretório sem .ptm nem fontes válidas
@@ -3019,17 +3130,18 @@ export class RpoDeployService {
         hasSource = true;
       }
       validFiles.push(p);
+      if (isPatch) patchFiles.push(p);
+      else sourceFiles.push(p);
     }
 
-    if (hasSource && hasPatch) {
-      throw new Error(
-        'Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.',
-      );
-    }
+    const type: 'patch' | 'source' | 'mixed' =
+      hasSource && hasPatch ? 'mixed' : hasPatch ? 'patch' : 'source';
 
     return {
-      type: hasPatch ? 'patch' : 'source',
+      type,
       files: validFiles,
+      patchFiles: type === 'source' ? [] : patchFiles,
+      sourceFiles: type === 'patch' ? [] : sourceFiles,
     };
   }
 
@@ -3063,7 +3175,7 @@ export class RpoDeployService {
     patchPaths: string[],
   ): { validate: string; apply: string } {
     const normalized = this.normalizePatchFiles(patchPaths);
-    if (normalized.type === 'patch') {
+    if (normalized.type === 'patch' || normalized.type === 'mixed') {
       return { validate: 'patchValidate', apply: 'patchApply' };
     }
     return {
@@ -3668,6 +3780,37 @@ export class RpoDeployService {
       ).hash;
       const server = await this.resolveCompilaServer(cfg);
       const actions = this.resolvePatchActions(cfg, patchPaths);
+      // Classificação patch/fonte/misto ANTES da autenticação: erro aqui
+      // aborta como os demais bloqueios (progress + log + audit, sem throw).
+      let normalized: {
+        type: 'patch' | 'source' | 'mixed';
+        files: string[];
+        patchFiles: string[];
+        sourceFiles: string[];
+      };
+      try {
+        normalized = this.normalizePatchFiles(patchPaths);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        await progress(`ERRO: ${message}`);
+        this.logger.error(
+          `Deploy de "${environmentId}" bloqueado: ${message}`,
+        );
+        this.audit.record({
+          actor,
+          action: 'Aplicação de patch',
+          target: environmentId,
+          result: 'failure',
+          detail: { reason: message, rolledBack: false },
+        });
+        await this.notify.notify(
+          environmentId,
+          'Aplicação de patch',
+          false,
+          `Falha no deploy: ${message}`,
+        );
+        return { ok: false, error: message, check, stamp };
+      }
 
       // Autenticação ANTES de qualquer parada/subida de serviço: credenciais
       // erradas abortam o deploy sem tocar nos serviços.
@@ -3908,10 +4051,204 @@ export class RpoDeployService {
         }
       }
 
+      // Deploy misto (patch + fontes): patch validado/aplicado primeiro
+      // (pode trazer includes/recursos que os fontes usam), fontes
+      // compilados em seguida, promoção única no final. Falha em qualquer
+      // fase aborta tudo sem promover nada.
+      // `validate`/`applied` alimentam o manifest e o log de resultado no
+      // final (fluxo puro) — o misto atribui os equivalentes ao concluir.
+      let validate: { exitCode: number; stdout: string; stderr: string };
+      let applied: { exitCode: number; stdout: string; stderr: string };
+      if (normalized.type === 'mixed') {
+        await progress(
+          `Deploy misto: ${normalized.patchFiles.length} patch(es) + ${normalized.sourceFiles.length} fonte(s)...`,
+        );
+        await progress(`Patch: validando no compila (patchValidate)...`);
+        const patchValidate = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          'patchValidate',
+          normalized.patchFiles,
+          live,
+        );
+        if (patchValidate.exitCode !== 0) {
+          const patchValidateOutput = `${patchValidate.stdout}\n${patchValidate.stderr}`;
+          const outdated = /older than RPO|outdated sources/i.test(
+            patchValidateOutput,
+          );
+          if (outdated) {
+            await progress(
+              'Patch: AVISO: o patch contém fontes/recursos mais antigos que o RPO. A validação não é bloqueante nesse caso — aplicando via patchApply.',
+            );
+          } else {
+            if (isTimeoutOutput(patchValidateOutput)) {
+              const tMsg = `Patch: validação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+              await progress(`ERRO: ${tMsg}`);
+              await progress(patchValidateOutput.trim());
+              return {
+                ok: false,
+                error: tMsg,
+                log: patchValidateOutput,
+                check,
+                stamp,
+              };
+            }
+            if (
+              isAllConnectionAttemptsFailed(patchValidateOutput) ||
+              (isConnectionFailureOutput(patchValidateOutput) &&
+                toSignedExitCode(patchValidate.exitCode) === -1)
+            ) {
+              const cMsg = `Patch: ${FRIENDLY_CONNECTION_MSG}`;
+              await progress(`ERRO: ${cMsg}`);
+              await progress(patchValidateOutput.trim());
+              return {
+                ok: false,
+                error: cMsg,
+                log: patchValidateOutput,
+                check,
+                stamp,
+              };
+            }
+            await progress(
+              `Patch: ERRO: validação falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
+            );
+            await progress(patchValidateOutput.trim());
+            return {
+              ok: false,
+              error: `Patch: patchValidate falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
+              log: patchValidateOutput,
+              check,
+              stamp,
+            };
+          }
+        } else {
+          await progress('Patch: validação OK.');
+        }
+
+        await progress(`Patch: aplicando no compila (patchApply)...`);
+        const patchApplied = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          'patchApply',
+          normalized.patchFiles,
+          live,
+        );
+        if (patchApplied.exitCode !== 0) {
+          const patchAppliedOutput = `${patchApplied.stdout}\n${patchApplied.stderr}`;
+          if (isTimeoutOutput(patchAppliedOutput)) {
+            const tMsg = `Patch: aplicação do patch interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+            await progress(`ERRO: ${tMsg}`);
+            await progress(patchAppliedOutput.trim());
+            return {
+              ok: false,
+              error: tMsg,
+              log: patchAppliedOutput,
+              check,
+              stamp,
+            };
+          }
+          if (
+            isAllConnectionAttemptsFailed(patchAppliedOutput) ||
+            (isConnectionFailureOutput(patchAppliedOutput) &&
+              toSignedExitCode(patchApplied.exitCode) === -1)
+          ) {
+            const cMsg = `Patch: ${FRIENDLY_CONNECTION_MSG}`;
+            await progress(`ERRO: ${cMsg}`);
+            await progress(patchAppliedOutput.trim());
+            return {
+              ok: false,
+              error: cMsg,
+              log: patchAppliedOutput,
+              check,
+              stamp,
+            };
+          }
+          await progress(
+            `Patch: ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
+          );
+          await progress(`${patchApplied.stdout}\n${patchApplied.stderr}`.trim());
+          return {
+            ok: false,
+            error: `Patch: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
+            log: `${patchApplied.stdout}\n${patchApplied.stderr}`,
+            check,
+            stamp,
+          };
+        }
+        await progress('Patch: patch aplicado com sucesso no compila.');
+
+        const sourceAction = cfg.validateAction || 'compile';
+        await progress(
+          `Fontes: compilando no compila (${sourceAction})...`,
+        );
+        const compiled = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          sourceAction,
+          normalized.sourceFiles,
+          live,
+        );
+        if (compiled.exitCode !== 0) {
+          const compiledOutput = `${compiled.stdout}\n${compiled.stderr}`;
+          if (isTimeoutOutput(compiledOutput)) {
+            const tMsg = `Fontes: compilação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+            await progress(`ERRO: ${tMsg}`);
+            await progress(compiledOutput.trim());
+            return {
+              ok: false,
+              error: tMsg,
+              log: compiledOutput,
+              check,
+              stamp,
+            };
+          }
+          if (
+            isAllConnectionAttemptsFailed(compiledOutput) ||
+            (isConnectionFailureOutput(compiledOutput) &&
+              toSignedExitCode(compiled.exitCode) === -1)
+          ) {
+            const cMsg = `Fontes: ${FRIENDLY_CONNECTION_MSG}`;
+            await progress(`ERRO: ${cMsg}`);
+            await progress(compiledOutput.trim());
+            return {
+              ok: false,
+              error: cMsg,
+              log: compiledOutput,
+              check,
+              stamp,
+            };
+          }
+          await progress(
+            `Fontes: ERRO: compilação falhou no compila (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
+          );
+          await progress(`${compiled.stdout}\n${compiled.stderr}`.trim());
+          return {
+            ok: false,
+            error: `Fontes: ${sourceAction} falhou (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
+            log: `${compiled.stdout}\n${compiled.stderr}`,
+            check,
+            stamp,
+          };
+        }
+        await progress('Fontes: compilação OK.');
+        await progress(
+          'Patch aplicado e fontes compilados no compila. Promovendo...',
+        );
+        // Equivalentes para o manifest/log final (todas as fases saíram 0).
+        validate = patchValidate;
+        applied = {
+          exitCode: compiled.exitCode,
+          stdout: `${patchApplied.stdout}\n${compiled.stdout}`,
+          stderr: `${patchApplied.stderr}\n${compiled.stderr}`,
+        };
+      } else {
       await progress(
         `Validando/compilando no compila (${actions.validate})...`,
       );
-      const validate = await this.runAdvplsWithCache(
+      validate = await this.runAdvplsWithCache(
         cfg,
         server,
         compilaSection.sectionName,
@@ -3978,7 +4315,7 @@ export class RpoDeployService {
       }
 
       await progress(`Aplicando patch no compila (${actions.apply})...`);
-      const applied = await this.runAdvplsWithCache(
+      applied = await this.runAdvplsWithCache(
         cfg,
         server,
         compilaSection.sectionName,
@@ -4029,6 +4366,7 @@ export class RpoDeployService {
         };
       }
       await progress('Patch aplicado com sucesso no compila.');
+      } // fim do ramo patch-fonte puro; o misto foi orquestrado por grupo acima
       // Compila sincronizado (sem clonagem): restart pulado de propósito.
       // Nada após o patchApply consome o compila via TDS — só arquivo
       // (hash, cópia, rewrite de INI, sobrescrita de secundários) — e o

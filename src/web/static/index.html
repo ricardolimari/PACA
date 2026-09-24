@@ -5726,24 +5726,9 @@
           return;
         }
         
-        // Validate: block mixing patch (.ptm/.upd/.pak) with source (.prw/.tlpp/.prx/.ch/.apo)
         // ZIP é neutro: descompactado no backend para .ptm/.upd/.pak
-        const patchExts = ['.ptm', '.upd', '.pak'];
-        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
-        let hasPatch = false;
-        let hasSource = false;
-        for (const file of files) {
-          const lower = file.name.toLowerCase();
-          if (lower.endsWith('.zip')) { hasPatch = true; continue; }
-          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
-          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
-        }
-        if (hasPatch && hasSource) {
-          const m = 'Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.';
-          setStatus(m, 'error');
-          showDeployErrorBanner(m);
-          return;
-        }
+        // Deploy misto (patch + fontes) é suportado: o backend aplica o
+        // patch e compila os fontes com uma única promoção.
         if (!rpoEnv || files.length === 0) {
           const m = 'Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.';
           setStatus(m, 'error');
@@ -6308,20 +6293,7 @@
           return;
         }
         
-        // Validate: block mixing patch with source
-        const patchExts = ['.ptm', '.upd', '.pak'];
-        const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
-        let hasPatch = false;
-        let hasSource = false;
-        for (const file of files) {
-          const lower = file.name.toLowerCase();
-          if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
-          if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
-        }
-        if (hasPatch && hasSource) {
-          setStatus('Selecione apenas um patch pronto (.ptm/.upd/.pak) OU um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo), não os dois juntos.', 'error');
-          return;
-        }
+        // Deploy misto (patch + fontes) é suportado pelo backend.
         if (!rpoEnv || files.length === 0) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
@@ -9244,21 +9216,7 @@ function showFileSelectionDialog(files) {
     confirmButton.onclick = () => {
       const selectedCheckboxes = fileList.querySelectorAll('input[type="checkbox"]:checked');
       const selectedFiles = Array.from(selectedCheckboxes).map(cb => cb.value);
-      // Validate selection: no mixing of patch and source
-      const patchExts = ['.ptm', '.upd', '.pak'];
-      const sourceExts = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
-      let hasPatch = false;
-      let hasSource = false;
-      for (const f of selectedFiles) {
-        const lower = f.toLowerCase();
-        if (patchExts.some(ext => lower.endsWith(ext))) hasPatch = true;
-        if (sourceExts.some(ext => lower.endsWith(ext))) hasSource = true;
-      }
-      if (hasPatch && hasSource) {
-        errorDiv.textContent = 'Não é possível selecionar tanto patch quanto fontes ao mesmo tempo. Por favor, escolha apenas um tipo.';
-        errorDiv.style.display = 'block';
-        return;
-      }
+      // Seleção mista (patch + fontes) é aceita: deploy misto com promoção única.
       if (selectedFiles.length === 0) {
         errorDiv.textContent = 'Por favor, selecione pelo menos um arquivo.';
         errorDiv.style.display = 'block';
