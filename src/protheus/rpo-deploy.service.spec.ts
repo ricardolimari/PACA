@@ -93,6 +93,12 @@ describe('RpoDeployService', () => {
         join(absProdRpo, 'custom.rpo') +
         '\r\n[ENV2]\r\nSourcePath=C:\\outro\\rpo\r\n',
     );
+    // [ENV2] exige pasta existente (filtro de pasta inexistente em resolveProd):
+    // mesmo conteúdo do RPO de produção para continuarem sincronizados.
+    mkdirSync('C:\\outro\\rpo', { recursive: true });
+    mkdirSync(join('C:\\outro\\rpo', 'sub'), { recursive: true });
+    writeFileSync('C:\\outro\\rpo\\dominio.rpo', 'RPO-PROD');
+    writeFileSync(join('C:\\outro\\rpo', 'sub', 'lib.dll'), 'LIB-PROD');
     writeFileSync(
       absCompilaIni,
       '[General]\r\nPort=9001\r\n[TDS]\r\nAllowApplyPatch=*\r\n[ENV1]\r\nSourcePath=' +
@@ -132,6 +138,7 @@ describe('RpoDeployService', () => {
 
   afterEach(() => {
     rmSync(base, { recursive: true, force: true });
+    rmSync('C:\\outro\\rpo', { recursive: true, force: true });
   });
 
   it('usa o advpls embarcado quando advplsPath não está configurado', async () => {
@@ -860,10 +867,13 @@ describe('RpoDeployService', () => {
   it('discover detecta caminhos distintos e sincronizados', async () => {
     const discovery = await service.discover('ENV1');
     expect(discovery.configured).toBe(true);
-    expect(discovery.distinct).toHaveLength(1);
-    expect(discovery.distinct[0].folder).toBe(
-      join(base, 'protheus-test', 'prod', 'rpo'),
+    // [ENV1] (pasta do .ini) + [ENV2] (C:\outro\rpo): pastas distintas com
+    // conteúdo idêntico (fixture sincronizada) — 2 caminhos, sem divergência.
+    expect(discovery.distinct).toHaveLength(2);
+    expect(discovery.distinct.map((d) => d.folder).sort()).toEqual(
+      [join(base, 'protheus-test', 'prod', 'rpo'), 'C:\\outro\\rpo'].sort(),
     );
+    expect(new Set(discovery.distinct.map((d) => d.hash)).size).toBe(1);
     expect(discovery.divergent).toBe(false);
     expect(discovery.ok).toBe(true);
   });
@@ -1156,8 +1166,10 @@ describe('RpoDeployService', () => {
       'rpo.ENV1',
       JSON.stringify({
         ...buildConfigObject(realBase),
-        prodInis: [prodIni, `${prodIni}::ENV2`],
-        primaryProdIni: prodIni,
+        // Principal escopado via ::ENV (sem sufixo o principal abrangeria
+        // TODAS as seções do .ini, incluindo a ENV2 — cenário 1, não 2).
+        prodInis: [`${prodIni}::ENV1`, `${prodIni}::ENV2`],
+        primaryProdIni: `${prodIni}::ENV1`,
       }),
     );
     const separate = await service.separateRpoEnvironments('ENV1');
@@ -1175,8 +1187,9 @@ describe('RpoDeployService', () => {
       'rpo.ENV1',
       JSON.stringify({
         ...buildConfigObject(realBase),
-        prodInis: [prodIni, `${prodIni}::ENV2`],
-        primaryProdIni: prodIni,
+        // Mesmo escopo do cenário 2 acima: principal = ENV1, separada = ENV2.
+        prodInis: [`${prodIni}::ENV1`, `${prodIni}::ENV2`],
+        primaryProdIni: `${prodIni}::ENV1`,
       }),
     );
     const dry = await service.dryRun('ENV1', []);
@@ -1408,12 +1421,21 @@ describe('RpoDeployService', () => {
   it('reverte o deploy quando um prodIni fica sem seção do ambiente entre o check() e a reescrita', async () => {
     // check() e resolveProd() leem os inis em momentos diferentes (com o
     // patchValidate/patchApply do advpls no meio, minutos de intervalo);
-    // simula esse race esvaziando o 2º ini e forçando check() a "passar"
-    // como se tivesse sido lido antes da edição externa.
+    // simula esse race esvaziando o 2º ini DENTRO do runner mock (depois do
+    // resolveProd/discover, antes da reescrita). O 2º ini precisa estar válido
+    // no resolveProd (seção com pasta existente, compartilhada com o
+    // principal) — ini sem seção válida é ignorado pelo filtro de pasta
+    // inexistente e nunca chega à fase de reescrita.
     const realBase2 = join(base, 'protheus-test2');
     const absProdIni2 = join(realBase2, 'prod', 'BIN', 'appserver.ini');
+    const absProdRpo = join(base, 'protheus-test', 'prod', 'rpo');
     mkdirSync(join(realBase2, 'prod', 'BIN'), { recursive: true });
-    writeFileSync(absProdIni2, '[General]\r\nPort=9003\r\n');
+    writeFileSync(
+      absProdIni2,
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
+        absProdRpo +
+        '\r\n',
+    );
 
     const cfgObj = buildConfigObject(join(base, 'protheus-test'));
     cfgObj.prodInis = [cfgObj.prodInis[0], absProdIni2];
@@ -1429,10 +1451,14 @@ describe('RpoDeployService', () => {
       notify as unknown as NotifyService,
     );
     pacaConfig.dataDir = join(base, 'data');
-    service.runner = () =>
-      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
     service.check = () =>
       Promise.resolve({ ok: true, configured: true, items: [] });
+    service.runner = () => {
+      // Edição externa no meio do deploy: esvazia o 2º ini durante as fases
+      // do advpls (após resolveProd/discover, antes da reescrita).
+      writeFileSync(absProdIni2, '[General]\r\nPort=9003\r\n');
+      return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+    };
 
     const result = await service.deploy(
       'ENV1',
@@ -2195,10 +2221,9 @@ describe('RpoDeployService', () => {
   });
 
   // Fixture local dos testes de deploy misto: reescreve o ini de produção
-  // com seção única [ENV1]. O harness padrão declara [ENV2] → C:\outro\rpo
-  // (pasta inexistente), que o discover classifica como caminho distinto
-  // divergente e aborta qualquer deploy antes do advpls — falha
-  // pré-existente no HEAD, fora do escopo desta tarefa.
+  // com seção única [ENV1]. O harness padrão declara também [ENV2] →
+  // C:\outro\rpo (pasta existente e sincronizada via beforeEach); a seção
+  // única isola os testes mistos desse ambiente-irmão.
   function singleSectionProdIni(): void {
     const realBase = join(base, 'protheus-test');
     const absProdRpo = join(realBase, 'prod', 'rpo');
