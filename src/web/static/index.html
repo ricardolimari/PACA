@@ -564,7 +564,9 @@
          Barra de progresso — fina, sem animação decorativa
          ============================================================ */
       .progress-wrap { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
-      .progress-track { flex: 1; height: 4px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+      #action-progress.progress-wrap { position: sticky; top: 0; z-index: 30; background: var(--bg); padding: 10px 14px; margin: 0; border-radius: 0 0 10px 10px; border: 1px solid var(--border); border-top: none; }
+      .progress-track { flex: 1; height: 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+      #rpo-deploy-log.hidden-log { display: none; }
       .progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 999px; transition: width 0.2s ease; transform-origin: left center; }
       .progress-fill.indet { width: 36%; animation: progress-slide 1.15s ease-in-out infinite; will-change: transform; }
       @keyframes progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(280%); } }
@@ -1216,9 +1218,7 @@
 
         <!-- Banner persistente de erro de deploy — visível sem abrir <details>, atende requisito de nunca só no console -->
         <div id="rpo-deploy-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
-        <div class="config-section" style="margin-top:8px;">
-          <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
-        </div>
+        <pre id="rpo-deploy-log" class="log deploy-log hidden-log">(nenhum deploy iniciado neste ambiente)</pre>
         <div class="config-section">
           <h3>Resultado</h3>
           <div id="rpo-check-result" class="hidden"></div>
@@ -5931,14 +5931,14 @@
           if (pct > 99 && !/Deploy concluído/.test(text)) pct = 99;
           if (pct < 0) pct = 0;
           if (pct > 100) pct = 100;
-          const label = pct >= 100 ? 'Deploy concluído' : (pct > 0 ? 'Deploy em andamento — ' + pct + '% — ' + done + '/' + progressTotal + ' etapas' : 'Deploy em andamento...');
+          const label = pct >= 100 ? 'Deploy concluído' : (pct > 0 ? 'Deploy em andamento — ' + pct + '%' : 'Deploy em andamento...');
           showProgress(label, pct);
           // Se log ainda vazio e nenhuma etapa detectada, mostra indeterminado
           if (!text || done === 0) showProgress('Deploy em andamento...', null);
           else showProgress(label, pct);
         }
         // mostra progresso inicial determinado (0%) ou indeterminado
-        if (progressTotal) showProgress('Deploy em andamento — 0% — 0/' + progressTotal + ' etapas', 0);
+        if (progressTotal) showProgress('Deploy em andamento — 0%', 0);
         else showProgress('Deploy em andamento...', null);
         async function pollDeployLog() {
           try {
@@ -6209,7 +6209,7 @@
           // garante barra em 100% se sucesso, ou mantém último estado com erro
           try {
             const t = logEl ? logEl.textContent : '';
-            if (/Deploy concluído/.test(t) && progressTotal) showProgress('Deploy concluído — 100% — ' + progressTotal + '/' + progressTotal + ' etapas', 100);
+            if (/Deploy concluído/.test(t) && progressTotal) showProgress('Deploy concluído — 100%', 100);
           } catch {}
           setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
@@ -6721,11 +6721,11 @@
           if (pct > 99 && !/Rollback .*concluído/i.test(text)) pct = 99;
           if (pct < 0) pct = 0;
           if (pct > 100) pct = 100;
-          const label = pct >= 100 ? 'Rollback concluído' : (pct > 0 ? 'Rollback em andamento — ' + pct + '% — ' + done + '/' + rbProgressTotal + ' etapas' : 'Rollback em andamento...');
+          const label = pct >= 100 ? 'Rollback concluído' : (pct > 0 ? 'Rollback em andamento — ' + pct + '%' : 'Rollback em andamento...');
           if (!text || done === 0) showProgress('Rollback em andamento...', null);
           else showProgress(label, pct);
         }
-        if (rbProgressTotal) showProgress('Rollback em andamento — 0% — 0/' + rbProgressTotal + ' etapas', 0);
+        if (rbProgressTotal) showProgress('Rollback em andamento — 0%', 0);
         else showProgress('Rollback em andamento...', null);
         // avanço fake enquanto aguarda resposta (mesmo componente, fallback indeterminado se não calculou)
         let rbFakeDone = 0;
@@ -6735,7 +6735,7 @@
             rbFakeDone++;
             let pct = Math.round((rbFakeDone / rbProgressTotal) * 100);
             if (pct > 90) pct = 90;
-            showProgress('Rollback em andamento — ' + pct + '% — ' + rbFakeDone + '/' + rbProgressTotal + ' etapas', pct);
+            showProgress('Rollback em andamento — ' + pct + '%', pct);
           }
         }, 800);
         try {
@@ -6750,7 +6750,7 @@
           // atualiza com log real (avança conforme etapa aparece no log)
           if (rbProgressTotal) {
             updateRollbackProgress(logText + ' ' + (data.ok ? 'Rollback concluído' : ''));
-            if (data.ok) showProgress('Rollback concluído — 100% — ' + rbProgressTotal + '/' + rbProgressTotal + ' etapas', 100);
+            if (data.ok) showProgress('Rollback concluído — 100%', 100);
           } else {
             showProgress(data.ok ? 'Rollback concluído' : 'Rollback falhou', data.ok ? 100 : null);
           }

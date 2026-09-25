@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: página Patch esconde o log técnico do deploy (`<pre id="rpo-deploy-log">` vira `display:none` via `.hidden-log`, sem o wrapper `div.config-section`) mantendo o elemento no DOM como datastore do poll; barra de progresso mostra só o percentual (sem "N/M etapas"), fica mais grossa (10px) e fixa no topo via `sticky` (`src/web/static/index.html`)
 - fix: página Patch remove o `<details>` "Ver detalhes do deploy" — o log (`<pre id="rpo-deploy-log">`) e o "Resultado" ficam sempre visíveis como seções próprias, igual às páginas Compilação e Réplica; JS existente já era null-guarded (`if (d) d.open = true` etc.) e vira no-op sem alteração (`src/web/static/index.html`)
 - fix: página Patch remove o cabeçalho "Saída do deploy — atualização em tempo real, estilo VS Code" do painel de detalhes (o `<pre id="rpo-deploy-log">` com o log em si fica intacto, sem perda de função) (`src/web/static/index.html`)
 - test: fixture do `rpo-deploy.service.spec.ts` cria `C:\outro\rpo` (mesmo conteúdo do RPO de produção) exigida pelo filtro de pasta de RPO inexistente do `resolveProd` (c5465b2) + 4 ajustes pontuais sem enfraquecer asserções: `discover` passa a afirmar 2 caminhos sincronizados, cenário-2/dryRun escopam o principal via `::ENV1`, e o teste de rollback simula a edição externa esvaziando o 2º ini dentro do runner mock (entre resolveProd e reescrita) — suíte 305/305 verde (`src/protheus/rpo-deploy.service.spec.ts`)
