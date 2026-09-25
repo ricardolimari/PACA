@@ -1216,16 +1216,14 @@
 
         <!-- Banner persistente de erro de deploy — visível sem abrir <details>, atende requisito de nunca só no console -->
         <div id="rpo-deploy-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
-        <details class="adv" id="rpo-details">
-          <summary>Ver detalhes do deploy</summary>
-          <div class="config-section" style="margin-top:8px;">
-            <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
-          </div>
-          <div class="config-section">
-            <h3>Resultado</h3>
-            <div id="rpo-check-result" class="hidden"></div>
-          </div>
-        </details><div id="rpo-file-selection-dialog" class="config-section hidden">
+        <div class="config-section" style="margin-top:8px;">
+          <pre id="rpo-deploy-log" class="log deploy-log">(nenhum deploy iniciado neste ambiente)</pre>
+        </div>
+        <div class="config-section">
+          <h3>Resultado</h3>
+          <div id="rpo-check-result" class="hidden"></div>
+        </div>
+        <div id="rpo-file-selection-dialog" class="config-section hidden">
   <h3>Selecione os arquivos para aplicar/compilar</h3>
   <div id="rpo-file-list"></div>
   <div class="form-row">
