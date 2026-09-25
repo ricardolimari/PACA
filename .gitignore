@@ -29,6 +29,9 @@ graphify-out/
 # Claude Code local settings
 .claude/settings.local.json
 
+# Python bytecode
+__pycache__/
+
 # Logs
 *.log
 
