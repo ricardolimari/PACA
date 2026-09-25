@@ -537,6 +537,14 @@
       .dropzone-file-remove { flex: 0 0 auto; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--faint); border: 1px solid transparent; border-radius: 6px; font-size: 15px; line-height: 1; padding: 2px 8px; }
       .dropzone-file-remove:hover { color: var(--critical); background: var(--critical-bg); border-color: rgba(248, 113, 113, 0.22); filter: none; }
       .dropzone.has-files { border-style: solid; border-color: var(--accent); background: var(--accent-dim); }
+      .upload-review { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+      .upload-review-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+      .upload-review-title { font-weight: 600; font-size: 12.5px; }
+      .upload-review-status { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
+      .upload-review-list { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; }
+      .upload-review-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+      .upload-review-item .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+      .upload-review-item .fmeta { color: var(--muted); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; }
       /* ============================================================
          Severidade — pills mono uppercase
          ============================================================ */
@@ -1199,6 +1207,18 @@
             <div class="dropzone-selected">
               <div id="rpo-patch-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
             </div>
+            <div id="rpo-upload-review" class="upload-review hidden" aria-live="polite">
+              <div class="upload-review-head">
+                <span id="rpo-upload-review-title" class="upload-review-title"></span>
+                <span id="rpo-upload-review-status" class="upload-review-status"></span>
+              </div>
+              <div id="rpo-file-list" class="upload-review-list"></div>
+              <label class="upload-review-selectall" style="display:flex;align-items:center;gap:6px;margin-top:6px;">
+                <input type="checkbox" id="rpo-select-all" style="width:auto;" />
+                <span id="rpo-select-all-label">Selecionar todos</span>
+              </label>
+              <div id="rpo-upload-review-error" style="display:none;color:var(--critical);margin-top:8px;font-size:12px;"></div>
+            </div>
             <div class="form-row">
               <button id="rpo-deploy" data-require="operate">Aplicar Agora</button>
               <button id="rpo-schedule" class="ghost" data-require="operate">Agendar Aplicação</button>
@@ -1223,21 +1243,6 @@
           <h3>Resultado</h3>
           <div id="rpo-check-result" class="hidden"></div>
         </div>
-        <div id="rpo-file-selection-dialog" class="config-section hidden">
-  <h3>Selecione os arquivos para aplicar/compilar</h3>
-  <div id="rpo-file-list"></div>
-  <div class="form-row">
-    <label style="display:flex;align-items:center;gap:6px;">
-      <input type="checkbox" id="rpo-select-all" />
-      Selecionar todos
-    </label>
-  </div>
-  <div class="form-row">
-    <button id="rpo-confirm-selection" data-require="operate">Confirmar Seleção</button>
-    <button id="rpo-cancel-selection" class="ghost">Cancelar</button>
-  </div>
-</div>
-
 
         <div class="config-section">
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
@@ -4887,6 +4892,207 @@
         applyOldProgram: false,
         primaryProdIni: '',
       };
+      // Checklist viva do upload (seção logo abaixo da dropzone): paths já
+      // subidos via POST /api/rpo/upload no momento do pick/drop, antes de
+      // qualquer confirmação de deploy. rpoDeploy()/rpoSchedule() consomem
+      // rpoSelectedPaths pronto, sem re-upload nem modal no meio.
+      let rpoUploadedPaths = [];
+      let rpoUploadedFiles = [];
+      let rpoSelectedPaths = [];
+      let rpoUploadBusy = false;
+      function rpoUploadReviewEls() {
+        return {
+          section: $('rpo-upload-review'),
+          title: $('rpo-upload-review-title'),
+          status: $('rpo-upload-review-status'),
+          list: $('rpo-file-list'),
+          selectAll: $('rpo-select-all'),
+          selectAllLabel: $('rpo-select-all-label'),
+          error: $('rpo-upload-review-error'),
+        };
+      }
+      function formatUploadSize(bytes) {
+        const n = Number(bytes);
+        if (!isFinite(n) || n < 0) return '';
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace('.', ',') + ' KB';
+        return (n / (1024 * 1024)).toFixed(1).replace('.', ',') + ' MB';
+      }
+      function uploadReviewSummary(files) {
+        let patches = 0;
+        let sources = 0;
+        (files || []).forEach(function(f) {
+          const name = String((f && (f.entryName || f.path)) || '').toLowerCase();
+          if (/\.ptm$|\.upd$|\.pak$/.test(name)) patches++;
+          else sources++;
+        });
+        const p = patches === 1 ? '1 patch' : patches + ' patches';
+        const s = sources === 1 ? '1 fonte' : sources + ' fontes';
+        return p + ', ' + s;
+      }
+      function showUploadReviewError(msg) {
+        const els = rpoUploadReviewEls();
+        if (!els.error) return;
+        if (msg) {
+          els.error.textContent = msg;
+          els.error.style.display = '';
+        } else {
+          els.error.textContent = '';
+          els.error.style.display = 'none';
+        }
+      }
+      function renderUploadReview() {
+        const els = rpoUploadReviewEls();
+        if (!els.section || !els.list) return;
+        if (!rpoUploadedFiles.length) {
+          els.section.classList.add('hidden');
+          return;
+        }
+        els.section.classList.remove('hidden');
+        if (els.title) els.title.textContent = 'Arquivos para aplicar/compilar';
+        if (els.status) els.status.textContent = uploadReviewSummary(rpoUploadedFiles);
+        showUploadReviewError(rpoSelectedPaths.length === 0 ? 'Selecione pelo menos um arquivo para aplicar.' : '');
+        els.list.textContent = '';
+        rpoUploadedFiles.forEach(function(f) {
+          const row = document.createElement('div');
+          row.className = 'upload-review-item';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = f.path;
+          cb.checked = rpoSelectedPaths.indexOf(f.path) >= 0;
+          cb.setAttribute('aria-label', 'Selecionar ' + (f.entryName || f.path));
+          cb.addEventListener('change', function() {
+            if (cb.checked) {
+              if (rpoSelectedPaths.indexOf(f.path) < 0) {
+                // preserva a ordem de rpoUploadedPaths
+                rpoSelectedPaths = rpoUploadedPaths.filter(function(p) {
+                  return p === f.path || rpoSelectedPaths.indexOf(p) >= 0;
+                });
+              }
+            } else {
+              rpoSelectedPaths = rpoSelectedPaths.filter(function(p) { return p !== f.path; });
+            }
+            renderUploadReview();
+          });
+          const nm = document.createElement('span');
+          nm.className = 'fname';
+          nm.textContent = f.entryName || f.path;
+          nm.title = (f.entryName || f.path) + (f.fromZip && f.zipName ? ' (de ' + f.zipName + ')' : '');
+          const meta = document.createElement('span');
+          meta.className = 'fmeta';
+          const bits = [];
+          if (f.type) bits.push(f.type);
+          const sz = formatUploadSize(f.size);
+          if (sz) bits.push(sz);
+          if (f.fromZip) bits.push('ZIP');
+          meta.textContent = bits.join(' · ');
+          if (f.fromZip && f.zipName) meta.title = 'Extraído de ' + f.zipName;
+          row.appendChild(cb);
+          row.appendChild(nm);
+          row.appendChild(meta);
+          els.list.appendChild(row);
+        });
+        if (els.selectAll) {
+          els.selectAll.checked = rpoSelectedPaths.length > 0 && rpoSelectedPaths.length === rpoUploadedPaths.length;
+          els.selectAll.onchange = function() {
+            rpoSelectedPaths = els.selectAll.checked ? rpoUploadedPaths.slice() : [];
+            renderUploadReview();
+          };
+        }
+        if (els.selectAllLabel) {
+          els.selectAllLabel.textContent = 'Selecionar todos (' + rpoSelectedPaths.length + '/' + rpoUploadedPaths.length + ')';
+        }
+      }
+      function clearUploadReviewState() {
+        rpoUploadedPaths = [];
+        rpoUploadedFiles = [];
+        rpoSelectedPaths = [];
+        const els = rpoUploadReviewEls();
+        if (els.section) els.section.classList.add('hidden');
+        showUploadReviewError('');
+      }
+      function invalidateUploadReviewState() {
+        clearUploadReviewState();
+        try {
+          const fi = $('rpo-patch-files');
+          if (fi) {
+            try {
+              const transfer = new DataTransfer();
+              fi.files = transfer.files;
+            } catch {
+              fi.value = '';
+            }
+            fi.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        } catch {}
+      }
+      async function waitForUploadIdle() {
+        const started = Date.now();
+        while (rpoUploadBusy) {
+          if (Date.now() - started > 30000) return false;
+          await new Promise(function(r) { setTimeout(r, 300); });
+        }
+        return true;
+      }
+      async function uploadFilesNow(files) {
+        const list = Array.isArray(files) ? files.filter(Boolean) : [];
+        const els = rpoUploadReviewEls();
+        if (rpoUploadBusy) return;
+        if (list.length === 0) {
+          if (rpoUploadedPaths.length > 0) {
+            try {
+              await fetch('/api/rpo/upload/cleanup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ patchPaths: rpoUploadedPaths }),
+              });
+            } catch {}
+          }
+          clearUploadReviewState();
+          return;
+        }
+        rpoUploadBusy = true;
+        try {
+          if (rpoUploadedPaths.length > 0) {
+            try {
+              await fetch('/api/rpo/upload/cleanup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ patchPaths: rpoUploadedPaths }),
+              });
+            } catch {}
+          }
+          if (els.section) els.section.classList.remove('hidden');
+          if (els.title) els.title.textContent = 'Analisando arquivo(s)...';
+          if (els.status) els.status.textContent = 'enviando...';
+          if (els.list) els.list.textContent = '';
+          showUploadReviewError('');
+          const formData = new FormData();
+          list.forEach(function(f) { formData.append('files', f); });
+          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
+          let data = null;
+          try { data = await res.json(); } catch { data = null; }
+          if (!data || !data.ok || !data.paths) {
+            throw new Error((data && data.error) || 'Falha no upload');
+          }
+          rpoUploadedFiles = Array.isArray(data.files) ? data.files : [];
+          rpoUploadedPaths = Array.isArray(data.paths) ? data.paths.slice() : [];
+          rpoSelectedPaths = rpoUploadedPaths.slice();
+          renderUploadReview();
+        } catch (e) {
+          rpoUploadedPaths = [];
+          rpoUploadedFiles = [];
+          rpoSelectedPaths = [];
+          if (els.section) els.section.classList.remove('hidden');
+          if (els.title) els.title.textContent = 'Arquivos para aplicar/compilar';
+          if (els.status) els.status.textContent = '';
+          if (els.list) els.list.textContent = '';
+          showUploadReviewError((e && e.message) || 'Falha no upload');
+          // Sem toast: a seção logo abaixo da dropzone já é o feedback visível.
+        } finally {
+          rpoUploadBusy = false;
+        }
+      }
       // Senha Protheus é write-only: nunca volta do servidor; o indicador
       // mostra se há senha salva (hasTdsPsw) sem exibir valor.
       function paintTdsPswSaved() {
@@ -5715,18 +5921,18 @@
         }
         const fileInput = $('rpo-patch-files');
         const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
-        
-        if (files.length === 0) {
+
+        if (files.length === 0 && rpoUploadedPaths.length === 0) {
           const m = 'Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.';
           setStatus(m, 'error');
           showDeployErrorBanner(m);
           return;
         }
-        
+
         // ZIP é neutro: descompactado no backend para .ptm/.upd/.pak
         // Deploy misto (patch + fontes) é suportado: o backend aplica o
         // patch e compila os fontes com uma única promoção.
-        if (!rpoEnv || files.length === 0) {
+        if (!rpoEnv || (files.length === 0 && rpoUploadedPaths.length === 0)) {
           const m = 'Selecione o ambiente e informe o(s) arquivo(s) de patch/fonte.';
           setStatus(m, 'error');
           showDeployErrorBanner(m);
@@ -5840,35 +6046,30 @@
         if (logEl) logEl.textContent = '';
         if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; resultEl.removeAttribute('data-full-error'); }
         if (detailsEl) detailsEl.open = false;
-        // Upload files
-        setStatus('Enviando arquivos para o servidor...', '', { silent: true });
+        // Arquivos já subidos no pick/drop (checklist viva abaixo da
+        // dropzone): usa a seleção pronta, sem re-upload nem modal no meio.
+        // Se o upload ainda estiver em andamento, aguarda concluir (30s).
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
-        let patchPaths = [];
-        try {
-          const formData = new FormData();
-          for (const file of files) {
-            formData.append('files', file);
-          }
-          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
-          const data = await res.json();
-          if (!data.ok || !data.paths) {
-            throw new Error(data.error || 'Falha no upload');
-          }
-          // Let the user select which files to apply/compile
-          const selectedPaths = await showFileSelectionDialog(data.files);
-          if (selectedPaths === null) {
-            setStatus("Deploy cancelado pelo usuário.");
+        if (rpoUploadBusy) {
+          setStatus('Aguardando conclusão do upload...', '', { silent: true });
+          const idle = await waitForUploadIdle();
+          if (!idle) {
+            const m = 'Upload ainda em andamento, aguarde e tente novamente.';
+            setStatus(m, 'error');
+            showDeployErrorBanner(m);
+            if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
             return;
           }
-          patchPaths = selectedPaths;
-          setStatus("Arquivos enviados. Iniciando deploy...", "", { silent: true });
-        } catch (e) {
-          const m = 'Erro no upload: ' + e.message;
+        }
+        const patchPaths = rpoSelectedPaths.filter(function(p) { return rpoUploadedPaths.indexOf(p) >= 0; });
+        if (patchPaths.length === 0) {
+          const m = 'Selecione pelo menos um arquivo para aplicar.';
           setStatus(m, 'error');
           showDeployErrorBanner(m);
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
           return;
         }
+        setStatus('Arquivos prontos (' + patchPaths.length + '). Iniciando deploy...', '', { silent: true });
         setStatus('Deploy em andamento (pode levar alguns minutos)...', '', { silent: true });
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
         let seenStamp = null;
@@ -6035,6 +6236,7 @@
                     body: JSON.stringify({ patchPaths }),
                   });
                 } catch {}
+                invalidateUploadReviewState();
                 clearInterval(pollTimer);
                 if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
                 return;
@@ -6103,6 +6305,7 @@
                   setStatus('Deploy concluído (verifique saída).', 'ok');
                   renderResultSummary({ ok: true, summaryLine: extractDeploySummary(logText) });
                 }
+                invalidateUploadReviewState();
                 await loadRpoHistory();
               } else if (hasError) {
                 // Ponto 4: só após falha mencionar rollback, com motivo claro — Resultado mostra só resumo curto
@@ -6127,6 +6330,7 @@
                       clearDeployErrorBanner();
                       setStatus('Deploy concluído em ' + latest.rpoFolder, 'ok');
                       renderResultSummary({ ok: true, folder: latest.rpoFolder, summaryLine: extractDeploySummary(logText) });
+                      invalidateUploadReviewState();
                     } else {
                       const fallbackMsg = 'Deploy finalizado — verifique saída e histórico. ' + (lastResultError ? lastResultError : '');
                       const sum = extractDeploySummary(logText) || lastResultError || 'Sem log disponível.';
@@ -6191,6 +6395,7 @@
               );
               const summaryLegacy = data.log ? extractDeploySummary(data.log) : '';
               renderResultSummary({ ok: true, folder: data.folder, summaryLine: summaryLegacy || ('Deploy concluído em ' + data.folder), note: data.restartPending ? 'Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico.' : 'Appservers reapontados e reiniciados.' });
+              invalidateUploadReviewState();
               await loadRpoHistory();
             }
             break;
@@ -6284,14 +6489,14 @@
       async function rpoSchedule() {
         const fileInput = $('rpo-patch-files');
         const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
-        
-        if (files.length === 0) {
+
+        if (files.length === 0 && rpoUploadedPaths.length === 0) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
-        
+
         // Deploy misto (patch + fontes) é suportado pelo backend.
-        if (!rpoEnv || files.length === 0) {
+        if (!rpoEnv || (files.length === 0 && rpoUploadedPaths.length === 0)) {
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
@@ -6323,28 +6528,25 @@
         }
         const when = await openRpoScheduleModal();
         if (!when) return;
-        // Upload files for scheduled deploy (precisa do caminho no servidor para validar)
+        // Arquivos já subidos no pick/drop (checklist viva): usa a seleção
+        // pronta, sem re-upload. Se o upload ainda estiver em andamento,
+        // aguarda concluir (30s).
         const schedWaitMsg = 'Preparando ambiente, aguarde para saber se está tudo ok, não feche essa tela...';
-        setStatus('Enviando arquivos para o servidor...', '', { silent: true });
-        showProgress('Enviando arquivos... ' + schedWaitMsg);
-        let patchPaths = [];
-        try {
-          const formData = new FormData();
-          for (const file of files) {
-            formData.append('files', file);
-          }
-          const res = await fetch('/api/rpo/upload', { method: 'POST', body: formData });
-          const data = await res.json();
-          if (!data.ok || !data.paths) {
-            throw new Error(data.error || 'Falha no upload');
-          }
-          patchPaths = data.paths;
-          setStatus('Arquivos enviados. Validando pré-condições (dry-run)...', '', { silent: true });
-        } catch (e) {
+        if (rpoUploadBusy) {
+          showProgress('Aguardando conclusão do upload... ' + schedWaitMsg);
+          const idle = await waitForUploadIdle();
           hideProgress();
-          setStatus('Erro no upload: ' + e.message, 'error');
+          if (!idle) {
+            setStatus('Upload ainda em andamento, aguarde e tente novamente.', 'error');
+            return;
+          }
+        }
+        const patchPaths = rpoSelectedPaths.filter(function(p) { return rpoUploadedPaths.indexOf(p) >= 0; });
+        if (patchPaths.length === 0) {
+          setStatus('Selecione pelo menos um arquivo para aplicar.', 'error');
           return;
         }
+        setStatus('Arquivos prontos (' + patchPaths.length + '). Validando pré-condições (dry-run)...', '', { silent: true });
         // Validação prévia (dry-run): checagem + patchValidate real contra o compila
         // (hideProgress nos retornos abaixo remove a mensagem ao concluir/falhar)
         showProgress('Validando pré-condições e patch (dry-run)... ' + schedWaitMsg);
@@ -6400,6 +6602,7 @@
                   body: JSON.stringify({ patchPaths }),
                 });
               } catch {}
+              invalidateUploadReviewState();
               setStatus('Agendamento cancelado.');
               return;
             }
@@ -6449,6 +6652,7 @@
             return;
           }
           setStatus('Deploy agendado (id ' + data.id + '). O daemon executa e, em falha, reverte e religa.', 'ok');
+          invalidateUploadReviewState();
         } catch (e) {
           setStatus('Erro ao agendar: ' + e.message, 'error');
         }
@@ -7288,7 +7492,10 @@
             if (!fileInput || !nameEl) return;
             renderFiles(Array.from(fileInput.files || []));
           }
-          if (fileInput) fileInput.addEventListener('change', refreshName);
+          if (fileInput) fileInput.addEventListener('change', function() {
+            refreshName();
+            void uploadFilesNow(Array.from(fileInput.files || []));
+          });
           if (!dz || !fileInput) return;
           dz.addEventListener('click', function(e) {
             if (e.target === fileInput) return;
@@ -7316,8 +7523,9 @@
               fileInput.files = transfer.files;
               fileInput.dispatchEvent(new Event('change', { bubbles: true }));
             } catch {
-              // Fallback: se DataTransfer não permitido, só mostra nomes (upload não funcionará sem files, mas exibe feedback)
+              // Fallback: se DataTransfer não permitido, só mostra nomes e sobe mesmo assim
               renderFiles(Array.from(dt.files));
+              void uploadFilesNow(Array.from(dt.files));
             }
           });
         })();
@@ -9156,86 +9364,6 @@
 
       void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
-    
-/**
- * Shows a dialog to let the user select which files to apply/compile.
- * @param {Array<Object>} files - Array of file objects from the upload response, each with at least a 'path' property.
- * @returns {Promise<Array<string>|null>} A promise that resolves to an array of selected file paths, or null if canceled.
- */
-function showFileSelectionDialog(files) {
-  return new Promise((resolve) => {
-    const dialog = $('rpo-file-selection-dialog');
-    const fileList = $('rpo-file-list');
-    const selectAllCheckbox = $('rpo-select-all');
-    const confirmButton = $('rpo-confirm-selection');
-    const cancelButton = $('rpo-cancel-selection');
-    const errorDiv = document.createElement('div');
-    errorDiv.style.color = 'var(--critical)';
-    errorDiv.style.marginTop = '8px';
-    errorDiv.style.display = 'none';
-    fileList.parentNode.insertBefore(errorDiv, fileList.nextSibling);
-
-    // Clear the list
-    fileList.innerHTML = '';
-
-    // Add each file as a checkbox
-    files.forEach(file => {
-      const div = document.createElement('div');
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.gap = '8px';
-      div.style.marginBottom = '4px';
-
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = true; // default to selected
-      checkbox.value = file.path; // store the path
-
-      const label = document.createElement('label');
-      label.textContent = file.entryName || file.path; // show the entry name if available, else the path
-      label.style.flex = '1';
-
-      div.appendChild(checkbox);
-      div.appendChild(label);
-      fileList.appendChild(div);
-    });
-
-    // Select all checkbox
-    selectAllCheckbox.checked = true;
-    selectAllCheckbox.onchange = () => {
-      const checkboxes = fileList.querySelectorAll('input[type="checkbox"]');
-      checkboxes.forEach(cb => cb.checked = selectAllCheckbox.checked);
-      // Hide error when changing selection
-      errorDiv.style.display = 'none';
-    };
-
-    // Confirm button
-    confirmButton.onclick = () => {
-      const selectedCheckboxes = fileList.querySelectorAll('input[type="checkbox"]:checked');
-      const selectedFiles = Array.from(selectedCheckboxes).map(cb => cb.value);
-      // Seleção mista (patch + fontes) é aceita: deploy misto com promoção única.
-      if (selectedFiles.length === 0) {
-        errorDiv.textContent = 'Por favor, selecione pelo menos um arquivo.';
-        errorDiv.style.display = 'block';
-        return;
-      }
-      // Hide error
-      errorDiv.style.display = 'none';
-      dialog.classList.add('hidden');
-      resolve(selectedFiles);
-    };
-
-    // Cancel button
-    cancelButton.onclick = () => {
-      errorDiv.style.display = 'none';
-      dialog.classList.add('hidden');
-      resolve(null);
-    };
-
-    // Show the dialog
-    dialog.classList.remove('hidden');
-  });
-}
 
 </script>
   </body>
