@@ -17,6 +17,14 @@ import { ScService } from './sc.service';
 import { AuditLogService } from '../persistence';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
+import {
+  decodeIniBuffer,
+  dominantEol,
+  pruneIniBackups,
+  recordIniBackupIndex,
+  withIniLock,
+  writeIniAtomic,
+} from './ini-io';
 
 export type DictionaryProgressFn = (
   message: string,
@@ -432,26 +440,36 @@ export class DictionaryService {
     // Valida legibilidade via IniFile (case-insensitive para seção/chave).
     const parsed = await IniFile.read(iniPath);
     void parsed.get('UPDJOB', 'MAIN');
-    const original = iconv.decode(await readFile(iniPath), 'cp1252');
-    const updated = this.applyJobConfigText(original, env);
-    if (updated === original) {
+    // Ciclo completo dentro do lock (leitura → backup → escrita).
+    return withIniLock(iniPath, async () => {
+      const originalBuffer = await readFile(iniPath);
+      const original = decodeIniBuffer(originalBuffer);
+      const updated = this.applyJobConfigText(original, env);
+      if (updated === original) {
+        this.logger.log(
+          `Job config de "${iniPath}" já estava correto (UPDJOB/ONSTART). Nada alterado.`,
+        );
+        return { changed: false };
+      }
+      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
+      await mkdir(backupDir, { recursive: true });
+      const stamp = stampNow();
+      const backupPath = join(backupDir, `${basename(iniPath)}-${stamp}.bak`);
+      await writeFile(backupPath, originalBuffer);
+      await recordIniBackupIndex(backupPath, iniPath);
+      await pruneIniBackups();
+      await writeIniAtomic({
+        fullPath: iniPath,
+        content: updated,
+        originalBuffer,
+        expectExact: true,
+        logger: this.logger,
+      });
       this.logger.log(
-        `Job config de "${iniPath}" já estava correto (UPDJOB/ONSTART). Nada alterado.`,
+        `Job config de "${iniPath}" atualizado para UPDDISTR (ambiente "${env}").`,
       );
-      return { changed: false };
-    }
-    const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-    await mkdir(backupDir, { recursive: true });
-    const stamp = stampNow();
-    const backupPath = join(backupDir, `${basename(iniPath)}-${stamp}.bak`);
-    await writeFile(backupPath, iconv.encode(original, 'cp1252'));
-    const tmp = `${iniPath}.paca-tmp`;
-    await writeFile(tmp, iconv.encode(updated, 'cp1252'));
-    await rename(tmp, iniPath);
-    this.logger.log(
-      `Job config de "${iniPath}" atualizado para UPDDISTR (ambiente "${env}").`,
-    );
-    return { changed: true, backupPath };
+      return { changed: true, backupPath };
+    });
   }
 
   /**
@@ -460,6 +478,7 @@ export class DictionaryService {
    * Jobs contendo UPDJOB (sem duplicar quando já houver outros jobs).
    */
   private applyJobConfigText(content: string, environment: string): string {
+    const eol = dominantEol(content);
     const lines = content.split(/\r?\n/);
     const hasSection = (name: string): boolean =>
       lines.some((l) => {
@@ -548,7 +567,7 @@ export class DictionaryService {
     } else {
       ensureKey(draft, 'ONSTART', 'Jobs', 'UPDJOB', true);
     }
-    return draft.join('\n');
+    return draft.join(eol);
   }
 
   // ------------------------------------------------------------------- run

@@ -18,6 +18,14 @@ import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { IniFile, type IniDocument } from './ini-file';
+import {
+  dominantEol,
+  pruneIniBackups,
+  recordIniBackupIndex,
+  withIniLock,
+  writeIniAtomic,
+  type IniExpectedKey,
+} from './ini-io';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -3398,10 +3406,16 @@ export class RpoDeployService {
   private rewriteIniValue(
     content: string,
     targets: Array<{ name: string; folder: string }>,
-  ): { changed: boolean; changedSource: boolean; content: string } {
+  ): {
+    changed: boolean;
+    changedSource: boolean;
+    content: string;
+    expected: IniExpectedKey[];
+  } {
     const wanted = new Map(
       targets.map((t) => [t.name.toLowerCase(), t.folder]),
     );
+    const eol = dominantEol(content);
     const lines = content.split(/\r?\n/);
     let current = '';
     let changedSource = false;
@@ -3409,10 +3423,14 @@ export class RpoDeployService {
     // Captura o nome do arquivo RpoCustom de cada seção alvo ANTES de reescrever:
     // o RpoCustom deve "andar junto" com o SourcePath (mesmo diretório).
     const rpocustomFile = new Map<string, string>();
+    const sectionLabel = new Map<string, string>();
     for (const line of lines) {
       const header = /^\s*\[(.+)\]\s*$/.exec(line);
       if (header) {
         current = header[1].trim().toLowerCase();
+        if (wanted.has(current) && !sectionLabel.has(current)) {
+          sectionLabel.set(current, header[1].trim());
+        }
         continue;
       }
       if (wanted.has(current)) {
@@ -3427,6 +3445,7 @@ export class RpoDeployService {
     }
     const srcRe = /^(\s*sourcepath\s*=\s*)(.*)$/i;
     const rpoRe = /^(\s*rpocustom\s*=\s*)(.*)$/i;
+    const rewrittenRpo = new Set<string>();
     const output = lines.map((line) => {
       const header = /^\s*\[(.+)\]\s*$/.exec(line);
       if (header) {
@@ -3447,15 +3466,33 @@ export class RpoDeployService {
       const customFile = rpocustomFile.get(current);
       if (rpo && customFile) {
         changed = true;
+        rewrittenRpo.add(current);
         return `${rpo[1]}${join(folder, customFile)}`;
       }
       return line;
     });
+    const expected: IniExpectedKey[] = [];
+    for (const [lower, folder] of wanted) {
+      const label =
+        sectionLabel.get(lower) ??
+        targets.find((t) => t.name.toLowerCase() === lower)?.name ??
+        lower;
+      expected.push({ section: label, key: 'SourcePath', value: folder });
+      const customFile = rpocustomFile.get(lower);
+      if (customFile && rewrittenRpo.has(lower)) {
+        expected.push({
+          section: label,
+          key: 'RpoCustom',
+          value: join(folder, customFile),
+        });
+      }
+    }
     return {
       changed,
       // sucesso exige pelo menos um SourcePath reescrito (é o que descobre a seção)
       changedSource,
-      content: changed ? output.join('\n') : content,
+      content: changed ? output.join(eol) : content,
+      expected,
     };
   }
 
@@ -3463,28 +3500,42 @@ export class RpoDeployService {
     iniPath: string,
     targets: Array<{ name: string; folder: string }>,
   ): Promise<boolean> {
-    const original = iconv.decode(await readFile(iniPath), 'cp1252');
-    const result = this.rewriteIniValue(original, targets);
-    if (!result.changedSource) {
-      this.logger.warn(
-        `Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`,
+    // Ciclo completo dentro do lock (leitura → backup → escrita).
+    return withIniLock(iniPath, async () => {
+      const originalBuffer = await readFile(iniPath);
+      const original = iconv.decode(originalBuffer, 'cp1252');
+      const result = this.rewriteIniValue(original, targets);
+      if (!result.changedSource) {
+        this.logger.warn(
+          `Nenhuma linha sourcepath= encontrada nas seções alvo de "${iniPath}".`,
+        );
+        return false;
+      }
+      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
+      await mkdir(backupDir, { recursive: true });
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[:.]/g, '-')
+        .slice(0, 19);
+      const backupPath = join(
+        backupDir,
+        `${basename(iniPath)}-${stamp}.bak`,
       );
-      return false;
-    }
-    const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-    await mkdir(backupDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    await writeFile(
-      join(backupDir, `${basename(iniPath)}-${stamp}.bak`),
-      iconv.encode(original, 'cp1252'),
-    );
-    const tmp = `${iniPath}.paca-tmp`;
-    await writeFile(tmp, iconv.encode(result.content, 'cp1252'));
-    await rename(tmp, iniPath);
-    this.logger.log(
-      `"${iniPath}" reescrito: ${targets.length} seção(ões) apontando para "${targets[0].folder}".`,
-    );
-    return true;
+      await writeFile(backupPath, originalBuffer);
+      await recordIniBackupIndex(backupPath, iniPath);
+      await pruneIniBackups();
+      await writeIniAtomic({
+        fullPath: iniPath,
+        content: result.content,
+        originalBuffer,
+        expectKeys: result.expected,
+        logger: this.logger,
+      });
+      this.logger.log(
+        `"${iniPath}" reescrito: ${targets.length} seção(ões) apontando para "${targets[0].folder}".`,
+      );
+      return true;
+    });
   }
 
   // ---------------------------------------------------------------- deploy

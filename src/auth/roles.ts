@@ -41,8 +41,8 @@
   * - GET /api/dbclone/pg/databases, /status, /log, /last-result
   * - GET /api/dbclone/oracle/databases, /status, /log, /last-result
  * - GET /api/metrics
- * - GET /api/ini/list, /api/ini/content
- *
+ * - GET /api/ini/list, /api/ini/content, /api/ini/backups
+  *
  * Mutação operacional (operator ou admin, permissão "operate"):
  * - POST /api/environments/scan, POST /api/environments/:serviço/start|stop|restart
  * - POST /api/patch/apply, POST /api/patch/restore
@@ -53,8 +53,8 @@
   * - POST /api/dbclone/pg/clone
   * - POST /api/dbclone/oracle/clone
  * - POST /api/schedules, DELETE /api/schedules/:id
- * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff
- *
+ * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff, /api/ini/restore
+  *
  * Administração (só admin, permissão "config.manage"):
  * - POST /api/settings
  * - POST /api/environments/rpo

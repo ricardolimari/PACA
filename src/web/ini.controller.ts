@@ -16,9 +16,11 @@ import { ProtheusDiscoveryService } from '../protheus/discovery.service';
 /**
  * Backend do futuro editor de `.ini` (sem frontend nesta fase).
  *
- * - Leitura (viewer liberado): `GET /api/ini/list`, `GET /api/ini/content`.
+ * - Leitura (viewer liberado): `GET /api/ini/list`, `GET /api/ini/content`,
+ *   `GET /api/ini/backups`.
  * - Escrita (operator ou admin, vide `src/auth/roles.ts`): `PUT` com
- *   backup versionado automático e auditoria com o autor.
+ *   backup versionado automático e auditoria com o autor,
+ *   `POST /api/ini/restore` (restauração a quente, sem mexer em serviços).
  */
 @Controller('api/ini')
 export class IniController {
@@ -80,5 +82,32 @@ export class IniController {
     }
     const rows = await this.iniEdit.diffInputs(String(body.a), String(body.b));
     return { ok: true, count: rows.length, rows };
+  }
+
+  @Get('backups')
+  async backups() {
+    return this.iniEdit.listBackups();
+  }
+
+  @Post('restore')
+  async restore(
+    @Body() body: { backupPath?: string; targetPath?: string },
+    @Req() req?: Request,
+  ) {
+    try {
+      return await this.iniEdit.restoreBackup(
+        body.backupPath ?? '',
+        body.targetPath,
+        actorFromRequest(req ?? {}),
+      );
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new BadRequestException(
+        `Falha ao restaurar o backup de .ini: ${message} Confira o backup e o caminho de destino e tente novamente.`,
+      );
+    }
   }
 }

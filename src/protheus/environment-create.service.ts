@@ -1,9 +1,16 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import * as iconv from 'iconv-lite';
 import { IniFile } from './ini-file';
+import {
+  decodeIniBuffer,
+  dominantEol,
+  pruneIniBackups,
+  recordIniBackupIndex,
+  withIniLock,
+  writeIniAtomic,
+} from './ini-io';
 import { ScService } from './sc.service';
 import { RpoDeployService, rpoAnchorFolder } from './rpo-deploy.service';
 import { AuditLogService } from '../persistence';
@@ -84,25 +91,6 @@ function splitSourceAndRpoFiles(
   }
   if (customValue) push(customValue);
   return { folder: sourceValue, rpoFiles: files };
-}
-
-function decodeIniBuffer(buffer: Buffer): string {
-  if (
-    buffer.length >= 3 &&
-    buffer[0] === 0xef &&
-    buffer[1] === 0xbb &&
-    buffer[2] === 0xbf
-  ) {
-    return buffer.subarray(3).toString('utf8');
-  }
-  let text = iconv.decode(buffer, 'cp1252');
-  if (text.startsWith('ï»¿')) {
-    text = text.slice(3);
-  }
-  if (text.charCodeAt(0) === 0xfeff) {
-    text = text.slice(1);
-  }
-  return text;
 }
 
 /**
@@ -260,14 +248,6 @@ export class EnvironmentCreateService {
       );
     }
 
-    // Backup do .ini antes de gravar.
-    const original = await readFile(full);
-    const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-    await mkdir(backupDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const backupPath = join(backupDir, `${basename(full)}-${stamp}.bak`);
-    await writeFile(backupPath, original);
-
     // Clona só os arquivos efetivos (RpoCustom anda junto na reescrita).
     const copied = await this.rpo.copyEffectiveRpoFiles(
       sourceFolder,
@@ -276,11 +256,30 @@ export class EnvironmentCreateService {
     );
 
     // Duplica o bloco da seção base no texto original (preserva formato).
-    const text = decodeIniBuffer(original);
-    const next = this.duplicateSection(text, baseKey, newName, newFolder);
-    const tmp = `${full}.paca-tmp`;
-    await writeFile(tmp, iconv.encode(next, 'cp1252'));
-    await rename(tmp, full);
+    // Ciclo do .ini dentro do lock (leitura → backup → escrita).
+    const backupPath = await withIniLock(full, async () => {
+      const original = await readFile(full);
+      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
+      await mkdir(backupDir, { recursive: true });
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[:.]/g, '-')
+        .slice(0, 19);
+      const candidate = join(backupDir, `${basename(full)}-${stamp}.bak`);
+      await writeFile(candidate, original);
+      await recordIniBackupIndex(candidate, full);
+      await pruneIniBackups();
+      const text = decodeIniBuffer(original);
+      const next = this.duplicateSection(text, baseKey, newName, newFolder);
+      await writeIniAtomic({
+        fullPath: full,
+        content: next,
+        originalBuffer: original,
+        expectExact: true,
+        logger: this.logger,
+      });
+      return candidate;
+    });
     this.logger.log(
       `Ambiente [${newName}] criado em "${full}" a partir de [${baseKey}] (RPO "${newFolder}").`,
     );
@@ -345,6 +344,7 @@ export class EnvironmentCreateService {
     name: string,
     newFolder: string,
   ): string {
+    const eol = dominantEol(content);
     const lines = content.split(/\r?\n/);
     const headerRe = /^\s*\[(.+)\]\s*$/;
     let start = -1;
@@ -387,8 +387,8 @@ export class EnvironmentCreateService {
       if (rpo && customFile) return `${rpo[1]}${join(newFolder, customFile)}`;
       return line;
     });
-    const tail = content.endsWith('\n') ? '' : '\r\n';
-    return `${content}${tail}\r\n[${name}]\r\n${rewritten.join('\r\n')}\r\n`;
+    const tail = content.endsWith('\n') ? '' : eol;
+    return `${content}${tail}${eol}[${name}]${eol}${rewritten.join(eol)}${eol}`;
   }
 
   private requireIniFile(rawPath: unknown): string {

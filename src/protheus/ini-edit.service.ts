@@ -1,11 +1,23 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
-import * as iconv from 'iconv-lite';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import * as ini from 'ini';
-import { AuditLogService } from '../persistence';
+import { AuditLogService, SettingsRepository } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
+import {
+  backupGroupKey,
+  decodeIniBuffer,
+  iniBackupsDir,
+  pruneIniBackups,
+  readIniBackupIndex,
+  recordIniBackupIndex,
+  withIniLock,
+  writeIniAtomic,
+} from './ini-io';
+import { ProtheusDiscoveryService } from './discovery.service';
+
+export { decodeIniBuffer };
 
 export interface IniWriteItem {
   path?: string;
@@ -31,11 +43,41 @@ const LCS_CELL_LIMIT = 4_000_000;
  * - Validação básica: rejeita vazio e texto que não seja um `.ini`
  *   parseável (mesmo parser do `IniFile`).
  */
+export interface IniBackupEntry {
+  backupPath: string;
+  file: string;
+  size: number;
+  mtime: string;
+  originalPath: string | null;
+}
+
+function collectStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectStrings(item, out);
+    }
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      collectStrings(item, out);
+    }
+  }
+}
+
 @Injectable()
 export class IniEditService {
   private readonly logger = new Logger(IniEditService.name);
 
-  constructor(private readonly audit: AuditLogService) {}
+  constructor(
+    private readonly audit: AuditLogService,
+    @Optional() private readonly discovery?: ProtheusDiscoveryService,
+    @Optional() private readonly settings?: SettingsRepository,
+  ) {}
 
   /** Lê o `.ini` e devolve o conteúdo como texto UTF-8 para edição. */
   async readContent(rawPath: string): Promise<{ path: string; content: string }> {
@@ -52,18 +94,27 @@ export class IniEditService {
   ): Promise<{ ok: true; path: string; backupPath: string }> {
     const normalized = this.validateContent(content);
     const full = this.requireIniFile(rawPath);
-    const original = await readFile(full);
-    const backupPath = await this.backupIni(full, original, 0);
-    await this.writeAtomic(full, normalized);
-    this.logger.log(`INI editado: "${full}" (backup em "${backupPath}").`);
-    this.audit.record({
-      actor,
-      action: 'Edição de .ini',
-      target: full,
-      result: 'success',
-      detail: { backupPath },
+    // Ciclo completo dentro do lock (leitura → backup → escrita).
+    return withIniLock(full, async () => {
+      const original = await readFile(full);
+      const backupPath = await this.backupIni(full, original, 0);
+      await writeIniAtomic({
+        fullPath: full,
+        content: normalized,
+        originalBuffer: original,
+        expectExact: true,
+        logger: this.logger,
+      });
+      this.logger.log(`INI editado: "${full}" (backup em "${backupPath}").`);
+      this.audit.record({
+        actor,
+        action: 'Edição de .ini',
+        target: full,
+        result: 'success',
+        detail: { backupPath },
+      });
+      return { ok: true as const, path: full, backupPath };
     });
-    return { ok: true, path: full, backupPath };
   }
 
   /**
@@ -86,15 +137,27 @@ export class IniEditService {
       const full = this.requireIniFile(item.path);
       return { full, normalized };
     });
-    // Fase 2 — gravação (backups primeiro, um por arquivo).
+    // Fase 2 — gravação (backup + escrita por arquivo, cada ciclo no lock).
     const paths: string[] = [];
     const backups: string[] = [];
-    for (let i = 0; i < planned.length; i++) {
-      const original = await readFile(planned[i].full);
-      backups.push(await this.backupIni(planned[i].full, original, i));
-    }
     for (const item of planned) {
-      await this.writeAtomic(item.full, item.normalized);
+      const result = await withIniLock(item.full, async () => {
+        const original = await readFile(item.full);
+        const backupPath = await this.backupIni(
+          item.full,
+          original,
+          backups.length,
+        );
+        await writeIniAtomic({
+          fullPath: item.full,
+          content: item.normalized,
+          originalBuffer: original,
+          expectExact: true,
+          logger: this.logger,
+        });
+        return backupPath;
+      });
+      backups.push(result);
       paths.push(item.full);
     }
     this.logger.log(`INI em lote: ${paths.length} arquivo(s) gravado(s).`);
@@ -109,6 +172,137 @@ export class IniEditService {
   }
 
   /**
+   * Lista os backups versionados de `.ini` (mais recentes primeiro).
+   * Nunca vaza conteúdo — só metadados + `originalPath` do índice
+   * (null quando desconhecido).
+   */
+  async listBackups(): Promise<{
+    ok: true;
+    count: number;
+    backups: IniBackupEntry[];
+  }> {
+    const dir = iniBackupsDir();
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return { ok: true as const, count: 0, backups: [] };
+    }
+    const index = readIniBackupIndex();
+    const listed: Array<IniBackupEntry & { mtimeMs: number }> = [];
+    for (const entry of entries) {
+      if (!entry.toLowerCase().endsWith('.bak')) {
+        continue;
+      }
+      const backupPath = join(dir, entry);
+      try {
+        const info = await stat(backupPath);
+        if (!info.isFile()) {
+          continue;
+        }
+        listed.push({
+          backupPath,
+          file: entry,
+          size: info.size,
+          mtime: info.mtime.toISOString(),
+          mtimeMs: info.mtimeMs,
+          originalPath: index[backupPath] ?? null,
+        });
+      } catch {
+        continue;
+      }
+    }
+    listed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return {
+      ok: true as const,
+      count: listed.length,
+      backups: listed.map(({ mtimeMs: _dropped, ...item }) => item),
+    };
+  }
+
+  /**
+   * Restaura um backup `.bak` sobre o `.ini` alvo, a quente (sem parar
+   * nem iniciar nenhum serviço — mesma semântica do editor). Cria antes
+   * um backup do estado atual, grava com escrita atômica verificada e
+   * audita o resultado.
+   */
+  async restoreBackup(
+    rawBackupPath: string,
+    rawTargetPath?: string,
+    actor = 'web-ui',
+  ): Promise<{
+    ok: true;
+    path: string;
+    restoredFrom: string;
+    novoBackupPath: string;
+  }> {
+    const backupPath = this.requireBackupFile(rawBackupPath);
+    const explicitTarget = (rawTargetPath ?? '').trim();
+    const target = explicitTarget
+      ? this.requireIniFile(explicitTarget)
+      : await this.resolveRestoreTarget(backupPath);
+    const backupBytes = await readFile(backupPath);
+    // O backup precisa continuar sendo um .ini válido (mesma regra do editor).
+    const normalized = this.validateContent(decodeIniBuffer(backupBytes));
+    // Ciclo completo dentro do lock do alvo (backup do atual + escrita).
+    try {
+      const novoBackupPath = await withIniLock(target, async () => {
+        let current: Buffer;
+        try {
+          current = await readFile(target);
+        } catch {
+          throw new BadRequestException(
+            `Arquivo alvo não encontrado: "${target}". Informe "targetPath" com um .ini existente.`,
+          );
+        }
+        const created = await this.backupIni(target, current, 0);
+        await writeIniAtomic({
+          fullPath: target,
+          content: normalized,
+          originalBuffer: current,
+          expectExact: true,
+          logger: this.logger,
+        });
+        return created;
+      });
+      this.logger.log(
+        `Backup de .ini restaurado: "${backupPath}" -> "${target}" (backup do estado anterior em "${novoBackupPath}").`,
+      );
+      this.audit.record({
+        actor,
+        action: 'Restauração de backup de .ini',
+        target,
+        result: 'success',
+        detail: { backupPath, targetPath: target, novoBackupPath },
+      });
+      return {
+        ok: true as const,
+        path: target,
+        restoredFrom: backupPath,
+        novoBackupPath,
+      };
+    } catch (error) {
+      if (!(error instanceof BadRequestException)) {
+        this.logger.error(
+          `Falha ao restaurar backup de .ini "${backupPath}" sobre "${target}": ${String(error)}`,
+        );
+      }
+      this.audit.record({
+        actor,
+        action: 'Restauração de backup de .ini',
+        target,
+        result: 'failure',
+        detail: {
+          backupPath,
+          targetPath: target,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+      throw error;
+    }
+  }
+
+  /**
    * Diff linha-a-linha para a UI. Cada lado (`a`/`b`) pode ser o caminho
    * de um arquivo existente (lido do disco com conversão CP1252) ou o
    * próprio texto a comparar.
@@ -117,6 +311,154 @@ export class IniEditService {
     const aLines = await this.resolveDiffLines(a ?? '');
     const bLines = await this.resolveDiffLines(b ?? '');
     return diffLineLists(aLines, bLines);
+  }
+
+  /** Garante que o backup existe dentro da pasta gerenciada (anti traversal). */
+  private requireBackupFile(rawPath: unknown): string {
+    const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+    if (!trimmed) {
+      throw new BadRequestException('Informe o "backupPath" do backup a restaurar.');
+    }
+    const dir = iniBackupsDir();
+    const full = resolve(trimmed);
+    const rel = relative(dir, full);
+    if (
+      !rel ||
+      rel === '..' ||
+      rel.startsWith(`..${sep}`) ||
+      isAbsolute(rel)
+    ) {
+      throw new BadRequestException(
+        `Backup fora da pasta gerenciada: "${trimmed}". Escolha um backup listado em GET /api/ini/backups.`,
+      );
+    }
+    if (!full.toLowerCase().endsWith('.bak')) {
+      throw new BadRequestException(
+        `Apenas arquivos de backup (.bak) podem ser restaurados: "${trimmed}".`,
+      );
+    }
+    let isFile = false;
+    try {
+      isFile = statSync(full).isFile();
+    } catch {
+      isFile = false;
+    }
+    if (!isFile) {
+      throw new BadRequestException(`Backup não encontrado: "${trimmed}".`);
+    }
+    return full;
+  }
+
+  /**
+   * Resolve o `.ini` alvo: índice de backups, senão basename único entre
+   * os `.ini` conhecidos (configurações + pastas descobertas).
+   */
+  private async resolveRestoreTarget(backupPath: string): Promise<string> {
+    const index = readIniBackupIndex();
+    const indexed = (index[backupPath] ?? '').trim();
+    if (indexed && indexed.toLowerCase().endsWith('.ini')) {
+      try {
+        if (statSync(indexed).isFile()) {
+          return indexed;
+        }
+      } catch {
+        /* índice desatualizado: tenta pelo basename */
+      }
+    }
+    const wanted = backupGroupKey(basename(backupPath)).toLowerCase();
+    const known = await this.listKnownInis();
+    const matches = known.filter(
+      (candidate) => basename(candidate).toLowerCase() === wanted,
+    );
+    if (matches.length === 1) {
+      return matches[0];
+    }
+    if (matches.length > 1) {
+      throw new BadRequestException(
+        `Destino ambíguo: ${matches.length} arquivos chamados "${backupGroupKey(basename(backupPath))}" são conhecidos (${matches.join(', ')}). Informe "targetPath" com o .ini desejado.`,
+      );
+    }
+    throw new BadRequestException(
+      `Não foi possível determinar o .ini de destino do backup "${basename(backupPath)}". Informe "targetPath" com o caminho do .ini a restaurar.`,
+    );
+  }
+
+  /** `.ini` conhecidos: configurações salvas + pastas descobertas. */
+  private async listKnownInis(): Promise<string[]> {
+    const found = new Map<string, string>();
+    const pushIni = (raw: string): void => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        return;
+      }
+      // Entradas de produção podem ter sufixo ::AMBIENTE.
+      const base = trimmed.split('::')[0].trim();
+      if (!base.toLowerCase().endsWith('.ini')) {
+        return;
+      }
+      const full = resolve(base);
+      try {
+        if (!statSync(full).isFile()) {
+          return;
+        }
+      } catch {
+        return;
+      }
+      const key = full.toLowerCase();
+      if (!found.has(key)) {
+        found.set(key, full);
+      }
+    };
+    if (this.settings) {
+      let all: Record<string, string> = {};
+      try {
+        all = this.settings.all();
+      } catch {
+        all = {};
+      }
+      for (const [key, value] of Object.entries(all)) {
+        if (typeof value !== 'string' || !value.trim()) {
+          continue;
+        }
+        if (
+          key === 'lastBinPath' ||
+          key === 'lastLicensePath' ||
+          key === 'lastDbaPath'
+        ) {
+          if (this.discovery) {
+            try {
+              if (statSync(value.trim()).isDirectory()) {
+                const files = await this.discovery.listIniFiles(value.trim());
+                for (const file of files) {
+                  pushIni(file);
+                }
+              }
+            } catch {
+              /* best-effort */
+            }
+          }
+          continue;
+        }
+        pushIni(value);
+        const nested = value.trim();
+        if (nested.startsWith('{')) {
+          try {
+            const strings: string[] = [];
+            collectStrings(JSON.parse(nested), strings);
+            for (const item of strings) {
+              pushIni(item);
+            }
+          } catch {
+            /* valor não-JSON: ignora */
+          }
+        }
+      }
+    }
+    // Originais registrados no índice também contam como conhecidos.
+    for (const original of Object.values(readIniBackupIndex())) {
+      pushIni(original);
+    }
+    return [...found.values()].sort();
   }
 
   /** Garante que o caminho aponta para um `.ini` existente. */
@@ -188,13 +530,20 @@ export class IniEditService {
       suffix += 1;
     }
     await writeFile(candidate, original);
+    await recordIniBackupIndex(candidate, fullPath);
+    await pruneIniBackups();
     return candidate;
   }
 
   private async writeAtomic(fullPath: string, content: string): Promise<void> {
-    const tmp = `${fullPath}.paca-tmp`;
-    await writeFile(tmp, iconv.encode(content, 'cp1252'));
-    await rename(tmp, fullPath);
+    const original = await readFile(fullPath);
+    await writeIniAtomic({
+      fullPath,
+      content,
+      originalBuffer: original,
+      expectExact: true,
+      logger: this.logger,
+    });
   }
 
   private async resolveDiffLines(value: string): Promise<string[]> {
@@ -217,26 +566,6 @@ export class IniEditService {
     }
     return text.split(/\r?\n/);
   }
-}
-
-/** Decodifica o buffer do `.ini` (CP1252, com tolerância a BOM UTF-8). */
-export function decodeIniBuffer(buffer: Buffer): string {
-  if (
-    buffer.length >= 3 &&
-    buffer[0] === 0xef &&
-    buffer[1] === 0xbb &&
-    buffer[2] === 0xbf
-  ) {
-    return buffer.subarray(3).toString('utf8');
-  }
-  let text = iconv.decode(buffer, 'cp1252');
-  if (text.startsWith('ï»¿')) {
-    text = text.slice(3);
-  }
-  if (text.charCodeAt(0) === 0xfeff) {
-    text = text.slice(1);
-  }
-  return text;
 }
 
 /**
