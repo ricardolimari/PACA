@@ -108,7 +108,7 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
   });
 });
 
-describe('RpoController.upload — dicionário (sx*.txt/*.unq) em ZIP de pacote acumulado', () => {
+describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em ZIP de pacote acumulado', () => {
   let base: string;
   let uploadDir: string;
 
@@ -227,5 +227,74 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq) em ZIP de pacote 
     expect(res.dictFiles[0].fromZip).toBe(false);
     expect(res.dictFiles[0].path).toBe(destPath);
     expect(res.dictFiles[0].country).toBe('(raiz)');
+  });
+
+  it('ZIP acumulado real (sdf/<país>/): files só com o patch; dictFiles com sdfbra/hlpdf por país, country correto e nada de sdf em paths', async () => {
+    const { ctl } = makeController(null);
+    const file = makeZip('acumulado.zip', [
+      ['expedicao.ptm', 'PATCH'],
+      ['sdf/bra/sdfbra.txt', 'SDFBRA'],
+      ['sdf/bra/hlpdfpor.txt', 'HLPDFPOR'],
+      ['sdf/arg/sdfarg.txt', 'SDFARG'],
+    ]);
+
+    const res = await ctl.upload({ files: [file] });
+
+    expect(res.ok).toBe(true);
+    // files/paths só com o patch — dicionário sdf/ nunca é patch/fonte
+    expect(res.files).toHaveLength(1);
+    expect(res.files[0].entryName).toBe('expedicao.ptm');
+    expect(res.paths).toEqual([join(uploadDir, 'expedicao.ptm')]);
+    for (const f of res.files) {
+      expect(/^sdf[\\/]/i.test(f.entryName)).toBe(false);
+    }
+    for (const p of res.paths) {
+      expect(p.includes('_dicionario')).toBe(false);
+      expect(/[\\/]sdf[\\/]/.test(p)).toBe(false);
+    }
+    // dictFiles: todo o conteúdo da pasta de cada país
+    expect(res.dictFiles).toHaveLength(3);
+    const byEntry = new Map(res.dictFiles.map((d) => [d.entryName, d]));
+    expect(byEntry.get('sdf/bra/sdfbra.txt')?.country).toBe('bra');
+    expect(byEntry.get('sdf/bra/hlpdfpor.txt')?.country).toBe('bra');
+    expect(byEntry.get('sdf/arg/sdfarg.txt')?.country).toBe('arg');
+    // extraído preservando sdf/<país>/ sob _dicionario, path aponta para lá
+    const sdfbra = byEntry.get('sdf/bra/sdfbra.txt');
+    expect(sdfbra?.path).toBe(
+      join(uploadDir, '_dicionario', 'sdf', 'bra', 'sdfbra.txt'),
+    );
+    expect(sdfbra?.fromZip).toBe(true);
+    expect(sdfbra?.zipName).toBe('acumulado.zip');
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'sdf', 'bra', 'sdfbra.txt')),
+    ).toBe(true);
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'sdf', 'bra', 'hlpdfpor.txt')),
+    ).toBe(true);
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'sdf', 'arg', 'sdfarg.txt')),
+    ).toBe(true);
+  });
+
+  it('ZIP só com dicionário sdf/ (sem patch): ok com dictFiles preenchido e paths vazio', async () => {
+    const { ctl } = makeController(null);
+    const file = makeZip('so-sdf.zip', [
+      ['sdf/bra/sdfbra.txt', 'SDFBRA'],
+      ['sdf/bra/hlpdfpor.txt', 'HLPDFPOR'],
+    ]);
+
+    const res = await ctl.upload({ files: [file] });
+
+    expect(res.ok).toBe(true);
+    expect(res.files).toEqual([]);
+    expect(res.paths).toEqual([]);
+    expect(res.dictFiles).toHaveLength(2);
+    expect(res.dictFiles.map((d) => d.country)).toEqual(['bra', 'bra']);
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'sdf', 'bra', 'sdfbra.txt')),
+    ).toBe(true);
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'sdf', 'bra', 'hlpdfpor.txt')),
+    ).toBe(true);
   });
 });

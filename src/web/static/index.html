@@ -5163,7 +5163,20 @@
           rpoUploadedPaths = Array.isArray(data.paths) ? data.paths.slice() : [];
           rpoSelectedPaths = rpoUploadedPaths.slice();
           rpoUploadedDictFiles = Array.isArray(data.dictFiles) ? data.dictFiles : [];
-          rpoSelectedDictPaths = rpoUploadedDictFiles.map(function(f) { return f && f.path; }).filter(Boolean);
+          // Pré-seleção por país: o acumulado real traz dicionário SDF de
+          // vários países (sdf/bra|arg|chi|col|mex|par) — operação no Brasil
+          // aplica só o "bra", os demais ficam opt-in no checklist. País
+          // único ou sem "bra" marca tudo (comportamento anterior).
+          (function() {
+            const seen = {};
+            rpoUploadedDictFiles.forEach(function(f) {
+              if (f && f.country) seen[String(f.country).toLowerCase()] = true;
+            });
+            const onlyBra = Object.keys(seen).length > 1 && seen['bra'];
+            rpoSelectedDictPaths = rpoUploadedDictFiles.filter(function(f) {
+              return f && f.path && (!onlyBra || String(f.country || '').toLowerCase() === 'bra');
+            }).map(function(f) { return f.path; });
+          })();
           renderUploadReview();
         } catch (e) {
           rpoUploadedPaths = [];

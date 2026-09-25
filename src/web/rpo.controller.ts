@@ -606,31 +606,16 @@ export class RpoController {
                         let extracted = 0;
                         let dictExtracted = 0;
                         for (const entry of entries) {
-                            const ext = entry.entryName.toLowerCase();
-                            if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
-                                // Extract entry to temporary location
-                                const extractPath = join(file.destination, entry.entryName);
-                                zip.extractEntryTo(entry.entryName, file.destination, false, true);
-                                
-                                // Get entry size (uncompressed)
-                                const size = entry.header.size;
-                                // Get file extension (including dot)
-                                const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
-                                
-                                result.push({
-                                    entryName: entry.entryName,
-                                    size: size,
-                                    type: type,
-                                    zipName: file.originalname,
-                                    fromZip: true,
-                                    path: extractPath,
-                                });
-                                paths.push(extractPath);
-                                extracted++;
-                            } else if (isDictionaryFileName(entry.entryName)) {
-                                // Dicionário preserva a subpasta do país
-                                // (bra/sxsbra.txt): maintainEntryPath=true para
-                                // não achatar e não colidir entre países.
+                            // Dicionário é avaliado ANTES do filtro de
+                            // extensão: todo o conteúdo de sdf/<país>/ do
+                            // pacote acumulado é dicionário — nada dessa
+                            // pasta pode cair em files/paths como
+                            // patch/fonte por extensão colateral.
+                            if (isDictionaryFileName(entry.entryName)) {
+                                // Dicionário preserva a subpasta
+                                // (bra/sxsbra.txt, sdf/bra/sdfbra.txt):
+                                // maintainEntryPath=true para não achatar
+                                // e não colidir entre países.
                                 const dictTarget = join(file.destination, '_dicionario');
                                 const extractPath = join(dictTarget, entry.entryName);
                                 zip.extractEntryTo(entry.entryName, dictTarget, true, true);
@@ -646,6 +631,29 @@ export class RpoController {
                                     country: dictionaryCountryGroup(entry.entryName),
                                 });
                                 dictExtracted++;
+                            } else {
+                                const ext = entry.entryName.toLowerCase();
+                                if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
+                                    // Extract entry to temporary location
+                                    const extractPath = join(file.destination, entry.entryName);
+                                    zip.extractEntryTo(entry.entryName, file.destination, false, true);
+
+                                    // Get entry size (uncompressed)
+                                    const size = entry.header.size;
+                                    // Get file extension (including dot)
+                                    const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
+
+                                    result.push({
+                                        entryName: entry.entryName,
+                                        size: size,
+                                        type: type,
+                                        zipName: file.originalname,
+                                        fromZip: true,
+                                        path: extractPath,
+                                    });
+                                    paths.push(extractPath);
+                                    extracted++;
+                                }
                             }
                         }
                         if (extracted === 0 && dictExtracted === 0) {
