@@ -19,6 +19,10 @@ import { join } from 'path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pacaConfig } from '../config/paca.config';
 import AdmZip from 'adm-zip';
+import {
+  dictionaryCountryGroup,
+  isDictionaryFileName,
+} from '../protheus/dictionary-files';
 
 type MulterFile = Express.Multer.File;
 import {
@@ -233,6 +237,7 @@ export class RpoController {
       environmentId?: string;
       patchPath?: string;
       patchPaths?: string[];
+      dictPaths?: string[];
       restart?: boolean;
       tdsUser?: string;
       tdsPsw?: string;
@@ -249,8 +254,21 @@ export class RpoController {
         : body.patchPath?.trim()
           ? [body.patchPath.trim()]
           : [];
+    const dictPaths: string[] = Array.isArray(body.dictPaths)
+      ? body.dictPaths.filter((p) => typeof p === 'string' && p.trim() !== '')
+      : [];
     if (!environmentId) {
-      throw new BadRequestException('Informe \"environmentId\".');
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    if (patchPaths.length === 0 && dictPaths.length > 0) {
+      throw new BadRequestException(
+        'Dicionário não é aplicado sozinho — selecione ao menos um patch/fonte, ou use a página Dicionário de dados para apenas posicionar o pacote.',
+      );
+    }
+    if (patchPaths.length === 0) {
+      throw new BadRequestException(
+        'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
+      );
     }
     if (patchPaths.length === 0) {
       throw new BadRequestException(
@@ -316,6 +334,7 @@ export class RpoController {
         tdsPsw: body.tdsPsw,
         saveCredentials: body.saveCredentials,
         confirmCloneCompila: body.confirmCloneCompila,
+        dictPaths,
       },
     );
     // Evita unhandledRejection quando o timeout vence antes do deploy terminar
@@ -368,6 +387,9 @@ export class RpoController {
         restartPending: result.restartPending,
         log: result.log,
         check: result.check,
+        ...(result.dictCopyError
+          ? { dictCopyError: result.dictCopyError }
+          : {}),
         message: 'Deploy concluído.',
       };
     }
@@ -378,6 +400,29 @@ export class RpoController {
       environmentId,
       message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
     };
+  }
+
+  /**
+   * Prévia do destino dos arquivos de dicionário (systemload) do appserver
+   * principal de produção: expõe `resolveDictTarget` para a confirmação do
+   * deploy/agendamento. Erro de resolução volta amigável (ok:false), nunca 500.
+   */
+  @Post('dict-preview')
+  async dictPreview(@Body() body: { environmentId?: string }) {
+    const environmentId = body.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    try {
+      const target = await this.rpo.resolveDictTarget(environmentId);
+      return { ok: true, environmentId, ...target };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.warn(
+        `dict-preview de "${environmentId}" não resolveu o principal: ${message}`,
+      );
+      return { ok: false, environmentId, error: message };
+    }
   }
 
   @Post('restart')
@@ -539,6 +584,18 @@ export class RpoController {
                 path?: string;
             }[] = [];
             const paths: string[] = [];
+            // Dicionário de dados (sx*.txt/*.unq) do pacote acumulado: NÃO é
+            // patch nem fonte — vai para o grupo próprio do checklist e é
+            // copiado para o systemload do principal durante o deploy.
+            const dictFiles: Array<{
+                entryName: string;
+                size: number;
+                type: string;
+                zipName?: string;
+                fromZip: boolean;
+                path?: string;
+                country: string;
+            }> = [];
             
             for (const file of uploadedFiles) {
                 const lower = file.originalname.toLowerCase();
@@ -547,6 +604,7 @@ export class RpoController {
                         const zip = new AdmZip(readFileSync(file.path));
                         const entries = zip.getEntries();
                         let extracted = 0;
+                        let dictExtracted = 0;
                         for (const entry of entries) {
                             const ext = entry.entryName.toLowerCase();
                             if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
@@ -569,11 +627,30 @@ export class RpoController {
                                 });
                                 paths.push(extractPath);
                                 extracted++;
+                            } else if (isDictionaryFileName(entry.entryName)) {
+                                // Dicionário preserva a subpasta do país
+                                // (bra/sxsbra.txt): maintainEntryPath=true para
+                                // não achatar e não colidir entre países.
+                                const dictTarget = join(file.destination, '_dicionario');
+                                const extractPath = join(dictTarget, entry.entryName);
+                                zip.extractEntryTo(entry.entryName, dictTarget, true, true);
+                                const size = entry.header.size;
+                                const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
+                                dictFiles.push({
+                                    entryName: entry.entryName,
+                                    size: size,
+                                    type: type,
+                                    zipName: file.originalname,
+                                    fromZip: true,
+                                    path: extractPath,
+                                    country: dictionaryCountryGroup(entry.entryName),
+                                });
+                                dictExtracted++;
                             }
                         }
-                        if (extracted === 0) {
+                        if (extracted === 0 && dictExtracted === 0) {
                             throw new BadRequestException(
-                                'ZIP não contém arquivos .ptm, .upd, .pak ou .prw.',
+                                'ZIP não contém arquivos de patch/fonte (.ptm, .upd, .pak, .prw) nem de dicionário (sx*.txt, *.unq).',
                             );
                         }
                     } catch (e) {
@@ -591,6 +668,19 @@ export class RpoController {
                     const type = file.originalname.substring(file.originalname.lastIndexOf('.'));
                     const destPath = join(file.destination, file.originalname);
                     
+                    if (isDictionaryFileName(file.originalname)) {
+                        // Arquivo solto de dicionário: vira dicionário no
+                        // checklist, nunca patch/fonte.
+                        dictFiles.push({
+                            entryName: file.originalname,
+                            size: file.size,
+                            type: type,
+                            fromZip: false,
+                            path: destPath,
+                            country: dictionaryCountryGroup(file.originalname),
+                        });
+                        continue;
+                    }
                     result.push({
                         entryName: file.originalname,
                         size: file.size,
@@ -606,6 +696,7 @@ export class RpoController {
                 ok: true,
                 files: result,
                 paths: paths,
+                dictFiles: dictFiles,
             };
         } catch (e) {
             if (e instanceof BadRequestException) throw e;

@@ -2458,4 +2458,103 @@ describe('RpoDeployService', () => {
     expect(mixed.sourceFiles).toEqual([prw]);
     expect(mixed.files).toEqual(expect.arrayContaining([ptm, prw]));
   });
+
+  // --------------------------------------------- dicionário (systemload)
+
+  function setupDictEnv(): {
+    primaryIni: string;
+    secondaryIni: string;
+    rootA: string;
+    rootB: string;
+  } {
+    const envBase = join(base, 'dictenv');
+    const primaryIni = join(envBase, 'prod', 'BIN', 'appserver.ini');
+    const secondaryIni = join(envBase, 'prod2', 'BIN', 'appserver.ini');
+    const rpoA = join(envBase, 'rpoA');
+    const rpoB = join(envBase, 'rpoB');
+    const rootA = join(envBase, 'protheus_data');
+    const rootB = join(envBase, 'protheus_data_2');
+    for (const d of [
+      join(envBase, 'prod', 'BIN'),
+      join(envBase, 'prod2', 'BIN'),
+      rpoA,
+      rpoB,
+      rootA,
+      rootB,
+    ]) {
+      mkdirSync(d, { recursive: true });
+    }
+    writeFileSync(primaryIni, `[ENV1]\r\nSourcePath=${rpoA}\r\nRootPath=${rootA}\r\n`);
+    writeFileSync(secondaryIni, `[ENV1]\r\nSourcePath=${rpoB}\r\nRootPath=${rootB}\r\n`);
+    settings.set(
+      'rpo.DICTENV',
+      JSON.stringify({
+        compilaService: 'compila',
+        compilaIni: join(envBase, 'compila', 'BIN', 'appserver.ini'),
+        compilaServer: 'localhost',
+        prodServices: [],
+        prodInis: [primaryIni, secondaryIni],
+        iniServices: {},
+        advplsPath: '',
+        advplsArgs: '{script}',
+        validateAction: 'patchValidate',
+        applyAction: 'patchApply',
+        tdsUser: '',
+        tdsPsw: '',
+        includesDir: '',
+      }),
+    );
+    return { primaryIni, secondaryIni, rootA, rootB };
+  }
+
+  it('resolveDictTarget lê RootPath da seção do principal e lista appservers divergentes', async () => {
+    const { primaryIni, secondaryIni, rootA, rootB } = setupDictEnv();
+
+    const target = await service.resolveDictTarget('DICTENV');
+
+    expect(target.systemLoadPath).toBe(join(rootA, 'systemload'));
+    expect(target.primaryIniPath).toBe(primaryIni);
+    expect(target.divergent).toEqual([{ iniPath: secondaryIni, rootPath: rootB }]);
+  });
+
+  it('copyDictionaryToSystemLoad copia arquivo novo, faz backup de existente e audita com label próprio', async () => {
+    const { rootA } = setupDictEnv();
+    const systemLoad = join(rootA, 'systemload');
+    mkdirSync(systemLoad, { recursive: true });
+    writeFileSync(join(systemLoad, 'sxsbra.txt'), 'VELHO');
+    const upDir = join(pacaConfig.dataDir, 'uploads', 'dict-1');
+    mkdirSync(upDir, { recursive: true });
+    writeFileSync(join(upDir, 'sxsbra.txt'), 'NOVO');
+    writeFileSync(join(upDir, 'sx2.unq'), 'UNQ');
+
+    const result = await service.copyDictionaryToSystemLoad(
+      'DICTENV',
+      [join(upDir, 'sxsbra.txt'), join(upDir, 'sx2.unq')],
+      { actor: 'tester' },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.systemLoadPath).toBe(systemLoad);
+    // novo (sx2.unq) e sobrescrito com backup (sxsbra.txt)
+    expect(result.copied).toEqual(['sxsbra.txt', 'sx2.unq']);
+    expect(result.backedUp).toEqual(['sxsbra.txt']);
+    expect(readFileSync(join(systemLoad, 'sxsbra.txt'), 'utf8')).toBe('NOVO');
+    expect(readFileSync(join(systemLoad, 'sx2.unq'), 'utf8')).toBe('UNQ');
+    // backup versionado com o conteúdo anterior
+    const backupRoot = join(pacaConfig.dataDir, 'backups', 'dict-systemload');
+    const stamps = readdirSync(backupRoot);
+    expect(stamps).toHaveLength(1);
+    expect(
+      readFileSync(join(backupRoot, stamps[0], 'sxsbra.txt'), 'utf8'),
+    ).toBe('VELHO');
+    // auditoria própria, distinta de 'Aplicação de patch'
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'tester',
+        action: 'Cópia de dicionário (systemload)',
+        target: 'DICTENV',
+        result: 'success',
+      }),
+    );
+  });
 });

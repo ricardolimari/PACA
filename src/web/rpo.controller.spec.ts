@@ -3,6 +3,16 @@ import type {
   RpoDeployService,
   RpoConfig,
 } from '../protheus/rpo-deploy.service';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import AdmZip from 'adm-zip';
 
 jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
 
@@ -95,5 +105,127 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'mantida' });
     ctl.saveConfig({ environmentId: 'P12_COMPILA', config: { tdsPsw: '***' } });
     expect(saved()?.tdsPsw).toBe('mantida');
+  });
+});
+
+describe('RpoController.upload — dicionário (sx*.txt/*.unq) em ZIP de pacote acumulado', () => {
+  let base: string;
+  let uploadDir: string;
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'paca-rpo-ctl-test-'));
+    uploadDir = join(base, 'uploads', 'test-uuid');
+    mkdirSync(uploadDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  function fakeUploadFile(
+    originalname: string,
+    path: string,
+    size = 0,
+  ): Express.Multer.File {
+    return {
+      originalname,
+      path,
+      destination: uploadDir,
+      size,
+    } as unknown as Express.Multer.File;
+  }
+
+  function makeZip(
+    name: string,
+    entries: Array<[string, string]>,
+  ): Express.Multer.File {
+    const zip = new AdmZip();
+    for (const [entryName, content] of entries) {
+      zip.addFile(entryName, Buffer.from(content, 'utf8'));
+    }
+    const zipPath = join(base, name);
+    zip.writeZip(zipPath);
+    return fakeUploadFile(name, zipPath);
+  }
+
+  it('ZIP com patch + dicionário: files só com o patch; dictFiles com país e path sob _dicionario', async () => {
+    const { ctl } = makeController(null);
+    const file = makeZip('pacote.zip', [
+      ['patch.ptm', 'PATCH'],
+      ['bra/sxsbra.txt', 'SXS'],
+      ['bra/sx2.unq', 'UNQ'],
+    ]);
+
+    const res = await ctl.upload({ files: [file] });
+
+    expect(res.ok).toBe(true);
+    expect(res.files).toHaveLength(1);
+    expect(res.files[0].entryName).toBe('patch.ptm');
+    expect(res.paths).toEqual([join(uploadDir, 'patch.ptm')]);
+    expect(res.dictFiles).toHaveLength(2);
+    // AdmZip devolve as entradas ordenadas alfabeticamente — não assumir ordem
+    expect(res.dictFiles.map((d) => d.entryName).sort()).toEqual([
+      'bra/sx2.unq',
+      'bra/sxsbra.txt',
+    ]);
+    expect(
+      res.dictFiles.map((d) => ({
+        country: d.country,
+        fromZip: d.fromZip,
+        zipName: d.zipName,
+      })),
+    ).toEqual([
+      { country: 'bra', fromZip: true, zipName: 'pacote.zip' },
+      { country: 'bra', fromZip: true, zipName: 'pacote.zip' },
+    ]);
+    // path real extraído no disco, preservando a subpasta do país
+    const sxs = res.dictFiles.find(
+      (d) => d.entryName === 'bra/sxsbra.txt',
+    );
+    expect(sxs?.path).toBe(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt'));
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt')),
+    ).toBe(true);
+    expect(existsSync(join(uploadDir, '_dicionario', 'bra', 'sx2.unq'))).toBe(
+      true,
+    );
+    // dicionário nunca é patch nem fonte: fora de files e de paths
+    for (const p of res.paths) {
+      expect(p.includes('_dicionario')).toBe(false);
+    }
+  });
+
+  it('ZIP só com dicionário: resposta ok com dictFiles preenchido e paths vazio', async () => {
+    const { ctl } = makeController(null);
+    const file = makeZip('so-dicionario.zip', [['bra/sxsbra.txt', 'SXS']]);
+
+    const res = await ctl.upload({ files: [file] });
+
+    expect(res.ok).toBe(true);
+    expect(res.files).toEqual([]);
+    expect(res.paths).toEqual([]);
+    expect(res.dictFiles).toHaveLength(1);
+    expect(res.dictFiles[0].country).toBe('bra');
+    expect(existsSync(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt'))).toBe(
+      true,
+    );
+  });
+
+  it('Arquivo solto de dicionário (sxsbra.txt) vai para dictFiles, fora de files/paths', async () => {
+    const { ctl } = makeController(null);
+    const destPath = join(uploadDir, 'sxsbra.txt');
+    writeFileSync(destPath, 'SXS');
+
+    const res = await ctl.upload({
+      files: [fakeUploadFile('sxsbra.txt', destPath, 3)],
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.files).toEqual([]);
+    expect(res.paths).toEqual([]);
+    expect(res.dictFiles).toHaveLength(1);
+    expect(res.dictFiles[0].fromZip).toBe(false);
+    expect(res.dictFiles[0].path).toBe(destPath);
+    expect(res.dictFiles[0].country).toBe('(raiz)');
   });
 });

@@ -1196,12 +1196,12 @@
           <div class="config-section">
             <h3>Aplicar patch / fonte</h3>
             <div id="rpo-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste o arquivo aqui ou clique para selecionar">
-              <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo,.zip" title="Selecione patch (.ptm/.upd/.pak), ZIP contendo patch, OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos" />
+              <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo,.zip,.txt,.unq" title="Selecione patch (.ptm/.upd/.pak), ZIP contendo patch, OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos. ZIP de pacote acumulado pode conter dicionário (sx*.txt/*.unq), detectado automaticamente e copiado para o systemload do principal no deploy." />
               <div class="dropzone-content" aria-hidden="true">
                 <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
                 <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
-                <span class="dropzone-hint" style="white-space:nowrap;">.ptm .upd .pak .zip .prw .tlpp .prx .ch .apo</span>
-                <span class="dropzone-hint-sub">um patch, um ZIP com patch, ou vários fontes</span>
+                <span class="dropzone-hint" style="white-space:nowrap;">.ptm .upd .pak .zip .prw .tlpp .prx .ch .apo .txt .unq</span>
+                <span class="dropzone-hint-sub">um patch, um ZIP com patch, ou vários fontes — ZIP pode conter dicionário (sx*.txt/*.unq), detectado automaticamente e copiado para o systemload do principal no deploy</span>
               </div>
             </div>
             <div class="dropzone-selected">
@@ -4899,6 +4899,10 @@
       let rpoUploadedPaths = [];
       let rpoUploadedFiles = [];
       let rpoSelectedPaths = [];
+      // Dicionário de dados (sx*.txt/*.unq) do pacote acumulado: grupo próprio
+      // do checklist, copiado para o systemload do principal no deploy.
+      let rpoUploadedDictFiles = [];
+      let rpoSelectedDictPaths = [];
       let rpoUploadBusy = false;
       function rpoUploadReviewEls() {
         return {
@@ -4928,7 +4932,8 @@
         });
         const p = patches === 1 ? '1 patch' : patches + ' patches';
         const s = sources === 1 ? '1 fonte' : sources + ' fontes';
-        return p + ', ' + s;
+        const dictN = rpoUploadedDictFiles.length;
+        return p + ', ' + s + (dictN > 0 ? ', ' + dictN + ' de dicionário' : '');
       }
       function showUploadReviewError(msg) {
         const els = rpoUploadReviewEls();
@@ -4944,14 +4949,18 @@
       function renderUploadReview() {
         const els = rpoUploadReviewEls();
         if (!els.section || !els.list) return;
-        if (!rpoUploadedFiles.length) {
+        if (!rpoUploadedFiles.length && !rpoUploadedDictFiles.length) {
           els.section.classList.add('hidden');
           return;
         }
         els.section.classList.remove('hidden');
         if (els.title) els.title.textContent = 'Arquivos para aplicar/compilar';
         if (els.status) els.status.textContent = uploadReviewSummary(rpoUploadedFiles);
-        showUploadReviewError(rpoSelectedPaths.length === 0 ? 'Selecione pelo menos um arquivo para aplicar.' : '');
+        if (rpoSelectedPaths.length === 0 && rpoSelectedDictPaths.length > 0) {
+          showUploadReviewError('Dicionário sozinho não é um deploy — selecione ao menos um patch/fonte.');
+        } else {
+          showUploadReviewError(rpoSelectedPaths.length === 0 && rpoSelectedDictPaths.length === 0 ? 'Selecione pelo menos um arquivo para aplicar.' : '');
+        }
         els.list.textContent = '';
         rpoUploadedFiles.forEach(function(f) {
           const row = document.createElement('div');
@@ -4992,6 +5001,58 @@
           row.appendChild(meta);
           els.list.appendChild(row);
         });
+        // Grupo próprio do dicionário de dados (sx*.txt/*.unq): copiado para o
+        // systemload do principal no deploy — não é patch nem fonte. O mestre
+        // "Selecionar todos" NÃO alterna estes itens: desmarcar dicionário é
+        // decisão explícita do operador.
+        if (rpoUploadedDictFiles.length) {
+          const sep = document.createElement('div');
+          sep.className = 'upload-review-dict-sep';
+          sep.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:11px;font-weight:600;color:var(--muted);';
+          sep.textContent = 'Dicionário de dados (systemload)';
+          els.list.appendChild(sep);
+          rpoUploadedDictFiles.forEach(function(f) {
+            const row = document.createElement('div');
+            row.className = 'upload-review-item';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.value = f.path;
+            cb.checked = rpoSelectedDictPaths.indexOf(f.path) >= 0;
+            cb.setAttribute('aria-label', 'Selecionar ' + (f.entryName || f.path) + ' (dicionário)');
+            cb.addEventListener('change', function() {
+              if (cb.checked) {
+                if (rpoSelectedDictPaths.indexOf(f.path) < 0) {
+                  // mesma mecânica das linhas de patch/fonte: preserva a ordem
+                  const allDictPaths = rpoUploadedDictFiles.map(function(df) { return df.path; });
+                  rpoSelectedDictPaths = allDictPaths.filter(function(p) {
+                    return p === f.path || rpoSelectedDictPaths.indexOf(p) >= 0;
+                  });
+                }
+              } else {
+                rpoSelectedDictPaths = rpoSelectedDictPaths.filter(function(p) { return p !== f.path; });
+              }
+              renderUploadReview();
+            });
+            const nm = document.createElement('span');
+            nm.className = 'fname';
+            nm.textContent = f.entryName || f.path;
+            nm.title = (f.entryName || f.path) + (f.fromZip && f.zipName ? ' (de ' + f.zipName + ')' : '');
+            const meta = document.createElement('span');
+            meta.className = 'fmeta';
+            const bits = [];
+            if (f.type) bits.push(f.type);
+            const sz = formatUploadSize(f.size);
+            if (sz) bits.push(sz);
+            if (f.fromZip) bits.push('ZIP');
+            if (f.country) bits.push(f.country);
+            meta.textContent = bits.join(' · ');
+            if (f.fromZip && f.zipName) meta.title = 'Extraído de ' + f.zipName;
+            row.appendChild(cb);
+            row.appendChild(nm);
+            row.appendChild(meta);
+            els.list.appendChild(row);
+          });
+        }
         if (els.selectAll) {
           els.selectAll.checked = rpoSelectedPaths.length > 0 && rpoSelectedPaths.length === rpoUploadedPaths.length;
           els.selectAll.onchange = function() {
@@ -5007,6 +5068,8 @@
         rpoUploadedPaths = [];
         rpoUploadedFiles = [];
         rpoSelectedPaths = [];
+        rpoUploadedDictFiles = [];
+        rpoSelectedDictPaths = [];
         const els = rpoUploadReviewEls();
         if (els.section) els.section.classList.add('hidden');
         showUploadReviewError('');
@@ -5038,13 +5101,22 @@
         const list = Array.isArray(files) ? files.filter(Boolean) : [];
         const els = rpoUploadReviewEls();
         if (rpoUploadBusy) return;
+        // A limpeza é por diretório de upload: junta os paths de patch/fonte
+        // com os de dicionário (subpasta _dicionario) para cobrir o upload
+        // inteiro, inclusive ZIP só com dicionário.
+        const cleanupPathsForBody = function() {
+          return rpoUploadedPaths.concat(
+            rpoUploadedDictFiles.map(function(f) { return f && f.path; }).filter(Boolean)
+          );
+        };
         if (list.length === 0) {
-          if (rpoUploadedPaths.length > 0) {
+          const cleanupPaths = cleanupPathsForBody();
+          if (cleanupPaths.length > 0) {
             try {
               await fetch('/api/rpo/upload/cleanup', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ patchPaths: rpoUploadedPaths }),
+                body: JSON.stringify({ patchPaths: cleanupPaths }),
               });
             } catch {}
           }
@@ -5053,12 +5125,13 @@
         }
         rpoUploadBusy = true;
         try {
-          if (rpoUploadedPaths.length > 0) {
+          const cleanupPaths = cleanupPathsForBody();
+          if (cleanupPaths.length > 0) {
             try {
               await fetch('/api/rpo/upload/cleanup', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ patchPaths: rpoUploadedPaths }),
+                body: JSON.stringify({ patchPaths: cleanupPaths }),
               });
             } catch {}
           }
@@ -5078,11 +5151,15 @@
           rpoUploadedFiles = Array.isArray(data.files) ? data.files : [];
           rpoUploadedPaths = Array.isArray(data.paths) ? data.paths.slice() : [];
           rpoSelectedPaths = rpoUploadedPaths.slice();
+          rpoUploadedDictFiles = Array.isArray(data.dictFiles) ? data.dictFiles : [];
+          rpoSelectedDictPaths = rpoUploadedDictFiles.map(function(f) { return f && f.path; }).filter(Boolean);
           renderUploadReview();
         } catch (e) {
           rpoUploadedPaths = [];
           rpoUploadedFiles = [];
           rpoSelectedPaths = [];
+          rpoUploadedDictFiles = [];
+          rpoSelectedDictPaths = [];
           if (els.section) els.section.classList.remove('hidden');
           if (els.title) els.title.textContent = 'Arquivos para aplicar/compilar';
           if (els.status) els.status.textContent = '';
@@ -5984,10 +6061,35 @@
         if (needsClone) {
           divergeHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ O RPO do compila está diferente do principal. Ao confirmar, o compila será atualizado com uma cópia do RPO principal — isso irá parar e reiniciar o serviço do compila. Deseja atualizar e prosseguir?</div>';
         }
+        // Dicionário do pacote (sx*.txt/*.unq): prévia do destino (systemload do
+        // principal) e alerta de RootPath divergente, na mesma confirmação.
+        // Best-effort: falha do preview não bloqueia — mostra sem o caminho.
+        const dictSel = rpoSelectedDictPaths.slice();
+        let dictHtml = '';
+        if (dictSel.length > 0) {
+          let dictSysLoadPath = '';
+          let dictDivergent = [];
+          try {
+            const dpRes = await fetch('/api/rpo/dict-preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ environmentId: rpoEnv }),
+            });
+            const dpData = await dpRes.json();
+            if (dpData && dpData.ok) {
+              dictSysLoadPath = dpData.systemLoadPath || '';
+              dictDivergent = Array.isArray(dpData.divergent) ? dpData.divergent : [];
+            }
+          } catch { /* best-effort */ }
+          dictHtml = '<div style="margin-top:8px;font-size:11.5px;color:var(--text);">' + dictSel.length + ' arquivo(s) de dicionário do pacote serão copiados para <span style="font-family:var(--font-mono);">' + escapeHtml(dictSysLoadPath || 'o systemload do principal (caminho não resolvido)') + '</span></div>';
+          if (dictDivergent.length > 0) {
+            dictHtml += '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ ' + dictDivergent.length + ' appserver(s) de produção apontam para um RootPath diferente do principal — em ambiente corretamente configurado todos compartilham o mesmo protheus_data<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);">' + dictDivergent.map(function(d){ return '<li>' + escapeHtml(d.iniPath || '') + '</li>'; }).join('') + '</ul></div>';
+          }
+        }
         const restartNote = restart
           ? '<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">Com reinício: os appservers de produção serão reiniciados após a promoção.</div>'
           : '<div style="margin-top:8px;display:inline-block;background:var(--accent-dim);border:1px solid var(--border);color:var(--text);font-weight:600;font-size:11.5px;padding:6px 10px;border-radius:8px;">🔥 Troca a quente, sem reinício dos serviços.</div>';
-        const detailHtml = '<div style="font-size:12.5px;color:var(--text);line-height:1.45;">O fonte/patch será aplicado no ambiente de compilação e replicado para os ambientes abaixo:</div>' + tableHtml + restartNote + connHtml + divergeHtml;
+        const detailHtml = '<div style="font-size:12.5px;color:var(--text);line-height:1.45;">O fonte/patch será aplicado no ambiente de compilação e replicado para os ambientes abaixo:</div>' + tableHtml + restartNote + connHtml + divergeHtml + dictHtml;
         const bodyText = needsClone
           ? 'O compila será sincronizado com o RPO principal e o patch será promovido para a produção.'
           : 'O patch será aplicado no compila e promovido para a produção.';
@@ -6204,6 +6306,7 @@
                 body: JSON.stringify({
                   environmentId: rpoEnv,
                   patchPaths,
+                  ...(dictSel.length > 0 ? { dictPaths: dictSel } : {}),
                   restart,
                   confirmCloneCompila,
                   ...creds,
@@ -6233,7 +6336,7 @@
                   await fetch('/api/rpo/upload/cleanup', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ patchPaths }),
+                    body: JSON.stringify({ patchPaths: patchPaths.concat(dictSel) }),
                   });
                 } catch {}
                 invalidateUploadReviewState();
@@ -6599,7 +6702,11 @@
                 await fetch('/api/rpo/upload/cleanup', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ patchPaths }),
+                  body: JSON.stringify({
+                    patchPaths: patchPaths.concat(
+                      rpoUploadedDictFiles.map(function(f) { return f && f.path; }).filter(Boolean)
+                    ),
+                  }),
                 });
               } catch {}
               invalidateUploadReviewState();
@@ -6616,8 +6723,33 @@
         if (warns.length > 0) {
           warnsHtml = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;"><strong>Avisos da validação prévia (não bloqueantes):</strong><ul style="margin:6px 0 0 16px;padding:0;">' + warns.map(function(w){ return '<li>' + escapeHtml(w.message) + '</li>'; }).join('') + '</ul></div>';
         }
+        // Dicionário do pacote (sx*.txt/*.unq): o agendado copia os dicionários
+        // SELECIONADOS no momento do agendamento — mesmo resumo/preview do
+        // deploy imediato, na confirmação do agendamento. Best-effort.
+        const dictSel = rpoSelectedDictPaths.slice();
+        let dictHtml = '';
+        if (dictSel.length > 0) {
+          let dictSysLoadPath = '';
+          let dictDivergent = [];
+          try {
+            const dpRes = await fetch('/api/rpo/dict-preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ environmentId: rpoEnv }),
+            });
+            const dpData = await dpRes.json();
+            if (dpData && dpData.ok) {
+              dictSysLoadPath = dpData.systemLoadPath || '';
+              dictDivergent = Array.isArray(dpData.divergent) ? dpData.divergent : [];
+            }
+          } catch { /* best-effort */ }
+          dictHtml = '<div style="margin-top:8px;font-size:11.5px;color:var(--text);">' + dictSel.length + ' arquivo(s) de dicionário do pacote serão copiados para <span style="font-family:var(--font-mono);">' + escapeHtml(dictSysLoadPath || 'o systemload do principal (caminho não resolvido)') + '</span></div>';
+          if (dictDivergent.length > 0) {
+            dictHtml += '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ ' + dictDivergent.length + ' appserver(s) de produção apontam para um RootPath diferente do principal — em ambiente corretamente configurado todos compartilham o mesmo protheus_data<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);">' + dictDivergent.map(function(d){ return '<li>' + escapeHtml(d.iniPath || '') + '</li>'; }).join('') + '</ul></div>';
+          }
+        }
         const disclaimer = '<div style="margin-top:8px;padding:6px 8px;border:1px dashed var(--border);border-radius:6px;background:var(--panel-2);color:var(--faint);font-size:11px;">Esta é uma validação <strong style="color:var(--text);">prévia</strong> — reflete as condições no momento de agendar, não uma garantia absoluta de que nada vai mudar até a hora de execução (limite conhecido, não é um bug).</div>';
-        const detailHtml = warnsHtml + disclaimer;
+        const detailHtml = warnsHtml + dictHtml + disclaimer;
         const variant = warns.length > 0 ? 'warn' : 'neutral';
         const bodyTxt = 'O deploy será executado em ' + new Date(when).toLocaleString('pt-BR') + '.' + (warns.length ? ' Há avisos não bloqueantes — confirme ciente do aviso para prosseguir.' : '');
         const ok = await confirmAction({
@@ -6642,6 +6774,7 @@
               scheduledFor: when,
               payload: Object.assign(
                 { environmentId: rpoEnv, patchPaths },
+                dictSel.length > 0 ? { dictPaths: dictSel } : null,
                 scheduleRestart ? { restart: true } : null,
               ),
             }),
@@ -7418,6 +7551,14 @@
           const nameEl = $('rpo-patch-files-name');
           const PATCH_EXTS = ['.ptm', '.upd', '.pak'];
           const SOURCE_EXTS = ['.prw', '.tlpp', '.prx', '.ch', '.apo'];
+          // Mesma classificação do backend (dictionary-files): sx*.txt/*.unq
+          // é dicionário, não patch nem fonte.
+          function isDictUploadName(fileName) {
+            const parts = String(fileName || '').split(/[\\/]/);
+            const base = (parts[parts.length - 1] || '').trim();
+            if (!base) return false;
+            return /\.unq$/i.test(base) || /^sx.*\.txt$/i.test(base);
+          }
           function extOf(fileName) {
             const lower = String(fileName || '').toLowerCase();
             const i = lower.lastIndexOf('.');
@@ -7428,11 +7569,14 @@
             if (!n) return 'Nenhum arquivo selecionado';
             let patches = 0;
             let sources = 0;
+            let dicts = 0;
             files.forEach(function(f) {
               const ext = extOf(f.name);
               if (PATCH_EXTS.indexOf(ext) >= 0) patches++;
               else if (SOURCE_EXTS.indexOf(ext) >= 0) sources++;
+              else if (isDictUploadName(f.name)) dicts++;
             });
+            if (dicts > 0 && patches === 0 && sources === 0) return n === 1 ? '1 arquivo de dicionário selecionado' : n + ' arquivos de dicionário selecionados';
             if (patches >= sources) return n === 1 ? '1 patch selecionado' : n + ' patches selecionados';
             return n === 1 ? '1 fonte selecionado' : n + ' fontes selecionados';
           }

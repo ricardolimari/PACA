@@ -143,6 +143,13 @@ export interface RpoDeployOptions {
    * deploy NÃO toca em nada e devolve requireConfirmation para a UI perguntar.
    */
   confirmCloneCompila?: boolean;
+  /**
+   * Arquivos de dicionário de dados (sx*.txt/*.unq) detectados no upload do
+   * pacote acumulado: copiados para o systemload do appserver principal de
+   * produção logo após o patch aplicado no compila, antes da promoção. Falha
+   * na cópia NÃO aborta o deploy do patch (fica no dictCopyError do result).
+   */
+  dictPaths?: string[];
 }
 
 export interface RpoDeployResult {
@@ -154,12 +161,30 @@ export interface RpoDeployResult {
   stamp?: string;
   check?: RpoCheck;
   restartPending?: boolean;
+  /** Motivo pelo qual o dicionário (systemload) NÃO foi copiado, quando o patch foi aplicado mesmo assim. */
+  dictCopyError?: string;
   /** UI deve perguntar ao usuário antes de reprocessar (ex.: atualizar compila). */
   requireConfirmation?: {
     type: 'cloneCompila';
     productionHash: string;
     compilaHash: string;
   };
+}
+
+/** Destino dos arquivos de dicionário: systemload do appserver principal. */
+export interface RpoDictTarget {
+  systemLoadPath: string;
+  primaryIniPath: string;
+  divergent: Array<{ iniPath: string; rootPath: string }>;
+}
+
+/** Resultado da cópia de dicionário para o systemload do principal. */
+export interface RpoDictCopyResult {
+  ok: boolean;
+  copied: string[];
+  backedUp: string[];
+  systemLoadPath: string;
+  error?: string;
 }
 
 /** Resultado por fonte de uma compilação (ação `compile` do TDS-CLI). */
@@ -396,6 +421,17 @@ export class RpoDeployService {
         // Ignora erros de limpeza
       }
     }
+  }
+
+  // Defesa de path de upload: só aceita arquivos dentro de <dataDir>\uploads
+  // (mesma proteção de diretório usada pela limpeza de upload).
+  private isUnderUploadsBase(path: string): boolean {
+    const base = this.uploadsBaseDir.replace(/\\+$/, '').toLowerCase() + '\\';
+    const normalized = path
+      .replace(/\/+/g, '\\')
+      .replace(/\\+$/, '')
+      .toLowerCase();
+    return normalized.startsWith(base);
   }
 
   // advpls (TDS-CLI) embarcado na instalação (app\bin\advpls\advpls.exe).
@@ -3541,7 +3577,10 @@ export class RpoDeployService {
           `Confirmação pendente (cloneCompila) — mantendo diretório temporário de upload para "${normalizedPaths.join(', ')}".`,
         );
       } else {
-        this.cleanupUploadDirs(normalizedPaths);
+        const dictPaths = Array.isArray(options.dictPaths)
+          ? options.dictPaths
+          : [];
+        this.cleanupUploadDirs([...normalizedPaths, ...dictPaths]);
       }
     }
   }
@@ -3563,6 +3602,221 @@ export class RpoDeployService {
     );
   }
 
+  // -------------------------------------------------- dicionário (systemload)
+
+  /**
+   * RootPath (case-insensitive, aspas externas removidas) de uma seção de
+   * ambiente do .ini. Vazio quando a chave não existe na seção.
+   */
+  private rootPathOfSection(doc: IniDocument, sectionName: string): string {
+    const sec = doc[sectionName];
+    if (!sec || typeof sec !== 'object') return '';
+    const rec = sec as Record<string, unknown>;
+    const key = Object.keys(rec).find((k) => k.toLowerCase() === 'rootpath');
+    const raw = key ? String(rec[key]) : '';
+    const value = raw ? stripOuterQuotes(raw.trim()).trim() : '';
+    return value;
+  }
+
+  /** Normaliza um RootPath para comparação: case-insensitive, sem trailing slash/backslash. */
+  private normalizeRootPath(p: string): string {
+    return this.normalizeRpoPath(p);
+  }
+
+  /**
+   * Resolve o destino dos arquivos de dicionário do pacote acumulado: o
+   * appserver PRINCIPAL de produção (primaryProdIni ?? primeiro dos
+   * prodInis, respeitando o sufixo ::ENV igual ao resto do serviço), lendo o
+   * RootPath da MESMA seção de ambiente usada para o SourcePath.
+   * `divergent` lista TODOS os appservers de produção cujo RootPath
+   * (normalizado) difira do principal — em ambiente corretamente configurado
+   * todos compartilham o mesmo protheus_data. Lança Error amigável PT-BR
+   * quando o principal não resolve (usado pelo /api/rpo/dict-preview).
+   */
+  async resolveDictTarget(environmentId: string): Promise<RpoDictTarget> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      throw new Error(
+        `Ambiente "${environmentId}" sem configuração de RPO. Configure compila e produção antes de trabalhar com o dicionário (systemload).`,
+      );
+    }
+    const primaryRaw = this.getPrimaryProdIni(cfg);
+    if (!primaryRaw) {
+      throw new Error(
+        'Nenhum appserver de produção configurado (pelo menos um .ini).',
+      );
+    }
+    const { ini: primaryIniPath, env: primaryEnv } =
+      parseProdIniEntry(primaryRaw);
+    let doc: IniDocument;
+    try {
+      doc = (await IniFile.read(primaryIniPath)).document;
+    } catch {
+      throw new Error(
+        `Não foi possível ler o .ini principal de produção: "${primaryIniPath}".`,
+      );
+    }
+    let sections = this.sectionsWithFolder(doc);
+    if (primaryEnv) {
+      const exact = sections.filter(
+        (s) => s.name.toLowerCase() === primaryEnv.toLowerCase(),
+      );
+      if (exact.length) sections = exact;
+    }
+    const section = sections[0];
+    if (!section) {
+      throw new Error(
+        `Nenhuma seção com SourcePath no .ini principal "${primaryIniPath}"${primaryEnv ? ` (ambiente ${primaryEnv})` : ''}.`,
+      );
+    }
+    const rootPath = this.rootPathOfSection(doc, section.name);
+    if (!rootPath) {
+      throw new Error(
+        `RootPath não encontrado na seção "${section.name}" do .ini principal — não é possível localizar a pasta systemload.`,
+      );
+    }
+    const primaryRoot = this.normalizeRootPath(rootPath);
+    // Divergentes: appservers de produção com RootPath diferente do principal.
+    const divergent: Array<{ iniPath: string; rootPath: string }> = [];
+    const seen = new Set<string>();
+    for (const rawIni of cfg.prodInis) {
+      const { ini: iniPath, env } = parseProdIniEntry(rawIni);
+      try {
+        const d = (await IniFile.read(iniPath)).document;
+        let secs = this.sectionsWithFolder(d);
+        if (env) {
+          const exact = secs.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          if (exact.length) secs = exact;
+        }
+        const sec = secs[0];
+        if (!sec) continue;
+        const rp = this.rootPathOfSection(d, sec.name);
+        if (!rp) continue;
+        if (this.normalizeRootPath(rp) === primaryRoot) continue;
+        const key = `${iniPath.toLowerCase()}::${this.normalizeRootPath(rp)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        divergent.push({ iniPath, rootPath: rp });
+      } catch {
+        /* ini ilegível — ignora na comparação */
+      }
+    }
+    return {
+      systemLoadPath: join(rootPath, 'systemload'),
+      primaryIniPath,
+      divergent,
+    };
+  }
+
+  /**
+   * Copia os arquivos de dicionário (sx*.txt/*.unq) do upload para a pasta
+   * systemload do appserver principal de produção, com backup versionado dos
+   * arquivos de mesmo nome já existentes lá (dataDir\backups\dict-systemload\
+   * <stamp>). Cria o systemload se não existir. Auditoria com label próprio
+   * ('Cópia de dicionário (systemload)'), distinto de 'Aplicação de patch'.
+   */
+  async copyDictionaryToSystemLoad(
+    environmentId: string,
+    dictPaths: string[],
+    opts: {
+      actor?: string;
+      progress?: (msg: string) => void | Promise<void>;
+    } = {},
+  ): Promise<RpoDictCopyResult> {
+    const actor = opts.actor?.trim() || 'web-ui';
+    const progress = opts.progress;
+    const copied: string[] = [];
+    const backedUp: string[] = [];
+    let systemLoadPath = '';
+    let divergent: Array<{ iniPath: string; rootPath: string }> = [];
+    let error: string | undefined;
+    try {
+      const target = await this.resolveDictTarget(environmentId);
+      systemLoadPath = target.systemLoadPath;
+      divergent = target.divergent;
+      const files = (dictPaths ?? []).filter(
+        (p) => typeof p === 'string' && p.trim() !== '',
+      );
+      if (files.length === 0) {
+        throw new Error('Nenhum arquivo de dicionário informado.');
+      }
+      if (progress) {
+        await progress(
+          `Copiando ${files.length} arquivo(s) de dicionário para ${systemLoadPath}...`,
+        );
+      }
+      await mkdir(systemLoadPath, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const backupDir = join(
+        pacaConfig.dataDir,
+        'backups',
+        'dict-systemload',
+        stamp,
+      );
+      for (const p of files) {
+        const name = basename(p);
+        if (!existsSync(p)) {
+          throw new Error(`Arquivo de dicionário não encontrado: "${p}"`);
+        }
+        // Já existe arquivo de mesmo nome (case-insensitive): backup antes.
+        let existing: string | undefined;
+        try {
+          existing = readdirSync(systemLoadPath)
+            .map((n) => ({ n, lower: n.toLowerCase() }))
+            .find((e) => e.lower === name.toLowerCase())?.n;
+        } catch {
+          existing = undefined;
+        }
+        if (existing) {
+          await mkdir(backupDir, { recursive: true });
+          await rename(
+            join(systemLoadPath, existing),
+            join(backupDir, existing),
+          );
+          backedUp.push(name);
+          this.logger.log(
+            `Backup de dicionário: ${join(systemLoadPath, existing)} -> ${join(backupDir, existing)}`,
+          );
+        }
+        await copyFile(p, join(systemLoadPath, name));
+        copied.push(name);
+        this.logger.log(
+          `Dicionário copiado para o systemload: ${p} -> ${join(systemLoadPath, name)}`,
+        );
+      }
+      if (progress) {
+        await progress(
+          `Dicionário copiado (${backedUp.length} sobrescrito(s) com backup).`,
+        );
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      this.logger.error(`Falha ao copiar dicionário (systemload): ${error}`);
+    }
+    this.audit.record({
+      actor,
+      action: 'Cópia de dicionário (systemload)',
+      target: environmentId,
+      result: error ? 'failure' : 'success',
+      detail: {
+        systemLoadPath,
+        copied: copied.length,
+        backedUp: backedUp.length,
+        divergent,
+        ...(error ? { error } : {}),
+      },
+    });
+    return {
+      ok: !error,
+      copied,
+      backedUp,
+      systemLoadPath,
+      ...(error ? { error } : {}),
+    };
+  }
+
   private async deployLocked(
     environmentId: string,
     patchPaths: string | string[],
@@ -3575,6 +3829,11 @@ export class RpoDeployService {
         ? [patchPaths]
         : [];
     patchPaths = paths;
+    const dictPaths: string[] = Array.isArray(options.dictPaths)
+      ? options.dictPaths.filter(
+          (p) => typeof p === 'string' && p.trim() !== '',
+        )
+      : [];
     // Stamp e helpers de log criados ANTES de qualquer validação — garante que
     // TODO motivo de falha gere um arquivo de log consultável via /api/rpo/log
     // e apareça na tela (requisito: nunca só no console).
@@ -3599,7 +3858,10 @@ export class RpoDeployService {
       };
     }
     if (!patchPaths || patchPaths.length === 0) {
-      const msg = `Nenhum arquivo informado.`;
+      const msg =
+        dictPaths.length > 0
+          ? 'Dicionário não é aplicado sozinho — selecione ao menos um patch/fonte, ou use a página Dicionário de dados para apenas posicionar o pacote.'
+          : `Nenhum arquivo informado.`;
       await progress(`ERRO: ${msg}`);
       this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
       return {
@@ -3611,6 +3873,31 @@ export class RpoDeployService {
     for (const p of patchPaths) {
       if (!existsSync(p)) {
         const msg = `Arquivo não encontrado: "${p}"`;
+        await progress(`ERRO: ${msg}`);
+        this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
+        return {
+          ok: false,
+          error: msg,
+          stamp,
+        };
+      }
+    }
+    // Dicionário (sx*.txt/*.unq) do pacote acumulado: valida os paths com a
+    // mesma defesa de upload dos patches — precisa existir e estar sob
+    // <dataDir>\uploads (o upload do navegador é a única origem legítima).
+    for (const p of dictPaths) {
+      if (!existsSync(p)) {
+        const msg = `Arquivo de dicionário não encontrado: "${p}"`;
+        await progress(`ERRO: ${msg}`);
+        this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
+        return {
+          ok: false,
+          error: msg,
+          stamp,
+        };
+      }
+      if (!this.isUnderUploadsBase(p)) {
+        const msg = `Caminho de dicionário fora da área de upload do PACA: "${p}"`;
         await progress(`ERRO: ${msg}`);
         this.logger.error(`Deploy de "${environmentId}" bloqueado: ${msg}`);
         return {
@@ -3674,6 +3961,9 @@ export class RpoDeployService {
       newFolder: string;
     }> | null = null;
     let atomicCapturedInisRef: RpoIniRewrite[] | null = null;
+    // Falha da cópia de dicionário (systemload) não aborta o deploy do patch:
+    // o motivo fica aqui e é devolvido no resultado final.
+    let dictCopyError: string | undefined;
     try {
       await progress(
         `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
@@ -4378,6 +4668,47 @@ export class RpoDeployService {
         );
       }
 
+      // Dicionário de dados do pacote acumulado (sx*.txt/*.unq): copia para o
+      // systemload do appserver PRINCIPAL de produção logo após o patch ser
+      // aplicado no compila e ANTES da promoção. Falha NÃO aborta o deploy do
+      // patch — RootPath ausente é AVISO (configuração legada), demais erros
+      // ficam no dictCopyError do resultado final.
+      if (dictPaths.length > 0) {
+        try {
+          const dictResult = await this.copyDictionaryToSystemLoad(
+            environmentId,
+            dictPaths,
+            {
+              actor,
+              progress: (msg) =>
+                this.appendDeployLog(environmentId, stamp, msg),
+            },
+          );
+          if (!dictResult.ok) {
+            if (/^RootPath não encontrado/i.test(dictResult.error ?? '')) {
+              await progress(
+                'AVISO: RootPath não encontrado no .ini principal — dicionário NÃO copiado.',
+              );
+            } else {
+              dictCopyError = dictResult.error ?? 'falha desconhecida';
+              await progress(
+                `ERRO: falha ao copiar dicionário: ${dictCopyError}`,
+              );
+            }
+          }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          if (/^RootPath não encontrado/i.test(message)) {
+            await progress(
+              'AVISO: RootPath não encontrado no .ini principal — dicionário NÃO copiado.',
+            );
+          } else {
+            dictCopyError = message;
+            await progress(`ERRO: falha ao copiar dicionário: ${message}`);
+          }
+        }
+      }
+
       const compilaHashAfter = (
         await this.hashEffectiveRpo(
           compilaSection.folder,
@@ -4861,6 +5192,7 @@ export class RpoDeployService {
         restartPending: !restart,
         log: `${validate.stdout}\n${applied.stdout}`,
         check,
+        ...(dictCopyError ? { dictCopyError } : {}),
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

@@ -127,6 +127,7 @@ export class ResidentService implements OnApplicationShutdown {
               environmentId?: string;
               patchPath?: string;
               patchPaths?: string[];
+              dictPaths?: string[];
               restart?: boolean;
             } = {};
             try {
@@ -136,6 +137,7 @@ export class ResidentService implements OnApplicationShutdown {
                 environmentId?: string;
                 patchPath?: string;
                 patchPaths?: string[];
+                dictPaths?: string[];
                 restart?: boolean;
               };
             } catch {
@@ -147,6 +149,11 @@ export class ResidentService implements OnApplicationShutdown {
                 : payload.patchPath
                   ? [payload.patchPath]
                   : [];
+            const dictPaths: string[] = Array.isArray(payload.dictPaths)
+              ? payload.dictPaths.filter(
+                  (p) => typeof p === 'string' && p.trim() !== '',
+                )
+              : [];
             const result = await this.rpo.deploy(
               payload.environmentId ?? serviceName,
               patchPaths,
@@ -154,9 +161,12 @@ export class ResidentService implements OnApplicationShutdown {
               // Agendado é automático: sem tela para perguntar, então clona o
               // compila se divergente (comportamento histórico). Restart honra
               // a escolha do operador no agendamento (default true = histórico).
+              // Dicionário (systemload) copiado igual ao deploy manual — os
+              // paths são os selecionados no momento do agendamento.
               {
                 restart: payload.restart !== false,
                 confirmCloneCompila: true,
+                dictPaths,
               },
             );
             outcome = {
