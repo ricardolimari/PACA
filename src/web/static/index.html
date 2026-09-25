@@ -6700,7 +6700,7 @@
                   <td>${escapeHtml(new Date(r.createdAt).toLocaleString('pt-BR'))}</td>
                   <td style="color:var(--muted);font-size:11px;" title="${escapeHtml(r.patchPath)}">${escapeHtml((r.patchPath || '').split(',').map(s => s.trim().split(/[\\/]/).pop()).filter(Boolean).join(', ') || r.patchPath)}</td>
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
-                  <td><button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="operate">Rollback</button></td>
+                  <td>${r.isActive ? '' : `<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="operate">Rollback</button>`}</td>
                 </tr>`;
               })
               .join('') +

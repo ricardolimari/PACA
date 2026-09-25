@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix: página Patch — seção "Histórico de deploys" não renderiza mais o botão Rollback na versão ativa (a que exibe o selo "Ativa agora") — reverter para si própria não faz sentido; versões anteriores seguem com o botão (`src/web/static/index.html`)
 - feat: página Patch mostra o checklist de arquivos do ZIP/patch/fontes como seção viva logo abaixo da dropzone no momento do pick/drop (upload imediato via `POST /api/rpo/upload` com cleanup do upload anterior, todos marcados por padrão, resumo "N patches, M fontes", "Selecionar todos (N/M)"), e "Aplicar Agora"/"Agendar Aplicação" usam direto os paths marcados sem modal de seleção no meio; deploy com sucesso ou agendamento criado limpa a seção, falha preserva para reaplicar sem re-subir; `showFileSelectionDialog` e o dialog antigo removidos (`src/web/static/index.html`)
 - fix: página Patch esconde o log técnico do deploy (`<pre id="rpo-deploy-log">` vira `display:none` via `.hidden-log`, sem o wrapper `div.config-section`) mantendo o elemento no DOM como datastore do poll; barra de progresso mostra só o percentual (sem "N/M etapas"), fica mais grossa (10px) e fixa no topo via `sticky` (`src/web/static/index.html`)
 - fix: página Patch remove o `<details>` "Ver detalhes do deploy" — o log (`<pre id="rpo-deploy-log">`) e o "Resultado" ficam sempre visíveis como seções próprias, igual às páginas Compilação e Réplica; JS existente já era null-guarded (`if (d) d.open = true` etc.) e vira no-op sem alteração (`src/web/static/index.html`)
