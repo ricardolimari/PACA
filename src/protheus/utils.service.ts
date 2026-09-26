@@ -396,11 +396,15 @@ function splitHostPort(raw: string): { host: string; port: number | null } {
  * seção [DBACCESS]/[ORACLE] embutida): TYPE (qualquer seção), depois
  * CLIENTLIBRARY, depois nomes de seção (PPOSTGRES/MSSQL/ORACLE). Host/porta
  * vêm da seção do SGBD (SERVER/PORT/DATABASE), com fallbacks DBMSSERVER/
- * DBMSPORT/SERVER. Retorna null quando não dá para classificar o tipo.
+ * DBMSPORT/SERVER. Formato NOVO da TOTVS (seções [POSTGRES/alias] sem
+ * SERVER/DBMSSERVER): host e nome vêm da seção do ambiente no appserver.ini
+ * dos ambientes descobertos, com fallback localhost. Retorna null quando não
+ * dá para classificar o tipo.
  */
 export function detectDbTargetFromIni(
   doc: IniDocument,
   source: string,
+  envs: ProtheusEnvironment[] = [],
 ): DbTarget | null {
   const type =
     classifyDbmsType(iniDocGetAny(doc, 'TYPE')) ??
@@ -427,7 +431,9 @@ export function detectDbTargetFromIni(
   const from = (key: string) =>
     sec ? iniDocGet(doc, sec, key) : iniDocGetAny(doc, key);
   const hostRaw = from('SERVER') ?? from('DBMSSERVER') ?? iniDocGetAny(doc, 'DBMSSERVER') ?? iniDocGetAny(doc, 'SERVER');
-  if (!hostRaw || !hostRaw.trim()) return null;
+  if (!hostRaw || !hostRaw.trim()) {
+    return detectDbTargetFromVendorAliases(doc, source, envs, sectionType);
+  }
   const { host, port: hostPort } = splitHostPort(hostRaw);
   if (!host) return null;
   const portRaw = from('PORT') ?? from('DBMSPORT') ?? iniDocGetAny(doc, 'DBMSPORT');
@@ -437,6 +443,147 @@ export function detectDbTargetFromIni(
   const nameRaw = from('DATABASE') ?? from('DB') ?? iniDocGetAny(doc, 'DATABASE');
   const name = nameRaw ? stripOuterQuotes(nameRaw).trim() : '';
   return { type: sectionType, host, port: finalPort, name: name || null, source };
+}
+
+/**
+ * Porta explícita do SGBD no dbaccess.ini (formato novo): chave cujo nome
+ * referencia explicitamente o servidor de banco (contém "dbms" e "port",
+ * ex.: DBMSPORT) — na seção vendor que declarou o alias, senão em qualquer
+ * seção. Portas do appserver/DBAccess ([TCP] Port, DBPort da seção do
+ * ambiente) NUNCA entram aqui: na topologia clássica o appserver conecta no
+ * serviço DBAccess (ex.: DBAccess:7890 -> banco:5432), então essas chaves
+ * não dizem nada sobre a porta do SGBD.
+ */
+function explicitRdbmsPortFromDoc(
+  doc: IniDocument,
+  vendorSection: string | null,
+): number | null {
+  const passes: Array<string | null> = vendorSection
+    ? [vendorSection.trim().toLowerCase(), null]
+    : [null];
+  for (const wanted of passes) {
+    for (const [name, value] of Object.entries(doc)) {
+      if (wanted && name.trim().toLowerCase() !== wanted) continue;
+      if (!value || typeof value !== 'object') continue;
+      const rec = value as Record<string, unknown>;
+      for (const key of Object.keys(rec)) {
+        const lower = key.toLowerCase();
+        if (!lower.includes('dbms') || !lower.includes('port')) continue;
+        const num = Number(stripOuterQuotes(String(rec[key] ?? '')).trim());
+        if (Number.isInteger(num) && num > 0 && num < 65536) return num;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Formato NOVO do dbaccess.ini da TOTVS: seções de vendor por alias
+ * ([POSTGRES/protheus] User/Password/TableSpace/Disable, [POSTGRES]
+ * environments=protheus) sem TYPE/SERVER/DBMSSERVER — o host do banco vive no
+ * appserver.ini, na seção do ambiente (ex.: [LIMA] DBServer=…, DBAlias=protheus).
+ * Alias: sufixo "VENDOR/alias" do nome da seção ou valor de environments=.
+ * Host: qualquer seção do appserver.ini dos ambientes descobertos cujo DBAlias
+ * (ou nome) case com o alias — DBServer/DbDNSSERVER/DATABASE/DBMSSERVER nessa
+ * ordem, com preferência pela seção do ambiente default (App_Environment);
+ * fallback localhost. Nome: o próprio alias. Porta: embutida no host
+ * (DBServer=host:porta) ou chave explícita do SGBD no dbaccess.ini (ex.:
+ * DBMSPORT), senão default por tipo — DBPort/Port da seção do ambiente são
+ * portas do serviço DBAccess, nunca do banco, e são ignoradas aqui.
+ * Retorna null quando o dbaccess.ini não permite determinar o alias (não é
+ * o formato novo).
+ */
+function detectDbTargetFromVendorAliases(
+  doc: IniDocument,
+  source: string,
+  envs: ProtheusEnvironment[],
+  type: DbmsType,
+): DbTarget | null {
+  const aliases = new Map<string, string>();
+  const aliasSections = new Map<string, string>();
+  const addAlias = (raw: string, fromSection: string) => {
+    const value = stripOuterQuotes(raw).trim();
+    if (!value) return;
+    const key = value.toLowerCase();
+    aliases.set(key, value);
+    if (!aliasSections.has(key)) aliasSections.set(key, fromSection);
+  };
+  for (const name of Object.keys(doc)) {
+    const sectionName = name.trim();
+    if (!/^(mssql|ppostgres|postgres|oracle)/i.test(sectionName)) continue;
+    const slash = sectionName.indexOf('/');
+    if (slash >= 0) addAlias(sectionName.slice(slash + 1), name);
+    const envList = iniDocGet(doc, name, 'ENVIRONMENTS');
+    if (envList)
+      envList.split(/[,;]/).forEach((alias) => addAlias(alias, name));
+  }
+  if (aliases.size === 0) return null;
+  const [fallbackName] = aliases.values();
+  let host = 'localhost';
+  let port: number | null = null;
+  let name = fallbackName;
+  for (const env of envs) {
+    const defaultEnv = (
+      env.getConfigValue('General', 'App_Environment') ?? ''
+    ).trim().toLowerCase();
+    let firstHit: { host: string; port: number | null; name: string } | null =
+      null;
+    let defaultHit: { host: string; port: number | null; name: string } | null =
+      null;
+    for (const sectionName of Object.keys(env.config)) {
+      const section = env.config[sectionName];
+      if (!section || typeof section !== 'object') continue;
+      const dbAlias = stripOuterQuotes(
+        iniDocGet(env.config, sectionName, 'DBALIAS') ?? '',
+      ).trim();
+      let matchedAlias: string | null = null;
+      if (dbAlias && aliases.has(dbAlias.toLowerCase())) {
+        matchedAlias = dbAlias;
+      } else if (aliases.has(sectionName.trim().toLowerCase())) {
+        matchedAlias = aliases.get(sectionName.trim().toLowerCase()) ?? null;
+      }
+      if (!matchedAlias) continue;
+      const hostRaw =
+        iniDocGet(env.config, sectionName, 'DBSERVER') ??
+        iniDocGet(env.config, sectionName, 'DBDNSSERVER') ??
+        iniDocGet(env.config, sectionName, 'DATABASE') ??
+        iniDocGet(env.config, sectionName, 'DBMSSERVER');
+      if (!hostRaw || !hostRaw.trim()) continue;
+      const split = splitHostPort(hostRaw);
+      if (!split.host) continue;
+      // DBPort/Port da seção do ambiente apontam para o serviço DBAccess
+      // (topologia clássica: appserver -> DBAccess:7890 -> banco), nunca para
+      // o SGBD — aqui só a porta embutida no host (DBServer=host:porta) vale.
+      const hit = {
+        host: split.host,
+        port: split.port,
+        name: dbAlias || matchedAlias,
+      };
+      if (sectionName.trim().toLowerCase() === defaultEnv) {
+        defaultHit = hit;
+        break;
+      }
+      firstHit = firstHit ?? hit;
+    }
+    const hit = defaultHit ?? firstHit;
+    if (hit) {
+      host = hit.host;
+      port = hit.port;
+      name = hit.name;
+      break;
+    }
+  }
+  const explicitPort = explicitRdbmsPortFromDoc(
+    doc,
+    aliasSections.get(name.toLowerCase()) ?? null,
+  );
+  return {
+    type,
+    host,
+    port: port ?? explicitPort ?? defaultDbPort(type),
+    name,
+    source,
+  };
 }
 
 /**
@@ -2690,14 +2837,22 @@ export class UtilsService {
     };
   }
 
-  /** SGBD do dbaccess.ini salvo, senão [DBACCESS]/[ORACLE] do appserver.ini. */
+  /**
+   * SGBD do dbaccess.ini salvo (formato antigo TYPE/SERVER ou formato novo
+   * [POSTGRES/alias] + ambiente do appserver.ini), senão [DBACCESS]/[ORACLE]
+   * do appserver.ini.
+   */
   private async resolveDbTarget(): Promise<DbTarget | null> {
     const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
+    const envs = await this.discoveredEnvironments();
     if (dbaccessIni) {
-      const target = detectDbTargetFromIni(dbaccessIni.document, dbaccessIni.path);
+      const target = detectDbTargetFromIni(
+        dbaccessIni.document,
+        dbaccessIni.path,
+        envs,
+      );
       if (target) return target;
     }
-    const envs = await this.discoveredEnvironments();
     for (const env of envs) {
       if (env.kind !== 'appserver') continue;
       const target = detectDbTargetFromAppserver(env);

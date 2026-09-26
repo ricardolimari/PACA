@@ -1370,6 +1370,19 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     return writeCp1252Ini(join(tmpRoot, 'dbaccess', 'dbaccess.ini'), content);
   }
 
+  /** appserver descoberto com seções de ambiente arbitrárias do .ini. */
+  function makeAppserverEnv(
+    config: Record<string, Record<string, string>>,
+  ): ProtheusEnvironment {
+    return new ProtheusEnvironment({
+      iniPath: join(tmpRoot, 'bin', 'appserver.ini'),
+      serviceName: 'APP_PROD',
+      serviceDisplayName: 'APP_PROD',
+      type: 'appserver',
+      config,
+    });
+  }
+
   /** Chamadas mockadas de um binário: [argv, options] por chamada. */
   function execCallsOf(bin: string): Array<{ argv: string[]; options: Record<string, unknown> }> {
     return mockedExecFile.mock.calls
@@ -1423,6 +1436,143 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       '[DBAccess]\r\nTYPE=ODBC\r\nSERVER=x\r\n',
     );
     expect(detectDbTargetFromIni((await IniFile.read(odbcIni)).document, odbcIni)).toBeNull();
+  });
+
+  it('detectDbTargetFromIni formato NOVO da TOTVS: [POSTGRES/alias] + environments=, host da seção do ambiente do appserver.ini', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[POSTGRES/protheus]\r\nUser=protheus\r\nPassword=segredo\r\nTableSpace=protheus_ts\r\nDisable=0\r\n' +
+        '[POSTGRESE]\r\nEnViRoNmEnTs=protheus\r\n',
+    );
+    const doc = (await IniFile.read(dbaIni)).document;
+
+    // Seção do ambiente casada por DBAlias → host do banco + alias como nome.
+    const appserverEnv = makeAppserverEnv({
+      GENERAL: { App_Environment: 'LIMA' },
+      LIMA: { DBServer: 'DB01', DBAlias: 'protheus' },
+    });
+    const t1 = detectDbTargetFromIni(doc, dbaIni, [appserverEnv]);
+    expect(t1?.type).toBe('postgres');
+    expect(t1?.host).toBe('DB01');
+    expect(t1?.port).toBe(5432); // default do tipo sem DBPort/Port na seção
+    expect(t1?.name).toBe('protheus');
+    expect(t1?.source).toBe(dbaIni);
+
+    // DBPort da seção do ambiente é porta do SERVIÇO DBAccess (topologia
+    // clássica: appserver -> DBAccess:7890 -> banco), NÃO do SGBD — ignorado,
+    // default do tipo prevalece.
+    const withDbPort = makeAppserverEnv({
+      GENERAL: { App_Environment: 'LIMA' },
+      LIMA: { DBServer: 'DB01', DBPort: '7890', DBAlias: 'protheus' },
+    });
+    expect(detectDbTargetFromIni(doc, dbaIni, [withDbPort])?.port).toBe(5432);
+
+    // Porta embutida no próprio host (DBServer=db01:5433) prevalece.
+    const withEmbeddedPort = makeAppserverEnv({
+      GENERAL: { App_Environment: 'LIMA' },
+      LIMA: { DBServer: 'db01:5433', DBAlias: 'protheus' },
+    });
+    const embedded = detectDbTargetFromIni(doc, dbaIni, [withEmbeddedPort]);
+    expect(embedded?.host).toBe('db01');
+    expect(embedded?.port).toBe(5433);
+
+    // Chave explícita de porta do SGBD no dbaccess.ini (DBMSPORT, na seção
+    // vendor) também prevalece sobre o default do tipo.
+    const dbaIniPort = writeCp1252Ini(
+      join(tmpRoot, 'dba-port', 'dbaccess.ini'),
+      '[POSTGRES/protheus]\r\nUser=protheus\r\nDBMSPORT=5433\r\n' +
+        '[POSTGRESE]\r\nenvironments=protheus\r\n',
+    );
+    const withDocPort = detectDbTargetFromIni(
+      (await IniFile.read(dbaIniPort)).document,
+      dbaIniPort,
+      [appserverEnv],
+    );
+    expect(withDocPort?.host).toBe('DB01');
+    expect(withDocPort?.port).toBe(5433);
+
+    // Ambiente casado pelo NOME da seção (sem DBAlias) também serve.
+    const byName = makeAppserverEnv({ PROTHEUS: { DBServer: 'DB02' } });
+    const t2 = detectDbTargetFromIni(doc, dbaIni, [byName]);
+    expect(t2?.host).toBe('DB02');
+    expect(t2?.name).toBe('protheus');
+
+    // Seção casada por DBAlias mas SEM DBServer → fallback localhost.
+    const noDbServer = makeAppserverEnv({ LIMA: { DBAlias: 'protheus' } });
+    const t3 = detectDbTargetFromIni(doc, dbaIni, [noDbServer]);
+    expect(t3?.host).toBe('localhost');
+    expect(t3?.port).toBe(5432);
+    expect(t3?.name).toBe('protheus');
+
+    // Nenhum ambiente descoberto → mesmo fallback localhost com o alias de nome.
+    const t4 = detectDbTargetFromIni(doc, dbaIni, []);
+    expect(t4?.host).toBe('localhost');
+    expect(t4?.name).toBe('protheus');
+
+    // Formato antigo intacto: SERVER na seção do SGBD continua vencendo.
+    const oldIni = writeCp1252Ini(
+      join(tmpRoot, 'dba-old', 'dbaccess.ini'),
+      '[PPOSTGRES]\r\nSeRvEr=PGSRV\r\nPoRt=5433\r\ndatabase="protheus"\r\n',
+    );
+    const old = detectDbTargetFromIni(
+      (await IniFile.read(oldIni)).document,
+      oldIni,
+      [appserverEnv],
+    );
+    expect(old?.host).toBe('PGSRV');
+    expect(old?.port).toBe(5433);
+  });
+
+  it('getDbStatus (postgres, formato NOVO): host/porta/nome do ambiente do appserver.ini e consultas via psql', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[POSTGRES/protheus]\r\nUser=protheus\r\nPassword=segredo\r\nTableSpace=protheus_ts\r\n' +
+        '[POSTGRESE]\r\nenvironments=protheus\r\n',
+    );
+    const appserverEnv = makeAppserverEnv({
+      GENERAL: { App_Environment: 'LIMA' },
+      LIMA: { DBServer: 'DB01', DBAlias: 'protheus' },
+    });
+    const { service } = makeService({
+      envs: [appserverEnv],
+      settings: { lastDbaPath: dbaIni },
+    });
+    installExec((file, argv) => {
+      if (file === 'where') return 'C:\\Tools\\psql.exe\r\n';
+      if (/psql(\.exe)?$/i.test(file)) {
+        const q = String(argv[argv.length - 1] ?? '');
+        if (q.includes('server_version_num')) return '150004\r\n';
+        if (q.includes('version()')) return 'PostgreSQL 15.8 on x86_64\r\n';
+        if (q.includes('n_dead_tup')) {
+          return 'public|SC7|120|800|2026-09-20 10:00:00|nunca\r\n';
+        }
+        return '';
+      }
+      return '';
+    });
+
+    const report = await service.getDbStatus();
+
+    expect(report.ok).toBe(true);
+    expect(report.db).toEqual({
+      type: 'postgres',
+      host: 'DB01',
+      port: 5432,
+      name: 'protheus',
+      source: dbaIni,
+    });
+    expect(report.tool.available).toBe(true);
+    const byId = new Map(report.items.map((i) => [i.id, i]));
+    expect(byId.get('db-version')?.status).toBe('ok');
+    expect(byId.get('db-version')?.detail).toContain('base "protheus"');
+    expect(byId.get('db-deadtuples')?.status).toBe('ok');
+    const psqlCalls = mockedExecFile.mock.calls
+      .filter((c) => /psql(\.exe)?$/i.test(String(c[0])))
+      .map((c) => (Array.isArray(c[1]) ? c[1] : []) as string[]);
+    expect(psqlCalls.length).toBeGreaterThanOrEqual(3); // probe + versão + tuplas mortas
+    for (const argv of psqlCalls) {
+      expect(argAfter(argv, '-h')).toBe('DB01');
+      expect(argAfter(argv, '-p')).toBe('5432');
+      expect(argAfter(argv, '-d')).toBe('protheus');
+    }
   });
 
   it('getDbStatus (mssql): com sqlcmd disponível consulta versão/fragmentação/estatísticas/flags', async () => {
