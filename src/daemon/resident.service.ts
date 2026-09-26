@@ -5,11 +5,14 @@ import {
   AuditLogService,
   ScheduleRepository,
   SettingsRepository,
+  UTIL_SAMPLES_RETENTION_DAYS,
+  UtilSamplesRepository,
 } from '../persistence';
 import { ScService } from '../protheus/sc.service';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
+import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
 
 @Injectable()
@@ -17,8 +20,14 @@ export class ResidentService implements OnApplicationShutdown {
   private readonly logger = new Logger(ResidentService.name);
   private timer: NodeJS.Timeout | undefined;
   private auditPurgeTimer: NodeJS.Timeout | undefined;
+  private sampleTimer: NodeJS.Timeout | undefined;
+  private samplePruneTimer: NodeJS.Timeout | undefined;
   private readonly tickMs = 30_000;
   private readonly auditPurgeMs = 24 * 60 * 60 * 1000;
+  /** Amostras de latência/memória a cada 60s (timer próprio, fora do tick). */
+  private readonly sampleMs = 60_000;
+  /** Retenção das amostras: prune a cada 1h (apaga > 7 dias). */
+  private readonly samplePruneMs = 60 * 60 * 1000;
 
   constructor(
     private readonly schedules: ScheduleRepository,
@@ -29,6 +38,8 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly rpo: RpoDeployService,
     private readonly dictionary: DictionaryService,
     private readonly oplog: OperationLogService,
+    private readonly utils: UtilsService,
+    private readonly utilSamples: UtilSamplesRepository,
   ) {}
 
   start(): void {
@@ -44,6 +55,45 @@ export class ResidentService implements OnApplicationShutdown {
     this.auditPurgeTimer = setInterval(() => {
       this.purgeAudit();
     }, this.auditPurgeMs);
+    // Amostras dos utilitários (latência/memória): no boot + a cada 60s, em
+    // timer próprio para não pesar o tick de agendamentos. Falhas são
+    // engolidas com warn — amostragem nunca derruba o daemon.
+    void this.sampleUtils();
+    this.sampleTimer = setInterval(() => {
+      void this.sampleUtils();
+    }, this.sampleMs);
+    this.pruneUtilSamples();
+    this.samplePruneTimer = setInterval(() => {
+      this.pruneUtilSamples();
+    }, this.samplePruneMs);
+  }
+
+  /** Amostra silenciosa de latência + memória (nunca lança). */
+  async sampleUtils(): Promise<void> {
+    try {
+      await this.utils.sampleLatencies();
+      await this.utils.sampleMemory();
+    } catch (error) {
+      this.logger.warn(`Falha na amostragem de utilitários: ${String(error)}`);
+    }
+  }
+
+  /** Apaga amostras de utilitários mais antigas que a retenção (7 dias). */
+  pruneUtilSamples(): void {
+    try {
+      const removed = this.utilSamples.pruneOlderThanDays(
+        UTIL_SAMPLES_RETENTION_DAYS,
+      );
+      if (removed > 0) {
+        this.logger.log(
+          `Purge das amostras de utilitários: ${removed} registro(s) removido(s) (retidos ${UTIL_SAMPLES_RETENTION_DAYS} dia(s)).`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Falha no purge das amostras de utilitários: ${String(error)}`,
+      );
+    }
   }
 
   /** Apaga da auditoria o que for mais antigo que a retenção configurada. */
@@ -309,6 +359,12 @@ export class ResidentService implements OnApplicationShutdown {
     }
     if (this.auditPurgeTimer) {
       clearInterval(this.auditPurgeTimer);
+    }
+    if (this.sampleTimer) {
+      clearInterval(this.sampleTimer);
+    }
+    if (this.samplePruneTimer) {
+      clearInterval(this.samplePruneTimer);
     }
     this.logger.log('Serviço residente parado.');
     this.oplog.info('daemon', 'residente parado');

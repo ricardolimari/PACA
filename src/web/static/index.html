@@ -1528,6 +1528,43 @@
           <div id="utils-ini-list" aria-live="polite"></div>
         </div>
 
+        <div class="config-section" id="utils-lat-card">
+          <h3>Latência da rede <span class="h3-note">— histórico de conexão TCP (item 2.4)</span></h3>
+          <div class="form-row">
+            <label class="path-label" for="utils-lat-period">Período</label>
+            <select id="utils-lat-period">
+              <option value="15">15 min</option>
+              <option value="60" selected>1 h</option>
+              <option value="360">6 h</option>
+              <option value="1440">24 h</option>
+            </select>
+            <button id="utils-lat-refresh" class="ghost">Atualizar</button>
+            <button id="utils-sample-now" class="ghost" data-require="operate">Medir agora</button>
+            <span id="utils-lat-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="utils-lat-empty" class="empty" aria-live="polite">Aguardando amostras — a coleta roda a cada 60s no serviço PACA.</div>
+          <div id="utils-lat-list" aria-live="polite"></div>
+          <p class="field-hint">Limiar TOTVS: latência acima de 40ms degrada rotinas (recomendação: até 10 Gbit na rede local).</p>
+        </div>
+
+        <div class="config-section" id="utils-mem-card">
+          <h3>Memória dos serviços <span class="h3-note">— RAM e CPU por serviço gerenciado (item 2.6)</span></h3>
+          <div class="form-row">
+            <label class="path-label" for="utils-mem-period">Período</label>
+            <select id="utils-mem-period">
+              <option value="15">15 min</option>
+              <option value="60" selected>1 h</option>
+              <option value="360">6 h</option>
+              <option value="1440">24 h</option>
+            </select>
+            <button id="utils-mem-refresh" class="ghost">Atualizar</button>
+            <span id="utils-mem-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="utils-mem-empty" class="empty" aria-live="polite">Aguardando amostras — a coleta roda a cada 60s no serviço PACA.</div>
+          <div id="utils-mem-list" aria-live="polite"></div>
+          <p class="field-hint">Consumo crescente contínuo pode indicar vazamento — compare com DebugThreadUsedMemory para identificar o programa.</p>
+        </div>
+
         <div class="config-section" id="utils-cleanup-card">
           <h3>Limpeza da pasta system <span class="h3-note">— arquivos temporários sc* e *.tmp (item 2.10)</span></h3>
           <p class="field-hint">Lista os arquivos temporários no topo da pasta <code style="font-family:var(--font-mono);">system</code> do ambiente: <code style="font-family:var(--font-mono);">*.tmp</code>, <code style="font-family:var(--font-mono);">sc*.log</code>, <code style="font-family:var(--font-mono);">sc*.dtc</code>, <code style="font-family:var(--font-mono);">sc*.cdx</code> e <code style="font-family:var(--font-mono);">sc*</code> sem extensão. Acima de 6000 arquivos, a TOTVS recomenda limpeza.</p>
@@ -8833,7 +8870,10 @@
          POST /api/utils/defender-exclusions — { paths: string[] } (operator)
          POST /api/utils/disable-indexing    — { drive: "E" } (operator)
          GET  /api/utils/ini-toggles         — toggles de diagnóstico .ini (viewer)
-         POST /api/utils/ini-toggles/*       — ixblog | debug-memory | nettest (operator) */
+         POST /api/utils/ini-toggles/*       — ixblog | debug-memory | nettest (operator)
+         GET  /api/utils/latency/history     — ?minutes=60 (viewer)
+         GET  /api/utils/memory/history      — ?minutes=60 (viewer)
+         POST /api/utils/sample-now          — amostra imediata (operator) */
       const UTILS_TOTVS_DOCS = 'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
       const UTILS_STATUS_LABEL = { ok: 'ok', warn: 'atenção', critical: 'crítico' };
       const UTILS_STATUS_PILL = { ok: 'ok', warn: 'warn', critical: 'bad' };
@@ -9229,6 +9269,203 @@
         await runAction(encodeURIComponent(svc), 'restart');
       }
 
+      /* ---------- Histórico de latência & memória (Fase 3) ----------
+         Amostras gravadas pelo daemon a cada 60s (tabela util_samples,
+         retenção 7 dias). Limiar de latência: 40ms (TOTVS, item 2.4). */
+      const UTILS_LAT_WARN_MS = 40;
+
+      /** Sparkline SVG inline (sem lib): polyline dos pontos; falha = tick vermelho. */
+      function utilsSparklineSvg(points) {
+        if (!Array.isArray(points) || points.length < 2) {
+          return '<span style="color:var(--faint);font-size:11px;">poucos pontos</span>';
+        }
+        const W = 160, H = 36;
+        let max = 0;
+        points.forEach(function(p){ if (p && p.v > max) max = p.v; });
+        if (max <= 0) max = 1;
+        const step = W / (points.length - 1);
+        let d = '';
+        const ticks = [];
+        points.forEach(function(p, i){
+          const x = (i * step).toFixed(1);
+          if (!p || p.v < 0) { ticks.push(x); return; }
+          const y = (H - 2 - (p.v / max) * (H - 4)).toFixed(1);
+          d += (d ? ' ' : '') + x + ',' + y;
+        });
+        const failTicks = ticks.map(function(x){
+          return '<line x1="' + x + '" y1="' + (H - 6) + '" x2="' + x + '" y2="' + H + '" stroke="var(--critical)" stroke-width="2"/>';
+        }).join('');
+        const line = d
+          ? '<polyline points="' + d + '" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
+          : '';
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="160" height="36" role="img" aria-label="histórico" style="display:block;background:var(--bg-2,transparent);border:1px solid var(--border);border-radius:6px;">' +
+          line + failTicks + '</svg>';
+      }
+
+      /** Período selecionado num card de histórico (minutos). */
+      function utilsHistoryPeriod(id) {
+        const sel = $(id);
+        const n = sel ? Number(sel.value) : NaN;
+        return Number.isFinite(n) && n > 0 ? n : 60;
+      }
+
+      async function utilsHistoryFetch(path, minutes) {
+        const res = await fetch(path + '?minutes=' + minutes);
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.ok !== true) {
+          throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+        }
+        return data;
+      }
+
+      async function loadUtilsLatency() {
+        const listEl = $('utils-lat-list');
+        const emptyEl = $('utils-lat-empty');
+        const statusEl = $('utils-lat-status');
+        const btn = $('utils-lat-refresh');
+        if (btn) btn.disabled = true;
+        try {
+          const data = await utilsHistoryFetch('/api/utils/latency/history', utilsHistoryPeriod('utils-lat-period'));
+          const targets = Array.isArray(data.targets) ? data.targets : [];
+          if (statusEl) statusEl.textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+          if (!targets.length) {
+            if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Aguardando amostras — a coleta roda a cada 60s no serviço PACA.'; }
+            if (listEl) listEl.innerHTML = '';
+            return;
+          }
+          if (emptyEl) emptyEl.classList.add('hidden');
+          if (listEl) listEl.innerHTML = targets.map(utilsLatencyRowHtml).join('');
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Erro ao carregar o histórico de latência: ' + msg; }
+          if (listEl) listEl.innerHTML = '';
+          if (statusEl) statusEl.textContent = '';
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      function utilsLatencyRowHtml(t) {
+        const name = String(t.target || '');
+        const last = t.last;
+        const hasData = last && last.v >= 0;
+        const over = hasData && last.v > UTILS_LAT_WARN_MS;
+        const pill = !hasData
+          ? '<span class="pill bad">sem conexão</span>'
+          : over
+            ? '<span class="pill warn">' + UTILS_LAT_WARN_MS + 'ms+</span>'
+            : '<span class="pill ok">ok</span>';
+        const fails = Number(t.fails || 0);
+        const failsHtml = fails > 0 ? '<span class="pill bad">' + fails + ' falha(s)</span>' : '';
+        const mono = 'font-family:var(--font-mono);font-size:11.5px;color:var(--muted);';
+        const lastTxt = hasData
+          ? Number(last.v).toFixed(1) + ' ms · ' + new Date(last.t).toLocaleTimeString('pt-BR')
+          : (last ? new Date(last.t).toLocaleTimeString('pt-BR') : '—');
+        const stats = 'média ' + (t.avg !== null && t.avg !== undefined ? Number(t.avg).toFixed(1) + ' ms' : '—') +
+          ' · p95 ' + (t.p95 !== null && t.p95 !== undefined ? Number(t.p95).toFixed(1) + ' ms' : '—') +
+          ' · pico ' + (t.max !== null && t.max !== undefined ? Number(t.max).toFixed(1) + ' ms' : '—');
+        return '<div class="utils-card-row">' +
+          '<span style="font-family:var(--font-mono);font-size:12px;min-width:220px;word-break:break-all;">' + escapeHtml(name) + '</span>' +
+          pill + failsHtml +
+          '<span style="flex:1 1 auto;' + mono + '">último ' + escapeHtml(lastTxt) + ' · ' + escapeHtml(stats) + '</span>' +
+          utilsSparklineSvg(t.points) +
+        '</div>';
+      }
+
+      async function loadUtilsMemory() {
+        const listEl = $('utils-mem-list');
+        const emptyEl = $('utils-mem-empty');
+        const statusEl = $('utils-mem-status');
+        const btn = $('utils-mem-refresh');
+        if (btn) btn.disabled = true;
+        try {
+          const data = await utilsHistoryFetch('/api/utils/memory/history', utilsHistoryPeriod('utils-mem-period'));
+          const targets = Array.isArray(data.targets) ? data.targets : [];
+          if (statusEl) statusEl.textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+          if (!targets.length) {
+            if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Aguardando amostras — a coleta roda a cada 60s no serviço PACA.'; }
+            if (listEl) listEl.innerHTML = '';
+            return;
+          }
+          if (emptyEl) emptyEl.classList.add('hidden');
+          if (listEl) listEl.innerHTML = targets.map(utilsMemoryRowHtml).join('');
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Erro ao carregar o histórico de memória: ' + msg; }
+          if (listEl) listEl.innerHTML = '';
+          if (statusEl) statusEl.textContent = '';
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      /** Heurística de vazamento: últimos 10 pontos válidos todos >= anteriores. */
+      function utilsMemoryGrowing(points) {
+        const ok = (Array.isArray(points) ? points : []).filter(function(p){ return p && p.v >= 0; });
+        if (ok.length < 10) return false;
+        const tail = ok.slice(-10);
+        for (let i = 1; i < tail.length; i++) {
+          if (tail[i].v < tail[i - 1].v) return false;
+        }
+        return true;
+      }
+
+      function utilsMemoryRowHtml(t) {
+        const name = String(t.target || '').replace(/^svc:/, '');
+        const lastPoint = Array.isArray(t.points) && t.points.length ? t.points[t.points.length - 1] : null;
+        const hasData = t.last && t.last.v > 0;
+        const stopped = lastPoint && lastPoint.v === 0;
+        const growing = utilsMemoryGrowing(t.points);
+        const pill = !hasData
+          ? (stopped ? '<span class="pill neutral">parado</span>' : '<span class="pill neutral">sem dados</span>')
+          : growing
+            ? '<span class="pill warn">crescimento contínuo</span>'
+            : '<span class="pill ok">ok</span>';
+        const mono = 'font-family:var(--font-mono);font-size:11.5px;color:var(--muted);';
+        // PID/CPU vêm do extra da última amostra quando disponíveis.
+        let pidCpu = '';
+        if (hasData && t.lastExtra && typeof t.lastExtra === 'object') {
+          const pid = Number(t.lastExtra.pid) || 0;
+          const cpu = t.lastExtra.cpuPct;
+          const parts = [];
+          if (pid > 0) parts.push('PID ' + pid);
+          if (cpu !== null && cpu !== undefined && Number.isFinite(Number(cpu))) parts.push('CPU ' + Number(cpu) + '%');
+          if (parts.length) {
+            pidCpu = '<span class="pill neutral" style="' + mono + '">' + escapeHtml(parts.join(' · ')) + '</span>';
+          }
+        }
+        const lastTxt = hasData
+          ? fmtBytes(t.last.v) + ' · ' + new Date(t.last.t).toLocaleTimeString('pt-BR')
+          : (t.last ? new Date(t.last.t).toLocaleTimeString('pt-BR') : '—');
+        return '<div class="utils-card-row">' +
+          '<span style="font-family:var(--font-mono);font-size:12px;min-width:220px;word-break:break-all;">' + escapeHtml(name) + '</span>' +
+          pill + pidCpu +
+          '<span style="flex:1 1 auto;' + mono + '">atual ' + escapeHtml(lastTxt) +
+            ' · média ' + (t.avg !== null && t.avg !== undefined && t.avg > 0 ? escapeHtml(fmtBytes(t.avg)) : '—') +
+            ' · pico ' + (t.max !== null && t.max !== undefined && t.max > 0 ? escapeHtml(fmtBytes(t.max)) : '—') + '</span>' +
+          utilsSparklineSvg(t.points) +
+        '</div>';
+      }
+
+      async function utilsSampleNow() {
+        const btn = $('utils-sample-now');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/utils/sample-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          setStatus('Medição feita agora: ' + (data.latency ?? 0) + ' alvo(s) de latência, ' + (data.memory ?? 0) + ' serviço(s) de memória.', 'ok');
+          await Promise.all([loadUtilsLatency(), loadUtilsMemory()]);
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          setStatus('Falha ao medir agora: ' + msg, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
       async function loadUtilsPage() {
         if (!envCache.length) {
           try {
@@ -9247,6 +9484,8 @@
         }
         utilsFillEnvSelect();
         void loadUtilsIniToggles();
+        void loadUtilsLatency();
+        void loadUtilsMemory();
       }
 
       function utilsFillEnvSelect() {
@@ -9443,6 +9682,16 @@
       }
       const _utilsPreviewBtn = $('utils-cleanup-preview-btn');
       if (_utilsPreviewBtn) _utilsPreviewBtn.addEventListener('click', function(){ void utilsPreviewCleanup(); });
+      const _utilsLatRefresh = $('utils-lat-refresh');
+      if (_utilsLatRefresh) _utilsLatRefresh.addEventListener('click', function(){ void loadUtilsLatency(); });
+      const _utilsLatPeriod = $('utils-lat-period');
+      if (_utilsLatPeriod) _utilsLatPeriod.addEventListener('change', function(){ void loadUtilsLatency(); });
+      const _utilsMemRefresh = $('utils-mem-refresh');
+      if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
+      const _utilsMemPeriod = $('utils-mem-period');
+      if (_utilsMemPeriod) _utilsMemPeriod.addEventListener('change', function(){ void loadUtilsMemory(); });
+      const _utilsSampleNow = $('utils-sample-now');
+      if (_utilsSampleNow) _utilsSampleNow.addEventListener('click', function(){ void utilsSampleNow(); });
       const _utilsPpBtn = $('utils-powerplan-btn');
       if (_utilsPpBtn) _utilsPpBtn.addEventListener('click', function(){ void utilsApplyPowerPlan(); });
       const _utilsIxBtn = $('utils-index-btn');

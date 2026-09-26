@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
@@ -42,7 +44,21 @@ export interface ExclusiveResult {
   error?: string;
 }
 
+const execFileAsync = promisify(execFile);
+
 const SETTINGS_KEY = 'maintenance.exclusive';
+
+/** Métricas de processo de um serviço gerenciado (uma amostra instantânea). */
+export interface ProcessMetricEntry {
+  serviceName: string;
+  /** Estado do serviço Windows ('Running', 'Stopped', ...) ou 'NOT_FOUND'. */
+  state: string;
+  pid: number;
+  /** Working set em bytes (0 quando parado/não encontrado). */
+  memoryBytes: number;
+  /** PercentProcessorTime da última amostra do perf (null = indisponível). */
+  cpuPct: number | null;
+}
 
 /**
  * Modo Exclusivo como "estado desejado": ao ativar, para tudo que está
@@ -359,6 +375,71 @@ export class MaintenanceService {
       }
     }
     return { all, license, dbaccess };
+  }
+
+  /**
+   * Métricas instantâneas de processo de TODOS os serviços gerenciados
+   * (appservers + License + DBAccess) com UMA única chamada PowerShell por
+   * tick: Win32_Service (estado/pid) com join no contador de performance de
+   * processo (working set + %CPU). Serviço parado ou não encontrado volta
+   * com pid/memória zerados e `state` correspondente — nunca lança por
+   * falha de um serviço individual.
+   */
+  async snapshotProcessMetrics(): Promise<ProcessMetricEntry[]> {
+    const managed = await this.listManagedServices();
+    const names = managed.all;
+    if (names.length === 0) return [];
+    const literal =
+      '@(' + names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',') + ')';
+    const script =
+      `$names = ${literal}; ` +
+      `$perf = @{}; ` +
+      `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | ForEach-Object { $perf[[int]$_.IDProcess] = $_ }; ` +
+      `Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name } | ForEach-Object { ` +
+      `  $ws = 0; $cpu = ''; ` +
+      `  $p = $perf[[int]$_.ProcessId]; ` +
+      `  if ($p) { $ws = [long]$p.WorkingSetLarge; $cpu = [string][int]$p.PercentProcessorTime }; ` +
+      `  Write-Output ($_.Name + '|' + $_.State + '|' + [int]$_.ProcessId + '|' + $ws + '|' + $cpu) ` +
+      `}`;
+    const seen = new Map<string, ProcessMetricEntry>();
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' + script,
+        ],
+        { timeout: 30_000, windowsHide: true },
+      );
+      for (const line of stdout.split(/\r?\n/)) {
+        const parts = line.split('|');
+        if (parts.length < 5) continue;
+        const [name, state, pidRaw, wsRaw, cpuRaw] = parts;
+        const trimmed = (name ?? '').trim();
+        if (!trimmed) continue;
+        const cpu = Number((cpuRaw ?? '').trim());
+        seen.set(trimmed.toLowerCase(), {
+          serviceName: trimmed,
+          state: (state ?? '').trim() || 'UNKNOWN',
+          pid: Number((pidRaw ?? '').trim()) || 0,
+          memoryBytes: Number((wsRaw ?? '').trim()) || 0,
+          cpuPct: Number.isFinite(cpu) && (cpuRaw ?? '').trim() !== '' ? cpu : null,
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `snapshotProcessMetrics: PowerShell falhou (${String(error)}) — serviços voltam sem métricas.`,
+      );
+    }
+    // Quem não apareceu na saída: serviço parado (Win32_Service não lista
+    // processo) ou não registrado — devolve zerado, sem erro.
+    return names.map((name) => {
+      const found = seen.get(name.toLowerCase());
+      if (found) return found;
+      return { serviceName: name, state: 'NOT_FOUND', pid: 0, memoryBytes: 0, cpuPct: null };
+    });
   }
 
   private async discoverSpecialName(

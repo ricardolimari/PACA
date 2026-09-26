@@ -12,7 +12,15 @@ import {
   HIGH_PERFORMANCE_GUID,
   SCPING_DOCS_URL,
 } from './utils.service';
-import { AuditLogService, SettingsRepository } from '../persistence';
+import Database from 'better-sqlite3';
+import {
+  AuditLogService,
+  SettingsRepository,
+  UtilSamplesRepository,
+} from '../persistence';
+import { DatabaseService, UTIL_SAMPLES_DDL } from '../persistence/database.service';
+import { MaintenanceService } from './maintenance.service';
+import { ScService } from './sc.service';
 import { pacaConfig } from '../config/paca.config';
 
 jest.mock('node:child_process', () => ({
@@ -88,8 +96,19 @@ function makeService(opts?: {
   const audit = { record: jest.fn() } as unknown as AuditLogService & {
     record: jest.Mock;
   };
-  const service = new UtilsService(discovery, settings, audit);
-  return { service, discovery, settings, audit };
+  // Amostras (Fase 3): SQLite em memória com o mesmo DDL do DatabaseService.
+  const sampleDb = new Database(':memory:');
+  sampleDb.exec(UTIL_SAMPLES_DDL);
+  const samples = new UtilSamplesRepository({
+    instance: sampleDb,
+  } as unknown as DatabaseService);
+  const sc = {
+    query: jest.fn(),
+    queryex: jest.fn(),
+  } as unknown as ScService;
+  const maintenance = new MaintenanceService(discovery, sc, settings, audit);
+  const service = new UtilsService(discovery, settings, audit, samples, maintenance);
+  return { service, discovery, settings, audit, samples, sampleDb, maintenance };
 }
 
 /** Instala handler determinístico para execFile (nunca spawnar nada real). */
@@ -1035,4 +1054,289 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     expect(offBlock).toContain('LatencyWarning=250');
     expect(offBlock).toContain('PingInterval=1000');
   });
+});
+
+describe('UtilsService — amostradores de histórico (Fase 3)', () => {
+  let tmpRoot: string;
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'paca-utils-samples-'));
+    mockedExecFile.mockReset();
+  });
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('sampleLatencies: alvo acessível (TCP efêmero real) grava row com value >= 0', async () => {
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const env = makeEnv({
+        serviceName: 'APP_LAT',
+        binPath: join(tmpRoot, 'bin'),
+        tcpPort: port,
+      });
+      const { service, samples } = makeService({ envs: [env] });
+
+      const count = await service.sampleLatencies();
+
+      expect(count).toBe(1); // 1 alvo: svc:APP_LAT (porta [TCP])
+      const rows = samples.recent('latency', new Date(0).toISOString());
+      expect(rows).toHaveLength(1);
+      expect(rows[0].target).toBe('svc:APP_LAT');
+      expect(rows[0].value).toBeGreaterThanOrEqual(0);
+      expect(JSON.parse(rows[0].extra ?? '{}')).toEqual({ ok: true, connected: true });
+    } finally {
+      server.close();
+    }
+  }, 15000);
+
+  it('sampleLatencies: porta fechada grava row value=-1 com erro (nunca lança)', async () => {
+    // Reserva e libera uma porta efêmera para garantir que está fechada.
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const env = makeEnv({
+      serviceName: 'APP_DOWN',
+      binPath: join(tmpRoot, 'bin'),
+      tcpPort: port,
+    });
+    const { service, samples } = makeService({ envs: [env] });
+
+    const count = await service.sampleLatencies();
+
+    expect(count).toBe(1);
+    const rows = samples.recent('latency', new Date(0).toISOString());
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target).toBe('svc:APP_DOWN');
+    expect(rows[0].value).toBe(-1);
+    const extra = JSON.parse(rows[0].extra ?? '{}') as Record<string, unknown>;
+    expect(extra.ok).toBe(false);
+    expect(extra.connected).toBe(false);
+    expect(typeof extra.error).toBe('string');
+    expect((extra.error as string).length).toBeGreaterThan(0);
+  }, 15000);
+
+  it('sampleMemory: grava rows com value=bytes e extra {pid, cpuPct, stopped, state}', async () => {
+    const { service, maintenance, samples } = makeService();
+    const snapSpy = jest
+      .spyOn(maintenance, 'snapshotProcessMetrics')
+      .mockResolvedValue([
+        {
+          serviceName: 'APP_PROD',
+          state: 'Running',
+          pid: 4242,
+          memoryBytes: 512 * 1024 * 1024,
+          cpuPct: 12.5,
+        },
+        { serviceName: 'APP_STOP', state: 'Stopped', pid: 0, memoryBytes: 0, cpuPct: null },
+      ]);
+
+    const count = await service.sampleMemory();
+
+    expect(snapSpy).toHaveBeenCalledTimes(1); // 1 PowerShell por tick
+    expect(count).toBe(2);
+    const rows = samples.recent('memory', new Date(0).toISOString());
+    expect(rows).toHaveLength(2);
+    const byTarget = new Map(rows.map((r) => [r.target, r]));
+    const prod = byTarget.get('svc:APP_PROD');
+    expect(prod?.value).toBe(536870912);
+    expect(JSON.parse(prod?.extra ?? '{}')).toEqual({
+      pid: 4242,
+      cpuPct: 12.5,
+      stopped: false,
+      state: 'Running',
+    });
+    const stopped = byTarget.get('svc:APP_STOP');
+    expect(stopped?.value).toBe(0);
+    expect(JSON.parse(stopped?.extra ?? '{}')).toEqual({
+      pid: 0,
+      cpuPct: null,
+      stopped: true,
+      state: 'Stopped',
+    });
+  });
+
+  it('getLatencyHistory: avg só com sucessos, p95, max, fails, last, janela e clamp de minutes', () => {
+    const { service, samples } = makeService();
+    const target = 'svc:APP_HIST';
+    const now = Date.now();
+    // 23 pontos em ordem cronológica: 20 sucessos (1..20 ms) + 3 falhas.
+    const timeline: Array<{ v: number; err?: string }> = [
+      { v: 1 }, { v: 2 }, { v: 3 }, { v: 4 }, { v: 5 }, { v: 6 },
+      { v: -1, err: 'connect ECONNREFUSED' },
+      { v: 7 }, { v: 8 }, { v: 9 }, { v: 10 }, { v: 11 }, { v: 12 },
+      { v: -1, err: 'timeout de 2000 ms' },
+      { v: 13 }, { v: 14 }, { v: 15 }, { v: 16 },
+      { v: -1, err: 'connect ECONNREFUSED' },
+      { v: 17 }, { v: 18 }, { v: 19 }, { v: 20 },
+    ];
+    const base = now - timeline.length * 60_000;
+    timeline.forEach((point, i) => {
+      samples.insert({
+        kind: 'latency',
+        target,
+        value: point.v,
+        extra: point.v < 0 ? { ok: false, error: point.err } : { ok: true },
+        sampledAt: new Date(base + i * 60_000).toISOString(),
+      });
+    });
+    // Sucesso antigo (90 min): fora da janela de 60 min, dentro da de 120 min.
+    samples.insert({
+      kind: 'latency',
+      target,
+      value: 999,
+      extra: { ok: true },
+      sampledAt: new Date(now - 90 * 60_000).toISOString(),
+    });
+
+    const report = service.getLatencyHistory(60);
+
+    expect(report.ok).toBe(true);
+    expect(report.kind).toBe('latency');
+    expect(report.minutes).toBe(60);
+    expect(report.targets).toHaveLength(1);
+    const series = report.targets[0];
+    expect(series.target).toBe(target);
+    expect(series.points).toHaveLength(23); // row de 90 min fora da janela
+    expect(series.avg).toBe(10.5); // (1+..+20)/20 — falhas (-1) não entram
+    expect(series.p95).toBe(19); // sorted[ceil(20*0.95)-1] = sorted[18]
+    expect(series.max).toBe(20);
+    expect(series.fails).toBe(3);
+    expect(series.points.map((p) => p.err)).toEqual(
+      timeline.map((p) => p.err ?? null),
+    );
+    const lastPoint = series.points[series.points.length - 1];
+    expect(lastPoint.v).toBe(20);
+    expect(series.last).toEqual({ v: 20, t: lastPoint.t });
+    expect(series.lastExtra).toEqual({ ok: true });
+
+    // Janela mais ampla inclui o row antigo.
+    const wide = service.getLatencyHistory(120);
+    expect(wide.minutes).toBe(120);
+    expect(wide.targets[0].points).toHaveLength(24);
+    expect(wide.targets[0].max).toBe(999);
+
+    // Clamp: minutes<=0 usa 60; acima de 24h vira 1440.
+    expect(service.getLatencyHistory(0).minutes).toBe(60);
+    expect(service.getLatencyHistory(99999).minutes).toBe(1440);
+  });
+
+  it('getMemoryHistory: séries por serviço com avg/p95/max/last/lastExtra; kind latency não vaza', () => {
+    const { service, samples } = makeService();
+    const target = 'svc:APP_MEMO';
+    const now = Date.now();
+    const bytes = [100, 200, 300, 400, 500];
+    bytes.forEach((v, i) => {
+      samples.insert({
+        kind: 'memory',
+        target,
+        value: v,
+        extra: { pid: 111, cpuPct: i + 1, stopped: false, state: 'Running' },
+        sampledAt: new Date(now - (bytes.length - i) * 60_000).toISOString(),
+      });
+    });
+    // Amostra de latência de outro alvo: não pode vazar para o histórico de memória.
+    samples.insert({
+      kind: 'latency',
+      target: 'svc:OUTRO',
+      value: 5,
+      sampledAt: new Date(now - 60_000).toISOString(),
+    });
+
+    const report = service.getMemoryHistory(60);
+
+    expect(report.ok).toBe(true);
+    expect(report.kind).toBe('memory');
+    expect(report.minutes).toBe(60);
+    expect(report.targets).toHaveLength(1);
+    const series = report.targets[0];
+    expect(series.target).toBe(target);
+    expect(series.points).toHaveLength(5);
+    expect(series.avg).toBe(300);
+    expect(series.p95).toBe(500); // ceil(5*0.95)-1 = 4 → sorted[4] = max
+    expect(series.max).toBe(500);
+    expect(series.fails).toBe(0);
+    expect(series.last).toEqual({ v: 500, t: series.points[4].t });
+    expect(series.lastExtra).toEqual({
+      pid: 111,
+      cpuPct: 5,
+      stopped: false,
+      state: 'Running',
+    });
+  });
+
+  it('pruneOlderThanDays (default 7 dias): row antigo some, recente fica', () => {
+    const { samples } = makeService();
+    const now = Date.now();
+    samples.insert({
+      kind: 'latency',
+      target: 'svc:APP',
+      value: 1,
+      sampledAt: new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    samples.insert({
+      kind: 'memory',
+      target: 'svc:APP',
+      value: 2,
+      sampledAt: new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    samples.insert({
+      kind: 'latency',
+      target: 'svc:APP',
+      value: 3,
+      sampledAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    });
+
+    const removed = samples.pruneOlderThanDays();
+
+    expect(removed).toBe(2);
+    const latencyRows = samples.recent('latency', new Date(0).toISOString());
+    expect(latencyRows).toHaveLength(1);
+    expect(latencyRows[0].value).toBe(3);
+    expect(samples.recent('memory', new Date(0).toISOString())).toHaveLength(0);
+  });
+
+  it('sampleNow: dispara ambos os amostradores e devolve contagens + rows dos dois kinds', async () => {
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const env = makeEnv({
+        serviceName: 'APP_NOW',
+        binPath: join(tmpRoot, 'bin'),
+        tcpPort: port,
+      });
+      const { service, maintenance, samples } = makeService({ envs: [env] });
+      const snapSpy = jest
+        .spyOn(maintenance, 'snapshotProcessMetrics')
+        .mockResolvedValue([
+          { serviceName: 'APP_NOW', state: 'Running', pid: 99, memoryBytes: 2048, cpuPct: 3 },
+        ]);
+      const latencySpy = jest.spyOn(service, 'sampleLatencies');
+      const memorySpy = jest.spyOn(service, 'sampleMemory');
+
+      const result = await service.sampleNow();
+
+      expect(result.ok).toBe(true);
+      expect(new Date(result.sampledAt).getTime()).not.toBeNaN();
+      expect(result.latency).toBe(1);
+      expect(result.memory).toBe(1);
+      expect(latencySpy).toHaveBeenCalledTimes(1);
+      expect(memorySpy).toHaveBeenCalledTimes(1);
+      expect(snapSpy).toHaveBeenCalledTimes(1);
+      const latRows = samples.recent('latency', new Date(0).toISOString());
+      expect(latRows).toHaveLength(1);
+      expect(latRows[0].target).toBe('svc:APP_NOW');
+      expect(latRows[0].value).toBeGreaterThanOrEqual(0);
+      const memRows = samples.recent('memory', new Date(0).toISOString());
+      expect(memRows).toHaveLength(1);
+      expect(memRows[0].value).toBe(2048);
+    } finally {
+      server.close();
+    }
+  }, 15000);
 });

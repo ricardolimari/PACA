@@ -9,3 +9,12 @@ export {
 export { ScheduleRepository } from './schedule.repository';
 export type { Schedule } from './schedule.repository';
 export { SettingsRepository } from './settings.repository';
+export {
+  UtilSamplesRepository,
+  UTIL_SAMPLES_RETENTION_DAYS,
+} from './util-samples.repository';
+export type {
+  UtilSampleInput,
+  UtilSampleKind,
+  UtilSampleRow,
+} from './util-samples.repository';

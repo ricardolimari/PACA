@@ -87,6 +87,36 @@ export class UtilsController {
     );
   }
 
+  /** Histórico de latência TCP dos últimos N minutos (viewer). */
+  @Get('latency/history')
+  latencyHistory(@Query('minutes') minutes?: string) {
+    return this.utils.getLatencyHistory(this.parseMinutes(minutes));
+  }
+
+  /** Histórico de memória dos serviços dos últimos N minutos (viewer). */
+  @Get('memory/history')
+  memoryHistory(@Query('minutes') minutes?: string) {
+    return this.utils.getMemoryHistory(this.parseMinutes(minutes));
+  }
+
+  /** Dispara uma amostra imediata de latência + memória (operator). */
+  @Post('sample-now')
+  async sampleNow() {
+    return this.utils.sampleNow();
+  }
+
+  /** Período do histórico: default 60 min, limitado a [1, 1440]. */
+  private parseMinutes(raw?: string): number {
+    if (raw === undefined || raw === '') return 60;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) {
+      throw new BadRequestException(
+        'Informe "minutes" como um número positivo (ex.: 60).',
+      );
+    }
+    return Math.min(24 * 60, Math.floor(n));
+  }
+
   /** Estado dos toggles de diagnóstico .ini por appserver (leitura). */
   @Get('ini-toggles')
   async iniToggles() {

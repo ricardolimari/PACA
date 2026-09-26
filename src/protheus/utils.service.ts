@@ -18,7 +18,13 @@ import {
   type IniExpectedKey,
 } from './ini-io';
 import type { ProtheusEnvironment } from './protheus-environment';
-import { AuditLogService, SettingsRepository } from '../persistence';
+import { MaintenanceService } from './maintenance.service';
+import {
+  AuditLogService,
+  SettingsRepository,
+  UtilSamplesRepository,
+  type UtilSampleRow,
+} from '../persistence';
 
 const execFileAsync = promisify(execFile);
 
@@ -183,6 +189,39 @@ interface SurgicalIniResult {
   changed: boolean;
   content: string;
   expected: IniExpectedKey[];
+}
+
+// -------------------------------------- histórico de amostras (Fase 3)
+
+export interface UtilHistoryPoint {
+  /** ISO UTC da amostra. */
+  t: string;
+  /** ms (latência) ou bytes (memória); -1 = medição falhou. */
+  v: number;
+  /** Mensagem de erro quando v < 0. */
+  err: string | null;
+}
+
+export interface UtilHistorySeries {
+  target: string;
+  points: UtilHistoryPoint[];
+  last: { v: number; t: string } | null;
+  /** `extra` parseado da última amostra (ex.: { pid, cpuPct, stopped }). */
+  lastExtra: Record<string, unknown> | null;
+  /** Média só das amostras com sucesso (v >= 0). */
+  avg: number | null;
+  p95: number | null;
+  max: number | null;
+  /** Quantidade de amostras que falharam (v < 0). */
+  fails: number;
+}
+
+export interface UtilHistoryReport {
+  ok: true;
+  kind: 'latency' | 'memory';
+  minutes: number;
+  generatedAt: string;
+  targets: UtilHistorySeries[];
 }
 
 const INI_SECTION_HEADER_RE = /^\s*\[(.+)\]\s*$/;
@@ -399,6 +438,8 @@ export class UtilsService {
     private readonly discovery: ProtheusDiscoveryService,
     private readonly settings: SettingsRepository,
     private readonly audit: AuditLogService,
+    private readonly samples: UtilSamplesRepository,
+    private readonly maintenance: MaintenanceService,
   ) {}
 
   // ------------------------------------------------------------- checkup
@@ -1657,6 +1698,247 @@ export class UtilsService {
       });
       return true;
     });
+  }
+
+  // ------------------------------------------- amostradores (daemon, Fase 3)
+
+  /**
+   * Uma amostra de latência TCP por alvo (appservers descobertos + DBAccess
+   * do .ini salvo + banco quando a porta é identificável). NUNCA lança:
+   * falha de um alvo vira row com value=-1 e `extra.error`.
+   * Retorna quantas amostras foram gravadas.
+   */
+  async sampleLatencies(): Promise<number> {
+    try {
+      const targets = await this.latencySampleTargets();
+      const sampledAt = new Date().toISOString();
+      const results = await Promise.allSettled(
+        targets.map(async (t) => {
+          try {
+            const ms = await this.tcpPing(t.host, t.port, LATENCY_TIMEOUT_MS);
+            this.samples.insert({
+              kind: 'latency',
+              target: t.target,
+              value: ms,
+              extra: { ok: true, connected: true },
+              sampledAt,
+            });
+          } catch (error) {
+            this.samples.insert({
+              kind: 'latency',
+              target: t.target,
+              value: -1,
+              extra: {
+                ok: false,
+                connected: false,
+                error: errorMessage(error),
+              },
+              sampledAt,
+            });
+          }
+        }),
+      );
+      return results.length;
+    } catch (error) {
+      this.logger.warn(`Amostragem de latência falhou: ${errorMessage(error)}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Uma amostra de memória (working set + %CPU) por serviço gerenciado, via
+   * `snapshotProcessMetrics()` do MaintenanceService (1 PowerShell por tick).
+   * Serviço parado grava value=0 com `extra.stopped=true` (sem erro).
+   * NUNCA lança. Retorna quantas amostras foram gravadas.
+   */
+  async sampleMemory(): Promise<number> {
+    try {
+      const metrics = await this.maintenance.snapshotProcessMetrics();
+      const sampledAt = new Date().toISOString();
+      for (const m of metrics) {
+        const stopped = m.state.toLowerCase() !== 'running';
+        this.samples.insert({
+          kind: 'memory',
+          target: `svc:${m.serviceName}`,
+          value: m.memoryBytes,
+          extra: {
+            pid: m.pid,
+            cpuPct: m.cpuPct,
+            stopped,
+            state: m.state,
+          },
+          sampledAt,
+        });
+      }
+      return metrics.length;
+    } catch (error) {
+      this.logger.warn(`Amostragem de memória falhou: ${errorMessage(error)}`);
+      return 0;
+    }
+  }
+
+  /** Dispara uma amostra imediata dos dois tipos (botão "Medir agora"). */
+  async sampleNow(): Promise<{
+    ok: true;
+    sampledAt: string;
+    latency: number;
+    memory: number;
+  }> {
+    const [latency, memory] = await Promise.all([
+      this.sampleLatencies(),
+      this.sampleMemory(),
+    ]);
+    return { ok: true, sampledAt: new Date().toISOString(), latency, memory };
+  }
+
+  /** Séries de latência dos últimos N minutos (default 60). */
+  getLatencyHistory(minutes = 60): UtilHistoryReport {
+    return this.buildHistory('latency', minutes);
+  }
+
+  /** Séries de memória dos últimos N minutos (default 60). */
+  getMemoryHistory(minutes = 60): UtilHistoryReport {
+    return this.buildHistory('memory', minutes);
+  }
+
+  /**
+   * Monta as séries por alvo: pontos ordenados por hora, média/p95/máximo
+   * calculados só com sucessos (value >= 0); falhas contam em `fails`.
+   */
+  private buildHistory(
+    kind: 'latency' | 'memory',
+    minutes: number,
+  ): UtilHistoryReport {
+    const clamped = Math.min(24 * 60, Math.max(1, Math.floor(minutes) || 60));
+    const since = new Date(Date.now() - clamped * 60_000).toISOString();
+    const rows = this.samples.recent(kind, since);
+    const byTarget = new Map<string, UtilSampleRow[]>();
+    for (const row of rows) {
+      const list = byTarget.get(row.target) ?? [];
+      list.push(row);
+      byTarget.set(row.target, list);
+    }
+    const targets: UtilHistorySeries[] = [];
+    for (const [target, list] of byTarget) {
+      const points: UtilHistoryPoint[] = list.map((row) => {
+        let err: string | null = null;
+        if (row.value < 0 && row.extra) {
+          try {
+            const parsed = JSON.parse(row.extra) as { error?: unknown };
+            err = typeof parsed.error === 'string' ? parsed.error : null;
+          } catch {
+            err = null;
+          }
+        }
+        return { t: row.sampled_at, v: row.value, err };
+      });
+      const successes = points.filter((p) => p.v >= 0).map((p) => p.v);
+      const sorted = [...successes].sort((a, b) => a - b);
+      const avg =
+        successes.length > 0
+          ? successes.reduce((acc, v) => acc + v, 0) / successes.length
+          : null;
+      const p95 =
+        sorted.length > 0
+          ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]
+          : null;
+      const max = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+      const lastPoint = points.length > 0 ? points[points.length - 1] : null;
+      let lastExtra: Record<string, unknown> | null = null;
+      const lastRow = list.length > 0 ? list[list.length - 1] : null;
+      if (lastRow?.extra) {
+        try {
+          const parsed = JSON.parse(lastRow.extra) as unknown;
+          if (parsed && typeof parsed === 'object') {
+            lastExtra = parsed as Record<string, unknown>;
+          }
+        } catch {
+          lastExtra = null;
+        }
+      }
+      targets.push({
+        target,
+        points,
+        last: lastPoint ? { v: lastPoint.v, t: lastPoint.t } : null,
+        lastExtra,
+        avg,
+        p95,
+        max,
+        fails: points.length - successes.length,
+      });
+    }
+    targets.sort((a, b) => a.target.localeCompare(b.target));
+    return {
+      ok: true,
+      kind,
+      minutes: clamped,
+      generatedAt: new Date().toISOString(),
+      targets,
+    };
+  }
+
+  /**
+   * Alvos de amostra de latência com rótulo estável para o histórico:
+   * `svc:<serviço>` (porta [TCP] de cada appserver), `dba:<host:porta>`
+   * (listener do DBAccess do .ini salvo) e `db:<host:porta>` (banco, quando
+   * a porta do RDBMS é identificável no dbaccess.ini — senão pula sem erro).
+   */
+  private async latencySampleTargets(): Promise<
+    Array<{ target: string; host: string; port: number }>
+  > {
+    const seen = new Set<string>();
+    const out: Array<{ target: string; host: string; port: number }> = [];
+    const push = (target: string, host: string, port: number) => {
+      const key = `${target}|${host.toLowerCase()}:${port}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ target, host, port });
+    };
+    const envs = await this.discoveredEnvironments();
+    for (const env of envs) {
+      if (env.kind !== 'appserver') continue;
+      const tcpPort = Number((env.getConfigValue('TCP', 'Port') ?? '').trim());
+      if (Number.isFinite(tcpPort) && tcpPort > 0) {
+        push(`svc:${env.serviceName}`, 'localhost', tcpPort);
+      }
+    }
+    const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
+    if (dbaccessIni) {
+      const dbaPort = Number(
+        (
+          dbaccessIni.get('General', 'Port') ??
+          dbaccessIni.getFromAnySection('Port') ??
+          ''
+        ).trim(),
+      );
+      if (Number.isFinite(dbaPort) && dbaPort > 0) {
+        push(`dba:127.0.0.1:${dbaPort}`, '127.0.0.1', dbaPort);
+      }
+      const server = (
+        dbaccessIni.get('DBAccess', 'Server') ??
+        dbaccessIni.getFromAnySection('Server') ??
+        ''
+      ).trim();
+      if (server) {
+        const hostPort = server.match(/^(.+):(\d+)$/);
+        if (hostPort) {
+          push(`db:${hostPort[1]}:${hostPort[2]}`, hostPort[1], Number(hostPort[2]));
+        } else {
+          const dbPort = Number(
+            (
+              dbaccessIni.getFromAnySection('DbPort') ??
+              dbaccessIni.getFromAnySection('DatabasePort') ??
+              ''
+            ).trim(),
+          );
+          if (Number.isFinite(dbPort) && dbPort > 0) {
+            push(`db:${server}:${dbPort}`, server, dbPort);
+          }
+          // Porta não identificável: pula o alvo de banco sem erro.
+        }
+      }
+    }
+    return out;
   }
 
   // ------------------------------------------------------------- helpers internos

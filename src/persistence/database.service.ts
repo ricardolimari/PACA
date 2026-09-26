@@ -61,6 +61,25 @@ export function backfillAuditActionLabels(db: Database.Database): void {
   }
 }
 
+/**
+ * DDL da tabela de amostras dos utilitários (Fase 3: histórico de latência
+ * TCP e memória dos serviços). Exportada para os specs montarem o mesmo
+ * schema em banco de teste sem depender do DatabaseService real (que abre
+ * o DB do data dir).
+ */
+export const UTIL_SAMPLES_DDL = `
+      CREATE TABLE IF NOT EXISTS util_samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        target TEXT NOT NULL,
+        value REAL NOT NULL,
+        extra TEXT,
+        sampled_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_util_samples_target ON util_samples(target, sampled_at);
+`;
+
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
@@ -118,7 +137,7 @@ export class DatabaseService implements OnModuleDestroy {
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
-    `);
+    ` + UTIL_SAMPLES_DDL);
     // FASE B: desativar usuário sem excluir (1 = ativo, 0 = desativado).
     const userCols = this.db
       .prepare(`PRAGMA table_info(users)`)
