@@ -1,12 +1,21 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { hostname } from 'node:os';
 import { createConnection } from 'node:net';
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ProtheusDiscoveryService } from './discovery.service';
-import { IniFile } from './ini-file';
+import { IniFile, type IniDocument } from './ini-file';
+import {
+  escapePgIdent,
+  parsePgServerMajorVersion,
+  pgBinEmbeddedPath,
+  resolvePgBin,
+  type PgCloneCreds,
+} from './pg-clone.service';
+import { pacaConfig } from '../config/paca.config';
 import {
   decodeIniBuffer,
   dominantEol,
@@ -223,6 +232,351 @@ export interface UtilHistoryReport {
   generatedAt: string;
   targets: UtilHistorySeries[];
 }
+
+// -------------------------------------- banco de dados (Fase 4)
+
+/** TDN — DBAccess: bancos suportados / ClientLibrary (item 3 do artigo). */
+export const DBACCESS_DB_DOCS_URL =
+  'https://tdn.totvs.com/display/tec/DBAccess+-+Banco+de+dados';
+/** TDN — ClientLibrary (driver usado pelo DBAccess por SGBD). */
+export const DBACCESS_CLIENTLIBRARY_DOCS_URL =
+  'https://tdn.totvs.com/display/tec/ClientLibrary';
+/** TDN — bancos de dados homologados para o Protheus. */
+export const DB_HOMOLOGADOS_DOCS_URL =
+  'https://tdn.totvs.com/display/tec/Protheus+-+Banco+de+dados+homologados';
+
+/** Limiar de fragmentação (%) acima do qual o índice pede REBUILD. */
+export const DB_MSSQL_FRAGMENTATION_WARN_PCT = 30;
+/** Idade máxima (dias) aceitável para as estatísticas antes de alertar. */
+export const DB_STATS_WARN_DAYS = 30;
+/** Máximo de tabelas por execução de rebuild (evita janela infinita). */
+export const DB_MSSQL_REINDEX_TABLE_CAP = 20;
+/** Timeout das ações de manutenção de banco (15 min). */
+export const DB_ACTION_TIMEOUT_MS = 15 * 60 * 1000;
+/** Timeout curto das consultas de status. */
+export const DB_STATUS_TIMEOUT_MS = 30_000;
+/** Timeout da checagem de ferramenta (where/psql --version). */
+export const DB_TOOL_CHECK_TIMEOUT_MS = 10_000;
+/** Tamanho máximo do tail de erro da ferramenta devolvido ao operador. */
+export const DB_ERROR_TAIL_MAX = 500;
+
+export type DbmsType = 'mssql' | 'oracle' | 'postgres';
+
+/** SGBD + conexão detectados do dbaccess.ini / seção [DBACCESS] do appserver. */
+export interface DbTarget {
+  type: DbmsType;
+  host: string;
+  port: number;
+  /** Nome da base/schema quando presente no .ini (chave DATABASE). */
+  name: string | null;
+  /** De onde a detecção veio (caminho do .ini) — exibido no card. */
+  source: string;
+}
+
+export type DbStatusSeverity = 'ok' | 'warn' | 'critical';
+
+export interface DbStatusItem {
+  id: string;
+  title: string;
+  status: DbStatusSeverity;
+  detail: string;
+  docsUrl: string;
+}
+
+export interface DbStatusReport {
+  ok: true;
+  generatedAt: string;
+  db: DbTarget | null;
+  items: DbStatusItem[];
+  tool: { available: boolean; name: string | null; hint: string | null };
+}
+
+/** Resultado de uma ação de manutenção de banco (auditoria + UI). */
+export interface DbActionResult {
+  ok: true;
+  action: string;
+  database?: string;
+  schema?: string;
+  detail: Record<string, unknown>;
+  durationMs: number;
+}
+
+/** Credenciais write-only da operação: nunca persistidas, nunca logadas. */
+export interface DbCreds {
+  user?: string;
+  password?: string;
+}
+
+/**
+ * Classifica o SGBD a partir de um valor TYPE/CLIENTLIBRARY (ou nome de
+ * seção) do .ini — case-insensitive e tolerante (MSSQL7/MSSQL2012/
+ * PPOSTGRES/ORACLE/MSSQLSRV32/FFSODBC...). Retorna null quando o valor
+ * não permite classificar (ex.: ODBC genérico).
+ */
+export function classifyDbmsType(raw: string | undefined | null): DbmsType | null {
+  const value = String(raw ?? '').trim().toUpperCase();
+  if (!value) return null;
+  if (value.startsWith('MSSQL') || value.includes('MSSQLSRV') || value === 'FFSODBC') {
+    return 'mssql';
+  }
+  if (
+    value === 'PPOSTGRES' ||
+    value.startsWith('POSTGRES') ||
+    value.startsWith('POSTGRE') ||
+    value.startsWith('PSQL') ||
+    value.startsWith('PG')
+  ) {
+    return 'postgres';
+  }
+  if (value.startsWith('ORACLE') || value === 'OO4O') return 'oracle';
+  return null;
+}
+
+/** Porta padrão por SGBD (usada quando o .ini não informa). */
+function defaultDbPort(type: DbmsType): number {
+  if (type === 'oracle') return 1521;
+  if (type === 'postgres') return 5432;
+  return 1433;
+}
+
+/** Busca case-insensitive numa seção do documento .ini (aspas removidas). */
+function iniDocGet(
+  doc: IniDocument,
+  sectionName: string,
+  key: string,
+): string | undefined {
+  const lowerSec = sectionName.toLowerCase();
+  const lowerKey = key.toLowerCase();
+  for (const [sec, value] of Object.entries(doc)) {
+    if (sec.toLowerCase() !== lowerSec) continue;
+    if (!value || typeof value !== 'object') continue;
+    const rec = value as Record<string, unknown>;
+    for (const k of Object.keys(rec)) {
+      if (k.toLowerCase() === lowerKey) {
+        const v = rec[k];
+        return v === undefined || v === null ? undefined : String(v);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Busca case-insensitive de uma chave em qualquer seção do .ini. */
+function iniDocGetAny(doc: IniDocument, key: string): string | undefined {
+  const lowerKey = key.toLowerCase();
+  for (const sec of Object.keys(doc)) {
+    const value = doc[sec];
+    if (!value || typeof value !== 'object') continue;
+    const rec = value as Record<string, unknown>;
+    for (const k of Object.keys(rec)) {
+      if (k.toLowerCase() === lowerKey) {
+        const v = rec[k];
+        if (v !== undefined && v !== null) return String(v);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Separar "host:porta" / "host,porta" em host + porta (quando presente). */
+function splitHostPort(raw: string): { host: string; port: number | null } {
+  const value = stripOuterQuotes(raw.trim());
+  const match = value.match(/^(.+)[,:](\d{1,5})$/);
+  if (match && !/[\\/]/.test(match[2])) {
+    const port = Number(match[2]);
+    if (Number.isInteger(port) && port > 0 && port < 65536) {
+      return { host: match[1].trim(), port };
+    }
+  }
+  return { host: value, port: null };
+}
+
+/**
+ * Detecção tolerante do SGBD a partir de um documento .ini (dbaccess.ini ou
+ * seção [DBACCESS]/[ORACLE] embutida): TYPE (qualquer seção), depois
+ * CLIENTLIBRARY, depois nomes de seção (PPOSTGRES/MSSQL/ORACLE). Host/porta
+ * vêm da seção do SGBD (SERVER/PORT/DATABASE), com fallbacks DBMSSERVER/
+ * DBMSPORT/SERVER. Retorna null quando não dá para classificar o tipo.
+ */
+export function detectDbTargetFromIni(
+  doc: IniDocument,
+  source: string,
+): DbTarget | null {
+  const type =
+    classifyDbmsType(iniDocGetAny(doc, 'TYPE')) ??
+    classifyDbmsType(iniDocGetAny(doc, 'CLIENTLIBRARY'));
+  const sectionNames = Object.keys(doc);
+  let typeSection: string | null = null;
+  if (type) {
+    const patterns: Record<DbmsType, RegExp> = {
+      mssql: /^(dbaccess.*mssql|mssq.*)$/i,
+      postgres: /^(ppostgres|postgres.*)$/i,
+      oracle: /^oracle.*$/i,
+    };
+    typeSection =
+      sectionNames.find((name) => patterns[type].test(name.trim())) ?? null;
+  }
+  const sectionType =
+    type ??
+    (classifyDbmsType(
+      sectionNames.find((name) => /^(mssql|ppostgres|postgres|oracle)/i.test(name.trim())),
+    ) ??
+      null);
+  if (!sectionType) return null;
+  const sec = typeSection ?? '';
+  const from = (key: string) =>
+    sec ? iniDocGet(doc, sec, key) : iniDocGetAny(doc, key);
+  const hostRaw = from('SERVER') ?? from('DBMSSERVER') ?? iniDocGetAny(doc, 'DBMSSERVER') ?? iniDocGetAny(doc, 'SERVER');
+  if (!hostRaw || !hostRaw.trim()) return null;
+  const { host, port: hostPort } = splitHostPort(hostRaw);
+  if (!host) return null;
+  const portRaw = from('PORT') ?? from('DBMSPORT') ?? iniDocGetAny(doc, 'DBMSPORT');
+  const port = hostPort ?? (portRaw ? Number(portRaw.trim()) : Number.NaN);
+  const finalPort =
+    Number.isInteger(port) && port > 0 && port < 65536 ? port : defaultDbPort(sectionType);
+  const nameRaw = from('DATABASE') ?? from('DB') ?? iniDocGetAny(doc, 'DATABASE');
+  const name = nameRaw ? stripOuterQuotes(nameRaw).trim() : '';
+  return { type: sectionType, host, port: finalPort, name: name || null, source };
+}
+
+/**
+ * Fallback appserver: seção [ORACLE] direta (SERVER/PORT) ou [DBACCESS]
+ * embutida com CLIENTLIBRARY (DBMSSERVER/DBMSPORT). A chave SERVER da
+ * [DBACCESS] do appserver aponta para o DBAccess, não para o banco — só
+ * DBMSSERVER é usado como host do SGBD aqui.
+ */
+export function detectDbTargetFromAppserver(
+  env: ProtheusEnvironment,
+): DbTarget | null {
+  const oracleServer = (env.getConfigValue('ORACLE', 'SERVER') ?? '').trim();
+  if (oracleServer) {
+    const { host, port } = splitHostPort(oracleServer);
+    const portRaw = Number((env.getConfigValue('ORACLE', 'PORT') ?? '').trim());
+    return {
+      type: 'oracle',
+      host,
+      port: port ?? (Number.isInteger(portRaw) && portRaw > 0 ? portRaw : 1521),
+      name: null,
+      source: env.iniPath,
+    };
+  }
+  const clientLibrary = env.getConfigValue('DBACCESS', 'CLIENTLIBRARY');
+  const type = classifyDbmsType(clientLibrary);
+  if (!type) return null;
+  const hostRaw = (env.getConfigValue('DBACCESS', 'DBMSSERVER') ?? '').trim();
+  if (!hostRaw) return null;
+  const { host, port } = splitHostPort(hostRaw);
+  const portRaw = Number((env.getConfigValue('DBACCESS', 'DBMSPORT') ?? '').trim());
+  return {
+    type,
+    host,
+    port:
+      port ??
+      (Number.isInteger(portRaw) && portRaw > 0
+        ? portRaw
+        : defaultDbPort(type)),
+    name: (env.getConfigValue('DBACCESS', 'DATABASE') ?? '').trim() || null,
+    source: env.iniPath,
+  };
+}
+
+/** Identificador SQL Server: [A-Za-z0-9_-] (sem ] ou ; — injeção impossível). */
+export function validateMssqlIdentifier(value: unknown, label: string): string {
+  const name = String(value ?? '').trim();
+  if (!name) {
+    throw new BadRequestException(`Informe "${label}" com um valor válido.`);
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    throw new BadRequestException(
+      `"${label}" usa caracteres não suportados (use letras, números, hífen ou _): "${name}".`,
+    );
+  }
+  return name;
+}
+
+/** Owner/schema Oracle: [A-Za-z0-9_$#] (SQL nunca concatenado sem validação). */
+export function validateOracleSchema(value: unknown): string {
+  const name = String(value ?? '').trim();
+  if (!name) {
+    throw new BadRequestException('Informe "schema" (owner) com um valor válido.');
+  }
+  if (!/^[A-Za-z0-9_$#]+$/.test(name)) {
+    throw new BadRequestException(
+      `"schema" usa caracteres não suportados (use letras, números, _, $ ou #): "${name}".`,
+    );
+  }
+  return name;
+}
+
+/** Nome de banco PostgreSQL (mesma régua do dbclone). */
+export function validatePgDatabaseName(value: unknown): string {
+  const name = String(value ?? '').trim();
+  if (!name) {
+    throw new BadRequestException('Informe "database" (nome do banco) com um valor válido.');
+  }
+  if (!/^[a-zA-Z0-9_$-]+$/.test(name)) {
+    throw new BadRequestException(
+      `"database" usa caracteres não suportados (use letras, números, _ ou $): "${name}".`,
+    );
+  }
+  return name;
+}
+
+/** `[nome]` com `]` escapado — identificador seguro em SQL Server. */
+export function bracketQuoteIdent(name: string): string {
+  return `[${name.replace(/\]/g, ']]')}]`;
+}
+
+/** Tolerante a vírgula decimal (locale pt-BR do servidor SQL). */
+function parseNumberTolerant(raw: string): number {
+  const text = raw.trim().replace(/\s/g, '');
+  const match = text.match(/^-?\d+(?:[.,]\d+)?/);
+  if (!match) return Number.NaN;
+  return Number(match[0].replace(',', '.'));
+}
+
+/** 'yyyy-mm-dd hh:mm:ss' → Date (sqlcmd com estilo 120 / TO_CHAR). */
+function parseDbDate(raw: string): Date | null {
+  const text = raw.trim();
+  if (!text || /^null$/i.test(text) || /^nunca$/i.test(text)) return null;
+  const normalized = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(text);
+  const parsed = new Date(normalized ? `${normalized[1]}T${normalized[2]}Z` : text);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Linhas não vazias de uma saída sqlcmd/psql -tA. */
+function outputRows(stdout: string): string[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/** Redact da senha no texto de erro + tail de no máximo 500 chars. */
+export function dbErrorTail(error: unknown, password?: string): string {
+  const err = error as { stderr?: unknown; message?: unknown } | null;
+  let text = String(
+    (err && typeof err.stderr === 'string' && err.stderr.trim()) ||
+      (err && err.message) ||
+      error ||
+      'erro desconhecido',
+  );
+  const pass = String(password ?? '').trim();
+  if (pass) text = text.split(pass).join('***');
+  text = text.replace(/\s+/g, ' ').trim();
+  if (text.length > DB_ERROR_TAIL_MAX) {
+    text = '…' + text.slice(text.length - DB_ERROR_TAIL_MAX);
+  }
+  return text;
+}
+
+/** Rótulo PT-BR do SGBD (mensagens de operador). */
+function dbToolLabel(type: DbmsType): string {
+  if (type === 'mssql') return 'SQL Server';
+  if (type === 'oracle') return 'Oracle';
+  return 'PostgreSQL';
+}
+
 
 const INI_SECTION_HEADER_RE = /^\s*\[(.+)\]\s*$/;
 const INI_KEY_LINE_RE = /^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$/;
@@ -1939,6 +2293,1028 @@ export class UtilsService {
       }
     }
     return out;
+  }
+
+  // ------------------------------------------------- banco de dados (Fase 4)
+
+  /**
+   * Status do banco do Protheus (seção 3 do artigo TOTVS — manutenção):
+   * detecta o SGBD pelo ini do DBAccess (ou [DBACCESS]/[ORACLE] embutida no
+   * appserver.ini), checa a ferramenta cliente (sqlcmd/sqlplus/psql) e roda
+   * consultas somente-leitura de versão/fragmentação/estatísticas. Nunca
+   * rejeita o relatório — falha vira item warn; credenciais são write-only.
+   */
+  async getDbStatus(creds: DbCreds = {}): Promise<DbStatusReport> {
+    const target = await this.resolveDbTarget();
+    const generatedAt = new Date().toISOString();
+    if (!target) {
+      return {
+        ok: true,
+        generatedAt,
+        db: null,
+        items: [
+          {
+            id: 'db-not-detected',
+            title: 'SGBD não detectado',
+            status: 'ok',
+            detail:
+              'Configure o DBAccess do PACA (página Configurações) para o PACA ler o dbaccess.ini, ' +
+              'ou garanta a seção [DBACCESS] com CLIENTLIBRARY/DBMSSERVER (ou seção [ORACLE]) no appserver.ini. ' +
+              'A detecção usa TYPE/CLIENTLIBRARY (MSSQL7/MSSQL2012/PPOSTGRES/ORACLE…), sem distinção de maiúsculas.',
+            docsUrl: DBACCESS_DB_DOCS_URL,
+          },
+        ],
+        tool: { available: false, name: null, hint: null },
+      };
+    }
+    const tool = await this.checkDbTool(target.type);
+    const items: DbStatusItem[] = [];
+    const push = (item: DbStatusItem) => items.push(item);
+    if (!tool.available) {
+      push({
+        id: 'db-tool',
+        title: `Ferramenta de consulta (${dbToolLabel(target.type)}) indisponível`,
+        status: 'warn',
+        detail: `${tool.hint ?? ''} Instale/atualize manualmente e recarregue — o restante do card fica somente-leitura.`,
+        docsUrl: DBACCESS_DB_DOCS_URL,
+      });
+      return { ok: true, generatedAt, db: target, items, tool };
+    }
+    if (target.type === 'mssql') {
+      const queries = await this.mssqlStatusItems(target, creds);
+      queries.forEach(push);
+    } else if (target.type === 'oracle') {
+      const queries = await this.oracleStatusItems(target, creds);
+      queries.forEach(push);
+    } else {
+      const queries = await this.pgStatusItems(target, creds);
+      queries.forEach(push);
+    }
+    return { ok: true, generatedAt, db: target, items, tool };
+  }
+
+  /**
+   * Manutenção SQL Server: `EXEC sp_updatestats` (estatísticas de todas as
+   * tabelas) e, opcionalmente, `ALTER DATABASE` ligando AUTO_UPDATE_STATISTICS
+   * e AUTO_CREATE_STATISTICS (artigo TOTVS, seção 3).
+   */
+  async runMssqlStats(
+    input: {
+      database?: unknown;
+      user?: unknown;
+      password?: unknown;
+      setAuto?: unknown;
+    },
+    actor = 'web-ui',
+  ): Promise<DbActionResult> {
+    const startedAt = Date.now();
+    const database = validateMssqlIdentifier(input.database, 'database');
+    const creds = this.dbCredsFrom(input);
+    const setAuto = input.setAuto === true;
+    const target = await this.requireDbTarget('mssql');
+    let statsOutput = '';
+    try {
+      statsOutput = await this.sqlcmdExec(
+        target,
+        database,
+        'EXEC sp_updatestats;',
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      if (setAuto) {
+        await this.sqlcmdExec(
+          target,
+          database,
+          `ALTER DATABASE ${bracketQuoteIdent(database)} SET AUTO_UPDATE_STATISTICS ON, AUTO_CREATE_STATISTICS ON;`,
+          creds,
+          DB_ACTION_TIMEOUT_MS,
+        );
+      }
+    } catch (error) {
+      this.auditDbFailure('Estatísticas SQL Server', `BANCO:${database}`, actor, {
+        database,
+        setAuto,
+        erro: dbErrorTail(error, creds.password),
+      });
+      throw new BadRequestException(
+        `Falha ao atualizar as estatísticas do banco ${database}: ${dbErrorTail(error, creds.password)}`,
+      );
+    }
+    const updatedStats =
+      outputRows(statsOutput).filter((line) => line.includes('[')).length || null;
+    const durationMs = Date.now() - startedAt;
+    this.audit.record({
+      actor,
+      action: 'Estatísticas SQL Server',
+      target: `BANCO:${database}`,
+      result: 'success',
+      detail: { database, setAuto, updatedStats, elapsedMs: durationMs },
+    });
+    this.logger.log(
+      `Estatísticas SQL Server atualizadas em "${database}" por "${actor}" (${updatedStats ?? '?'} objeto(s), ${durationMs} ms).`,
+    );
+    return {
+      ok: true,
+      action: 'Estatísticas SQL Server',
+      database,
+      detail: { setAuto, updatedStats, elapsedMs: durationMs },
+      durationMs,
+    };
+  }
+
+  /**
+   * Manutenção SQL Server: REBUILD dos índices com fragmentação acima de
+   * 30% (fallback REORGANIZE por tabela), no máximo 20 tabelas por execução
+   * — devolve a lista executada e quantas restaram para próximas rodadas.
+   */
+  async runMssqlReindex(
+    input: { database?: unknown; user?: unknown; password?: unknown },
+    actor = 'web-ui',
+  ): Promise<Omit<DbActionResult, 'ok'> & { ok: boolean }> {
+    const startedAt = Date.now();
+    const database = validateMssqlIdentifier(input.database, 'database');
+    const creds = this.dbCredsFrom(input);
+    const target = await this.requireDbTarget('mssql');
+    const fragFrom =
+      "FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, 'SAMPLED') AS ips " +
+      `WHERE ips.index_id > 0 AND ips.object_id > 0 AND ips.avg_fragmentation_in_percent > ${DB_MSSQL_FRAGMENTATION_WARN_PCT} ` +
+      'GROUP BY ips.object_id';
+    let rows: Array<{ schemaName: string; tableName: string; fragPct: number }>;
+    let remaining = 0;
+    try {
+      const listOut = await this.sqlcmdExec(
+        target,
+        database,
+        `SELECT TOP ${DB_MSSQL_REINDEX_TABLE_CAP} OBJECT_SCHEMA_NAME(ips.object_id) AS schema_name, ` +
+          `OBJECT_NAME(ips.object_id) AS table_name, MAX(ips.avg_fragmentation_in_percent) AS frag_pct ` +
+          `${fragFrom} ORDER BY frag_pct DESC`,
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      rows = outputRows(listOut)
+        .map((line) => {
+          const [schemaName, tableName, frag] = line.split('|');
+          return {
+            schemaName: (schemaName ?? '').trim(),
+            tableName: (tableName ?? '').trim(),
+            fragPct: parseNumberTolerant(frag ?? ''),
+          };
+        })
+        .filter(
+          (row) =>
+            row.schemaName.length > 0 &&
+            row.tableName.length > 0 &&
+            Number.isFinite(row.fragPct),
+        );
+      const countOut = await this.sqlcmdExec(
+        target,
+        database,
+        `SELECT COUNT(*) AS total FROM (SELECT ips.object_id ${fragFrom}) AS frag_tables`,
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      const total = parseNumberTolerant(outputRows(countOut)[0] ?? '0') || 0;
+      remaining = Math.max(0, total - rows.length);
+    } catch (error) {
+      this.auditDbFailure('Rebuild de índices SQL Server', `BANCO:${database}`, actor, {
+        database,
+        erro: dbErrorTail(error, creds.password),
+      });
+      throw new BadRequestException(
+        `Falha ao listar os índices fragmentados do banco ${database}: ${dbErrorTail(error, creds.password)}`,
+      );
+    }
+    const processed: Array<{
+      table: string;
+      fragPct: number | null;
+      acao: 'rebuild' | 'reorganize';
+    }> = [];
+    const failed: Array<{ table: string; erro: string }> = [];
+    for (const row of rows) {
+      const table = `${row.schemaName}.${row.tableName}`;
+      const ident = `${bracketQuoteIdent(row.schemaName)}.${bracketQuoteIdent(row.tableName)}`;
+      try {
+        await this.sqlcmdExec(
+          target,
+          database,
+          `ALTER INDEX ALL ON ${ident} REBUILD;`,
+          creds,
+          DB_ACTION_TIMEOUT_MS,
+        );
+        processed.push({ table, fragPct: row.fragPct, acao: 'rebuild' });
+      } catch {
+        try {
+          await this.sqlcmdExec(
+            target,
+            database,
+            `ALTER INDEX ALL ON ${ident} REORGANIZE;`,
+            creds,
+            DB_ACTION_TIMEOUT_MS,
+          );
+          processed.push({ table, fragPct: row.fragPct, acao: 'reorganize' });
+        } catch (error) {
+          failed.push({ table, erro: dbErrorTail(error, creds.password) });
+        }
+      }
+    }
+    const durationMs = Date.now() - startedAt;
+    const ok = failed.length === 0;
+    this.audit.record({
+      actor,
+      action: 'Rebuild de índices SQL Server',
+      target: `BANCO:${database}`,
+      result: ok ? 'success' : 'failure',
+      detail: {
+        database,
+        processed: processed.length,
+        tables: processed,
+        failed,
+        remaining,
+        elapsedMs: durationMs,
+      },
+    });
+    this.logger.log(
+      `Rebuild de índices SQL Server em "${database}" por "${actor}": ${processed.length} tabela(s) (${failed.length} falha(s), ${remaining} restante(s), ${durationMs} ms).`,
+    );
+    return {
+      ok,
+      action: 'Rebuild de índices SQL Server',
+      database,
+      detail: { processed, failed, remaining, elapsedMs: durationMs },
+      durationMs,
+    };
+  }
+
+  /**
+   * Manutenção Oracle: `dbms_stats.gather_dictionary_stats` +
+   * `gather_schema_stats` com CASCADE/METHOD_OPT do artigo TOTVS (seção 3).
+   * O script roda via sqlplus num arquivo temporário apagado ao final.
+   */
+  async runOracleAnalyze(
+    input: { schema?: unknown; user?: unknown; password?: unknown; tns?: unknown },
+    actor = 'web-ui',
+  ): Promise<DbActionResult> {
+    const startedAt = Date.now();
+    const schema = validateOracleSchema(input.schema);
+    const user = String(input.user ?? '').trim();
+    const password = String(input.password ?? '');
+    const tns = String(input.tns ?? '').trim();
+    if (!user || !password) {
+      throw new BadRequestException(
+        'Informe "user" e "password" do Oracle para esta operação.',
+      );
+    }
+    const target = await this.requireDbTarget('oracle');
+    const sqlBody =
+      'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
+      'WHENEVER SQLERROR EXIT SQL.SQLCODE\n' +
+      'exec sys.dbms_stats.gather_dictionary_stats\n' +
+      `exec sys.dbms_stats.gather_schema_stats('${schema}', CASCADE=>TRUE, METHOD_OPT=>'FOR ALL INDEXED COLUMNS')\n` +
+      'EXIT\n';
+    try {
+      await this.runSqlplusScript(target, sqlBody, { user, password, tns });
+    } catch (error) {
+      this.auditDbFailure('Estatísticas Oracle (dbms_stats)', `BANCO:${schema}`, actor, {
+        schema,
+        tns: tns || '(local)',
+        erro: dbErrorTail(error, password),
+      });
+      throw new BadRequestException(
+        `Falha ao atualizar as estatísticas do schema ${schema}: ${dbErrorTail(error, password)}`,
+      );
+    }
+    const durationMs = Date.now() - startedAt;
+    this.audit.record({
+      actor,
+      action: 'Estatísticas Oracle (dbms_stats)',
+      target: `BANCO:${schema}`,
+      result: 'success',
+      detail: { schema, tns: tns || '(local)', elapsedMs: durationMs },
+    });
+    this.logger.log(
+      `Estatísticas Oracle (dbms_stats) atualizadas no schema "${schema}" por "${actor}" (${durationMs} ms).`,
+    );
+    return {
+      ok: true,
+      action: 'Estatísticas Oracle (dbms_stats)',
+      schema,
+      detail: { tns: tns || '(local)', elapsedMs: durationMs },
+      durationMs,
+    };
+  }
+
+  /**
+   * Manutenção PostgreSQL: `VACUUM (ANALYZE)` e, opcionalmente,
+   * `REINDEX DATABASE` — via psql embarcado do PACA (resolução versionada
+   * por major do servidor). A senha trafega SÓ via env `PGPASSWORD`.
+   */
+  async runPgVacuum(
+    input: {
+      database?: unknown;
+      user?: unknown;
+      password?: unknown;
+      reindex?: unknown;
+    },
+    actor = 'web-ui',
+  ): Promise<DbActionResult> {
+    const startedAt = Date.now();
+    const database = validatePgDatabaseName(input.database);
+    const user = String(input.user ?? '').trim();
+    const password = String(input.password ?? '');
+    if (!user || !password) {
+      throw new BadRequestException(
+        'Informe "user" e "password" do PostgreSQL para esta operação.',
+      );
+    }
+    const reindex = input.reindex === true;
+    const target = await this.requireDbTarget('postgres');
+    const creds: Required<PgCloneCreds> = {
+      host: target.host,
+      port: target.port,
+      user,
+      password,
+    };
+    try {
+      const { bin } = await this.resolvePsqlForDb(target, { user, password }, database);
+      // psqlExec já prependa -h/-p/-U/-d; aqui só o SQL (senha via env PGPASSWORD).
+      await this.psqlExec(
+        bin,
+        target,
+        database,
+        ['-v', 'ON_ERROR_STOP=1', '-c', 'VACUUM (ANALYZE);'],
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      if (reindex) {
+        await this.psqlExec(
+          bin,
+          target,
+          database,
+          [
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-c',
+            `REINDEX DATABASE ${escapePgIdent(database)};`,
+          ],
+          creds,
+          DB_ACTION_TIMEOUT_MS,
+        );
+      }
+    } catch (error) {
+      this.auditDbFailure('VACUUM PostgreSQL', `BANCO:${database}`, actor, {
+        database,
+        reindex,
+        erro: dbErrorTail(error, password),
+      });
+      throw new BadRequestException(
+        `Falha no VACUUM do banco ${database}: ${dbErrorTail(error, password)}`,
+      );
+    }
+    const durationMs = Date.now() - startedAt;
+    this.audit.record({
+      actor,
+      action: 'VACUUM PostgreSQL',
+      target: `BANCO:${database}`,
+      result: 'success',
+      detail: { database, reindex, elapsedMs: durationMs },
+    });
+    this.logger.log(
+      `VACUUM PostgreSQL em "${database}" por "${actor}" (reindex=${reindex}, ${durationMs} ms).`,
+    );
+    return {
+      ok: true,
+      action: 'VACUUM PostgreSQL',
+      database,
+      detail: { reindex, elapsedMs: durationMs },
+      durationMs,
+    };
+  }
+
+  /** SGBD do dbaccess.ini salvo, senão [DBACCESS]/[ORACLE] do appserver.ini. */
+  private async resolveDbTarget(): Promise<DbTarget | null> {
+    const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
+    if (dbaccessIni) {
+      const target = detectDbTargetFromIni(dbaccessIni.document, dbaccessIni.path);
+      if (target) return target;
+    }
+    const envs = await this.discoveredEnvironments();
+    for (const env of envs) {
+      if (env.kind !== 'appserver') continue;
+      const target = detectDbTargetFromAppserver(env);
+      if (target) return target;
+    }
+    return null;
+  }
+
+  /** SGBD detectado obrigatoriamente do tipo pedido (400 PT-BR quando não). */
+  private async requireDbTarget(type: DbmsType): Promise<DbTarget> {
+    const target = await this.resolveDbTarget();
+    if (!target) {
+      throw new BadRequestException(
+        'SGBD não detectado — configure o DBAccess do PACA (dbaccess.ini na página Configurações) e tente novamente.',
+      );
+    }
+    if (target.type !== type) {
+      throw new BadRequestException(
+        `SGBD detectado é ${dbToolLabel(target.type)}, não ${dbToolLabel(type)} — verifique o dbaccess.ini.`,
+      );
+    }
+    return target;
+  }
+
+  /** Credenciais write-only da requisição (nunca gravadas, nunca logadas). */
+  private dbCredsFrom(input: { user?: unknown; password?: unknown }): DbCreds {
+    const user = String(input.user ?? '').trim();
+    const password = String(input.password ?? '');
+    return { user: user || undefined, password: password || undefined };
+  }
+
+  /** Falha de ação de banco: auditoria com resultado failure (sem senha). */
+  private auditDbFailure(
+    action: string,
+    target: string,
+    actor: string,
+    detail: Record<string, unknown>,
+  ): void {
+    this.audit.record({ actor, action, target, result: 'failure', detail });
+  }
+
+  /** Checa a ferramenta cliente do SGBD (nunca instala nada). */
+  private async checkDbTool(
+    type: DbmsType,
+  ): Promise<{ available: boolean; name: string | null; hint: string | null }> {
+    if (type === 'postgres') {
+      const resolved = resolvePgBin('psql');
+      if (resolved !== 'psql') {
+        return { available: true, name: resolved, hint: null };
+      }
+      try {
+        await execFileAsync('where', ['psql'], {
+          timeout: DB_TOOL_CHECK_TIMEOUT_MS,
+          windowsHide: true,
+        });
+        return { available: true, name: 'psql', hint: null };
+      } catch {
+        return {
+          available: false,
+          name: 'psql',
+          hint: 'Ferramentas cliente Postgres não encontradas (psql) — reinstale o PACA (psql embarcado em app\\bin\\pgsql) ou coloque o psql no PATH do serviço.',
+        };
+      }
+    }
+    const tool = type === 'mssql' ? 'sqlcmd' : 'sqlplus';
+    try {
+      const { stdout } = await execFileAsync('where', [tool], {
+        timeout: DB_TOOL_CHECK_TIMEOUT_MS,
+        windowsHide: true,
+      });
+      const first = stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? tool;
+      return { available: true, name: first, hint: null };
+    } catch {
+      return {
+        available: false,
+        name: tool,
+        hint:
+          type === 'mssql'
+            ? 'Instale o sqlcmd (SQL Server Command Line Utilities da Microsoft) no servidor do PACA e coloque no PATH do serviço.'
+            : 'Instale o cliente Oracle (sqlplus) no servidor do PACA e coloque no PATH do serviço.',
+      };
+    }
+  }
+
+  /** Consultas de status SQL Server (fragmentação/estatísticas/flags). */
+  private async mssqlStatusItems(
+    target: DbTarget,
+    creds: DbCreds,
+  ): Promise<DbStatusItem[]> {
+    const database = target.name;
+    const run = (sql: string, timeoutMs = DB_STATUS_TIMEOUT_MS) =>
+      this.sqlcmdExec(target, database, sql, creds, timeoutMs);
+    const items: DbStatusItem[] = [];
+    items.push(
+      await this.safeDbItem('db-version', 'Versão do SQL Server e base', TOTVS_DOCS_URL, async () => {
+        const out = await run(
+          "SELECT DB_NAME() + '|' + CAST(@@VERSION AS NVARCHAR(MAX)) AS info",
+        );
+        const lines = out.split(/\r?\n/);
+        const first = lines[0] ?? '';
+        const bar = first.indexOf('|');
+        const dbName = bar >= 0 ? first.slice(0, bar).trim() : '';
+        const version =
+          [bar >= 0 ? first.slice(bar + 1) : first, ...lines.slice(1)]
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim() || 'versão não informada';
+        return {
+          id: 'db-version',
+          title: 'Versão do SQL Server e base',
+          status: 'ok' as const,
+          detail: `Base "${dbName || '(padrão do login)'}" em ${target.host}:${target.port} — ${version.slice(0, 200)}`,
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    items.push(
+      await this.safeDbItem('db-fragmentation', 'Fragmentação de índices', TOTVS_DOCS_URL, async () => {
+        const out = await run(
+          'SELECT TOP 5 OBJECT_SCHEMA_NAME(ips.object_id) + \'.\' + OBJECT_NAME(ips.object_id) AS table_name, ' +
+            'MAX(ips.avg_fragmentation_in_percent) AS frag_pct ' +
+            'FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, \'SAMPLED\') AS ips ' +
+            'WHERE ips.index_id > 0 AND ips.object_id > 0 AND ips.avg_fragmentation_in_percent > 0 ' +
+            'GROUP BY ips.object_id ORDER BY frag_pct DESC',
+          90_000,
+        );
+        const rows = outputRows(out)
+          .map((line) => {
+            const [table, frag] = line.split('|');
+            return {
+              table: (table ?? '').trim(),
+              fragPct: parseNumberTolerant(frag ?? ''),
+            };
+          })
+          .filter((row) => row.table.length > 0 && Number.isFinite(row.fragPct));
+        if (rows.length === 0) {
+          return {
+            id: 'db-fragmentation',
+            title: 'Fragmentação de índices',
+            status: 'ok' as const,
+            detail: 'Nenhum índice com fragmentação medida acima de 0%.',
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        }
+        const worst = rows.reduce((acc, row) => Math.max(acc, row.fragPct), 0);
+        const lines = rows
+          .map((row) => `${row.table}: ${row.fragPct.toFixed(1)}%`)
+          .join(' | ');
+        return {
+          id: 'db-fragmentation',
+          title: 'Fragmentação de índices',
+          status: worst > DB_MSSQL_FRAGMENTATION_WARN_PCT ? ('warn' as const) : ('ok' as const),
+          detail:
+            (worst > DB_MSSQL_FRAGMENTATION_WARN_PCT
+              ? `${rows.filter((r) => r.fragPct > DB_MSSQL_FRAGMENTATION_WARN_PCT).length} tabela(s) acima de ${DB_MSSQL_FRAGMENTATION_WARN_PCT}% — use "Reconstruir índices" (rebuild/reorganize). `
+              : 'Dentro do aceitável. ') + `Top: ${lines}`,
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    items.push(
+      await this.safeDbItem('db-statistics', 'Idade das estatísticas', TOTVS_DOCS_URL, async () => {
+        const out = await run(
+          'SELECT TOP 5 OBJECT_SCHEMA_NAME(i.object_id) + \'.\' + OBJECT_NAME(i.object_id) + \'.\' + i.name AS index_name, ' +
+            'COALESCE(CONVERT(varchar(19), STATS_DATE(i.object_id, i.index_id), 120), \'nunca\') AS last_stats ' +
+            'FROM sys.indexes AS i WHERE i.is_primary_key = 1 AND i.object_id > 0 ' +
+            'ORDER BY STATS_DATE(i.object_id, i.index_id) ASC',
+        );
+        const rows = outputRows(out)
+          .map((line) => {
+            const bar = line.lastIndexOf('|');
+            return {
+              index: (bar >= 0 ? line.slice(0, bar) : line).trim(),
+              last: bar >= 0 ? line.slice(bar + 1).trim() : 'nunca',
+            };
+          })
+          .filter((row) => row.index.length > 0);
+        if (rows.length === 0) {
+          return {
+            id: 'db-statistics',
+            title: 'Idade das estatísticas',
+            status: 'ok' as const,
+            detail: 'Nenhum índice de chave primária para avaliar nesta base.',
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        }
+        const oldest = rows.reduce(
+          (acc, row) => {
+            const date = parseDbDate(row.last);
+            if (!date) return acc;
+            return !acc || date.getTime() < acc.getTime() ? date : acc;
+          },
+          null as Date | null,
+        );
+        const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
+        const days = oldest
+          ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000)
+          : null;
+        const warn =
+          hasNever ||
+          (days !== null && days > DB_STATS_WARN_DAYS);
+        return {
+          id: 'db-statistics',
+          title: 'Idade das estatísticas',
+          status: warn ? ('warn' as const) : ('ok' as const),
+          detail:
+            (warn
+              ? `Estatísticas antigas — use "Atualizar estatísticas" (sp_updatestats). `
+              : 'Dentro do aceitável. ') +
+            `Mais antigas: ${rows
+              .slice(0, 5)
+              .map((row) => `${row.index} (${row.last})`)
+              .join(' | ')}`,
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    items.push(
+      await this.safeDbItem('db-autostats', 'Auto-estatísticas do banco', TOTVS_DOCS_URL, async () => {
+        const out = await run(
+          'SELECT name + \'|\' + CAST(is_auto_update_stats_on AS varchar(1)) + \'|\' + CAST(is_auto_create_stats_on AS varchar(1)) FROM sys.databases WHERE name = DB_NAME()',
+        );
+        const line = outputRows(out)[0] ?? '';
+        const [dbName, autoUpdate, autoCreate] = line.split('|').map((p) => (p ?? '').trim());
+        const on = (v: string) => v === '1';
+        const both = on(autoUpdate) && on(autoCreate);
+        return {
+          id: 'db-autostats',
+          title: 'Auto-estatísticas do banco',
+          status: both ? ('ok' as const) : ('warn' as const),
+          detail: both
+            ? `AUTO_UPDATE_STATISTICS e AUTO_CREATE_STATISTICS ligados em "${dbName}" (recomendado TOTVS).`
+            : `AUTO_UPDATE_STATISTICS=${autoUpdate || '?'} e AUTO_CREATE_STATISTICS=${autoCreate || '?'} em "${dbName}" — a TOTVS recomenda ambos ligados; "Atualizar estatísticas" com a opção de ativar corrige.`,
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    return items;
+  }
+
+  /** Consultas de status Oracle (versão + última análise das tabelas). */
+  private async oracleStatusItems(
+    target: DbTarget,
+    creds: DbCreds,
+  ): Promise<DbStatusItem[]> {
+    const items: DbStatusItem[] = [];
+    items.push(
+      await this.safeDbItem('db-version', 'Versão do Oracle', TOTVS_DOCS_URL, async () => {
+        const out = await this.runSqlplusScript(
+          target,
+          'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
+            'SELECT banner FROM v$version WHERE ROWNUM <= 2;\n' +
+            'EXIT\n',
+          creds.user && creds.password
+            ? { user: creds.user, password: creds.password, tns: target.name ?? '' }
+            : { user: '/', password: '', tns: '' },
+        );
+        const banner = outputRows(out).join(' ').replace(/\s+/g, ' ').trim();
+        return {
+          id: 'db-version',
+          title: 'Versão do Oracle',
+          status: 'ok' as const,
+          detail: banner
+            ? `${banner.slice(0, 200)} — conectado como ${creds.user ?? '/ AS SYSDBA (local)'}.`
+            : 'Conectado, mas a versão não foi retornada.',
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    items.push(
+      await this.safeDbItem('db-statistics', 'Última análise das tabelas (dbms_stats)', TOTVS_DOCS_URL, async () => {
+        const out = await this.runSqlplusScript(
+          target,
+          'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
+            "SELECT owner || '|' || num_rows || '|' || NVL(TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI:SS'), 'nunca')\n" +
+            "FROM dba_tables WHERE owner NOT IN ('SYS','SYSTEM')\n" +
+            'ORDER BY last_analyzed NULLS FIRST FETCH FIRST 5 ROWS ONLY;\n' +
+            'EXIT\n',
+          creds.user && creds.password
+            ? { user: creds.user, password: creds.password, tns: target.name ?? '' }
+            : { user: '/', password: '', tns: '' },
+        );
+        const rows = outputRows(out)
+          .map((line) => {
+            const [owner, numRows, last] = line.split('|');
+            return {
+              owner: (owner ?? '').trim(),
+              numRows: (numRows ?? '').trim(),
+              last: (last ?? '').trim(),
+            };
+          })
+          .filter((row) => row.owner.length > 0);
+        if (rows.length === 0) {
+          return {
+            id: 'db-statistics',
+            title: 'Última análise das tabelas (dbms_stats)',
+            status: 'ok' as const,
+            detail: 'Nenhuma tabela de schema de aplicação encontrada (ou sem acesso à dba_tables).',
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        }
+        const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
+        const oldest = rows.reduce((acc, row) => {
+          const date = parseDbDate(row.last);
+          if (!date) return acc;
+          return acc === null || date.getTime() < acc.getTime() ? date : acc;
+        }, null as Date | null);
+        const days = oldest ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000) : null;
+        const warn = hasNever || (days !== null && days > DB_STATS_WARN_DAYS);
+        return {
+          id: 'db-statistics',
+          title: 'Última análise das tabelas (dbms_stats)',
+          status: warn ? ('warn' as const) : ('ok' as const),
+          detail:
+            (warn
+              ? 'Estatísticas antigas/nunca analisadas — use "Atualizar estatísticas Oracle" (dbms_stats). '
+              : 'Dentro do aceitável. ') +
+            rows.map((row) => `${row.owner}: ${row.numRows || '?'} rows (${row.last})`).join(' | '),
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    return items;
+  }
+
+  /** Consultas de status PostgreSQL (versão + dead tuples por tabela). */
+  private async pgStatusItems(
+    target: DbTarget,
+    creds: DbCreds,
+  ): Promise<DbStatusItem[]> {
+    const database = target.name ?? 'postgres';
+    const user = creds.user ?? 'postgres';
+    const password = creds.password ?? '';
+    let psql: { bin: string; major: number | null } | null = null;
+    let resolveError: unknown = null;
+    try {
+      psql = await this.resolvePsqlForDb(target, { user, password }, database);
+    } catch (error) {
+      resolveError = error;
+    }
+    if (!psql) {
+      return [
+        {
+          id: 'db-connect',
+          title: 'Conexão com o PostgreSQL',
+          status: 'warn',
+          detail:
+            'Não foi possível conectar para as consultas de status: ' +
+            dbErrorTail(resolveError, password) +
+            (password ? '' : ' — sem senha informada, informe usuário e senha no card e clique em "Verificar agora".'),
+          docsUrl: DB_HOMOLOGADOS_DOCS_URL,
+        },
+      ];
+    }
+    const { bin, major } = psql;
+    const items: DbStatusItem[] = [];
+    const pgCreds: Required<PgCloneCreds> = {
+      host: target.host,
+      port: target.port,
+      user,
+      password,
+    };
+    items.push(
+      await this.safeDbItem('db-version', 'Versão do PostgreSQL', DB_HOMOLOGADOS_DOCS_URL, async () => {
+        const out = await this.psqlExec(
+          bin,
+          target,
+          database,
+          ['-w', '-tAc', 'SELECT version()'],
+          pgCreds,
+          DB_STATUS_TIMEOUT_MS,
+        );
+        const version = out.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
+        return {
+          id: 'db-version',
+          title: 'Versão do PostgreSQL',
+          status: 'ok' as const,
+          detail: `${version.slice(0, 200) || 'versão não retornada'} — psql ${major ? `embarcado ${major}` : 'do PATH'}, base "${database}".`,
+          docsUrl: DB_HOMOLOGADOS_DOCS_URL,
+        };
+      }),
+    );
+    items.push(
+      await this.safeDbItem('db-deadtuples', 'Tuplas mortas por tabela (VACUUM)', TOTVS_DOCS_URL, async () => {
+        const out = await this.psqlExec(
+          bin,
+          target,
+          database,
+          [
+            '-w',
+            '-tAc',
+            'SELECT schemaname || \'|\' || relname || \'|\' || n_dead_tup || \'|\' || n_live_tup || \'|\' || COALESCE(last_vacuum::text, \'nunca\') || \'|\' || COALESCE(last_autovacuum::text, \'nunca\') ' +
+              'FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT 5',
+          ],
+          pgCreds,
+          DB_STATUS_TIMEOUT_MS,
+        );
+        const rows = outputRows(out)
+          .map((line) => {
+            const [schemaName, rel, dead, live, lastVacuum, lastAuto] = line.split('|');
+            return {
+              table: `${(schemaName ?? '').trim()}.${(rel ?? '').trim()}`,
+              dead: parseNumberTolerant(dead ?? '0'),
+              live: parseNumberTolerant(live ?? '0'),
+              lastVacuum: (lastVacuum ?? '').trim(),
+              lastAuto: (lastAuto ?? '').trim(),
+            };
+          })
+          .filter((row) => row.table !== '.');
+        if (rows.length === 0) {
+          return {
+            id: 'db-deadtuples',
+            title: 'Tuplas mortas por tabela (VACUUM)',
+            status: 'ok' as const,
+            detail: `Nenhuma tabela de usuário na base "${database}".`,
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        }
+        const worst = rows.reduce(
+          (acc, row) =>
+            !acc || row.dead / Math.max(1, row.live) > acc
+              ? row.dead / Math.max(1, row.live)
+              : acc,
+          0,
+        );
+        const warn = worst > 0.2;
+        return {
+          id: 'db-deadtuples',
+          title: 'Tuplas mortas por tabela (VACUUM)',
+          status: warn ? ('warn' as const) : ('ok' as const),
+          detail:
+            (warn
+              ? 'Acúmulo de tuplas mortas — use "VACUUM (ANALYZE)" fora do horário de pico. '
+              : 'Dentro do aceitável. ') +
+            rows
+              .map(
+                (row) =>
+                  `${row.table}: ${row.dead} mortas/${row.live} vivas (vacuum ${row.lastVacuum}, auto ${row.lastAuto})`,
+              )
+              .join(' | '),
+          docsUrl: TOTVS_DOCS_URL,
+        };
+      }),
+    );
+    return items;
+  }
+
+  /** Item de status sem nunca rejeitar (falha vira item warn com tail). */
+  private async safeDbItem(
+    id: string,
+    title: string,
+    docsUrl: string,
+    run: () => Promise<DbStatusItem>,
+  ): Promise<DbStatusItem> {
+    try {
+      return await run();
+    } catch (error) {
+      return {
+        id,
+        title,
+        status: 'warn',
+        detail: `não foi possível consultar: ${dbErrorTail(error)}`,
+        docsUrl,
+      };
+    }
+  }
+
+  /**
+   * sqlcmd (SQL Server). Usuário/senha via env SQLCMDUSER/SQLCMDPASSWORD —
+   * nunca em argv; sem usuário usa autenticação Windows confiável (-E).
+   * `-h -1 -W -s|` devolve linhas simples e fáceis de parsear.
+   */
+  private async sqlcmdExec(
+    target: DbTarget,
+    database: string | null,
+    sql: string,
+    creds: DbCreds,
+    timeoutMs: number,
+  ): Promise<string> {
+    const server =
+      target.port !== 1433 && !/\\/.test(target.host)
+        ? `${target.host},${target.port}`
+        : target.host;
+    const args = ['-S', server, '-h', '-1', '-W', '-s|', '-b'];
+    if (database) args.push('-d', database);
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (creds.user) {
+      env.SQLCMDUSER = creds.user;
+      env.SQLCMDPASSWORD = creds.password ?? '';
+    } else {
+      args.push('-E');
+    }
+    args.push('-Q', sql);
+    const { stdout, stderr } = await execFileAsync('sqlcmd', args, {
+      env,
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return `${stdout ?? ''}${stderr && String(stderr).trim() ? `\n${stderr}` : ''}`;
+  }
+
+  /**
+   * psql (PostgreSQL) — binário explícito (embarcado versionado ou PATH),
+   * senha SÓ via env `PGPASSWORD` (nunca em argv). `-w` nunca pede senha
+   * interativa (falha rápido quando não há credencial/trust).
+   */
+  private async psqlExec(
+    bin: string,
+    target: DbTarget,
+    database: string,
+    args: string[],
+    creds: Required<PgCloneCreds>,
+    timeoutMs: number,
+  ): Promise<string> {
+    const fullArgs = [
+      '-h',
+      target.host,
+      '-p',
+      String(target.port),
+      '-U',
+      creds.user,
+      '-d',
+      database,
+      ...args,
+    ];
+    const { stdout } = await execFileAsync(bin, fullArgs, {
+      env: { ...process.env, PGPASSWORD: creds.password },
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return String(stdout ?? '');
+  }
+
+  /**
+   * Resolve o psql para o servidor Postgres detectado: major via
+   * `SHOW server_version_num` com o binário baseline (embarcado legado,
+   * 17, 16, 15, senão PATH) e retry por cada major embarcado quando a
+   * tentativa falha. Com major detectado, prefere o embarcado versionado.
+   * Nunca instala nada — sem psql disponível, lança (vira warn no status).
+   */
+  private async resolvePsqlForDb(
+    target: DbTarget,
+    creds: { user: string; password: string },
+    database: string,
+  ): Promise<{ bin: string; major: number | null }> {
+    const pgCreds: Required<PgCloneCreds> = {
+      host: target.host,
+      port: target.port,
+      user: creds.user,
+      password: creds.password,
+    };
+    const candidates: string[] = [];
+    const baseline = resolvePgBin('psql');
+    if (!candidates.includes(baseline)) candidates.push(baseline);
+    for (const major of [17, 16, 15]) {
+      const embedded = pgBinEmbeddedPath('psql', major);
+      if (embedded && !candidates.includes(embedded)) candidates.push(embedded);
+    }
+    let lastError: unknown = null;
+    for (const bin of candidates) {
+      try {
+        const out = await this.psqlExec(
+          bin,
+          target,
+          database,
+          ['-w', '-tAc', 'SHOW server_version_num'],
+          pgCreds,
+          DB_TOOL_CHECK_TIMEOUT_MS,
+        );
+        const major = parsePgServerMajorVersion(out);
+        const versioned = major !== null ? pgBinEmbeddedPath('psql', major) : null;
+        return { bin: versioned ?? bin, major };
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new Error('psql não encontrado no servidor do PACA.');
+  }
+
+  /**
+   * Roda um script sqlplus num arquivo temporário (UTF-8) na pasta de dados
+   * do PACA e apaga ao final. Sem usuário/senha (status), conecta local
+   * como `/ AS SYSDBA`; a senha nunca é gravada no arquivo — só na string
+   * de conexão do sqlplus.
+   */
+  private async runSqlplusScript(
+    target: DbTarget,
+    sqlBody: string,
+    connect: { user: string; password: string; tns: string },
+  ): Promise<string> {
+    const dir = join(pacaConfig.dataDir, 'utils-db');
+    await mkdir(dir, { recursive: true });
+    const scriptPath = join(dir, `oracle-${Date.now()}-${randomUUID().slice(0, 8)}.sql`);
+    await writeFile(scriptPath, sqlBody, { encoding: 'utf-8' });
+    const connectString = connect.user.startsWith('/')
+      ? '/ AS SYSDBA'
+      : `${connect.user}/${connect.password}${connect.tns ? `@${connect.tns}` : ''}`;
+    try {
+      const { stdout } = await execFileAsync(
+        'sqlplus',
+        ['-L', '-S', connectString, `@${scriptPath}`],
+        {
+          timeout: DB_ACTION_TIMEOUT_MS,
+          windowsHide: true,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+      const out = String(stdout ?? '');
+      if (/^(ORA-|SP2-|TNS-)/m.test(out)) {
+        throw new Error(out.split(/\r?\n/).find((l) => /^(ORA-|SP2-|TNS-)/.test(l.trim())) ?? 'erro sqlplus');
+      }
+      return out;
+    } finally {
+      await rm(scriptPath, { force: true }).catch(() => undefined);
+    }
   }
 
   // ------------------------------------------------------------- helpers internos

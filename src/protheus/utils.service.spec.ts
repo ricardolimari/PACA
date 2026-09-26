@@ -5,12 +5,19 @@ import { dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { ProtheusEnvironment } from './protheus-environment';
+import { IniFile } from './ini-file';
 import {
   UtilsService,
   validateDriveLetter,
   validateWindowsPathInput,
   HIGH_PERFORMANCE_GUID,
   SCPING_DOCS_URL,
+  detectDbTargetFromIni,
+  validateMssqlIdentifier,
+  validateOracleSchema,
+  validatePgDatabaseName,
+  bracketQuoteIdent,
+  dbErrorTail,
 } from './utils.service';
 import Database from 'better-sqlite3';
 import {
@@ -1339,4 +1346,420 @@ describe('UtilsService — amostradores de histórico (Fase 3)', () => {
       server.close();
     }
   }, 15000);
+});
+
+describe('UtilsService — banco de dados (Fase 4)', () => {
+  let tmpRoot: string;
+  let oldDataDir: string;
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'paca-utils-db-'));
+    // runSqlplusScript grava o script temporário em dataDir/utils-db.
+    oldDataDir = pacaConfig.dataDir;
+    pacaConfig.dataDir = join(tmpRoot, 'paca-data');
+    mockedExecFile.mockReset();
+  });
+
+  afterEach(() => {
+    pacaConfig.dataDir = oldDataDir;
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  /** dbaccess.ini CP1252 real no disco → settings.lastDbaPath. */
+  function writeDbaccessIni(content: string): string {
+    return writeCp1252Ini(join(tmpRoot, 'dbaccess', 'dbaccess.ini'), content);
+  }
+
+  /** Chamadas mockadas de um binário: [argv, options] por chamada. */
+  function execCallsOf(bin: string): Array<{ argv: string[]; options: Record<string, unknown> }> {
+    return mockedExecFile.mock.calls
+      .filter((c) => String(c[0]) === bin || String(c[0]).endsWith(bin))
+      .map((c) => ({
+        argv: (Array.isArray(c[1]) ? c[1] : []) as string[],
+        options: (c[2] ?? {}) as Record<string, unknown>,
+      }));
+  }
+
+  /** Valor que segue uma flag (-Q sql / -c sql). */
+  function argAfter(argv: string[], flag: string): string {
+    const idx = argv.indexOf(flag);
+    return idx >= 0 ? String(argv[idx + 1] ?? '') : '';
+  }
+
+  it('detectDbTargetFromIni classifica MSSQL/PPOSTGRES/ORACLE de forma case-insensitive', async () => {
+    const mssqlIni = writeCp1252Ini(
+      join(tmpRoot, 'dba1', 'dbaccess.ini'),
+      '[dbaccess_MSSQL]\r\ntype=mssql2012\r\nserver=SQLSRV,1434\r\ndatabase=PROTHEUS12\r\n',
+    );
+    const t1 = detectDbTargetFromIni((await IniFile.read(mssqlIni)).document, mssqlIni);
+    expect(t1?.type).toBe('mssql');
+    expect(t1?.host).toBe('SQLSRV');
+    expect(t1?.port).toBe(1434);
+    expect(t1?.name).toBe('PROTHEUS12');
+
+    const pgIni = writeCp1252Ini(
+      join(tmpRoot, 'dba2', 'dbaccess.ini'),
+      '[PPOSTGRES]\r\nSeRvEr=PGSRV\r\nPoRt=5433\r\ndatabase="protheus"\r\n',
+    );
+    const t2 = detectDbTargetFromIni((await IniFile.read(pgIni)).document, pgIni);
+    expect(t2?.type).toBe('postgres');
+    expect(t2?.host).toBe('PGSRV');
+    expect(t2?.port).toBe(5433);
+    expect(t2?.name).toBe('protheus'); // aspas externas removidas
+
+    const oraIni = writeCp1252Ini(
+      join(tmpRoot, 'dba3', 'dbaccess.ini'),
+      '[DBAccess]\r\nTyPe=OrAcLe\r\nSERVER=ORASRV\r\nDATABASE=ORCL\r\n',
+    );
+    const t3 = detectDbTargetFromIni((await IniFile.read(oraIni)).document, oraIni);
+    expect(t3?.type).toBe('oracle');
+    expect(t3?.host).toBe('ORASRV');
+    expect(t3?.port).toBe(1521); // default quando o ini não informa
+    expect(t3?.name).toBe('ORCL');
+
+    // Inclassificável (ODBC genérico) → null, sem host.
+    const odbcIni = writeCp1252Ini(
+      join(tmpRoot, 'dba4', 'dbaccess.ini'),
+      '[DBAccess]\r\nTYPE=ODBC\r\nSERVER=x\r\n',
+    );
+    expect(detectDbTargetFromIni((await IniFile.read(odbcIni)).document, odbcIni)).toBeNull();
+  });
+
+  it('getDbStatus (mssql): com sqlcmd disponível consulta versão/fragmentação/estatísticas/flags', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_MSSQL]\r\nTYPE=MSSQL2012\r\nSERVER=SQLSRV,1434\r\nDATABASE=PROTHEUS12\r\n',
+    );
+    const { service } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file, argv) => {
+      if (file === 'where') return 'C:\\Tools\\sqlcmd.exe\r\n';
+      if (file === 'sqlcmd') {
+        const q = argAfter(argv, '-Q');
+        if (q.includes('DB_NAME()')) return 'PROTHEUS12|Microsoft SQL Server 2019 (RTM-CU15)\r\n';
+        if (q.includes('dm_db_index_physical_stats')) return 'dbo.SC7|45.2\r\ndbo.SA1|5.1\r\n';
+        if (q.includes('STATS_DATE')) return 'dbo.SC7.PK_SC7|2020-01-15 08:00:00\r\n';
+        if (q.includes('is_auto_update_stats_on')) return 'PROTHEUS12|0|0\r\n';
+        return '';
+      }
+      return '';
+    });
+
+    const report = await service.getDbStatus();
+
+    expect(report.ok).toBe(true);
+    expect(report.db?.type).toBe('mssql');
+    expect(report.db?.host).toBe('SQLSRV');
+    expect(report.db?.port).toBe(1434);
+    expect(report.tool.available).toBe(true);
+    expect(report.tool.name).toBe('C:\\Tools\\sqlcmd.exe');
+    const byId = new Map(report.items.map((i) => [i.id, i]));
+    expect(byId.get('db-version')?.status).toBe('ok');
+    expect(byId.get('db-version')?.detail).toContain('PROTHEUS12');
+    expect(byId.get('db-version')?.detail).toContain('SQLSRV:1434');
+    // pior fragmentação 45.2% > 30% → warn
+    expect(byId.get('db-fragmentation')?.status).toBe('warn');
+    expect(byId.get('db-fragmentation')?.detail).toContain('45.2');
+    // estatísticas de 2020 → mais de 30 dias → warn
+    expect(byId.get('db-statistics')?.status).toBe('warn');
+    // AUTO_*_STATISTICS desligados → warn
+    expect(byId.get('db-autostats')?.status).toBe('warn');
+  });
+
+  it('getDbStatus sem sqlcmd no servidor: status informativo sem rejeitar (item warn db-tool)', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_MSSQL]\r\nTYPE=MSSQL\r\nSERVER=SQLSRV\r\n',
+    );
+    const { service } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file) => {
+      if (file === 'where') throw new Error('INFO: Could not find files for the given pattern(s).');
+      return '';
+    });
+
+    const report = await service.getDbStatus();
+
+    expect(report.ok).toBe(true); // nunca rejeita o relatório
+    expect(report.db?.type).toBe('mssql');
+    expect(report.tool.available).toBe(false);
+    expect(report.items).toHaveLength(1);
+    expect(report.items[0].id).toBe('db-tool');
+    expect(report.items[0].status).toBe('warn');
+    expect(report.items[0].detail).toContain('sqlcmd');
+  });
+
+  it('getDbStatus sem dbaccess.ini e sem [DBACCESS]/[ORACLE] embutida: item db-not-detected ok', async () => {
+    const { service } = makeService({ envs: [] });
+
+    const report = await service.getDbStatus();
+
+    expect(report.ok).toBe(true);
+    expect(report.db).toBeNull();
+    expect(report.items).toHaveLength(1);
+    expect(report.items[0].id).toBe('db-not-detected');
+    expect(report.items[0].status).toBe('ok');
+  });
+
+  it('runMssqlStats: sp_updatestats (+ ALTER DATABASE com setAuto), credenciais só no env, auditoria gravada', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_MSSQL]\r\nTYPE=MSSQL2012\r\nSERVER=SQLSRV\r\nDATABASE=PROTHEUS12\r\n',
+    );
+    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file) => {
+      if (file === 'where') return 'C:\\Tools\\sqlcmd.exe\r\n';
+      if (file === 'sqlcmd') return 'Updating [dbo].[SC7]. [PK_SC7]\r\n';
+      return '';
+    });
+
+    const result = await service.runMssqlStats(
+      { database: 'PROTHEUS12', user: 'sa', password: 'S3cr3t!', setAuto: true },
+      'operator1',
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.database).toBe('PROTHEUS12');
+    expect(result.detail.setAuto).toBe(true);
+    expect(result.detail.updatedStats).toBe(1);
+    const sqlcmdCalls = execCallsOf('sqlcmd');
+    expect(sqlcmdCalls.length).toBeGreaterThanOrEqual(2);
+    const queries = sqlcmdCalls.map((c) => argAfter(c.argv, '-Q'));
+    expect(queries).toContain('EXEC sp_updatestats;');
+    expect(queries).toContain(
+      'ALTER DATABASE [PROTHEUS12] SET AUTO_UPDATE_STATISTICS ON, AUTO_CREATE_STATISTICS ON;',
+    );
+    // senha/segredo NUNCA em argv (SÓ via env SQLCMDUSER/SQLCMDPASSWORD)
+    for (const call of sqlcmdCalls) {
+      expect(call.argv.join(' ')).not.toContain('S3cr3t!');
+      expect(call.argv).not.toContain('-E');
+      const env = (call.options.env ?? {}) as Record<string, string | undefined>;
+      expect(env.SQLCMDUSER).toBe('sa');
+      expect(env.SQLCMDPASSWORD).toBe('S3cr3t!');
+    }
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'operator1',
+        action: 'Estatísticas SQL Server',
+        target: 'BANCO:PROTHEUS12',
+        result: 'success',
+      }),
+    );
+
+    // Sem usuário/senha → autenticação Windows confiável (-E), sem env de credencial.
+    mockedExecFile.mockClear();
+    await service.runMssqlStats({ database: 'PROTHEUS12' });
+    const winAuth = execCallsOf('sqlcmd');
+    expect(winAuth.length).toBe(1);
+    expect(winAuth[0].argv).toContain('-E');
+    expect(winAuth[0].argv).not.toContain('S3cr3t!');
+    const envNoUser = (winAuth[0].options.env ?? {}) as Record<string, string | undefined>;
+    expect(envNoUser.SQLCMDUSER).toBeUndefined();
+    expect(envNoUser.SQLCMDPASSWORD).toBeUndefined();
+  });
+
+  it('runMssqlReindex: REBUILD nos >30% com fallback REORGANIZE, remaining e auditoria', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_MSSQL]\r\nTYPE=MSSQL\r\nSERVER=SQLSRV\r\nDATABASE=PROTHEUS12\r\n',
+    );
+    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file, argv) => {
+      if (file === 'where') return 'sqlcmd\r\n';
+      if (file === 'sqlcmd') {
+        const q = argAfter(argv, '-Q');
+        if (q.includes('SELECT TOP 20')) return 'dbo|SC7|45.2\r\ndbo|SA1|31.0\r\n';
+        if (q.includes('SELECT COUNT(*)')) return '5\r\n';
+        if (q.includes('REBUILD;')) throw new Error('rebuild indisponível (online pending)');
+        return ''; // REORGANIZE e demais
+      }
+      return '';
+    });
+
+    const result = await service.runMssqlReindex({ database: 'PROTHEUS12' }, 'operator1');
+
+    expect(result.ok).toBe(true);
+    const detail = result.detail as {
+      processed: Array<{ table: string; fragPct: number; acao: string }>;
+      failed: unknown[];
+      remaining: number;
+    };
+    expect(detail.processed).toEqual([
+      { table: 'dbo.SC7', fragPct: 45.2, acao: 'reorganize' },
+      { table: 'dbo.SA1', fragPct: 31, acao: 'reorganize' },
+    ]);
+    expect(detail.failed).toHaveLength(0);
+    expect(detail.remaining).toBe(3); // 5 tabelas no total, 2 nesta rodada
+    const queries = execCallsOf('sqlcmd').map((c) => argAfter(c.argv, '-Q'));
+    expect(queries).toContain('ALTER INDEX ALL ON [dbo].[SC7] REBUILD;');
+    expect(queries).toContain('ALTER INDEX ALL ON [dbo].[SC7] REORGANIZE;');
+    expect(queries).toContain('ALTER INDEX ALL ON [dbo].[SA1] REORGANIZE;');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Rebuild de índices SQL Server',
+        target: 'BANCO:PROTHEUS12',
+        result: 'success',
+      }),
+    );
+  });
+
+  it('runOracleAnalyze: script dbms_stats verbatim (sem senha no arquivo), conecta user/senha@tns e audita', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_ORACLE]\r\nTYPE=ORACLE\r\nSERVER=ORASRV\r\nDATABASE=ORCL\r\n',
+    );
+    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    let scriptContent = '';
+    installExec((file, argv) => {
+      if (file === 'where') return 'C:\\oracle\\sqlplus.exe\r\n';
+      if (file === 'sqlplus') {
+        const scriptPath = String(argv[argv.length - 1] ?? '').replace(/^@/, '');
+        scriptContent = readFileSync(scriptPath, 'utf-8');
+        return '';
+      }
+      return '';
+    });
+
+    const result = await service.runOracleAnalyze(
+      { schema: 'PROTHEUS', user: 'sysdba1', password: '0raS3cr3t', tns: 'ORCL' },
+      'operator2',
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.schema).toBe('PROTHEUS');
+    // script verbatim do artigo TOTVS (seção 3)
+    expect(scriptContent).toContain('WHENEVER SQLERROR EXIT SQL.SQLCODE');
+    expect(scriptContent).toContain('exec sys.dbms_stats.gather_dictionary_stats');
+    expect(scriptContent).toContain(
+      "exec sys.dbms_stats.gather_schema_stats('PROTHEUS', CASCADE=>TRUE, METHOD_OPT=>'FOR ALL INDEXED COLUMNS')",
+    );
+    expect(scriptContent).toContain('EXIT');
+    // a senha nunca é gravada no script — só na string de conexão do sqlplus
+    expect(scriptContent).not.toContain('0raS3cr3t');
+    const sqlplusCalls = execCallsOf('sqlplus');
+    expect(sqlplusCalls).toHaveLength(1);
+    expect(sqlplusCalls[0].argv[2]).toBe('sysdba1/0raS3cr3t@ORCL');
+    expect(sqlplusCalls[0].argv[0]).toBe('-L');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'operator2',
+        action: 'Estatísticas Oracle (dbms_stats)',
+        target: 'BANCO:PROTHEUS',
+        result: 'success',
+      }),
+    );
+    // script temporário apagado ao final
+    expect(existsSync(String(sqlplusCalls[0].argv[3] ?? '').replace(/^@/, ''))).toBe(false);
+  });
+
+  it('runOracleAnalyze: erro ORA- rejeita com BadRequest (tail do erro) e audita failure', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[DBACCESS_ORACLE]\r\nTYPE=ORACLE\r\nSERVER=ORASRV\r\n',
+    );
+    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file) => {
+      if (file === 'sqlplus') return 'ORA-01017: invalid username/password; logon denied\r\n';
+      return '';
+    });
+
+    await expect(
+      service.runOracleAnalyze({ schema: 'PROTHEUS', user: 'u', password: 'p' }),
+    ).rejects.toThrow(/ORA-01017/);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Estatísticas Oracle (dbms_stats)',
+        result: 'failure',
+      }),
+    );
+  });
+
+  it('runPgVacuum: VACUUM (ANALYZE) exato, senha SÓ via env PGPASSWORD (nunca em argv), auditoria', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[PPOSTGRES]\r\nSERVER=PGSRV\r\nPORT=5432\r\nDATABASE=protheus12\r\n',
+    );
+    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    installExec((file, argv) => {
+      if (file === 'where') return 'C:\\psql.exe\r\n';
+      if (argv.join(' ').includes('SHOW server_version_num')) return '160003\r\n';
+      return '';
+    });
+
+    const result = await service.runPgVacuum(
+      { database: 'protheus12', user: 'postgres', password: 'pgS3cr3t!', reindex: true },
+      'operator3',
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.database).toBe('protheus12');
+    expect(result.detail.reindex).toBe(true);
+    const psqlCalls = execCallsOf('psql');
+    expect(psqlCalls.length).toBeGreaterThanOrEqual(3); // probe de versão + vacuum + reindex
+    // senha NUNCA em argv — apenas via env PGPASSWORD
+    for (const call of psqlCalls) {
+      expect(call.argv.join(' ')).not.toContain('pgS3cr3t!');
+      const env = (call.options.env ?? {}) as Record<string, string | undefined>;
+      expect(env.PGPASSWORD).toBe('pgS3cr3t!');
+    }
+    const vacuumCall = psqlCalls.find((c) => argAfter(c.argv, '-c') === 'VACUUM (ANALYZE);');
+    expect(vacuumCall).toBeDefined();
+    expect(vacuumCall?.argv).toEqual([
+      '-h', 'PGSRV',
+      '-p', '5432',
+      '-U', 'postgres',
+      '-d', 'protheus12',
+      '-v', 'ON_ERROR_STOP=1',
+      '-c', 'VACUUM (ANALYZE);',
+    ]);
+    const reindexCall = psqlCalls.find(
+      (c) => argAfter(c.argv, '-c') === 'REINDEX DATABASE "protheus12";',
+    );
+    expect(reindexCall).toBeDefined();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'operator3',
+        action: 'VACUUM PostgreSQL',
+        target: 'BANCO:protheus12',
+        result: 'success',
+      }),
+    );
+  });
+
+  it('validação de identificadores rejeita injeção ("x; DROP TABLE") e aceita nomes suportados', () => {
+    expect(() => validateMssqlIdentifier('x; DROP TABLE', 'database')).toThrow(
+      /caracteres não suportados/,
+    );
+    expect(() => validateMssqlIdentifier('  ', 'database')).toThrow(/Informe "database"/);
+    expect(validateMssqlIdentifier('PROTHEUS_12', 'database')).toBe('PROTHEUS_12');
+    expect(() => validateOracleSchema('x; DROP TABLE')).toThrow(/caracteres não suportados/);
+    expect(validateOracleSchema('PROD$12')).toBe('PROD$12');
+    expect(() => validatePgDatabaseName('x; DROP TABLE')).toThrow(/caracteres não suportados/);
+    expect(validatePgDatabaseName('protheus-12')).toBe('protheus-12');
+    // identificador SQL Server com ] escapado (injeção por colchete impossível)
+    expect(bracketQuoteIdent('a]b')).toBe('[a]]b]');
+  });
+
+  it('dbErrorTail redact a senha e corta o tail em 500 chars', () => {
+    const tail = dbErrorTail(
+      { stderr: 'FATAL: password authentication failed for user "postgres" (tentativa: S3cr3t!)' },
+      'S3cr3t!',
+    );
+    expect(tail).toContain('***');
+    expect(tail).not.toContain('S3cr3t!');
+    const big = dbErrorTail({ message: 'x'.repeat(600) });
+    expect(big.length).toBe(501); // '…' + 500
+    expect(big.startsWith('…')).toBe(true);
+  });
+
+  it('ação de SGBD diferente do detectado rejeita com BadRequest PT-BR sem executar nada', async () => {
+    const dbaIni = writeDbaccessIni(
+      '[PPOSTGRES]\r\nSERVER=PGSRV\r\nPORT=5432\r\nDATABASE=protheus12\r\n',
+    );
+    const { service } = makeService({ settings: { lastDbaPath: dbaIni } });
+
+    await expect(service.runMssqlStats({ database: 'PROTHEUS12' })).rejects.toThrow(
+      /SGBD detectado é PostgreSQL, não SQL Server/,
+    );
+    expect(mockedExecFile).not.toHaveBeenCalled();
+  });
+
+  it('ação sem SGBD detectado rejeita orientando configurar o DBAccess no PACA', async () => {
+    const { service } = makeService({ envs: [] });
+
+    await expect(service.runPgVacuum({ database: 'protheus12', user: 'u', password: 'p' })).rejects.toThrow(
+      /SGBD não detectado/,
+    );
+  });
 });

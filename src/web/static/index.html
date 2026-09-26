@@ -1565,6 +1565,27 @@
           <p class="field-hint">Consumo crescente contínuo pode indicar vazamento — compare com DebugThreadUsedMemory para identificar o programa.</p>
         </div>
 
+        <div class="config-section" id="utils-db-card">
+          <h3>Banco de dados <span class="h3-note">— estatísticas, fragmentação e VACUUM (seção 3 do artigo TOTVS)</span></h3>
+          <p class="field-hint">Detecta o SGBD do Protheus pelo <code style="font-family:var(--font-mono);">dbaccess.ini</code> (ou seção [DBACCESS]/[ORACLE] do appserver.ini) e consulta versão, fragmentação de índices e idade das estatísticas — os pontos de manutenção do artigo de lentidão.</p>
+          <div class="form-row">
+            <button id="utils-db-refresh" class="ghost">Verificar agora</button>
+            <span id="utils-db-status" class="exec-updated" aria-live="polite"></span>
+            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/DBAccess+-+Banco+de+dados" target="_blank" rel="noopener">DBAccess (TDN)</a>
+            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/Protheus+-+Banco+de+dados+homologados" target="_blank" rel="noopener">Bancos homologados (TDN)</a>
+          </div>
+          <div id="utils-db-meta" class="utils-summary hidden" aria-live="polite"></div>
+          <div id="utils-db-list" aria-live="polite"></div>
+          <div class="form-row" id="utils-db-creds-row" style="flex-wrap:wrap;gap:8px;">
+            <input id="utils-db-name" type="text" autocomplete="off" spellcheck="false" placeholder="base" aria-label="Nome da base ou schema" style="min-width:170px;" />
+            <input id="utils-db-user" type="text" autocomplete="off" spellcheck="false" placeholder="usuário" aria-label="Usuário do banco" style="min-width:130px;" />
+            <input id="utils-db-password" type="password" autocomplete="new-password" placeholder="senha" aria-label="Senha do banco" style="min-width:130px;" />
+          </div>
+          <p class="field-hint" id="utils-db-creds-note">Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação.</p>
+          <div class="form-row" id="utils-db-actions"></div>
+          <div id="utils-db-result" class="hidden" aria-live="polite"></div>
+        </div>
+
         <div class="config-section" id="utils-cleanup-card">
           <h3>Limpeza da pasta system <span class="h3-note">— arquivos temporários sc* e *.tmp (item 2.10)</span></h3>
           <p class="field-hint">Lista os arquivos temporários no topo da pasta <code style="font-family:var(--font-mono);">system</code> do ambiente: <code style="font-family:var(--font-mono);">*.tmp</code>, <code style="font-family:var(--font-mono);">sc*.log</code>, <code style="font-family:var(--font-mono);">sc*.dtc</code>, <code style="font-family:var(--font-mono);">sc*.cdx</code> e <code style="font-family:var(--font-mono);">sc*</code> sem extensão. Acima de 6000 arquivos, a TOTVS recomenda limpeza.</p>
@@ -8873,7 +8894,9 @@
          POST /api/utils/ini-toggles/*       — ixblog | debug-memory | nettest (operator)
          GET  /api/utils/latency/history     — ?minutes=60 (viewer)
          GET  /api/utils/memory/history      — ?minutes=60 (viewer)
-         POST /api/utils/sample-now          — amostra imediata (operator) */
+         POST /api/utils/sample-now          — amostra imediata (operator)
+         GET  /api/utils/db/status           — SGBD + status do banco (viewer)
+         POST /api/utils/db/mssql-stats|mssql-reindex|oracle-analyze|pg-vacuum (operator) */
       const UTILS_TOTVS_DOCS = 'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
       const UTILS_STATUS_LABEL = { ok: 'ok', warn: 'atenção', critical: 'crítico' };
       const UTILS_STATUS_PILL = { ok: 'ok', warn: 'warn', critical: 'bad' };
@@ -9466,6 +9489,285 @@
         }
       }
 
+      /* ---------- Banco de dados (Fase 4) ----------
+         Endpoints (src/web/utils.controller.ts):
+         GET  /api/utils/db/status         — SGBD detectado + itens de status (viewer)
+         POST /api/utils/db/mssql-stats    — { database, user?, password?, setAuto } (operator)
+         POST /api/utils/db/mssql-reindex  — { database, user?, password? } (operator)
+         POST /api/utils/db/oracle-analyze — { schema, user, password, tns? } (operator)
+         POST /api/utils/db/pg-vacuum      — { database, user, password, reindex? } (operator)
+         Credenciais: write-only — nunca salvas, nunca logadas. */
+      const UTILS_DB_LABEL = { mssql: 'SQL Server', oracle: 'Oracle', postgres: 'PostgreSQL' };
+      const UTILS_DB_TDN_DOCS = 'https://tdn.totvs.com/display/tec/DBAccess+-+Banco+de+dados';
+      const UTILS_DB_HOMOLOGADOS_DOCS = 'https://tdn.totvs.com/display/tec/Protheus+-+Banco+de+dados+homologados';
+      let utilsDbData = null;
+
+      function utilsDbInputValue(id) {
+        const el = $(id);
+        return el ? String(el.value || '') : '';
+      }
+
+      /** Query string write-only de credenciais p/ GET status (padrão do pgclone). */
+      function utilsDbCredsQuery() {
+        const params = new URLSearchParams();
+        const user = utilsDbInputValue('utils-db-user').trim();
+        const pass = utilsDbInputValue('utils-db-password');
+        if (user) params.set('user', user);
+        if (pass) params.set('password', pass);
+        const q = params.toString();
+        return q ? '?' + q : '';
+      }
+
+      async function loadUtilsDbStatus() {
+        const statusEl = $('utils-db-status');
+        const btn = $('utils-db-refresh');
+        if (btn) btn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Consultando o banco…';
+        try {
+          const res = await fetch('/api/utils/db/status' + utilsDbCredsQuery());
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          utilsDbData = data;
+          renderUtilsDb();
+          if (statusEl) statusEl.textContent = 'Verificado às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          utilsDbData = null;
+          renderUtilsDb();
+          if (statusEl) statusEl.textContent = '';
+          setStatus('Falha ao consultar o banco: ' + msg, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      function renderUtilsDb() {
+        const metaEl = $('utils-db-meta');
+        const listEl = $('utils-db-list');
+        const actionsEl = $('utils-db-actions');
+        const credsRow = $('utils-db-creds-row');
+        const noteEl = $('utils-db-creds-note');
+        const nameEl = $('utils-db-name');
+        const resultEl = $('utils-db-result');
+        if (!metaEl || !listEl || !actionsEl) return;
+        const data = utilsDbData;
+        if (resultEl) resultEl.classList.add('hidden');
+        if (!data) {
+          // Erro de carga: card volta ao convite à ação, sem conteúdo velho.
+          if (metaEl) metaEl.classList.add('hidden');
+          if (credsRow) credsRow.hidden = true;
+          if (noteEl) noteEl.hidden = true;
+          actionsEl.innerHTML = '';
+          listEl.innerHTML = '<div class="empty">Não foi possível consultar o banco — clique em "Verificar agora" para tentar novamente.</div>';
+          return;
+        }
+        const db = data.db;
+        const tool = data.tool || { available: false, name: null, hint: null };
+        if (!db) {
+          // Sem SGBD: card informativo, sem form e sem ações.
+          if (metaEl) metaEl.classList.add('hidden');
+          if (credsRow) credsRow.hidden = true;
+          if (noteEl) noteEl.hidden = true;
+          actionsEl.innerHTML = '';
+          listEl.innerHTML = (data.items || []).map(utilsDbItemHtml).join('');
+          return;
+        }
+        const label = UTILS_DB_LABEL[db.type] || db.type;
+        const mono = 'font-family:var(--font-mono);font-size:11.5px;color:var(--muted);';
+        if (metaEl) {
+          metaEl.classList.remove('hidden');
+          metaEl.innerHTML =
+            '<span class="pill neutral">' + escapeHtml(label) + '</span>' +
+            '<span class="pill ' + (tool.available ? 'ok' : 'bad') + '">' + (tool.available ? 'ferramenta disponível' : 'sem ferramenta') + '</span>' +
+            '<span style="' + mono + 'word-break:break-all;">' + escapeHtml(db.host + ':' + db.port) +
+              (db.name ? ' · base "' + escapeHtml(db.name) + '"' : '') + '</span>';
+        }
+        if (credsRow) credsRow.hidden = !tool.available;
+        if (noteEl) {
+          noteEl.hidden = !tool.available;
+          noteEl.textContent = db.type === 'mssql'
+            ? 'Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação. No SQL Server, deixe usuário/senha em branco para usar a autenticação Windows do serviço.'
+            : 'Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação.';
+        }
+        if (nameEl) {
+          if (db.type === 'oracle') nameEl.placeholder = 'schema (owner)';
+          else if (db.type === 'postgres') nameEl.placeholder = 'banco (ex.: protheus12)';
+          else nameEl.placeholder = 'banco (ex.: PROTHEUS12)';
+          if (!utilsDbInputValue('utils-db-name').trim() && db.name) nameEl.value = db.name;
+        }
+        listEl.innerHTML = (data.items || []).map(utilsDbItemHtml).join('');
+        actionsEl.innerHTML = utilsDbActionsHtml(db, tool);
+      }
+
+      function utilsDbItemHtml(item) {
+        const cls = item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : 'critical';
+        const pill = UTILS_STATUS_PILL[cls] || 'neutral';
+        return '<div class="utils-item ' + cls + '">' +
+          '<div class="utils-item-main">' +
+            '<div class="utils-item-title">' + escapeHtml(item.title || '') + '<span class="pill ' + pill + '">' + escapeHtml(UTILS_STATUS_LABEL[cls] || cls) + '</span></div>' +
+            '<div class="utils-item-detail">' + escapeHtml(item.detail || '') + '</div>' +
+          '</div>' +
+          '<div class="utils-item-actions"><a class="utils-doc-link" href="' + escapeHtml(item.docsUrl || UTILS_DB_TDN_DOCS) + '" target="_blank" rel="noopener">Documentação TOTVS</a></div>' +
+        '</div>';
+      }
+
+      function utilsDbActionsHtml(db, tool) {
+        if (!db || !tool || !tool.available) return '';
+        if (db.type === 'mssql') {
+          return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);">' +
+              '<input type="checkbox" id="utils-db-mssql-autostats" /> ligar AUTO_UPDATE/AUTO_CREATE_STATISTICS</label>' +
+            '<button class="small ghost" data-require="operate" data-db-action="mssql-stats">Atualizar estatísticas</button>' +
+            '<button class="small danger-ghost" data-require="operate" data-db-action="mssql-reindex">Reconstruir índices (30%+)</button>';
+        }
+        if (db.type === 'oracle') {
+          return '<button class="small danger-ghost" data-require="operate" data-db-action="oracle-analyze">Atualizar estatísticas (dbms_stats)</button>';
+        }
+        return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);">' +
+            '<input type="checkbox" id="utils-db-pg-reindex" /> executar REINDEX DATABASE depois</label>' +
+          '<button class="small danger-ghost" data-require="operate" data-db-action="pg-vacuum">VACUUM (ANALYZE)</button>';
+      }
+
+      /** Config de cada ação: rota, payload, modal (repete banco/operação/efeito) e resumo. */
+      function utilsDbActionConfig(kind, db, name, user, pass, opts) {
+        const onde = UTILS_DB_LABEL[db.type] + ' ' + db.host + ':' + db.port;
+        const efeito = 'Efeito: pode travar leituras por instantes — execute fora de horário de pico.';
+        const at = onde + (db.name ? ', base "' + db.name + '"' : '');
+        if (kind === 'mssql-stats') {
+          const setAuto = opts.setAuto === true;
+          return {
+            route: '/api/utils/db/mssql-stats',
+            payload: { database: name, user: user || undefined, password: pass || undefined, setAuto },
+            missing: !name ? 'Informe o nome do banco antes de atualizar as estatísticas.' : '',
+            title: 'Atualizar estatísticas do SQL Server',
+            body: 'Será executado EXEC sp_updatestats no banco "' + name + '" (' + at + ') — recalcula as estatísticas de todas as tabelas para o otimizador de consultas.' +
+              (setAuto ? ' Será executado também ALTER DATABASE para ligar AUTO_UPDATE_STATISTICS e AUTO_CREATE_STATISTICS.' : ''),
+            detail: efeito,
+            variant: 'warn',
+            okLabel: 'Atualizar estatísticas',
+          };
+        }
+        if (kind === 'mssql-reindex') {
+          return {
+            route: '/api/utils/db/mssql-reindex',
+            payload: { database: name, user: user || undefined, password: pass || undefined },
+            missing: !name ? 'Informe o nome do banco antes de reconstruir os índices.' : '',
+            title: 'Reconstruir índices do SQL Server',
+            body: 'Serão reconstruídos (ALTER INDEX … REBUILD, com fallback REORGANIZE) os índices com fragmentação acima de 30% do banco "' + name + '" (' + at + ') — no máximo 20 tabelas por execução; as demais ficam para próximas rodadas.',
+            detail: efeito + ' O REBUILD bloqueia a tabela durante a operação.',
+            variant: 'error',
+            okLabel: 'Reconstruir índices',
+          };
+        }
+        if (kind === 'oracle-analyze') {
+          return {
+            route: '/api/utils/db/oracle-analyze',
+            payload: { schema: name, user, password: pass, tns: db.name || '' },
+            missing: !name ? 'Informe o schema (owner) antes de atualizar as estatísticas.' : (!user || !pass ? 'Informe usuário e senha do Oracle no card antes de atualizar as estatísticas.' : ''),
+            title: 'Atualizar estatísticas Oracle (dbms_stats)',
+            body: 'Será executado dbms_stats.gather_dictionary_stats e gather_schema_stats no schema "' + name + '" (' + at + '), com CASCADE=>TRUE e METHOD_OPT para colunas indexadas.',
+            detail: efeito,
+            variant: 'warn',
+            okLabel: 'Atualizar estatísticas',
+          };
+        }
+        const reindex = opts.reindex === true;
+        return {
+          route: '/api/utils/db/pg-vacuum',
+          payload: { database: name, user, password: pass, reindex },
+          missing: !name ? 'Informe o nome do banco antes do VACUUM.' : (!user || !pass ? 'Informe usuário e senha do PostgreSQL no card antes do VACUUM.' : ''),
+          title: 'VACUUM (ANALYZE) PostgreSQL',
+          body: 'Será executado VACUUM (ANALYZE) no banco "' + name + '" (' + at + ') — recupera tuplas mortas e atualiza as estatísticas de todas as tabelas.' +
+            (reindex ? ' Será executado também REINDEX DATABASE após o VACUUM.' : ''),
+          detail: efeito,
+          variant: 'warn',
+          okLabel: 'Executar VACUUM',
+        };
+      }
+
+      async function utilsDbRunAction(kind) {
+        const data = utilsDbData;
+        const resultEl = $('utils-db-result');
+        if (!data || !data.db) return;
+        const db = data.db;
+        const name = utilsDbInputValue('utils-db-name').trim();
+        const user = utilsDbInputValue('utils-db-user').trim();
+        const pass = utilsDbInputValue('utils-db-password');
+        const opts = {
+          setAuto: Boolean($('utils-db-mssql-autostats') && $('utils-db-mssql-autostats').checked),
+          reindex: Boolean($('utils-db-pg-reindex') && $('utils-db-pg-reindex').checked),
+        };
+        const cfg = utilsDbActionConfig(kind, db, name, user, pass, opts);
+        if (cfg.missing) {
+          setStatus(cfg.missing, 'warn');
+          return;
+        }
+        const okToGo = await confirmAction({
+          title: cfg.title,
+          body: cfg.body,
+          detail: cfg.detail,
+          variant: cfg.variant,
+          okLabel: cfg.okLabel,
+        });
+        if (!okToGo) return;
+        const buttons = document.querySelectorAll('#utils-db-actions button[data-db-action]');
+        buttons.forEach(function (b) { b.disabled = true; });
+        if (resultEl) { resultEl.classList.remove('hidden'); resultEl.innerHTML = '<span style="color:var(--muted);font-size:12.5px;">Executando ' + escapeHtml(cfg.title.toLowerCase()) + '…</span>'; }
+        try {
+          const res = await fetch(cfg.route, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg.payload),
+          });
+          const out = await res.json().catch(() => null);
+          if (!res.ok || !out) {
+            throw new Error((out && (out.message || out.error)) || ('HTTP ' + res.status));
+          }
+          if (resultEl) resultEl.innerHTML = utilsDbResultHtml(kind, out);
+          void loadUtilsDbStatus();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.classList.remove('hidden'); resultEl.innerHTML = '<span class="pill bad">falha</span> <span style="color:var(--critical);font-size:12.5px;">' + escapeHtml(msg) + '</span>'; }
+          setStatus(cfg.title + ' falhou: ' + msg, 'error');
+        } finally {
+          buttons.forEach(function (b) { b.disabled = false; });
+        }
+      }
+
+      /** Linha de resumo pós-ação (padrão do card de limpeza). */
+      function utilsDbResultHtml(kind, out) {
+        const secs = (((out.durationMs || 0) / 1000).toFixed(1)) + 's';
+        let line = '';
+        if (kind === 'mssql-stats') {
+          const n = (out.detail && out.detail.updatedStats) ?? null;
+          line = 'Estatísticas atualizadas no banco "' + (out.database || '') + '" (' + (n === null ? '?' : n) + ' objeto(s), ' + secs + ')' +
+            (out.detail && out.detail.setAuto ? ' — AUTO_UPDATE/AUTO_CREATE_STATISTICS ligados.' : '.');
+        } else if (kind === 'mssql-reindex') {
+          const processed = (out.detail && Array.isArray(out.detail.processed)) ? out.detail.processed : [];
+          const failed = (out.detail && Array.isArray(out.detail.failed)) ? out.detail.failed : [];
+          const remaining = (out.detail && out.detail.remaining) ?? 0;
+          line = 'Reconstruídos ' + processed.length + ' índice(s) em ' + (out.database || '') + (remaining > 0 ? ' — ' + remaining + ' tabela(s) restante(s) para próximas rodadas' : '') + ' (' + secs + ').';
+          const failHtml = failed.length
+            ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
+                failed.map(function (f){ return escapeHtml(f.table) + ': ' + escapeHtml(f.erro); }).join('<br>') + '</div>'
+            : '';
+          return '<div class="utils-summary" style="padding-top:0;">' +
+              '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
+              '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
+            '</div>' + failHtml;
+        } else if (kind === 'oracle-analyze') {
+          line = 'Estatísticas atualizadas no schema "' + (out.schema || '') + '" via dbms_stats (' + secs + ').';
+        } else {
+          line = 'VACUUM concluído no banco "' + (out.database || '') + '"' +
+            (out.detail && out.detail.reindex ? ' + REINDEX DATABASE' : '') + ' (' + secs + ').';
+        }
+        return '<div class="utils-summary" style="padding-top:0;">' +
+          '<span class="pill ok">resultado</span>' +
+          '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
+        '</div>';
+      }
+
       async function loadUtilsPage() {
         if (!envCache.length) {
           try {
@@ -9486,6 +9788,7 @@
         void loadUtilsIniToggles();
         void loadUtilsLatency();
         void loadUtilsMemory();
+        void loadUtilsDbStatus();
       }
 
       function utilsFillEnvSelect() {
@@ -9692,6 +9995,16 @@
       if (_utilsMemPeriod) _utilsMemPeriod.addEventListener('change', function(){ void loadUtilsMemory(); });
       const _utilsSampleNow = $('utils-sample-now');
       if (_utilsSampleNow) _utilsSampleNow.addEventListener('click', function(){ void utilsSampleNow(); });
+      const _utilsDbRefresh = $('utils-db-refresh');
+      if (_utilsDbRefresh) _utilsDbRefresh.addEventListener('click', function(){ void loadUtilsDbStatus(); });
+      const _utilsDbActions = $('utils-db-actions');
+      if (_utilsDbActions) {
+        _utilsDbActions.addEventListener('click', function(e){
+          const t = e.target && e.target.closest ? e.target.closest('button[data-db-action]') : null;
+          if (!t || !_utilsDbActions.contains(t) || t.disabled) return;
+          void utilsDbRunAction(t.getAttribute('data-db-action'));
+        });
+      }
       const _utilsPpBtn = $('utils-powerplan-btn');
       if (_utilsPpBtn) _utilsPpBtn.addEventListener('click', function(){ void utilsApplyPowerPlan(); });
       const _utilsIxBtn = $('utils-index-btn');

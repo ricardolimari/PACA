@@ -11,6 +11,7 @@ import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import {
   UtilsService,
+  type DbCreds,
   validateDriveLetter,
   validateWindowsPathInput,
 } from '../protheus/utils.service';
@@ -103,6 +104,107 @@ export class UtilsController {
   @Post('sample-now')
   async sampleNow() {
     return this.utils.sampleNow();
+  }
+
+  // ------------------------------------------------ banco de dados (Fase 4)
+
+  /**
+   * Status do banco do Protheus: SGBD detectado pelo ini + consultas
+   * somente-leitura (viewer). user/password opcionais na query — write-only,
+   * nunca persistidos (mesmo formato do pgclone para credenciais em GET).
+   */
+  @Get('db/status')
+  async dbStatus(
+    @Query('user') user?: string,
+    @Query('password') password?: string,
+  ) {
+    const creds: DbCreds = {};
+    if (typeof user === 'string' && user.trim()) creds.user = user.trim();
+    if (typeof password === 'string' && password) creds.password = password;
+    return this.utils.getDbStatus(creds);
+  }
+
+  /**
+   * SQL Server: `EXEC sp_updatestats` (+ opcional AUTO_UPDATE_STATISTICS/
+   * AUTO_CREATE_STATISTICS ON). user/password opcionais (vazio = Windows auth).
+   */
+  @Post('db/mssql-stats')
+  async mssqlStats(
+    @Body()
+    body: {
+      database?: string;
+      user?: string;
+      password?: string;
+      setAuto?: boolean;
+    },
+    @Req() req?: Request,
+  ) {
+    this.dbNameShape(body, 'database');
+    return this.utils.runMssqlStats(
+      { ...body, setAuto: body?.setAuto === true },
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /** SQL Server: REBUILD dos índices acima de 30% (fallback REORGANIZE). */
+  @Post('db/mssql-reindex')
+  async mssqlReindex(
+    @Body() body: { database?: string; user?: string; password?: string },
+    @Req() req?: Request,
+  ) {
+    this.dbNameShape(body, 'database');
+    return this.utils.runMssqlReindex(body ?? {}, actorFromRequest(req ?? {}));
+  }
+
+  /** Oracle: dbms_stats (gather_dictionary_stats + gather_schema_stats). */
+  @Post('db/oracle-analyze')
+  async oracleAnalyze(
+    @Body()
+    body: { schema?: string; user?: string; password?: string; tns?: string },
+    @Req() req?: Request,
+  ) {
+    this.dbNameShape(body, 'schema');
+    return this.utils.runOracleAnalyze(
+      body ?? {},
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /** PostgreSQL: `VACUUM (ANALYZE)` (+ opcional `REINDEX DATABASE`). */
+  @Post('db/pg-vacuum')
+  async pgVacuum(
+    @Body()
+    body: {
+      database?: string;
+      user?: string;
+      password?: string;
+      reindex?: boolean;
+    },
+    @Req() req?: Request,
+  ) {
+    this.dbNameShape(body, 'database');
+    return this.utils.runPgVacuum(
+      { ...body, reindex: body?.reindex === true },
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /**
+   * Shape do corpo de ação de banco: o campo de nome (database/schema) é uma
+   * string não-vazia. A validação de IDENTIFICADOR (injeção) fica no service —
+   * password é write-only e passa sem tocar (obrigatoriedade é do service,
+   * que conhece o SGBD).
+   */
+  private dbNameShape(
+    body: Record<string, unknown> | null | undefined,
+    field: 'database' | 'schema',
+  ): void {
+    const value = body?.[field];
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new BadRequestException(
+        `Informe "${field}" com um valor válido.`,
+      );
+    }
   }
 
   /** Período do histórico: default 60 min, limitado a [1, 1440]. */
