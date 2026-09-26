@@ -16,6 +16,7 @@ import { DictionaryController } from './dictionary.controller';
 import { MetricsController } from './metrics.controller';
 import { IniController } from './ini.controller';
 import { MaintenanceController } from './maintenance.controller';
+import { UtilsController } from './utils.controller';
 import { SvcLogsController } from './svc-logs.controller';
 import { DbcloneController } from './dbclone.controller';
 import { PgcloneController } from './pgclone.controller';
@@ -43,6 +44,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MetricsController,
     IniController,
     MaintenanceController,
+    UtilsController,
     SvcLogsController,
     DbcloneController,
     PgcloneController,

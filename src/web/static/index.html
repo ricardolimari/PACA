@@ -912,6 +912,37 @@
         .ini-batch-grid { flex-direction: column; align-items: stretch; }
         .ini-batch-grid .field input { width: 100%; }
       }
+      /* ============================================================
+         Utilitários — checkup TOTVS, limpeza da pasta system
+         ============================================================ */
+      .utils-item {
+        display: flex; gap: 10px; align-items: flex-start;
+        padding: 10px 12px; border: 1px solid var(--border);
+        border-left: 2px solid var(--muted); border-radius: var(--radius-sm);
+        background: var(--panel-2); margin-bottom: 6px;
+      }
+      .utils-item.ok { border-left-color: var(--ok); }
+      .utils-item.warn { border-left-color: var(--warn); }
+      .utils-item.critical { border-left-color: var(--critical); }
+      .utils-item-main { flex: 1 1 auto; min-width: 200px; }
+      .utils-item-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .utils-item-detail { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: 3px; word-break: break-word; }
+      .utils-item-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex-shrink: 0; }
+      .utils-doc-link { font-size: 12px; color: var(--accent); text-decoration: underline; white-space: nowrap; }
+      .utils-summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0 10px; font-size: 12.5px; }
+      table.utils-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+      .utils-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+      .utils-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      .utils-table td.utils-file { font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+      .utils-card-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--border); }
+      .utils-card-row:last-child { border-bottom: none; }
+      @media (max-width: 768px) {
+        .utils-item { flex-direction: column; }
+        .utils-item-actions { width: 100%; }
+        table.utils-table, table.utils-table tbody, table.utils-table tr, table.utils-table td { display: block; box-sizing: border-box; width: 100%; }
+        table.utils-table thead { display: none; }
+        .utils-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 10.5px; display: block; }
+      }
 </style>
   </head>
   <body>
@@ -980,11 +1011,15 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 6v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6"/><path d="M8 10h8M8 14h5"/></svg>
             Logs
           </button>
-          <button class="nav-item" data-page="dbclone">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-            Réplica de Base
-          </button>
-          <div class="nav-sep" aria-hidden="true"></div>
+           <button class="nav-item" data-page="dbclone">
+             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+             Réplica de Base
+           </button>
+           <button class="nav-item" data-page="utils">
+             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+             Utilitários
+           </button>
+           <div class="nav-sep" aria-hidden="true"></div>
          <button class="nav-item" data-page="audit">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
           Auditoria
@@ -1447,6 +1482,71 @@
           <h3>Saída do clone <span class="h3-note">— atualização em tempo real</span></h3>
           <pre id="dbclone-log" class="log deploy-log">(nenhum clone iniciado)</pre>
         </div>
+      </section>
+
+      <!-- ==================== Utilitários (recomendações TOTVS) ==================== -->
+      <section id="utils" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Utilitários</h2>
+            <p class="page-desc">Ferramentas de diagnóstico e melhoria de performance baseadas nas recomendações TOTVS para o Protheus 12.</p>
+          </div>
+        </div>
+
+        <div class="config-section">
+          <h3>Checkup de Performance <span class="h3-note">— pontos do artigo TOTVS "Lentidão no Protheus 12"</span></h3>
+          <div class="form-row">
+            <button id="utils-checkup-run" class="ghost" data-utils-checkup-run>Executar checkup</button>
+            <span id="utils-checkup-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="utils-checkup-empty" class="empty" aria-live="polite">
+            <div>O checkup verifica os pontos de performance recomendados pela TOTVS:</div>
+            <div style="margin-top:8px;text-align:left;display:inline-block;line-height:1.8;">
+              pasta <code style="font-family:var(--font-mono);">system</code> com excesso de arquivos temporários, plano de energia e indexação do disco,<br />
+              exclusões do antivírus, parâmetros de trace no License Server e no DBAccess,<br />
+              latência de conexão e divergência de binários entre serviços.
+            </div>
+            <div class="cta"><button class="small" data-utils-checkup-run>Executar checkup agora</button></div>
+          </div>
+          <div id="utils-checkup-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="display:none;"></div>
+          <div id="utils-checkup-summary" class="utils-summary hidden" aria-live="polite"></div>
+          <div id="utils-checkup-list" class="hidden"></div>
+        </div>
+
+        <div class="config-section" id="utils-cleanup-card">
+          <h3>Limpeza da pasta system <span class="h3-note">— arquivos temporários sc* e *.tmp (item 2.10)</span></h3>
+          <p class="field-hint">Lista os arquivos temporários no topo da pasta <code style="font-family:var(--font-mono);">system</code> do ambiente: <code style="font-family:var(--font-mono);">*.tmp</code>, <code style="font-family:var(--font-mono);">sc*.log</code>, <code style="font-family:var(--font-mono);">sc*.dtc</code>, <code style="font-family:var(--font-mono);">sc*.cdx</code> e <code style="font-family:var(--font-mono);">sc*</code> sem extensão. Acima de 6000 arquivos, a TOTVS recomenda limpeza.</p>
+          <div class="form-row">
+            <label class="path-label" for="utils-cleanup-env">Ambiente</label>
+            <select id="utils-cleanup-env" disabled title="Escanee ambientes primeiro"></select>
+            <button id="utils-cleanup-preview-btn" class="ghost">Analisar arquivos temporários</button>
+          </div>
+          <div id="utils-cleanup-result" class="empty" aria-live="polite">Escolha o ambiente e clique em "Analisar arquivos temporários".</div>
+        </div>
+
+        <div class="config-section">
+          <h3>Servidor Windows <span class="h3-note">— plano de energia, indexação e antivírus</span></h3>
+          <div class="utils-card-row">
+            <span class="pill neutral" style="flex-shrink:0;">Plano de energia</span>
+            <span id="utils-powerplan-state" style="flex:1;min-width:200px;color:var(--muted);font-size:12.5px;">Execute o checkup para ver o plano de energia atual do servidor.</span>
+            <button id="utils-powerplan-btn" class="ghost small" data-require="operate" hidden>Aplicar Alto Desempenho</button>
+          </div>
+          <div class="utils-card-row">
+            <span class="pill neutral" style="flex-shrink:0;">Indexação de disco</span>
+            <span id="utils-index-state" style="flex:1;min-width:200px;color:var(--muted);font-size:12.5px;">Execute o checkup para ver o estado da indexação.</span>
+            <select id="utils-index-drive" aria-label="Unidade para desabilitar a indexação" hidden></select>
+            <button id="utils-index-btn" class="ghost small" data-require="operate" hidden>Desabilitar indexação</button>
+          </div>
+          <div class="utils-card-row">
+            <span class="pill neutral" style="flex-shrink:0;">Exclusões do Defender</span>
+            <span id="utils-defender-state" style="flex:1;min-width:200px;color:var(--muted);font-size:12.5px;">Execute o checkup para ver as exclusões de antivírus dos caminhos do Protheus.</span>
+            <button id="utils-defender-btn" class="ghost small" data-require="operate" hidden>Adicionar exclusões faltantes</button>
+          </div>
+        </div>
+
+        <p class="field-hint">
+          Ver <a href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener" style="color:var(--accent);">recomendações TOTVS completas</a> — artigo "Lentidão no Protheus 12".
+        </p>
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -2148,7 +2248,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','ini','logs','dbclone','audit','config','users']);
+      const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','ini','logs','dbclone','utils','audit','config','users']);
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = 'exec';
         if (page === 'users' && !isAdmin()) page = 'exec';
@@ -2181,6 +2281,7 @@
         if (page === 'users') loadUsers();
         if (page === 'logs') { fillSvcLogsSelect(); }
         if (page === 'dbclone') { void loadDbClonePage(); }
+        if (page === 'utils') { void loadUtilsPage(); }
         if (page === 'ini') {
           try {
             const f = $('ini-folder');
@@ -8707,6 +8808,422 @@
       });
       $('audit-limit')?.addEventListener('change', () => { auditReadFilters(); auditState.offset = 0; void loadAudit(); });
       $('audit-export')?.addEventListener('click', () => { auditReadFilters(); auditExport(); });
+
+      /* ---------- Utilitários (checkup TOTVS + limpeza system + servidor) ----------
+         Endpoints (src/web/utils.controller.ts):
+         GET  /api/utils/checkup            — 12 verificações (viewer liberado)
+         GET  /api/utils/cleanup-preview     — ?env=<serviço> ou ?path=<RootPath>
+         POST /api/utils/system-cleanup      — { environmentId } | { rootPath } (operator)
+         POST /api/utils/power-plan          — { } (operator)
+         POST /api/utils/defender-exclusions — { paths: string[] } (operator)
+         POST /api/utils/disable-indexing    — { drive: "E" } (operator) */
+      const UTILS_TOTVS_DOCS = 'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
+      const UTILS_STATUS_LABEL = { ok: 'ok', warn: 'atenção', critical: 'crítico' };
+      const UTILS_STATUS_PILL = { ok: 'ok', warn: 'warn', critical: 'bad' };
+      const UTILS_FIX_LABEL = {
+        'high-performance': 'Aplicar Alto Desempenho',
+        'defender-exclusions': 'Adicionar exclusões faltantes',
+        'system-cleanup': 'Limpar pasta system',
+      };
+      let utilsCheckupData = null;
+      let utilsCleanupPreview = null;
+
+      function utilsCheckupError(msg) {
+        const el = $('utils-checkup-error');
+        if (!el) return;
+        if (!msg) { el.textContent = ''; el.classList.add('hidden'); el.style.display = 'none'; return; }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        el.style.display = '';
+      }
+
+      async function runUtilsCheckup() {
+        const btns = document.querySelectorAll('[data-utils-checkup-run]');
+        btns.forEach((b) => { b.disabled = true; });
+        const statusEl = $('utils-checkup-status');
+        if (statusEl) statusEl.textContent = 'Executando verificações…';
+        utilsCheckupError('');
+        try {
+          const res = await fetch('/api/utils/checkup');
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          utilsCheckupData = data;
+          renderUtilsCheckup();
+          if (statusEl) statusEl.textContent = 'Checkup concluído às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          utilsCheckupError('Erro ao executar o checkup: ' + msg);
+          if (statusEl) statusEl.textContent = '';
+        } finally {
+          btns.forEach((b) => { b.disabled = false; });
+          const mainBtn = $('utils-checkup-run');
+          if (mainBtn && utilsCheckupData) mainBtn.textContent = 'Executar novamente';
+        }
+      }
+
+      function renderUtilsCheckup() {
+        const data = utilsCheckupData;
+        const emptyEl = $('utils-checkup-empty');
+        const summaryEl = $('utils-checkup-summary');
+        const listEl = $('utils-checkup-list');
+        if (!data || !emptyEl || !summaryEl || !listEl) return;
+        const counts = { ok: 0, warn: 0, critical: 0 };
+        for (const item of data.results || []) {
+          if (item.status === 'ok') counts.ok++;
+          else if (item.status === 'warn') counts.warn++;
+          else counts.critical++;
+        }
+        emptyEl.classList.add('hidden');
+        summaryEl.classList.remove('hidden');
+        summaryEl.innerHTML =
+          '<span class="pill ok">' + counts.ok + ' ok</span>' +
+          '<span class="pill warn">' + counts.warn + ' atenção</span>' +
+          '<span class="pill bad">' + counts.critical + ' crítico(s)</span>' +
+          '<span style="color:var(--faint);font-size:11.5px;font-family:var(--font-mono);">' +
+            escapeHtml(data.hostname || '') + ' · ' + escapeHtml(new Date(data.generatedAt || Date.now()).toLocaleString('pt-BR')) +
+          '</span>';
+        listEl.classList.remove('hidden');
+        listEl.innerHTML = (data.results || []).map(utilsCheckupItemHtml).join('');
+        utilsApplyCheckupToWindowsCard(data);
+      }
+
+      function utilsCheckupItemHtml(item) {
+        const cls = item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : 'critical';
+        const pill = UTILS_STATUS_PILL[cls] || 'neutral';
+        let actions = '<a class="utils-doc-link" href="' + escapeHtml(item.docsUrl || UTILS_TOTVS_DOCS) + '" target="_blank" rel="noopener">Documentação TOTVS</a>';
+        if (item.fixAction) {
+          actions += '<button class="small ghost" data-require="operate" data-utils-fix="' + escapeHtml(item.fixAction) + '" data-utils-fix-id="' + escapeHtml(item.id || '') + '">' + escapeHtml(UTILS_FIX_LABEL[item.fixAction] || 'Corrigir') + '</button>';
+        }
+        return '<div class="utils-item ' + cls + '">' +
+          '<div class="utils-item-main">' +
+            '<div class="utils-item-title">' + escapeHtml(item.title || '') + '<span class="pill ' + pill + '">' + escapeHtml(UTILS_STATUS_LABEL[cls] || cls) + '</span></div>' +
+            '<div class="utils-item-detail">' + escapeHtml(item.detail || '') + '</div>' +
+          '</div>' +
+          '<div class="utils-item-actions">' + actions + '</div>' +
+        '</div>';
+      }
+
+      /** Preenche o card "Servidor Windows" a partir do resultado do checkup. */
+      function utilsApplyCheckupToWindowsCard(data) {
+        const byId = {};
+        for (const item of data.results || []) byId[item.id] = item;
+        const pp = byId['power-plan'];
+        const ppState = $('utils-powerplan-state');
+        const ppBtn = $('utils-powerplan-btn');
+        if (ppState) ppState.textContent = pp ? pp.detail : '—';
+        if (ppBtn) ppBtn.hidden = !(pp && pp.status !== 'ok' && pp.fixAction === 'high-performance');
+        const ix = byId['disk-indexing'];
+        const drives = (ix && ix.data && Array.isArray(ix.data.drives)) ? ix.data.drives : [];
+        const ixState = $('utils-index-state');
+        const ixDlg = $('utils-index-drive');
+        const ixBtn = $('utils-index-btn');
+        if (ixState) ixState.textContent = ix ? ix.detail : '—';
+        if (ixDlg) {
+          ixDlg.innerHTML = drives.length
+            ? drives.map(function(d){
+                const sel = ix && ix.data && ix.data.drive && (ix.data.drive + ':') === d ? ' selected' : '';
+                return '<option value="' + escapeHtml(d) + '"' + sel + '>' + escapeHtml(d) + '</option>';
+              }).join('')
+            : '<option value="">—</option>';
+          ixDlg.hidden = drives.length === 0;
+        }
+        if (ixBtn) ixBtn.hidden = drives.length === 0;
+        const df = byId['defender-exclusions'];
+        const dfMissing = (df && df.data && Array.isArray(df.data.missing)) ? df.data.missing : [];
+        const dfState = $('utils-defender-state');
+        const dfBtn = $('utils-defender-btn');
+        if (dfState) dfState.textContent = df ? df.detail : '—';
+        if (dfBtn) dfBtn.hidden = !(df && df.status === 'warn' && dfMissing.length > 0);
+      }
+
+      async function utilsFixAction(action, item) {
+        if (action === 'high-performance') return utilsApplyPowerPlan();
+        if (action === 'defender-exclusions') return utilsFixDefender(item);
+        if (action === 'system-cleanup') return utilsJumpToCleanup(item);
+      }
+
+      async function utilsApplyPowerPlan() {
+        const btn = $('utils-powerplan-btn');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/utils/power-plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          setStatus(data.already
+            ? 'Plano de energia já estava em Alto Desempenho — nada a fazer.'
+            : 'Plano de energia alterado para Alto Desempenho.', 'ok');
+          void runUtilsCheckup();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          setStatus('Falha ao aplicar o plano de energia: ' + msg, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      async function utilsFixDefender(item) {
+        const missing = (item && item.data && Array.isArray(item.data.missing)) ? item.data.missing : [];
+        if (!missing.length) {
+          setStatus('Nenhum caminho faltante para excluir — rode o checkup novamente.', 'warn');
+          return;
+        }
+        const okToGo = await confirmAction({
+          title: 'Adicionar exclusões no antivírus',
+          body: 'Serão adicionadas ' + missing.length + ' exclusão(ões) no Windows Defender para os caminhos do Protheus listados abaixo. O antivírus deixará de varrer esses caminhos em tempo real.',
+          detailHtml: '<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:11.5px;word-break:break-all;">' +
+            missing.map(function(p){ return '<li>' + escapeHtml(p) + '</li>'; }).join('') + '</ul>',
+          variant: 'warn',
+          okLabel: 'Adicionar exclusões',
+        });
+        if (!okToGo) return;
+        try {
+          const res = await fetch('/api/utils/defender-exclusions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: missing }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          setStatus('Exclusões adicionadas no Defender: ' + missing.length + ' caminho(s).', 'ok');
+          void runUtilsCheckup();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          setStatus('Falha ao adicionar exclusões: ' + msg, 'error');
+        }
+      }
+
+      /** Item do checkup "pasta system" aponta para o card de limpeza já pré-selecionado. */
+      function utilsJumpToCleanup(item) {
+        const card = $('utils-cleanup-card');
+        if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const rows = (item && item.data && Array.isArray(item.data.paths)) ? item.data.paths : [];
+        const over = rows.filter(function(r){ return r && r.exists && r.files > 6000; });
+        const target = (over[0] || rows[0] || {}).serviceName;
+        if (target) {
+          const sel = $('utils-cleanup-env');
+          if (sel) {
+            const has = Array.from(sel.options).some(function(o){ return o.value === target; });
+            if (has) sel.value = target;
+          }
+        }
+      }
+
+      async function loadUtilsPage() {
+        if (!envCache.length) {
+          try {
+            const res = await fetch('/api/settings');
+            const s = await res.json().catch(() => null);
+            const bin = s && s.lastBinPath;
+            if (bin) {
+              const scanRes = await fetch('/api/environments/scan?path=' + encodeURIComponent(bin));
+              const data = await scanRes.json().catch(() => null);
+              if (data && Array.isArray(data.environments) && data.environments.length) {
+                envGroups.bin = data.environments.map(function(e){ return { ...e, sourceLabel: GROUP_LABEL.bin }; });
+                try { renderEnvironments(); } catch {}
+              }
+            }
+          } catch { /* melhor esforço: seletor fica com os ambientes já conhecidos */ }
+        }
+        utilsFillEnvSelect();
+      }
+
+      function utilsFillEnvSelect() {
+        const sel = $('utils-cleanup-env');
+        if (!sel) return;
+        const prev = sel.value;
+        const list = envCache.filter(function(e){
+          return Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0;
+        });
+        sel.disabled = list.length === 0;
+        sel.innerHTML = list.length
+          ? '<option value="">— Selecione o ambiente —</option>' +
+            list.map(function(e){
+              return '<option value="' + escapeHtml(e.serviceName) + '">' + escapeHtml(serviceDisplay(e)) + '</option>';
+            }).join('')
+          : '<option value="">Nenhum ambiente escaneado</option>';
+        if (prev && list.some(function(e){ return e.serviceName === prev; })) sel.value = prev;
+      }
+
+      async function utilsPreviewCleanup() {
+        const sel = $('utils-cleanup-env');
+        const resultEl = $('utils-cleanup-result');
+        const svc = sel ? sel.value : '';
+        if (!svc) {
+          setStatus('Escolha o ambiente antes de analisar os arquivos temporários.', 'warn');
+          return;
+        }
+        utilsCleanupPreview = null;
+        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Analisando arquivos temporários…'; }
+        try {
+          const res = await fetch('/api/utils/cleanup-preview?env=' + encodeURIComponent(svc));
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          utilsCleanupPreview = { data, env: svc };
+          renderUtilsCleanupPreview();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+          setStatus('Falha ao analisar a pasta system: ' + msg, 'error');
+        }
+      }
+
+      function renderUtilsCleanupPreview() {
+        const resultEl = $('utils-cleanup-result');
+        const p = utilsCleanupPreview;
+        if (!resultEl || !p) return;
+        const d = p.data;
+        const files = Array.isArray(d.files) ? d.files : [];
+        if (!d.totalFiles) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Nenhum arquivo temporário encontrado na pasta system (' + (d.path || '—') + ') — nada a limpar.';
+          return;
+        }
+        const sizeLabel = fmtBytes(d.totalBytes || 0);
+        const capNote = d.totalFiles > files.length ? ' · mostrando os primeiros ' + files.length + ' de ' + d.totalFiles : '';
+        const rowsHtml = files.map(function(f){
+          return '<tr>' +
+            '<td class="utils-file" data-label="Arquivo">' + escapeHtml(f.name) + '</td>' +
+            '<td data-label="Tamanho">' + escapeHtml(String(f.size)) + ' bytes</td>' +
+            '<td data-label="Modificado">' + escapeHtml(new Date(f.mtime).toLocaleString('pt-BR')) + '</td>' +
+            '<td class="utils-file" data-label="Padrão">' + escapeHtml(f.pattern) + '</td>' +
+          '</tr>';
+        }).join('');
+        resultEl.className = '';
+        resultEl.innerHTML =
+          '<div class="utils-summary" style="padding-top:0;">' +
+            '<span class="pill warn">' + d.totalFiles + ' arquivo(s) temporário(s)</span>' +
+            '<span class="pill neutral">' + escapeHtml(sizeLabel) + ' recuperáveis</span>' +
+            '<span style="color:var(--faint);font-size:11.5px;font-family:var(--font-mono);word-break:break-all;">' + escapeHtml(d.path || '') + capNote + '</span>' +
+          '</div>' +
+          '<table class="utils-table"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Modificado</th><th>Padrão</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+          '<div class="form-row" style="margin-top:10px;">' +
+            '<button id="utils-cleanup-run" class="danger-ghost" data-require="operate">Excluir ' + d.totalFiles + ' arquivo(s) (' + escapeHtml(sizeLabel) + ')</button>' +
+          '</div>';
+        const runBtn = $('utils-cleanup-run');
+        if (runBtn) runBtn.addEventListener('click', () => void utilsRunCleanup());
+      }
+
+      async function utilsRunCleanup() {
+        const p = utilsCleanupPreview;
+        const resultEl = $('utils-cleanup-result');
+        if (!p) return;
+        const d = p.data;
+        const env = envCache.find(function(e){ return e.serviceName === p.env; }) || { serviceName: p.env, serviceDisplayName: undefined };
+        const envLabel = serviceDisplay(env);
+        const sizeLabel = fmtBytes(d.totalBytes || 0);
+        const okToGo = await confirmAction({
+          title: 'Excluir arquivos temporários da pasta system',
+          body: 'Serão excluídos ' + d.totalFiles + ' arquivo(s) temporário(s) (' + sizeLabel + ') da pasta system do ambiente ' + envLabel + '. Rotinas em uso podem recriá-los. Continuar?',
+          detail: 'Arquivos criados ou modificados nos últimos 15 minutos são preservados automaticamente (proteção de sessão em uso). Pasta: ' + (d.path || '—'),
+          variant: 'error',
+          okLabel: 'Excluir ' + d.totalFiles + ' arquivo(s)',
+        });
+        if (!okToGo) return;
+        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Excluindo arquivos temporários…'; }
+        try {
+          const res = await fetch('/api/utils/system-cleanup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: p.env }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          const failed = Array.isArray(data.failed) ? data.failed : [];
+          const skippedTxt = data.skipped ? ', ' + data.skipped + ' pulado(s) por estarem em uso (proteção 15 min)' : '';
+          const failedTxt = failed.length ? ', ' + failed.length + ' falha(s)' : '';
+          const line = 'Limpeza concluída: ' + (data.removed ?? 0) + ' arquivo(s) removido(s) (' + fmtBytes(data.bytes || 0) + ')' + skippedTxt + failedTxt + ' em ' + (((data.durationMs || 0) / 1000).toFixed(1)) + 's.';
+          const failedHtml = failed.length
+            ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
+                failed.map(function(f){ return escapeHtml(f.file) + ': ' + escapeHtml(f.error); }).join('<br>') + '</div>'
+            : '';
+          if (resultEl) {
+            resultEl.className = '';
+            resultEl.innerHTML =
+              '<div class="utils-summary" style="padding-top:0;">' +
+                '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
+                '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
+              '</div>' + failedHtml;
+          }
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+          setStatus('Falha na limpeza da pasta system: ' + msg, 'error');
+        }
+      }
+
+      async function utilsDisableIndexing() {
+        const sel = $('utils-index-drive');
+        const drive = sel ? String(sel.value || '').replace(':', '').trim() : '';
+        if (!drive) {
+          setStatus('Escolha a unidade antes de desabilitar a indexação.', 'warn');
+          return;
+        }
+        const okToGo = await confirmAction({
+          title: 'Desabilitar indexação de disco',
+          body: 'A indexação de arquivo do Windows será desabilitada no volume ' + drive + ': (onde ficam as pastas do Protheus). A busca de arquivos nesse volume fica mais lenta; o ganho de performance do Protheus compensa. Continuar?',
+          variant: 'warn',
+          okLabel: 'Desabilitar indexação',
+        });
+        if (!okToGo) return;
+        try {
+          const res = await fetch('/api/utils/disable-indexing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ drive }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          setStatus('Indexação desabilitada no volume ' + data.drive + ':.', 'ok');
+          void runUtilsCheckup();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          setStatus('Falha ao desabilitar a indexação: ' + msg, 'error');
+        }
+      }
+
+      document.querySelectorAll('[data-utils-checkup-run]').forEach(function(btn){
+        btn.addEventListener('click', function(){ void runUtilsCheckup(); });
+      });
+      const _utilsFixList = $('utils-checkup-list');
+      if (_utilsFixList) {
+        _utilsFixList.addEventListener('click', function(e){
+          const t = e.target && e.target.closest ? e.target.closest('[data-utils-fix]') : null;
+          if (!t || !_utilsFixList.contains(t)) return;
+          const action = t.getAttribute('data-utils-fix');
+          const id = t.getAttribute('data-utils-fix-id');
+          const item = (utilsCheckupData && Array.isArray(utilsCheckupData.results))
+            ? utilsCheckupData.results.find(function(r){ return r.id === id; })
+            : null;
+          void utilsFixAction(action, item);
+        });
+      }
+      const _utilsPreviewBtn = $('utils-cleanup-preview-btn');
+      if (_utilsPreviewBtn) _utilsPreviewBtn.addEventListener('click', function(){ void utilsPreviewCleanup(); });
+      const _utilsPpBtn = $('utils-powerplan-btn');
+      if (_utilsPpBtn) _utilsPpBtn.addEventListener('click', function(){ void utilsApplyPowerPlan(); });
+      const _utilsIxBtn = $('utils-index-btn');
+      if (_utilsIxBtn) _utilsIxBtn.addEventListener('click', function(){ void utilsDisableIndexing(); });
+      const _utilsDfBtn = $('utils-defender-btn');
+      if (_utilsDfBtn) {
+        _utilsDfBtn.addEventListener('click', function(){
+          const item = (utilsCheckupData && Array.isArray(utilsCheckupData.results))
+            ? utilsCheckupData.results.find(function(r){ return r.id === 'defender-exclusions'; })
+            : null;
+          void utilsFixDefender(item);
+        });
+      }
 
       void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
