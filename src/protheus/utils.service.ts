@@ -3,10 +3,20 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { hostname } from 'node:os';
 import { createConnection } from 'node:net';
-import { readdir, stat, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { IniFile } from './ini-file';
+import {
+  decodeIniBuffer,
+  dominantEol,
+  iniBackupsDir,
+  pruneIniBackups,
+  recordIniBackupIndex,
+  withIniLock,
+  writeIniAtomic,
+  type IniExpectedKey,
+} from './ini-io';
 import type { ProtheusEnvironment } from './protheus-environment';
 import { AuditLogService, SettingsRepository } from '../persistence';
 
@@ -18,6 +28,14 @@ export const TOTVS_DOCS_URL =
 /** Documentação do SCPing (utilitário de diagnóstico de conexão Smartclient). */
 export const SCPING_DOCS_URL =
   'https://tdn.totvs.com/display/public/PROT/SCPing';
+/** TDN — chave DebugThreadUsedMemory ([General], item 2.6 do artigo de lentidão). */
+export const DEBUG_MEMORY_DOCS_URL =
+  'https://tdn.totvs.com/display/tec/DebugThreadUsedMemory';
+/** TDN — SCPing / seção [NetTest] (item 2.4 do artigo de lentidão). */
+export const NETTEST_DOCS_URL = 'https://tdn.totvs.com/display/tec/SCPing';
+/** Aviso fixo do toggles [NetTest]: o alerta é por execução do Smartclient. */
+export const NETTEST_NOTE =
+  'O alerta aparece 1 vez por execução do Smartclient e grava totvssmartclient_nettest*.log na pasta temp da estação.';
 
 /** GUID oficial do plano de energia "Alto Desempenho" do Windows. */
 export const HIGH_PERFORMANCE_GUID =
@@ -106,6 +124,167 @@ export interface CleanupResult {
 
 interface CleanupFileInternal extends CleanupFile {
   mtimeMs: number;
+}
+
+// -------------------------------------------- toggles de diagnóstico .ini
+
+export interface IniToggleEnvironmentState {
+  name: string;
+  ixblog: boolean;
+}
+
+export interface IniToggleNetTestState {
+  enabled: boolean;
+  latencyWarning?: number;
+  pingInterval?: number;
+}
+
+export interface IniToggleServer {
+  serviceName: string;
+  iniPath: string;
+  environments: IniToggleEnvironmentState[];
+  debugThreadUsedMemory: boolean;
+  netTest: IniToggleNetTestState;
+  error?: string;
+}
+
+export interface TogglesReport {
+  ok: true;
+  generatedAt: string;
+  /** Mais de um appserver → recomendação de habilitar em todos (balanceamento). */
+  balanced: boolean;
+  servers: IniToggleServer[];
+}
+
+export interface IniToggleResult {
+  ok: true;
+  already?: boolean;
+  serviceName: string;
+  enabled: boolean;
+  /** true quando a chave só passa a valer após restart do appserver. */
+  restartRequired?: boolean;
+  restartMessage?: string;
+  environment?: string;
+  note?: string;
+  docUrl: string;
+}
+
+/** Operação cirúrgica de chave de .ini: grava, grava-só-se-ausente ou remove. */
+interface IniKeyOp {
+  key: string;
+  /** null remove a linha da chave. */
+  value: string | null;
+  /** true = só escreve quando a chave está ausente (não sobrescreve custom). */
+  onlyIfAbsent?: boolean;
+}
+
+interface SurgicalIniResult {
+  sectionFound: boolean;
+  changed: boolean;
+  content: string;
+  expected: IniExpectedKey[];
+}
+
+const INI_SECTION_HEADER_RE = /^\s*\[(.+)\]\s*$/;
+const INI_KEY_LINE_RE = /^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$/;
+
+/**
+ * Reescrita cirúrgica de chaves numa seção de `.ini` (mesmo estilo de
+ * `rewriteIniValue` do rpo-deploy): só toca as linhas das chaves alvo,
+ * preservando o restante do arquivo linha a linha e o EOL dominante.
+ * `value: null` remove a linha; `onlyIfAbsent` não sobrescreve custom.
+ */
+export function surgicalSetKeys(
+  content: string,
+  sectionName: string,
+  ops: IniKeyOp[],
+  createSection: boolean,
+): SurgicalIniResult {
+  const eol = dominantEol(content);
+  const lines = content.split(/\r?\n/);
+  const target = sectionName.trim().toLowerCase();
+  const expected: IniExpectedKey[] = [];
+  let headerIdx = -1;
+  let endIdx = lines.length;
+  let label = sectionName.trim();
+  for (let i = 0; i < lines.length; i++) {
+    const header = INI_SECTION_HEADER_RE.exec(lines[i]);
+    if (!header) continue;
+    if (headerIdx >= 0) {
+      endIdx = i;
+      break;
+    }
+    if (header[1].trim().toLowerCase() === target) {
+      headerIdx = i;
+      label = header[1].trim();
+    }
+  }
+  if (headerIdx < 0) {
+    const adds = ops.filter((op) => op.value !== null);
+    if (!createSection || adds.length === 0) {
+      return { sectionFound: false, changed: false, content, expected };
+    }
+    const out = [...lines];
+    while (out.length > 0 && out[out.length - 1].trim() === '') out.pop();
+    out.push(`[${label}]`);
+    for (const op of adds) {
+      out.push(`${op.key}=${op.value ?? ''}`);
+      expected.push({ section: label, key: op.key, value: op.value ?? '' });
+    }
+    out.push('');
+    return { sectionFound: true, changed: true, content: out.join(eol), expected };
+  }
+  const pending = new Map(ops.map((op) => [op.key.toLowerCase(), op]));
+  const out: string[] = [];
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i > headerIdx && i < endIdx) {
+      const match = INI_KEY_LINE_RE.exec(line);
+      const op = match ? pending.get(match[2].toLowerCase()) : undefined;
+      if (match && op) {
+        pending.delete(match[2].toLowerCase());
+        if (op.value === null) {
+          changed = true;
+          continue; // linha removida
+        }
+        if (match[4].trim() !== op.value) {
+          if (op.onlyIfAbsent) {
+            out.push(line); // valor custom presente: preserva
+          } else {
+            changed = true;
+            out.push(`${match[1]}${match[2]}${match[3]}${op.value}`);
+            expected.push({ section: label, key: match[2], value: op.value });
+          }
+        } else {
+          out.push(line); // já está como o desejado
+        }
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  const inserts = [...pending.values()].filter((op) => op.value !== null);
+  if (inserts.length > 0) {
+    changed = true;
+    let pos = endIdx;
+    // Insere antes das linhas em branco no fim da seção (se houver).
+    while (pos - 1 > headerIdx && out[pos - 1].trim() === '') pos--;
+    out.splice(
+      pos,
+      0,
+      ...inserts.map((op) => `${op.key}=${op.value ?? ''}`),
+    );
+    for (const op of inserts) {
+      expected.push({ section: label, key: op.key, value: op.value ?? '' });
+    }
+  }
+  return {
+    sectionFound: true,
+    changed,
+    content: changed ? out.join(eol) : content,
+    expected,
+  };
 }
 
 /** Classifica um arquivo pelos padrões limpáveis (case-insensitive). */
@@ -1179,6 +1358,305 @@ export class UtilsService {
       `Indexação do volume ${letter}: desabilitada por "${actor}" (${before} → ${afterRaw}).`,
     );
     return { ok, drive: letter, before, after: afterRaw };
+  }
+
+  // ------------------------------------------- toggles de diagnóstico .ini
+
+  /**
+   * Estado atual dos toggles de diagnóstico nos .ini dos appservers
+   * descobertos: IXBLOG por ambiente (item 2.2), DebugThreadUsedMemory na
+   * [General] (item 2.6) e [NetTest]/SCPing (item 2.4). Falha individual de
+   * um appserver vira item com `error` — nunca rejeita o relatório todo.
+   */
+  async getIniToggles(): Promise<TogglesReport> {
+    const envs = await this.discoveredEnvironments();
+    const appservers = envs.filter((e) => e.kind === 'appserver');
+    const servers = await Promise.all(
+      appservers.map(async (env): Promise<IniToggleServer> => {
+        try {
+          const ini = await IniFile.read(env.iniPath);
+          const environments = env.rpoEnvironments.map<IniToggleEnvironmentState>(
+            (rpo) => ({
+              name: rpo.name,
+              ixblog:
+                (ini.get(rpo.name, 'IXBLOG') ?? '').trim().toUpperCase() ===
+                'NORUN',
+            }),
+          );
+          const latencyRaw = ini.get('NetTest', 'LatencyWarning');
+          const intervalRaw = ini.get('NetTest', 'PingInterval');
+          const latencyWarning = Number((latencyRaw ?? '').trim());
+          const pingInterval = Number((intervalRaw ?? '').trim());
+          return {
+            serviceName: env.serviceName,
+            iniPath: env.iniPath,
+            environments,
+            debugThreadUsedMemory: truthyIniFlag(
+              ini.get('General', 'DebugThreadUsedMemory'),
+            ),
+            netTest: {
+              enabled: truthyIniFlag(ini.get('NetTest', 'Enable')),
+              ...(latencyRaw !== undefined && Number.isFinite(latencyWarning)
+                ? { latencyWarning }
+                : {}),
+              ...(intervalRaw !== undefined && Number.isFinite(pingInterval)
+                ? { pingInterval }
+                : {}),
+            },
+          };
+        } catch (error) {
+          return {
+            serviceName: env.serviceName,
+            iniPath: env.iniPath,
+            environments: [],
+            debugThreadUsedMemory: false,
+            netTest: { enabled: false },
+            error: `não foi possível ler o .ini: ${errorMessage(error)}`,
+          };
+        }
+      }),
+    );
+    return {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      balanced: appservers.length > 1,
+      servers,
+    };
+  }
+
+  /**
+   * Item 2.2: `IXBLOG=NORUN` na seção do ambiente desliga pontos de entrada
+   * (rotinas customizadas) — modo diagnóstico para isolar lentidão de
+   * customização. Exige restart do appserver para valer (o operador decide).
+   */
+  async setIxblog(
+    serviceName: string,
+    environmentName: string,
+    enable: boolean,
+    actor = 'web-ui',
+  ): Promise<IniToggleResult> {
+    const env = await this.findDiscoveredService(serviceName);
+    const envSection = environmentName.trim();
+    const ini = await IniFile.read(env.iniPath);
+    const sectionExists = Object.keys(ini.document).some(
+      (name) => name.toLowerCase() === envSection.toLowerCase(),
+    );
+    if (!sectionExists) {
+      throw new BadRequestException(
+        `Ambiente "${envSection}" não encontrado no .ini de "${env.serviceName}" (${env.iniPath}) — verifique o nome do ambiente.`,
+      );
+    }
+    const current =
+      (ini.get(envSection, 'IXBLOG') ?? '').trim().toUpperCase() === 'NORUN';
+    const restartMessage = `A chave só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`;
+    if (current === enable) {
+      return {
+        ok: true,
+        already: true,
+        serviceName: env.serviceName,
+        environment: envSection,
+        enabled: enable,
+        restartRequired: true,
+        restartMessage,
+        docUrl: TOTVS_DOCS_URL,
+      };
+    }
+    await this.mutateIniKeys(
+      env.iniPath,
+      envSection,
+      [enable ? { key: 'IXBLOG', value: 'NORUN' } : { key: 'IXBLOG', value: null }],
+      { createSection: false },
+    );
+    this.audit.record({
+      actor,
+      action: 'Modo diagnóstico (IXBLOG=NORUN)',
+      target: `${env.serviceName} / ${envSection}`,
+      result: 'success',
+      detail: {
+        serviceName: env.serviceName,
+        environment: envSection,
+        iniPath: env.iniPath,
+        ativado: enable,
+      },
+    });
+    this.logger.log(
+      `IXBLOG=${enable ? 'NORUN' : 'removido'} em [${envSection}] de "${env.iniPath}" por "${actor}" (restart pendente).`,
+    );
+    return {
+      ok: true,
+      serviceName: env.serviceName,
+      environment: envSection,
+      enabled: enable,
+      restartRequired: true,
+      restartMessage,
+      docUrl: TOTVS_DOCS_URL,
+    };
+  }
+
+  /**
+   * Item 2.6: `DebugThreadUsedMemory` na [General] ativa o monitor de consumo
+   * de memória por programa. TDN: a config só é considerada no boot — restart
+   * obrigatório. Em balanceamento, habilitar em TODOS os appservers.
+   */
+  async setDebugThreadUsedMemory(
+    serviceName: string,
+    enable: boolean,
+    actor = 'web-ui',
+  ): Promise<IniToggleResult> {
+    const env = await this.findDiscoveredService(serviceName);
+    const ini = await IniFile.read(env.iniPath);
+    const current = truthyIniFlag(ini.get('General', 'DebugThreadUsedMemory'));
+    const restartMessage = `A chave só é considerada no boot do appserver — REINICIE o serviço ${env.serviceName} para valer (o restart não foi feito automaticamente).`;
+    if (current === enable) {
+      return {
+        ok: true,
+        already: true,
+        serviceName: env.serviceName,
+        enabled: enable,
+        restartRequired: true,
+        restartMessage,
+        docUrl: DEBUG_MEMORY_DOCS_URL,
+      };
+    }
+    await this.mutateIniKeys(
+      env.iniPath,
+      'General',
+      [
+        enable
+          ? { key: 'DebugThreadUsedMemory', value: '1' }
+          : { key: 'DebugThreadUsedMemory', value: null },
+      ],
+      { createSection: true },
+    );
+    this.audit.record({
+      actor,
+      action: 'Monitor de memória (DebugThreadUsedMemory)',
+      target: env.serviceName,
+      result: 'success',
+      detail: { serviceName: env.serviceName, iniPath: env.iniPath, ativado: enable },
+    });
+    this.logger.log(
+      `DebugThreadUsedMemory ${enable ? 'ativado' : 'removido'} em "${env.iniPath}" por "${actor}" (restart pendente).`,
+    );
+    return {
+      ok: true,
+      serviceName: env.serviceName,
+      enabled: enable,
+      restartRequired: true,
+      restartMessage,
+      docUrl: DEBUG_MEMORY_DOCS_URL,
+    };
+  }
+
+  /**
+   * Item 2.4: seção [NetTest] (SCPing) mede a latência da estação. Ao ativar,
+   * só escreve as chaves AUSENTES com os padrões oficiais TDN — valores
+   * custom existentes são preservados. Ao desativar, apenas Enable=0.
+   */
+  async setNetTest(
+    serviceName: string,
+    enable: boolean,
+    actor = 'web-ui',
+  ): Promise<IniToggleResult> {
+    const env = await this.findDiscoveredService(serviceName);
+    const ini = await IniFile.read(env.iniPath);
+    const current = truthyIniFlag(ini.get('NetTest', 'Enable'));
+    if (current === enable) {
+      return {
+        ok: true,
+        already: true,
+        serviceName: env.serviceName,
+        enabled: enable,
+        note: NETTEST_NOTE,
+        docUrl: NETTEST_DOCS_URL,
+      };
+    }
+    const ops: IniKeyOp[] = enable
+      ? [
+          { key: 'Enable', value: '1' },
+          { key: 'Warning', value: '1', onlyIfAbsent: true },
+          { key: 'LatencyWarning', value: '100', onlyIfAbsent: true },
+          { key: 'PingInterval', value: '1000', onlyIfAbsent: true },
+          { key: 'MaxPingCount', value: '1000', onlyIfAbsent: true },
+          { key: 'Shortcut', value: '1', onlyIfAbsent: true },
+        ]
+      : [{ key: 'Enable', value: '0' }];
+    await this.mutateIniKeys(env.iniPath, 'NetTest', ops, { createSection: true });
+    this.audit.record({
+      actor,
+      action: 'SCPing / NetTest',
+      target: env.serviceName,
+      result: 'success',
+      detail: { serviceName: env.serviceName, iniPath: env.iniPath, ativado: enable },
+    });
+    this.logger.log(
+      `[NetTest] ${enable ? 'ativado' : 'desativado'} em "${env.iniPath}" por "${actor}".`,
+    );
+    return {
+      ok: true,
+      serviceName: env.serviceName,
+      enabled: enable,
+      note: NETTEST_NOTE,
+      docUrl: NETTEST_DOCS_URL,
+    };
+  }
+
+  /** Localiza um serviço descoberto pelo nome (case-insensitive) → 400 PT-BR. */
+  private async findDiscoveredService(
+    serviceName: string,
+  ): Promise<ProtheusEnvironment> {
+    const name = serviceName.trim();
+    const envs = await this.discoveredEnvironments();
+    const env = envs.find(
+      (e) => e.serviceName.toLowerCase() === name.toLowerCase(),
+    );
+    if (!env) {
+      throw new BadRequestException(
+        `Serviço "${name}" não encontrado — escaneie a pasta bin em Ambientes primeiro.`,
+      );
+    }
+    return env;
+  }
+
+  /**
+   * Ciclo completo de escrita de .ini dentro do lock do caminho: lê o
+   * original, aplica a reescrita cirúrgica, cria backup indexado e grava
+   * atômico com conferência pós-escrita (ini-io). Sem mudança → sem escrita.
+   */
+  private async mutateIniKeys(
+    iniPath: string,
+    sectionName: string,
+    ops: IniKeyOp[],
+    opts: { createSection: boolean },
+  ): Promise<boolean> {
+    return withIniLock(iniPath, async () => {
+      const originalBuffer = await readFile(iniPath);
+      const original = decodeIniBuffer(originalBuffer);
+      const result = surgicalSetKeys(original, sectionName, ops, opts.createSection);
+      if (!result.sectionFound) {
+        throw new BadRequestException(
+          `Seção [${sectionName}] não encontrada em "${iniPath}" — verifique o nome do ambiente.`,
+        );
+      }
+      if (!result.changed) {
+        return false;
+      }
+      const backupDir = iniBackupsDir();
+      await mkdir(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const backupPath = join(backupDir, `${basename(iniPath)}-${stamp}.bak`);
+      await writeFile(backupPath, originalBuffer);
+      await recordIniBackupIndex(backupPath, iniPath);
+      await pruneIniBackups();
+      await writeIniAtomic({
+        fullPath: iniPath,
+        content: result.content,
+        originalBuffer,
+        expectKeys: result.expected.length > 0 ? result.expected : undefined,
+        logger: this.logger,
+      });
+      return true;
+    });
   }
 
   // ------------------------------------------------------------- helpers internos

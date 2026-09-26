@@ -87,6 +87,78 @@ export class UtilsController {
     );
   }
 
+  /** Estado dos toggles de diagnóstico .ini por appserver (leitura). */
+  @Get('ini-toggles')
+  async iniToggles() {
+    return this.utils.getIniToggles();
+  }
+
+  /** Modo diagnóstico IXBLOG=NORUN numa seção de ambiente (operator). */
+  @Post('ini-toggles/ixblog')
+  async setIxblog(
+    @Body() body: { serviceName?: string; environmentName?: string; enable?: boolean },
+    @Req() req?: Request,
+  ) {
+    const serviceName = this.requiredString(body?.serviceName, 'serviceName');
+    const environmentName = this.requiredString(
+      body?.environmentName,
+      'environmentName',
+    );
+    const enable = this.requiredBoolean(body?.enable);
+    return this.utils.setIxblog(
+      serviceName,
+      environmentName,
+      enable,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /** Monitor de memória DebugThreadUsedMemory na [General] (operator). */
+  @Post('ini-toggles/debug-memory')
+  async setDebugMemory(
+    @Body() body: { serviceName?: string; enable?: boolean },
+    @Req() req?: Request,
+  ) {
+    const serviceName = this.requiredString(body?.serviceName, 'serviceName');
+    const enable = this.requiredBoolean(body?.enable);
+    return this.utils.setDebugThreadUsedMemory(
+      serviceName,
+      enable,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /** Seção [NetTest] / SCPing (operator). */
+  @Post('ini-toggles/nettest')
+  async setNetTest(
+    @Body() body: { serviceName?: string; enable?: boolean },
+    @Req() req?: Request,
+  ) {
+    const serviceName = this.requiredString(body?.serviceName, 'serviceName');
+    const enable = this.requiredBoolean(body?.enable);
+    return this.utils.setNetTest(
+      serviceName,
+      enable,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  /** Valida string obrigatória do corpo (400 PT-BR). */
+  private requiredString(value: unknown, field: string): string {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new BadRequestException(`Informe "${field}" com um valor válido.`);
+    }
+    return value.trim();
+  }
+
+  /** Valida boolean obrigatório do corpo (400 PT-BR). */
+  private requiredBoolean(value: unknown): boolean {
+    if (typeof value !== 'boolean') {
+      throw new BadRequestException('Informe "enable" como true ou false.');
+    }
+    return value;
+  }
+
   /** Resolve o RootPath do preview: path direto OU ambiente por nome de serviço. */
   private async previewBy(envParam?: string, pathParam?: string) {
     const direct = (pathParam ?? '').trim();

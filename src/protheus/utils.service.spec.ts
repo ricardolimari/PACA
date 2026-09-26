@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,7 @@ import {
   SCPING_DOCS_URL,
 } from './utils.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
+import { pacaConfig } from '../config/paca.config';
 
 jest.mock('node:child_process', () => ({
   execFile: jest.fn(),
@@ -763,5 +764,275 @@ describe('UtilsService — ações do servidor Windows', () => {
     await expect(service.disableVolumeIndexing('Q', 'tester')).rejects.toThrow(
       /Volume Q: não encontrado/,
     );
+  });
+});
+
+describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUsedMemory / NetTest)', () => {
+  let tmpRoot: string;
+  let oldDataDir: string;
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'paca-toggles-'));
+    oldDataDir = pacaConfig.dataDir;
+    pacaConfig.dataDir = join(tmpRoot, 'paca-data');
+    mockedExecFile.mockReset();
+  });
+
+  afterEach(() => {
+    pacaConfig.dataDir = oldDataDir;
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  /** Appserver com .ini CP1252 real no disco e seções de ambiente no config. */
+  function makeAppserverIni(
+    serviceName: string,
+    iniContent: string,
+    envNames: string[] = ['ENV1'],
+  ): ProtheusEnvironment {
+    const iniPath = writeCp1252Ini(
+      join(tmpRoot, 'bin', serviceName, 'appserver.ini'),
+      iniContent,
+    );
+    const config: Record<string, Record<string, string>> = {};
+    for (const name of envNames) {
+      config[name] = { SourcePath: 'C:\\protheus_data\\apo' };
+    }
+    return new ProtheusEnvironment({
+      iniPath,
+      serviceName,
+      serviceDisplayName: serviceName,
+      type: 'appserver',
+      config,
+    });
+  }
+
+  function readIni(fullPath: string): string {
+    return iconv.decode(readFileSync(fullPath), 'cp1252');
+  }
+
+  it('getIniToggles reporta IXBLOG por ambiente, DebugThreadUsedMemory e NetTest', async () => {
+    const env1 = makeAppserverIni(
+      'APP_PROD',
+      '[General]\r\nApp_Environment=ENV1\r\nDebugThreadUsedMemory=1\r\n' +
+        '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n' +
+        '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n' +
+        '[NetTest]\r\nEnable=1\r\nLatencyWarning=250\r\nPingInterval=500\r\n',
+      ['ENV1', 'ENV2'],
+    );
+    const env2 = makeAppserverIni(
+      'APP_REST',
+      '[General]\r\n' + '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const { service } = makeService({ envs: [env1, env2] });
+
+    const report = await service.getIniToggles();
+
+    expect(report.ok).toBe(true);
+    expect(report.balanced).toBe(true); // >1 appserver: recomendação
+    expect(report.servers).toHaveLength(2);
+    const prod = report.servers.find((s) => s.serviceName === 'APP_PROD');
+    expect(prod?.error).toBeUndefined();
+    expect(prod?.debugThreadUsedMemory).toBe(true);
+    expect(prod?.netTest).toEqual({
+      enabled: true,
+      latencyWarning: 250,
+      pingInterval: 500,
+    });
+    expect(prod?.environments).toEqual([
+      { name: 'ENV1', ixblog: true },
+      { name: 'ENV2', ixblog: false },
+    ]);
+    const rest = report.servers.find((s) => s.serviceName === 'APP_REST');
+    expect(rest?.debugThreadUsedMemory).toBe(false);
+    expect(rest?.netTest.enabled).toBe(false);
+    expect(rest?.environments).toEqual([{ name: 'ENV1', ixblog: false }]);
+  });
+
+  it('getIniToggles: .ini ilegível vira item com erro sem derrubar o relatório', async () => {
+    const ok = makeAppserverIni(
+      'APP_OK',
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n',
+    );
+    const broken = new ProtheusEnvironment({
+      iniPath: join(tmpRoot, 'bin', 'ausente', 'appserver.ini'),
+      serviceName: 'APP_BROKEN',
+      serviceDisplayName: 'APP_BROKEN',
+      type: 'appserver',
+      config: {},
+    });
+    const { service } = makeService({ envs: [ok, broken] });
+
+    const report = await service.getIniToggles();
+
+    expect(report.ok).toBe(true);
+    const brokenItem = report.servers.find((s) => s.serviceName === 'APP_BROKEN');
+    expect(brokenItem?.error).toMatch(/não foi possível ler o .ini/);
+    const okItem = report.servers.find((s) => s.serviceName === 'APP_OK');
+    expect(okItem?.error).toBeUndefined();
+    expect(okItem?.environments).toEqual([{ name: 'ENV1', ixblog: true }]);
+  });
+
+  it('setIxblog ativa IXBLOG=NORUN na seção do ambiente preservando o resto e o EOL', async () => {
+    const original =
+      '[GENERAL]\r\nApp_Environment=ENV1\r\n\r\n' +
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nRootPath=C:\\protheus_data\r\n\r\n' +
+      '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n';
+    const env = makeAppserverIni('APP_PROD', original, ['ENV1', 'ENV2']);
+    const { service, audit } = makeService({ envs: [env] });
+
+    const result = await service.setIxblog('APP_PROD', 'env1', true, 'tester');
+
+    expect(result.ok).toBe(true);
+    expect(result.already).toBeUndefined();
+    expect(result.enabled).toBe(true);
+    expect(result.restartRequired).toBe(true);
+    expect(result.restartMessage).toMatch(/REINICIAR o serviço APP_PROD/);
+    const content = readIni(env.iniPath);
+    expect(content).toContain('\r\n'); // EOL dominante preservado
+    expect(content.replace(/\r\n/g, '')).not.toContain('\n'); // sem LF solto
+    // linhas não tocadas preservadas byte-a-byte
+    for (const line of original.split('\r\n').filter(Boolean)) {
+      expect(content.split('\r\n')).toContain(line);
+    }
+    // IXBLOG inserido dentro de [ENV1], antes de [ENV2]
+    const env1Block = content.split('[ENV2]')[0];
+    expect(env1Block).toContain('\r\nIXBLOG=NORUN\r\n');
+    expect(content).not.toMatch(/\[ENV2\][\s\S]*IXBLOG/);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'tester',
+        action: 'Modo diagnóstico (IXBLOG=NORUN)',
+        target: 'APP_PROD / env1',
+        detail: expect.objectContaining({ ativado: true }),
+      }),
+    );
+  });
+
+  it('setIxblog desativa removendo só a linha IXBLOG', async () => {
+    const original =
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\nRootPath=C:\\protheus_data\r\n';
+    const env = makeAppserverIni('APP_PROD', original);
+    const { service, audit } = makeService({ envs: [env] });
+
+    const result = await service.setIxblog('APP_PROD', 'ENV1', false, 'tester');
+
+    expect(result.ok).toBe(true);
+    expect(result.enabled).toBe(false);
+    const content = readIni(env.iniPath);
+    expect(content).toBe(
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nRootPath=C:\\protheus_data\r\n',
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Modo diagnóstico (IXBLOG=NORUN)',
+        detail: expect.objectContaining({ ativado: false }),
+      }),
+    );
+  });
+
+  it('setIxblog idempotente: já ativo retorna already sem segunda escrita', async () => {
+    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n';
+    const env = makeAppserverIni('APP_PROD', original);
+    const { service, audit } = makeService({ envs: [env] });
+    // mtime no passado: qualquer reescrita mudaria o mtime
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(env.iniPath, past, past);
+    const before = readIni(env.iniPath);
+
+    const result = await service.setIxblog('APP_PROD', 'ENV1', true, 'tester');
+
+    expect(result.already).toBe(true);
+    expect(readIni(env.iniPath)).toBe(before);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('setIxblog com ambiente inexistente rejeita BadRequest PT-BR', async () => {
+    const env = makeAppserverIni(
+      'APP_PROD',
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const { service } = makeService({ envs: [env] });
+
+    await expect(
+      service.setIxblog('APP_PROD', 'NAO_EXISTE', true, 'tester'),
+    ).rejects.toThrow(/Ambiente "NAO_EXISTE" não encontrado/);
+    await expect(
+      service.setIxblog('SERVICO_FANTASMA', 'ENV1', true, 'tester'),
+    ).rejects.toThrow(/Serviço "SERVICO_FANTASMA" não encontrado/);
+  });
+
+  it('setDebugThreadUsedMemory cria [General] no fim quando ausente; remove ao desativar; idempotente', async () => {
+    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n';
+    const env = makeAppserverIni('APP_PROD', original);
+    const { service, audit } = makeService({ envs: [env] });
+
+    const on = await service.setDebugThreadUsedMemory('APP_PROD', true, 'tester');
+    expect(on.ok).toBe(true);
+    expect(on.restartRequired).toBe(true);
+    expect(readIni(env.iniPath)).toBe(
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n[General]\r\nDebugThreadUsedMemory=1\r\n',
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Monitor de memória (DebugThreadUsedMemory)',
+        detail: expect.objectContaining({ ativado: true }),
+      }),
+    );
+
+    // idempotente: já ativo
+    audit.record.mockClear();
+    const again = await service.setDebugThreadUsedMemory('APP_PROD', true, 'tester');
+    expect(again.already).toBe(true);
+    expect(audit.record).not.toHaveBeenCalled();
+
+    // desativar remove só a chave (resto preservado)
+    const off = await service.setDebugThreadUsedMemory('APP_PROD', false, 'tester');
+    expect(off.ok).toBe(true);
+    const after = readIni(env.iniPath);
+    expect(after).not.toContain('DebugThreadUsedMemory');
+    expect(after).toContain('[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n');
+  });
+
+  it('setNetTest ativa com padrões TDN sem sobrescrever custom; desativar grava só Enable=0; idempotente', async () => {
+    const original =
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n\r\n' +
+      '[NetTest]\r\nEnable=0\r\nLatencyWarning=250\r\n';
+    const env = makeAppserverIni('APP_PROD', original);
+    const { service, audit } = makeService({ envs: [env] });
+
+    const on = await service.setNetTest('APP_PROD', true, 'tester');
+    expect(on.ok).toBe(true);
+    expect(on.enabled).toBe(true);
+    expect(on.docUrl).toContain('SCPing');
+    expect(on.note).toMatch(/totvssmartclient_nettest/);
+    const content = readIni(env.iniPath);
+    const nettestBlock = content.split('[NetTest]')[1];
+    expect(nettestBlock).toContain('Enable=1'); // 0 → 1 (Enable é sempre ajustado)
+    expect(nettestBlock).toContain('LatencyWarning=250'); // custom preservado
+    expect(nettestBlock).toContain('Warning=1'); // ausente → padrão TDN
+    expect(nettestBlock).toContain('PingInterval=1000');
+    expect(nettestBlock).toContain('MaxPingCount=1000');
+    expect(nettestBlock).toContain('Shortcut=1');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'SCPing / NetTest',
+        detail: expect.objectContaining({ ativado: true }),
+      }),
+    );
+
+    // idempotente: já ativo
+    audit.record.mockClear();
+    const again = await service.setNetTest('APP_PROD', true, 'tester');
+    expect(again.already).toBe(true);
+    expect(audit.record).not.toHaveBeenCalled();
+
+    // desativar: só Enable=0, demais chaves mantidas
+    const off = await service.setNetTest('APP_PROD', false, 'tester');
+    expect(off.ok).toBe(true);
+    const afterOff = readIni(env.iniPath);
+    const offBlock = afterOff.split('[NetTest]')[1];
+    expect(offBlock).toContain('Enable=0');
+    expect(offBlock).toContain('LatencyWarning=250');
+    expect(offBlock).toContain('PingInterval=1000');
   });
 });

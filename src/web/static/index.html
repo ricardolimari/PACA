@@ -1513,6 +1513,21 @@
           <div id="utils-checkup-list" class="hidden"></div>
         </div>
 
+        <div class="config-section" id="utils-ini-card">
+          <h3>Diagnóstico &amp; monitoramento .ini <span class="h3-note">— IXBLOG (item 2.2), DebugThreadUsedMemory (2.6) e SCPing/NetTest (2.4)</span></h3>
+          <p class="field-hint">Ativa chaves de diagnóstico direto nos <code style="font-family:var(--font-mono);">appserver.ini</code> descobertos: <code style="font-family:var(--font-mono);">IXBLOG=NORUN</code> desliga pontos de entrada do ambiente, <code style="font-family:var(--font-mono);">DebugThreadUsedMemory</code> mede memória por programa e <code style="font-family:var(--font-mono);">[NetTest]</code>/SCPing mede a latência da estação.</p>
+          <div class="form-row">
+            <button id="utils-ini-refresh" class="ghost">Ler estado dos .ini</button>
+            <span id="utils-ini-status" class="exec-updated" aria-live="polite"></span>
+            <a class="utils-doc-link" href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener">Artigo lentidão (IXBLOG)</a>
+            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/DebugThreadUsedMemory" target="_blank" rel="noopener">DebugThreadUsedMemory (TDN)</a>
+            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/SCPing" target="_blank" rel="noopener">SCPing (TDN)</a>
+          </div>
+          <div id="utils-ini-note" class="field-hint hidden">DebugThreadUsedMemory em ambiente balanceado deve ser habilitado em todos os appsservers, inclusive o Master/Broker.</div>
+          <div id="utils-ini-empty" class="empty" aria-live="polite">O estado dos toggles é lido automaticamente ao abrir esta página.</div>
+          <div id="utils-ini-list" aria-live="polite"></div>
+        </div>
+
         <div class="config-section" id="utils-cleanup-card">
           <h3>Limpeza da pasta system <span class="h3-note">— arquivos temporários sc* e *.tmp (item 2.10)</span></h3>
           <p class="field-hint">Lista os arquivos temporários no topo da pasta <code style="font-family:var(--font-mono);">system</code> do ambiente: <code style="font-family:var(--font-mono);">*.tmp</code>, <code style="font-family:var(--font-mono);">sc*.log</code>, <code style="font-family:var(--font-mono);">sc*.dtc</code>, <code style="font-family:var(--font-mono);">sc*.cdx</code> e <code style="font-family:var(--font-mono);">sc*</code> sem extensão. Acima de 6000 arquivos, a TOTVS recomenda limpeza.</p>
@@ -8816,7 +8831,9 @@
          POST /api/utils/system-cleanup      — { environmentId } | { rootPath } (operator)
          POST /api/utils/power-plan          — { } (operator)
          POST /api/utils/defender-exclusions — { paths: string[] } (operator)
-         POST /api/utils/disable-indexing    — { drive: "E" } (operator) */
+         POST /api/utils/disable-indexing    — { drive: "E" } (operator)
+         GET  /api/utils/ini-toggles         — toggles de diagnóstico .ini (viewer)
+         POST /api/utils/ini-toggles/*       — ixblog | debug-memory | nettest (operator) */
       const UTILS_TOTVS_DOCS = 'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
       const UTILS_STATUS_LABEL = { ok: 'ok', warn: 'atenção', critical: 'crítico' };
       const UTILS_STATUS_PILL = { ok: 'ok', warn: 'warn', critical: 'bad' };
@@ -9014,6 +9031,204 @@
         }
       }
 
+      /* ---------- Diagnóstico & monitoramento .ini (Fase 2) ----------
+         Endpoints (src/web/utils.controller.ts):
+         GET  /api/utils/ini-toggles              — estado por appserver (viewer)
+         POST /api/utils/ini-toggles/ixblog       — { serviceName, environmentName, enable }
+         POST /api/utils/ini-toggles/debug-memory — { serviceName, enable }
+         POST /api/utils/ini-toggles/nettest      — { serviceName, enable }
+         Restart pós-toggle reutiliza runAction() da página Ambientes. */
+      let utilsIniData = null;
+      const utilsIniPendingRestart = new Set();
+
+      async function loadUtilsIniToggles() {
+        const statusEl = $('utils-ini-status');
+        const emptyEl = $('utils-ini-empty');
+        const listEl = $('utils-ini-list');
+        const btn = $('utils-ini-refresh');
+        if (btn) btn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Lendo .ini dos appservers…';
+        try {
+          const res = await fetch('/api/utils/ini-toggles');
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          utilsIniData = data;
+          renderUtilsIniToggles();
+          if (statusEl) statusEl.textContent = 'Estado lido às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          utilsIniData = null;
+          if (listEl) listEl.innerHTML = '';
+          if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Erro ao ler os toggles: ' + msg; }
+          setStatus('Falha ao ler os toggles de .ini: ' + msg, 'error');
+          if (statusEl) statusEl.textContent = '';
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      function renderUtilsIniToggles() {
+        const data = utilsIniData;
+        const emptyEl = $('utils-ini-empty');
+        const listEl = $('utils-ini-list');
+        const noteEl = $('utils-ini-note');
+        if (!data || !emptyEl || !listEl) return;
+        const servers = Array.isArray(data.servers) ? data.servers : [];
+        if (noteEl) noteEl.classList.toggle('hidden', servers.length < 2);
+        if (!servers.length) {
+          emptyEl.classList.remove('hidden');
+          emptyEl.textContent = 'Nenhum appserver descoberto — escaneie a pasta bin na página Ambientes primeiro.';
+          listEl.innerHTML = '';
+          return;
+        }
+        emptyEl.classList.add('hidden');
+        listEl.innerHTML = servers.map(utilsIniServerHtml).join('');
+      }
+
+      function utilsIniToggleBtn(kind, svc, envName, enable, label, variant) {
+        return '<button class="small ' + (variant || 'ghost') + '" data-require="operate" data-ini-toggle="' + kind +
+          '" data-svc="' + escapeHtml(svc) + '"' + (envName ? ' data-env="' + escapeHtml(envName) + '"' : '') +
+          ' data-enable="' + (enable ? '1' : '0') + '">' + escapeHtml(label) + '</button>';
+      }
+
+      function utilsIniChip(label, active, activeIsWarn) {
+        const pill = active ? (activeIsWarn ? 'warn' : 'ok') : 'neutral';
+        const state = active ? 'ATIVO' : 'inativo';
+        return '<span class="pill ' + pill + '" title="' + escapeHtml(label) + '">' + escapeHtml(label) + ' · ' + state + '</span>';
+      }
+
+      function utilsIniServerHtml(srv) {
+        const svc = String(srv.serviceName || '');
+        if (srv.error) {
+          return '<div class="utils-item critical">' +
+            '<div class="utils-item-main">' +
+              '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill bad">erro de leitura</span></div>' +
+              '<div class="utils-item-detail">' + escapeHtml(srv.error) + ' — ' + escapeHtml(srv.iniPath || '') + '</div>' +
+            '</div>' +
+          '</div>';
+        }
+        const envs = Array.isArray(srv.environments) ? srv.environments : [];
+        const envRows = envs.map(function(env){
+          const name = String(env.name || '');
+          const active = env.ixblog === true;
+          return '<div class="utils-card-row">' +
+            '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">' + escapeHtml(name) + '</span>' +
+            utilsIniChip('IXBLOG=NORUN', active, true) +
+            '<span style="flex:1 1 auto;"></span>' +
+            utilsIniToggleBtn('ixblog', svc, name, !active,
+              active ? 'Desativar diagnóstico' : 'Ativar diagnóstico',
+              active ? 'ghost' : 'danger-ghost') +
+          '</div>';
+        }).join('');
+        const dbg = srv.debugThreadUsedMemory === true;
+        const nt = (srv.netTest && typeof srv.netTest === 'object') ? srv.netTest : { enabled: false };
+        const ntEnabled = nt.enabled === true;
+        const ntExtra = ntEnabled
+          ? ' · LatencyWarning=' + escapeHtml(String(nt.latencyWarning ?? 100)) + 'ms · PingInterval=' + escapeHtml(String(nt.pingInterval ?? 1000)) + 'ms'
+          : '';
+        const restartBtn = utilsIniPendingRestart.has(svc)
+          ? '<button class="small danger-ghost" data-require="operate" data-ini-restart="' + escapeHtml(svc) + '">Reiniciar ' + escapeHtml(svc) + ' agora</button>'
+          : '';
+        return '<div class="utils-item ' + (envs.some(function(e){ return e.ixblog; }) ? 'warn' : 'ok') + '">' +
+          '<div class="utils-item-main">' +
+            '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill neutral">appserver</span>' + restartBtn + '</div>' +
+            '<div class="utils-item-detail" style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(srv.iniPath || '') + '</div>' +
+            envRows +
+            '<div class="utils-card-row">' +
+              '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">DebugThreadUsedMemory</span>' +
+              utilsIniChip('memória por programa', dbg, false) +
+              '<span style="flex:1 1 auto;"></span>' +
+              utilsIniToggleBtn('debug', svc, null, !dbg, dbg ? 'Desativar' : 'Ativar') +
+            '</div>' +
+            '<div class="utils-card-row">' +
+              '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">[NetTest] SCPing</span>' +
+              utilsIniChip('latência da estação', ntEnabled, false) +
+              '<span style="color:var(--faint);font-size:11.5px;">' + ntExtra + '</span>' +
+              '<span style="flex:1 1 auto;"></span>' +
+              utilsIniToggleBtn('nettest', svc, null, !ntEnabled, ntEnabled ? 'Desativar' : 'Ativar') +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      async function utilsIniToggle(kind, svc, envName, enable) {
+        const cfg = {
+          ixblog: {
+            route: '/api/utils/ini-toggles/ixblog',
+            payload: { serviceName: svc, environmentName: envName, enable: enable },
+            title: (enable ? 'Ativar' : 'Desativar') + ' modo diagnóstico (IXBLOG=NORUN)',
+            body: enable
+              ? 'A chave IXBLOG=NORUN será adicionada ao ambiente ' + envName + ' do appserver ' + svc + ' e o serviço precisará ser REINICIADO para valer.'
+              : 'A chave IXBLOG=NORUN será removida do ambiente ' + envName + ' do appserver ' + svc + ' e o serviço precisará ser REINICIADO para valer.',
+            detail: enable
+              ? 'Com IXBLOG=NORUN ativo, pontos de entrada não executam — rotinas customizadas ficam desativadas neste ambiente. Continuar?'
+              : 'Os pontos de entrada voltam a executar neste ambiente após o restart. Continuar?',
+            variant: enable ? 'error' : 'warn',
+            okLabel: enable ? 'Ativar diagnóstico' : 'Desativar diagnóstico',
+            done: enable ? 'Modo diagnóstico ativado' : 'Modo diagnóstico desativado',
+          },
+          debug: {
+            route: '/api/utils/ini-toggles/debug-memory',
+            payload: { serviceName: svc, enable: enable },
+            title: (enable ? 'Ativar' : 'Desativar') + ' DebugThreadUsedMemory em ' + svc,
+            body: 'A chave DebugThreadUsedMemory=' + (enable ? '1' : '(removida)') + ' será gravada na seção [General] do appserver ' + svc + '.',
+            detail: 'A chave só é considerada no boot do appserver — REINICIE o serviço para valer. Em ambiente balanceado, habilite em todos os appservers, inclusive o Master/Broker. Continuar?',
+            variant: 'warn',
+            okLabel: enable ? 'Ativar monitor' : 'Desativar monitor',
+            done: enable ? 'DebugThreadUsedMemory ativado' : 'DebugThreadUsedMemory desativado',
+          },
+          nettest: {
+            route: '/api/utils/ini-toggles/nettest',
+            payload: { serviceName: svc, enable: enable },
+            title: (enable ? 'Ativar' : 'Desativar') + ' SCPing ([NetTest]) em ' + svc,
+            body: enable
+              ? 'A seção [NetTest] será gravada no appserver ' + svc + ' com os padrões oficiais TDN (Enable=1, LatencyWarning=100, PingInterval=1000). Valores custom já existentes são preservados.'
+              : 'Enable=0 será gravado na seção [NetTest] do appserver ' + svc + ' (as demais chaves são mantidas).',
+            detail: 'O alerta aparece 1 vez por execução do Smartclient e grava totvssmartclient_nettest*.log na pasta temp da estação. Continuar?',
+            variant: 'warn',
+            okLabel: enable ? 'Ativar SCPing' : 'Desativar SCPing',
+            done: enable ? 'SCPing (NetTest) ativado' : 'SCPing (NetTest) desativado',
+          },
+        }[kind];
+        if (!cfg) return;
+        const okToGo = await confirmAction({
+          title: cfg.title,
+          body: cfg.body,
+          detail: cfg.detail,
+          variant: cfg.variant,
+          okLabel: cfg.okLabel,
+        });
+        if (!okToGo) return;
+        try {
+          const res = await fetch(cfg.route, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg.payload),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          if (data.restartRequired && !data.already) utilsIniPendingRestart.add(svc);
+          if (!data.restartRequired) utilsIniPendingRestart.delete(svc);
+          setStatus(data.already
+            ? cfg.title + ': já estava ' + (enable ? 'ativo' : 'inativo') + ' — nada a alterar.'
+            : cfg.done + ' em ' + svc + '.' + (data.restartRequired ? ' Reinicie o serviço para valer.' : ''), 'ok');
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          setStatus(cfg.title + ' falhou: ' + msg, 'error');
+        }
+        await loadUtilsIniToggles();
+      }
+
+      async function utilsIniRestart(svc) {
+        utilsIniPendingRestart.delete(svc);
+        renderUtilsIniToggles();
+        await runAction(encodeURIComponent(svc), 'restart');
+      }
+
       async function loadUtilsPage() {
         if (!envCache.length) {
           try {
@@ -9031,6 +9246,7 @@
           } catch { /* melhor esforço: seletor fica com os ambientes já conhecidos */ }
         }
         utilsFillEnvSelect();
+        void loadUtilsIniToggles();
       }
 
       function utilsFillEnvSelect() {
@@ -9207,6 +9423,22 @@
             ? utilsCheckupData.results.find(function(r){ return r.id === id; })
             : null;
           void utilsFixAction(action, item);
+        });
+      }
+      const _utilsIniRefresh = $('utils-ini-refresh');
+      if (_utilsIniRefresh) _utilsIniRefresh.addEventListener('click', function(){ void loadUtilsIniToggles(); });
+      const _utilsIniList = $('utils-ini-list');
+      if (_utilsIniList) {
+        _utilsIniList.addEventListener('click', function(e){
+          const t = e.target && e.target.closest ? e.target.closest('[data-ini-toggle],[data-ini-restart]') : null;
+          if (!t || !_utilsIniList.contains(t)) return;
+          const restart = t.getAttribute('data-ini-restart');
+          if (restart) { void utilsIniRestart(restart); return; }
+          const kind = t.getAttribute('data-ini-toggle');
+          const svc = t.getAttribute('data-svc') || '';
+          const envName = t.getAttribute('data-env') || '';
+          const enable = t.getAttribute('data-enable') === '1';
+          void utilsIniToggle(kind, svc, envName, enable);
         });
       }
       const _utilsPreviewBtn = $('utils-cleanup-preview-btn');
