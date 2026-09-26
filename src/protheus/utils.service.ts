@@ -1225,7 +1225,9 @@ export class UtilsService {
     const letter = letterMatch[1].toUpperCase();
     const out = await this.runPowerShell(
       `$v = Get-CimInstance Win32_Volume -Filter "DriveLetter='${letter}:'"; ` +
-        `if ($v) { Write-Output ('TYPE=' + $v.DriveType); Write-Output ('INDEXING=' + $v.IndexingEnabled) } else { Write-Output 'ABSENT' }`,
+        `if ($v) { Write-Output ('TYPE=' + $v.DriveType); Write-Output ('INDEXING=' + $v.IndexingEnabled) } else { Write-Output 'ABSENT' }; ` +
+        `$d = Get-Partition -DriveLetter ${letter} -ErrorAction SilentlyContinue | Get-Disk; ` +
+        `if ($d) { Write-Output ('BUSTYPE=' + $d.BusType) } else { Write-Output 'BUSTYPE=UNKNOWN' }`,
     );
     const absent = /^ABSENT\s*$/m.test(out);
     if (absent) {
@@ -1238,12 +1240,21 @@ export class UtilsService {
     }
     const type = out.match(/^TYPE=(\d+)\s*$/m)?.[1];
     const indexing = out.match(/^INDEXING=(True|False)\s*$/mi)?.[1];
+    const bustype = out.match(/^BUSTYPE=([^\r\n]+?)\s*$/m)?.[1];
     if (type && type !== '3') {
       return {
         status: 'ok',
         detail: `Volume ${letter}: não é disco fixo local (tipo ${type}) — indexação local não se aplica.`,
         fixAction: null,
         data: { drives, drive: letter },
+      };
+    }
+    if (bustype && bustype.toLowerCase() === 'usb') {
+      return {
+        status: 'ok',
+        detail: `Volume ${letter}: em disco USB/removível — a recomendação de desabilitar indexação se aplica apenas a discos locais fixos.`,
+        fixAction: null,
+        data: { drives, drive: letter, bustype: 'USB' },
       };
     }
     if (indexing && indexing.toLowerCase() === 'true') {

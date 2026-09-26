@@ -140,6 +140,7 @@ function installExec(handler: (file: string, argv: string[]) => string) {
 interface ExecScenario {
   power?: string;
   indexing?: string | null;
+  bustype?: string | null;
   defenderError?: boolean;
   exclusions?: string[];
 }
@@ -165,6 +166,17 @@ function scenarioExec(scenario: ExecScenario = {}) {
       }
       if (cmd.includes('SetIndexing')) {
         return 'BEFORE=True\r\nAFTER=False\r\n';
+      }
+      if (cmd.includes('Get-Partition')) {
+        const bustype =
+          scenario.bustype === null
+            ? 'UNKNOWN'
+            : (scenario.bustype ?? 'NVMe');
+        if (cmd.includes('Win32_Volume')) {
+          if (scenario.indexing === null) return 'ABSENT';
+          return `TYPE=3\r\nINDEXING=${scenario.indexing ?? 'True'}\r\nBUSTYPE=${bustype}\r\n`;
+        }
+        return `BUSTYPE=${bustype}\r\n`;
       }
       if (cmd.includes('Win32_Volume')) {
         if (scenario.indexing === null) return 'ABSENT';
@@ -366,6 +378,57 @@ describe('UtilsService — checkup de performance', () => {
     item = report.results.find((r) => r.id === 'disk-indexing');
     expect(item?.status).toBe('ok');
     expect(item?.detail).toContain('não encontrado');
+  });
+
+  it('disk-indexing: disco USB configurado como fixo é ok (falso positivo evitado)', async () => {
+    const root = join('C:', 'Protheus', 'protheus_data');
+    const env = makeEnv({
+      serviceName: 'APP_PROD',
+      binPath: join('C:', 'Protheus', 'bin'),
+      rootPath: root,
+    });
+    const { service } = makeService({ envs: [env] });
+    installExec(scenarioExec({ indexing: 'True', bustype: 'USB' }));
+
+    const report = await service.getCheckup();
+    const item = report.results.find((r) => r.id === 'disk-indexing');
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('USB/removível');
+    expect(item?.data?.bustype).toBe('USB');
+    expect(item?.fixAction).toBeNull();
+  });
+
+  it('disk-indexing: BusType Virtual (VHD) com indexação ativa permanece warn', async () => {
+    const root = join('C:', 'Protheus', 'protheus_data');
+    const env = makeEnv({
+      serviceName: 'APP_PROD',
+      binPath: join('C:', 'Protheus', 'bin'),
+      rootPath: root,
+    });
+    const { service } = makeService({ envs: [env] });
+    installExec(scenarioExec({ indexing: 'True', bustype: 'Virtual' }));
+
+    const report = await service.getCheckup();
+    const item = report.results.find((r) => r.id === 'disk-indexing');
+
+    expect(item?.status).toBe('warn');
+  });
+
+  it('disk-indexing: BUSTYPE=UNKNOWN mantém comportamento atual (warn)', async () => {
+    const root = join('C:', 'Protheus', 'protheus_data');
+    const env = makeEnv({
+      serviceName: 'APP_PROD',
+      binPath: join('C:', 'Protheus', 'bin'),
+      rootPath: root,
+    });
+    const { service } = makeService({ envs: [env] });
+    installExec(scenarioExec({ indexing: 'True', bustype: null }));
+
+    const report = await service.getCheckup();
+    const item = report.results.find((r) => r.id === 'disk-indexing');
+
+    expect(item?.status).toBe('warn');
   });
 
   it('defender-exclusions: caminho sem cobertura é warn listando os faltantes', async () => {
