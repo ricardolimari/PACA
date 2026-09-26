@@ -1495,10 +1495,7 @@
 
         <div class="config-section">
           <h3>Checkup de Performance <span class="h3-note">— pontos do artigo TOTVS "Lentidão no Protheus 12"</span></h3>
-          <div class="form-row">
-            <button id="utils-checkup-run" class="ghost" data-utils-checkup-run>Executar checkup</button>
-            <span id="utils-checkup-status" class="exec-updated" aria-live="polite"></span>
-          </div>
+          <span id="utils-checkup-status" class="exec-updated" aria-live="polite"></span>
           <div id="utils-checkup-empty" class="empty" aria-live="polite">
             <div>O checkup verifica os pontos de performance recomendados pela TOTVS:</div>
             <div style="margin-top:8px;text-align:left;display:inline-block;line-height:1.8;">
@@ -8938,8 +8935,6 @@
           if (statusEl) statusEl.textContent = '';
         } finally {
           btns.forEach((b) => { b.disabled = false; });
-          const mainBtn = $('utils-checkup-run');
-          if (mainBtn && utilsCheckupData) mainBtn.textContent = 'Executar novamente';
         }
       }
 
@@ -8963,7 +8958,8 @@
           '<span class="pill bad">' + counts.critical + ' crítico(s)</span>' +
           '<span style="color:var(--faint);font-size:11.5px;font-family:var(--font-mono);">' +
             escapeHtml(data.hostname || '') + ' · ' + escapeHtml(new Date(data.generatedAt || Date.now()).toLocaleString('pt-BR')) +
-          '</span>';
+          '</span>' +
+          '<button class="small ghost" data-utils-checkup-run style="margin-left:auto;">Executar novamente</button>';
         listEl.classList.remove('hidden');
         listEl.innerHTML = (data.results || []).map(utilsCheckupItemHtml).join('');
         utilsApplyCheckupToWindowsCard(data);
@@ -9951,8 +9947,9 @@
         }
       }
 
-      document.querySelectorAll('[data-utils-checkup-run]').forEach(function(btn){
-        btn.addEventListener('click', function(){ void runUtilsCheckup(); });
+      document.addEventListener('click', function(e){
+        const t = e.target && e.target.closest ? e.target.closest('[data-utils-checkup-run]') : null;
+        if (t) { void runUtilsCheckup(); }
       });
       const _utilsFixList = $('utils-checkup-list');
       if (_utilsFixList) {
