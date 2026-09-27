@@ -1871,16 +1871,25 @@ export class UtilsService {
   ): Promise<{ ok: boolean; drive: string; before: string; after: string }> {
     const letter = validateDriveLetter(drive);
     const out = await this.runPowerShell(
-      `$v = Get-CimInstance Win32_Volume -Filter "DriveLetter='${letter}:'"; ` +
-        `if ($v) { Write-Output ('BEFORE=' + $v.IndexingEnabled); ` +
-        `Invoke-CimMethod -InputObject $v -MethodName SetIndexing -Arguments @{IndexingEnabled=$false} | Out-Null; ` +
-        `$v2 = Get-CimInstance Win32_Volume -Filter "DriveLetter='${letter}:'"; ` +
-        `if ($v2) { Write-Output ('AFTER=' + $v2.IndexingEnabled) } else { Write-Output 'AFTER=ABSENT' } ` +
-        `} else { Write-Output 'ABSENT' }`,
+      `$ErrorActionPreference = 'Stop'; ` +
+        `try { ` +
+        `$before = (Get-CimInstance Win32_Volume -Filter "DriveLetter='${letter}:'").IndexingEnabled; ` +
+        `if ($null -eq $before) { Write-Output 'ABSENT' } else { ` +
+        `[System.IO.File]::SetAttributes('${letter}:\\', [System.IO.FileAttributes]::NotContentIndexed); ` +
+        `$after = (Get-CimInstance Win32_Volume -Filter "DriveLetter='${letter}:'").IndexingEnabled; ` +
+        `Write-Output ('BEFORE=' + $before); ` +
+        `Write-Output ('AFTER=' + $after) } ` +
+        `} catch { Write-Output ('ERROR=' + $_.Exception.Message) }`,
     );
     if (/^ABSENT\s*$/m.test(out)) {
       throw new BadRequestException(
         `Volume ${letter}: não encontrado neste servidor — verifique a letra da unidade.`,
+      );
+    }
+    const psError = out.match(/^ERROR=([^\r\n]+?)\s*$/m)?.[1];
+    if (psError) {
+      throw new BadRequestException(
+        `Falha ao desabilitar a indexação do volume ${letter}: ${psError.trim()}`,
       );
     }
     const before = out.match(/^BEFORE=(True|False)\s*$/mi)?.[1] ?? 'desconhecido';

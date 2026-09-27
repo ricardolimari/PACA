@@ -164,7 +164,7 @@ function scenarioExec(scenario: ExecScenario = {}) {
           ? `---PATH---\r\n${exclusions}\r\n---PROCESS---\r\nappserver.exe\r\n`
           : `${exclusions}\r\n`;
       }
-      if (cmd.includes('SetIndexing')) {
+      if (cmd.includes('SetAttributes')) {
         return 'BEFORE=True\r\nAFTER=False\r\n';
       }
       if (cmd.includes('Get-Partition')) {
@@ -826,7 +826,7 @@ describe('UtilsService — ações do servidor Windows', () => {
     ).rejects.toThrow(/Defender não disponível — configure as exclusões manualmente/);
   });
 
-  it('disableVolumeIndexing: desabilita via SetIndexing e devolve o novo estado', async () => {
+  it('disableVolumeIndexing: desabilita via NotContentIndexed (.NET) e devolve o novo estado', async () => {
     const { service, audit } = makeService();
     installExec(scenarioExec());
 
@@ -857,6 +857,20 @@ describe('UtilsService — ações do servidor Windows', () => {
 
     await expect(service.disableVolumeIndexing('Q', 'tester')).rejects.toThrow(
       /Volume Q: não encontrado/,
+    );
+  });
+
+  it('disableVolumeIndexing: erro do PowerShell rejeita com BadRequest PT-BR', async () => {
+    installExec((file, argv) => {
+      if (file === 'powershell.exe' && (argv[argv.length - 1] ?? '').includes('SetAttributes')) {
+        return 'ERROR=Acesso negado ao volume';
+      }
+      return '';
+    });
+    const { service } = makeService();
+
+    await expect(service.disableVolumeIndexing('E', 'tester')).rejects.toThrow(
+      /Falha ao desabilitar a indexação do volume E/,
     );
   });
 });

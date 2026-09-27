@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Post,
   Query,
   Req,
@@ -52,12 +53,14 @@ export class UtilsController {
 
   /** Aplica o plano de energia Alto Desempenho do servidor. */
   @Post('power-plan')
+  @HttpCode(200)
   async powerPlan(@Req() req?: Request) {
     return this.utils.setPowerPlan(actorFromRequest(req ?? {}));
   }
 
   /** Adiciona exclusões de caminho no Windows Defender. */
   @Post('defender-exclusions')
+  @HttpCode(200)
   async defenderExclusions(
     @Body() body: { paths?: string[] },
     @Req() req?: Request,
@@ -77,6 +80,7 @@ export class UtilsController {
 
   /** Desabilita a indexação de arquivo de um volume. */
   @Post('disable-indexing')
+  @HttpCode(200)
   async disableIndexing(
     @Body() body: { drive?: string },
     @Req() req?: Request,
