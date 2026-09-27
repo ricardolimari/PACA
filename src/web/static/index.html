@@ -1511,14 +1511,13 @@
         </div>
 
         <div class="config-section" id="utils-ini-card">
-          <h3>Diagnóstico &amp; monitoramento .ini <span class="h3-note">— IXBLOG (item 2.2), DebugThreadUsedMemory (2.6) e SCPing/NetTest (2.4)</span></h3>
-          <p class="field-hint">Ativa chaves de diagnóstico direto nos <code style="font-family:var(--font-mono);">appserver.ini</code> descobertos: <code style="font-family:var(--font-mono);">IXBLOG=NORUN</code> desliga pontos de entrada do ambiente, <code style="font-family:var(--font-mono);">DebugThreadUsedMemory</code> mede memória por programa e <code style="font-family:var(--font-mono);">[NetTest]</code>/SCPing mede a latência da estação.</p>
+          <h3>Diagnóstico &amp; monitoramento .ini <span class="h3-note">— IXBLOG (item 2.2) e DebugThreadUsedMemory (2.6)</span></h3>
+          <p class="field-hint">Ativa chaves de diagnóstico direto nos <code style="font-family:var(--font-mono);">appserver.ini</code> descobertos: <code style="font-family:var(--font-mono);">IXBLOG=NORUN</code> desliga pontos de entrada do ambiente e <code style="font-family:var(--font-mono);">DebugThreadUsedMemory</code> mede memória por programa.</p>
           <div class="form-row">
             <button id="utils-ini-refresh" class="ghost">Ler estado dos .ini</button>
             <span id="utils-ini-status" class="exec-updated" aria-live="polite"></span>
             <a class="utils-doc-link" href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener">Artigo lentidão (IXBLOG)</a>
             <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/DebugThreadUsedMemory" target="_blank" rel="noopener">DebugThreadUsedMemory (TDN)</a>
-            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/SCPing" target="_blank" rel="noopener">SCPing (TDN)</a>
           </div>
           <div id="utils-ini-note" class="field-hint hidden">DebugThreadUsedMemory em ambiente balanceado deve ser habilitado em todos os appsservers, inclusive o Master/Broker.</div>
           <div id="utils-ini-empty" class="empty" aria-live="polite">O estado dos toggles é lido automaticamente ao abrir esta página.</div>
@@ -8888,7 +8887,7 @@
          POST /api/utils/defender-exclusions — { paths: string[] } (operator)
          POST /api/utils/disable-indexing    — { drive: "E" } (operator)
          GET  /api/utils/ini-toggles         — toggles de diagnóstico .ini (viewer)
-         POST /api/utils/ini-toggles/*       — ixblog | debug-memory | nettest (operator)
+         POST /api/utils/ini-toggles/*       — ixblog | debug-memory (operator)
          GET  /api/utils/latency/history     — ?minutes=60 (viewer)
          GET  /api/utils/memory/history      — ?minutes=60 (viewer)
          POST /api/utils/sample-now          — amostra imediata (operator)
@@ -9095,7 +9094,6 @@
          GET  /api/utils/ini-toggles              — estado por appserver (viewer)
          POST /api/utils/ini-toggles/ixblog       — { serviceName, environmentName, enable }
          POST /api/utils/ini-toggles/debug-memory — { serviceName, enable }
-         POST /api/utils/ini-toggles/nettest      — { serviceName, enable }
          Restart pós-toggle reutiliza runAction() da página Ambientes. */
       let utilsIniData = null;
       const utilsIniPendingRestart = new Set();
@@ -9182,11 +9180,6 @@
           '</div>';
         }).join('');
         const dbg = srv.debugThreadUsedMemory === true;
-        const nt = (srv.netTest && typeof srv.netTest === 'object') ? srv.netTest : { enabled: false };
-        const ntEnabled = nt.enabled === true;
-        const ntExtra = ntEnabled
-          ? ' · LatencyWarning=' + escapeHtml(String(nt.latencyWarning ?? 100)) + 'ms · PingInterval=' + escapeHtml(String(nt.pingInterval ?? 1000)) + 'ms'
-          : '';
         const restartBtn = utilsIniPendingRestart.has(svc)
           ? '<button class="small danger-ghost" data-require="operate" data-ini-restart="' + escapeHtml(svc) + '">Reiniciar ' + escapeHtml(svc) + ' agora</button>'
           : '';
@@ -9200,13 +9193,6 @@
               utilsIniChip('memória por programa', dbg, false) +
               '<span style="flex:1 1 auto;"></span>' +
               utilsIniToggleBtn('debug', svc, null, !dbg, dbg ? 'Desativar' : 'Ativar') +
-            '</div>' +
-            '<div class="utils-card-row">' +
-              '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">[NetTest] SCPing</span>' +
-              utilsIniChip('latência da estação', ntEnabled, false) +
-              '<span style="color:var(--faint);font-size:11.5px;">' + ntExtra + '</span>' +
-              '<span style="flex:1 1 auto;"></span>' +
-              utilsIniToggleBtn('nettest', svc, null, !ntEnabled, ntEnabled ? 'Desativar' : 'Ativar') +
             '</div>' +
           '</div>' +
         '</div>';
@@ -9237,18 +9223,6 @@
             variant: 'warn',
             okLabel: enable ? 'Ativar monitor' : 'Desativar monitor',
             done: enable ? 'DebugThreadUsedMemory ativado' : 'DebugThreadUsedMemory desativado',
-          },
-          nettest: {
-            route: '/api/utils/ini-toggles/nettest',
-            payload: { serviceName: svc, enable: enable },
-            title: (enable ? 'Ativar' : 'Desativar') + ' SCPing ([NetTest]) em ' + svc,
-            body: enable
-              ? 'A seção [NetTest] será gravada no appserver ' + svc + ' com os padrões oficiais TDN (Enable=1, LatencyWarning=100, PingInterval=1000). Valores custom já existentes são preservados.'
-              : 'Enable=0 será gravado na seção [NetTest] do appserver ' + svc + ' (as demais chaves são mantidas).',
-            detail: 'O alerta aparece 1 vez por execução do Smartclient e grava totvssmartclient_nettest*.log na pasta temp da estação. Continuar?',
-            variant: 'warn',
-            okLabel: enable ? 'Ativar SCPing' : 'Desativar SCPing',
-            done: enable ? 'SCPing (NetTest) ativado' : 'SCPing (NetTest) desativado',
           },
         }[kind];
         if (!cfg) return;

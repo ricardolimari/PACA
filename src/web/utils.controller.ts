@@ -260,21 +260,6 @@ export class UtilsController {
     );
   }
 
-  /** Seção [NetTest] / SCPing (operator). */
-  @Post('ini-toggles/nettest')
-  async setNetTest(
-    @Body() body: { serviceName?: string; enable?: boolean },
-    @Req() req?: Request,
-  ) {
-    const serviceName = this.requiredString(body?.serviceName, 'serviceName');
-    const enable = this.requiredBoolean(body?.enable);
-    return this.utils.setNetTest(
-      serviceName,
-      enable,
-      actorFromRequest(req ?? {}),
-    );
-  }
-
   /** Valida string obrigatória do corpo (400 PT-BR). */
   private requiredString(value: unknown, field: string): string {
     if (typeof value !== 'string' || !value.trim()) {

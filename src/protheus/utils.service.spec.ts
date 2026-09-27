@@ -11,7 +11,7 @@ import {
   validateDriveLetter,
   validateWindowsPathInput,
   HIGH_PERFORMANCE_GUID,
-  SCPING_DOCS_URL,
+  TOTVS_DOCS_URL,
   detectDbTargetFromIni,
   validateMssqlIdentifier,
   validateOracleSchema,
@@ -289,10 +289,12 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('latency')?.detail).toContain('Nenhum alvo');
     // versions: só 1 appserver → ok sem comparação
     expect(byId.get('versions')?.status).toBe('ok');
-    // smartclient-advice: dica informativa com docs do SCPing
+    // smartclient-advice: dica informativa (recomendação TOTVS)
     expect(byId.get('smartclient-advice')?.status).toBe('ok');
     expect(byId.get('smartclient-advice')?.fixAction).toBeNull();
-    expect(byId.get('smartclient-advice')?.docsUrl).toBe(SCPING_DOCS_URL);
+    expect(byId.get('smartclient-advice')?.docsUrl).toBe(TOTVS_DOCS_URL);
+    expect(byId.get('smartclient-advice')?.detail).toMatch(/Smartclient/);
+    expect(byId.get('smartclient-advice')?.detail).not.toMatch(/SCPing/i);
   });
 
   it(
@@ -856,7 +858,7 @@ describe('UtilsService — ações do servidor Windows', () => {
   });
 });
 
-describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUsedMemory / NetTest)', () => {
+describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUsedMemory)', () => {
   let tmpRoot: string;
   let oldDataDir: string;
 
@@ -899,13 +901,12 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     return iconv.decode(readFileSync(fullPath), 'cp1252');
   }
 
-  it('getIniToggles reporta IXBLOG por ambiente, DebugThreadUsedMemory e NetTest', async () => {
+  it('getIniToggles reporta IXBLOG por ambiente e DebugThreadUsedMemory', async () => {
     const env1 = makeAppserverIni(
       'APP_PROD',
       '[General]\r\nApp_Environment=ENV1\r\nDebugThreadUsedMemory=1\r\n' +
         '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n' +
-        '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n' +
-        '[NetTest]\r\nEnable=1\r\nLatencyWarning=250\r\nPingInterval=500\r\n',
+        '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n',
       ['ENV1', 'ENV2'],
     );
     const env2 = makeAppserverIni(
@@ -922,18 +923,12 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     const prod = report.servers.find((s) => s.serviceName === 'APP_PROD');
     expect(prod?.error).toBeUndefined();
     expect(prod?.debugThreadUsedMemory).toBe(true);
-    expect(prod?.netTest).toEqual({
-      enabled: true,
-      latencyWarning: 250,
-      pingInterval: 500,
-    });
     expect(prod?.environments).toEqual([
       { name: 'ENV1', ixblog: true },
       { name: 'ENV2', ixblog: false },
     ]);
     const rest = report.servers.find((s) => s.serviceName === 'APP_REST');
     expect(rest?.debugThreadUsedMemory).toBe(false);
-    expect(rest?.netTest.enabled).toBe(false);
     expect(rest?.environments).toEqual([{ name: 'ENV1', ixblog: false }]);
   });
 
@@ -1080,49 +1075,6 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     const after = readIni(env.iniPath);
     expect(after).not.toContain('DebugThreadUsedMemory');
     expect(after).toContain('[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n');
-  });
-
-  it('setNetTest ativa com padrões TDN sem sobrescrever custom; desativar grava só Enable=0; idempotente', async () => {
-    const original =
-      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n\r\n' +
-      '[NetTest]\r\nEnable=0\r\nLatencyWarning=250\r\n';
-    const env = makeAppserverIni('APP_PROD', original);
-    const { service, audit } = makeService({ envs: [env] });
-
-    const on = await service.setNetTest('APP_PROD', true, 'tester');
-    expect(on.ok).toBe(true);
-    expect(on.enabled).toBe(true);
-    expect(on.docUrl).toContain('SCPing');
-    expect(on.note).toMatch(/totvssmartclient_nettest/);
-    const content = readIni(env.iniPath);
-    const nettestBlock = content.split('[NetTest]')[1];
-    expect(nettestBlock).toContain('Enable=1'); // 0 → 1 (Enable é sempre ajustado)
-    expect(nettestBlock).toContain('LatencyWarning=250'); // custom preservado
-    expect(nettestBlock).toContain('Warning=1'); // ausente → padrão TDN
-    expect(nettestBlock).toContain('PingInterval=1000');
-    expect(nettestBlock).toContain('MaxPingCount=1000');
-    expect(nettestBlock).toContain('Shortcut=1');
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'SCPing / NetTest',
-        detail: expect.objectContaining({ ativado: true }),
-      }),
-    );
-
-    // idempotente: já ativo
-    audit.record.mockClear();
-    const again = await service.setNetTest('APP_PROD', true, 'tester');
-    expect(again.already).toBe(true);
-    expect(audit.record).not.toHaveBeenCalled();
-
-    // desativar: só Enable=0, demais chaves mantidas
-    const off = await service.setNetTest('APP_PROD', false, 'tester');
-    expect(off.ok).toBe(true);
-    const afterOff = readIni(env.iniPath);
-    const offBlock = afterOff.split('[NetTest]')[1];
-    expect(offBlock).toContain('Enable=0');
-    expect(offBlock).toContain('LatencyWarning=250');
-    expect(offBlock).toContain('PingInterval=1000');
   });
 });
 

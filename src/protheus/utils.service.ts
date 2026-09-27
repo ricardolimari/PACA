@@ -40,17 +40,9 @@ const execFileAsync = promisify(execFile);
 /** Artigo TOTVS "Lentidão no Protheus 12" — fonte de todas as verificações. */
 export const TOTVS_DOCS_URL =
   'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
-/** Documentação do SCPing (utilitário de diagnóstico de conexão Smartclient). */
-export const SCPING_DOCS_URL =
-  'https://tdn.totvs.com/display/public/PROT/SCPing';
 /** TDN — chave DebugThreadUsedMemory ([General], item 2.6 do artigo de lentidão). */
 export const DEBUG_MEMORY_DOCS_URL =
   'https://tdn.totvs.com/display/tec/DebugThreadUsedMemory';
-/** TDN — SCPing / seção [NetTest] (item 2.4 do artigo de lentidão). */
-export const NETTEST_DOCS_URL = 'https://tdn.totvs.com/display/tec/SCPing';
-/** Aviso fixo do toggles [NetTest]: o alerta é por execução do Smartclient. */
-export const NETTEST_NOTE =
-  'O alerta aparece 1 vez por execução do Smartclient e grava totvssmartclient_nettest*.log na pasta temp da estação.';
 
 /** GUID oficial do plano de energia "Alto Desempenho" do Windows. */
 export const HIGH_PERFORMANCE_GUID =
@@ -148,18 +140,11 @@ export interface IniToggleEnvironmentState {
   ixblog: boolean;
 }
 
-export interface IniToggleNetTestState {
-  enabled: boolean;
-  latencyWarning?: number;
-  pingInterval?: number;
-}
-
 export interface IniToggleServer {
   serviceName: string;
   iniPath: string;
   environments: IniToggleEnvironmentState[];
   debugThreadUsedMemory: boolean;
-  netTest: IniToggleNetTestState;
   error?: string;
 }
 
@@ -1030,11 +1015,11 @@ export class UtilsService {
       {
         id: 'smartclient-advice',
         title: 'Smartclient no desktop do usuário',
-        docsUrl: SCPING_DOCS_URL,
+        docsUrl: TOTVS_DOCS_URL,
         run: async () => ({
           status: 'ok',
           detail:
-            'Sempre execute o Smartclient instalado localmente na estação do usuário — executar por compartilhamento de rede degrada a inicialização e o uso diário. O utilitário SCPing ajuda a medir o tempo de conexão.',
+            'Sempre execute o Smartclient instalado localmente na estação do usuário — executar por compartilhamento de rede degrada a inicialização e o uso diário.',
           fixAction: null,
         }),
       },
@@ -1917,9 +1902,9 @@ export class UtilsService {
 
   /**
    * Estado atual dos toggles de diagnóstico nos .ini dos appservers
-   * descobertos: IXBLOG por ambiente (item 2.2), DebugThreadUsedMemory na
-   * [General] (item 2.6) e [NetTest]/SCPing (item 2.4). Falha individual de
-   * um appserver vira item com `error` — nunca rejeita o relatório todo.
+   * descobertos: IXBLOG por ambiente (item 2.2) e DebugThreadUsedMemory na
+   * [General] (item 2.6). Falha individual de um appserver vira item com
+   * `error` — nunca rejeita o relatório todo.
    */
   async getIniToggles(): Promise<TogglesReport> {
     const envs = await this.discoveredEnvironments();
@@ -1936,10 +1921,6 @@ export class UtilsService {
                 'NORUN',
             }),
           );
-          const latencyRaw = ini.get('NetTest', 'LatencyWarning');
-          const intervalRaw = ini.get('NetTest', 'PingInterval');
-          const latencyWarning = Number((latencyRaw ?? '').trim());
-          const pingInterval = Number((intervalRaw ?? '').trim());
           return {
             serviceName: env.serviceName,
             iniPath: env.iniPath,
@@ -1947,15 +1928,6 @@ export class UtilsService {
             debugThreadUsedMemory: truthyIniFlag(
               ini.get('General', 'DebugThreadUsedMemory'),
             ),
-            netTest: {
-              enabled: truthyIniFlag(ini.get('NetTest', 'Enable')),
-              ...(latencyRaw !== undefined && Number.isFinite(latencyWarning)
-                ? { latencyWarning }
-                : {}),
-              ...(intervalRaw !== undefined && Number.isFinite(pingInterval)
-                ? { pingInterval }
-                : {}),
-            },
           };
         } catch (error) {
           return {
@@ -1963,7 +1935,6 @@ export class UtilsService {
             iniPath: env.iniPath,
             environments: [],
             debugThreadUsedMemory: false,
-            netTest: { enabled: false },
             error: `não foi possível ler o .ini: ${errorMessage(error)}`,
           };
         }
@@ -2098,59 +2069,6 @@ export class UtilsService {
       restartRequired: true,
       restartMessage,
       docUrl: DEBUG_MEMORY_DOCS_URL,
-    };
-  }
-
-  /**
-   * Item 2.4: seção [NetTest] (SCPing) mede a latência da estação. Ao ativar,
-   * só escreve as chaves AUSENTES com os padrões oficiais TDN — valores
-   * custom existentes são preservados. Ao desativar, apenas Enable=0.
-   */
-  async setNetTest(
-    serviceName: string,
-    enable: boolean,
-    actor = 'web-ui',
-  ): Promise<IniToggleResult> {
-    const env = await this.findDiscoveredService(serviceName);
-    const ini = await IniFile.read(env.iniPath);
-    const current = truthyIniFlag(ini.get('NetTest', 'Enable'));
-    if (current === enable) {
-      return {
-        ok: true,
-        already: true,
-        serviceName: env.serviceName,
-        enabled: enable,
-        note: NETTEST_NOTE,
-        docUrl: NETTEST_DOCS_URL,
-      };
-    }
-    const ops: IniKeyOp[] = enable
-      ? [
-          { key: 'Enable', value: '1' },
-          { key: 'Warning', value: '1', onlyIfAbsent: true },
-          { key: 'LatencyWarning', value: '100', onlyIfAbsent: true },
-          { key: 'PingInterval', value: '1000', onlyIfAbsent: true },
-          { key: 'MaxPingCount', value: '1000', onlyIfAbsent: true },
-          { key: 'Shortcut', value: '1', onlyIfAbsent: true },
-        ]
-      : [{ key: 'Enable', value: '0' }];
-    await this.mutateIniKeys(env.iniPath, 'NetTest', ops, { createSection: true });
-    this.audit.record({
-      actor,
-      action: 'SCPing / NetTest',
-      target: env.serviceName,
-      result: 'success',
-      detail: { serviceName: env.serviceName, iniPath: env.iniPath, ativado: enable },
-    });
-    this.logger.log(
-      `[NetTest] ${enable ? 'ativado' : 'desativado'} em "${env.iniPath}" por "${actor}".`,
-    );
-    return {
-      ok: true,
-      serviceName: env.serviceName,
-      enabled: enable,
-      note: NETTEST_NOTE,
-      docUrl: NETTEST_DOCS_URL,
     };
   }
 
