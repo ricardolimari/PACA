@@ -76,6 +76,7 @@ export type CheckupFixAction =
   | 'high-performance'
   | 'defender-exclusions'
   | 'system-cleanup'
+  | 'disable-indexing'
   | null;
 
 export interface CheckupItem {
@@ -1246,7 +1247,7 @@ export class UtilsService {
       return {
         status: 'warn',
         detail: `Indexação de arquivo ATIVA no volume ${letter}: (onde fica o protheus_data) — a TOTVS recomenda desabilitá-la para reduzir I/O desnecessário.`,
-        fixAction: null,
+        fixAction: 'disable-indexing',
         data: { drives, drive: letter, indexing: true },
       };
     }

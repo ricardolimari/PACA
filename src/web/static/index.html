@@ -8900,6 +8900,7 @@
         'high-performance': 'Aplicar Alto Desempenho',
         'defender-exclusions': 'Adicionar exclusões faltantes',
         'system-cleanup': 'Limpar pasta system',
+        'disable-indexing': 'Desabilitar indexação',
       };
       let utilsCheckupData = null;
       let utilsCleanupPreview = null;
@@ -9017,6 +9018,7 @@
         if (action === 'high-performance') return utilsApplyPowerPlan();
         if (action === 'defender-exclusions') return utilsFixDefender(item);
         if (action === 'system-cleanup') return utilsJumpToCleanup(item);
+        if (action === 'disable-indexing') return utilsDisableIndexing(item && item.data ? item.data.drive : undefined);
       }
 
       async function utilsApplyPowerPlan() {
@@ -9889,9 +9891,11 @@
         }
       }
 
-      async function utilsDisableIndexing() {
+      async function utilsDisableIndexing(driveOverride) {
         const sel = $('utils-index-drive');
-        const drive = sel ? String(sel.value || '').replace(':', '').trim() : '';
+        const drive = (typeof driveOverride === 'string' && driveOverride.trim())
+          ? driveOverride.replace(':', '').trim()
+          : (sel ? String(sel.value || '').replace(':', '').trim() : '');
         if (!drive) {
           setStatus('Escolha a unidade antes de desabilitar a indexação.', 'warn');
           return;

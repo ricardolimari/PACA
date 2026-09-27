@@ -271,6 +271,7 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('power-plan')?.fixAction).toBe('high-performance');
     // disk-indexing: False → ok
     expect(byId.get('disk-indexing')?.status).toBe('ok');
+    expect(byId.get('disk-indexing')?.fixAction).toBeNull();
     // defender: RootPath coberto → ok
     expect(byId.get('defender-exclusions')?.status).toBe('ok');
     // showstatus: 1 → warn
@@ -374,12 +375,14 @@ describe('UtilsService — checkup de performance', () => {
     let item = report.results.find((r) => r.id === 'disk-indexing');
     expect(item?.status).toBe('warn');
     expect(item?.detail).toContain('C:');
+    expect(item?.fixAction).toBe('disable-indexing');
 
     installExec(scenarioExec({ indexing: null }));
     report = await service.getCheckup();
     item = report.results.find((r) => r.id === 'disk-indexing');
     expect(item?.status).toBe('ok');
     expect(item?.detail).toContain('não encontrado');
+    expect(item?.fixAction).toBeNull();
   });
 
   it('disk-indexing: disco USB configurado como fixo é ok (falso positivo evitado)', async () => {
