@@ -39,9 +39,9 @@ const execFileAsync = promisify(execFile);
 /** Artigo TOTVS "Lentidão no Protheus 12" — fonte de todas as verificações. */
 export const TOTVS_DOCS_URL =
   'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
-/** TDN — chave DebugThreadUsedMemory ([General], item 2.6 do artigo de lentidão). */
-export const DEBUG_MEMORY_DOCS_URL =
-  'https://tdn.totvs.com/display/tec/DebugThreadUsedMemory';
+/** TDN — artigo "Lentidão no Protheus" (fonte do card de análise .ini). */
+export const INI_PERF_DOCS_URL =
+  'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
 
 /** GUID oficial do plano de energia "Alto Desempenho" do Windows. */
 export const HIGH_PERFORMANCE_GUID =
@@ -127,40 +127,54 @@ interface CleanupFileInternal extends CleanupFile {
   mtimeMs: number;
 }
 
-// -------------------------------------------- toggles de diagnóstico .ini
+// -------------------------------------------- achados de lentidão no .ini
 
-export interface IniToggleEnvironmentState {
-  name: string;
-  ixblog: boolean;
+/** Teto recomendado do console.log (50 MB) — acima disso (ou sem limite) degrada I/O. */
+export const INI_PERF_CONSOLE_MAX_BYTES = 52428800;
+
+export type IniPerfSeverity = 'warn' | 'info';
+
+export interface IniPerfFixAction {
+  key: string;
+  section: string;
+  /** null remove a chave do .ini. */
+  valueToSet: string | null;
 }
 
-export interface IniToggleServer {
+export interface IniPerfFinding {
+  id: string;
+  key: string;
+  section: string;
+  environment?: string;
+  currentValue: string;
+  severity: IniPerfSeverity;
+  message: string;
+  fixable: boolean;
+  fixAction?: IniPerfFixAction;
+}
+
+export interface IniPerfServer {
   serviceName: string;
   iniPath: string;
-  environments: IniToggleEnvironmentState[];
-  debugThreadUsedMemory: boolean;
+  findings: IniPerfFinding[];
   error?: string;
 }
 
-export interface TogglesReport {
+export interface IniPerfReport {
   ok: true;
   generatedAt: string;
-  /** Mais de um appserver → recomendação de habilitar em todos (balanceamento). */
-  balanced: boolean;
-  servers: IniToggleServer[];
+  servers: IniPerfServer[];
 }
 
-export interface IniToggleResult {
+export interface IniPerfFixResult {
   ok: true;
   already?: boolean;
   serviceName: string;
-  enabled: boolean;
-  /** true quando a chave só passa a valer após restart do appserver. */
+  key: string;
+  section: string;
+  /** true quando a chave só passa a valer após restart do serviço. */
   restartRequired?: boolean;
   restartMessage?: string;
-  environment?: string;
-  note?: string;
-  docUrl: string;
 }
 
 /** Operação cirúrgica de chave de .ini: grava, grava-só-se-ausente ou remove. */
@@ -1715,43 +1729,34 @@ export class UtilsService {
     return { ok, drive: letter, before, after: afterRaw };
   }
 
-  // ------------------------------------------- toggles de diagnóstico .ini
+  // ------------------------------------------- achados de lentidão no .ini
 
   /**
-   * Estado atual dos toggles de diagnóstico nos .ini dos appservers
-   * descobertos: IXBLOG por ambiente (item 2.2) e DebugThreadUsedMemory na
-   * [General] (item 2.6). Falha individual de um appserver vira item com
-   * `error` — nunca rejeita o relatório todo.
+   * Análise de lentidão nos appserver.ini descobertos (artigo TOTVS "Lentidão
+   * no Protheus 12"): lista achados de configuração conhecidos por causar
+   * lentidão, cada um com correção opcional via `POST ini-perf-fix`. Falha
+   * individual de um servidor vira item com `error` — nunca rejeita o
+   * relatório todo.
    */
-  async getIniToggles(): Promise<TogglesReport> {
+  async getIniPerfFindings(): Promise<IniPerfReport> {
     const envs = await this.discoveredEnvironments();
-    const appservers = envs.filter((e) => e.kind === 'appserver');
+    const targets = envs.filter(
+      (e) => e.kind === 'appserver' || e.kind === 'license',
+    );
     const servers = await Promise.all(
-      appservers.map(async (env): Promise<IniToggleServer> => {
+      targets.map(async (env): Promise<IniPerfServer> => {
         try {
           const ini = await IniFile.read(env.iniPath);
-          const environments = env.rpoEnvironments.map<IniToggleEnvironmentState>(
-            (rpo) => ({
-              name: rpo.name,
-              ixblog:
-                (ini.get(rpo.name, 'IXBLOG') ?? '').trim().toUpperCase() ===
-                'NORUN',
-            }),
-          );
           return {
             serviceName: env.serviceName,
             iniPath: env.iniPath,
-            environments,
-            debugThreadUsedMemory: truthyIniFlag(
-              ini.get('General', 'DebugThreadUsedMemory'),
-            ),
+            findings: this.detectIniPerfFindings(env, ini),
           };
         } catch (error) {
           return {
             serviceName: env.serviceName,
             iniPath: env.iniPath,
-            environments: [],
-            debugThreadUsedMemory: false,
+            findings: [],
             error: `não foi possível ler o .ini: ${errorMessage(error)}`,
           };
         }
@@ -1760,132 +1765,205 @@ export class UtilsService {
     return {
       ok: true,
       generatedAt: new Date().toISOString(),
-      balanced: appservers.length > 1,
       servers,
     };
   }
 
   /**
-   * Item 2.2: `IXBLOG=NORUN` na seção do ambiente desliga pontos de entrada
-   * (rotinas customizadas) — modo diagnóstico para isolar lentidão de
-   * customização. Exige restart do appserver para valer (o operador decide).
+   * Catálogo de achados de lentidão (artigo TOTVS 360017515552): verifica, por
+   * appserver, as seções de ambiente (rpoEnvironments) + [General], e no
+   * License Server a chave ShowStatus. Leitura case-insensitive de seção e
+   * chave (via `IniFile.get`, que já normaliza).
    */
-  async setIxblog(
-    serviceName: string,
-    environmentName: string,
-    enable: boolean,
-    actor = 'web-ui',
-  ): Promise<IniToggleResult> {
-    const env = await this.findDiscoveredService(serviceName);
-    const envSection = environmentName.trim();
-    const ini = await IniFile.read(env.iniPath);
-    const sectionExists = Object.keys(ini.document).some(
-      (name) => name.toLowerCase() === envSection.toLowerCase(),
-    );
-    if (!sectionExists) {
-      throw new BadRequestException(
-        `Ambiente "${envSection}" não encontrado no .ini de "${env.serviceName}" (${env.iniPath}) — verifique o nome do ambiente.`,
-      );
+  private detectIniPerfFindings(
+    env: ProtheusEnvironment,
+    ini: IniFile,
+  ): IniPerfFinding[] {
+    const findings: IniPerfFinding[] = [];
+    if (env.kind === 'license') {
+      const raw =
+        ini.get('General', 'ShowStatus') ?? ini.getFromAnySection('ShowStatus');
+      if ((raw ?? '').trim() === '1') {
+        findings.push({
+          id: 'showstatus',
+          key: 'ShowStatus',
+          section: 'General',
+          currentValue: raw?.trim() ?? '1',
+          severity: 'warn',
+          message:
+            'ShowStatus=1 no License Server grava volume alto de eventos de licença no console.log e degrada a performance — defina ShowStatus=0.',
+          fixable: true,
+          fixAction: { key: 'ShowStatus', section: 'General', valueToSet: '0' },
+        });
+      }
+      return findings;
     }
-    const current =
-      (ini.get(envSection, 'IXBLOG') ?? '').trim().toUpperCase() === 'NORUN';
-    const restartMessage = `A chave só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`;
-    if (current === enable) {
-      return {
-        ok: true,
-        already: true,
-        serviceName: env.serviceName,
-        environment: envSection,
-        enabled: enable,
-        restartRequired: true,
-        restartMessage,
-        docUrl: TOTVS_DOCS_URL,
-      };
+    for (const rpo of env.rpoEnvironments) {
+      const section = rpo.name;
+      const trace = ini.get(section, 'Trace');
+      if ((trace ?? '').trim() === '1') {
+        findings.push({
+          id: 'trace',
+          key: 'Trace',
+          section,
+          environment: section,
+          currentValue: trace?.trim() ?? '1',
+          severity: 'warn',
+          message:
+            'Trace=1 grava log de execução linha a linha no console.log — overhead de I/O em toda thread. Desative após o diagnóstico.',
+          fixable: true,
+          fixAction: { key: 'Trace', section, valueToSet: '0' },
+        });
+      }
+      const replay = ini.get(section, 'AdvSQLReplay');
+      if ((replay ?? '').trim() === '1') {
+        findings.push({
+          id: 'advsqreplay',
+          key: 'AdvSQLReplay',
+          section,
+          environment: section,
+          currentValue: replay?.trim() ?? '1',
+          severity: 'warn',
+          message:
+            'AdvSQLReplay=1 mantém o replay de SQL ativo — gera I/O extra de log em todas as operações de banco. Recurso de diagnóstico pontual, não deve ficar ligado.',
+          fixable: true,
+          fixAction: { key: 'AdvSQLReplay', section, valueToSet: null },
+        });
+      }
+      const profiler = ini.get(section, 'LogProfiler');
+      if ((profiler ?? '').trim() === '1') {
+        findings.push({
+          id: 'logprofiler',
+          key: 'LogProfiler',
+          section,
+          environment: section,
+          currentValue: profiler?.trim() ?? '1',
+          severity: 'warn',
+          message:
+            'LogProfiler=1 mantém o profiler de log ativo — registra cada operação com custo de I/O. Procedimento pontual de suporte, não deve ficar ligado.',
+          fixable: true,
+          fixAction: { key: 'LogProfiler', section, valueToSet: null },
+        });
+      }
+      const killStack = ini.get(section, 'KillStack');
+      if ((killStack ?? '').trim() === '1') {
+        findings.push({
+          id: 'killstack',
+          key: 'KillStack',
+          section,
+          environment: section,
+          currentValue: killStack?.trim() ?? '1',
+          severity: 'info',
+          message:
+            'KillStack=1 ativo — gera dump de stack a cada erro, com overhead em rotinas com erro frequente. Avalie desligar se houver lentidão nessas rotinas.',
+          fixable: false,
+        });
+      }
     }
-    await this.mutateIniKeys(
-      env.iniPath,
-      envSection,
-      [enable ? { key: 'IXBLOG', value: 'NORUN' } : { key: 'IXBLOG', value: null }],
-      { createSection: false },
-    );
-    this.audit.record({
-      actor,
-      action: 'Modo diagnóstico (IXBLOG=NORUN)',
-      target: `${env.serviceName} / ${envSection}`,
-      result: 'success',
-      detail: {
-        serviceName: env.serviceName,
-        environment: envSection,
-        iniPath: env.iniPath,
-        ativado: enable,
-      },
-    });
-    this.logger.log(
-      `IXBLOG=${enable ? 'NORUN' : 'removido'} em [${envSection}] de "${env.iniPath}" por "${actor}" (restart pendente).`,
-    );
-    return {
-      ok: true,
-      serviceName: env.serviceName,
-      environment: envSection,
-      enabled: enable,
-      restartRequired: true,
-      restartMessage,
-      docUrl: TOTVS_DOCS_URL,
-    };
+    const consoleLog = ini.get('General', 'ConsoleLog');
+    if ((consoleLog ?? '').trim() === '1') {
+      const maxRaw = ini.get('General', 'ConsoleMaxSize');
+      const max = maxRaw ? Number(maxRaw.trim()) : Number.NaN;
+      if (!maxRaw || !Number.isFinite(max) || max > INI_PERF_CONSOLE_MAX_BYTES) {
+        const unbounded = !maxRaw || !Number.isFinite(max);
+        findings.push({
+          id: 'consolemaxsize',
+          key: 'ConsoleMaxSize',
+          section: 'General',
+          currentValue: unbounded ? '(ausente — sem limite)' : (maxRaw?.trim() ?? ''),
+          severity: 'warn',
+          message: unbounded
+            ? 'ConsoleLog=1 sem limite (ConsoleMaxSize ausente) — o console.log pode crescer sem teto e degradar I/O e disco. Limite recomendado: 50MB.'
+            : `ConsoleMaxSize=${maxRaw?.trim()} acima de 50MB (52428800) com ConsoleLog=1 — o console.log pode crescer demais e degradar I/O e disco.`,
+          fixable: true,
+          fixAction: {
+            key: 'ConsoleMaxSize',
+            section: 'General',
+            valueToSet: String(INI_PERF_CONSOLE_MAX_BYTES),
+          },
+        });
+      }
+    }
+    return findings;
   }
 
   /**
-   * Item 2.6: `DebugThreadUsedMemory` na [General] ativa o monitor de consumo
-   * de memória por programa. TDN: a config só é considerada no boot — restart
-   * obrigatório. Em balanceamento, habilitar em TODOS os appservers.
+   * Aplica a correção de um achado de lentidão no .ini (remoção ou gravação
+   * da chave via `mutateIniKeys`, com backup e escrita atômica). A chave só
+   * passa a valer após restart do serviço (o operador decide).
    */
-  async setDebugThreadUsedMemory(
+  async fixIniPerfFinding(
     serviceName: string,
-    enable: boolean,
+    section: string,
+    key: string,
+    valueToSet: string | null,
     actor = 'web-ui',
-  ): Promise<IniToggleResult> {
+  ): Promise<IniPerfFixResult> {
     const env = await this.findDiscoveredService(serviceName);
+    const sectionName = section.trim();
+    const keyName = key.trim();
+    if (!sectionName) {
+      throw new BadRequestException(
+        'Informe "section" com um valor válido.',
+      );
+    }
+    if (!keyName) {
+      throw new BadRequestException('Informe "key" com um valor válido.');
+    }
+    if (valueToSet !== null && typeof valueToSet !== 'string') {
+      throw new BadRequestException(
+        'Informe "valueToSet" como texto ou null (remover a chave).',
+      );
+    }
     const ini = await IniFile.read(env.iniPath);
-    const current = truthyIniFlag(ini.get('General', 'DebugThreadUsedMemory'));
-    const restartMessage = `A chave só é considerada no boot do appserver — REINICIE o serviço ${env.serviceName} para valer (o restart não foi feito automaticamente).`;
-    if (current === enable) {
+    const before = ini.get(sectionName, keyName);
+    const beforeTrimmed = (before ?? '').trim();
+    const afterTrimmed = (valueToSet ?? '').trim();
+    const restartMessage = `A correção só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`;
+    const unchanged =
+      valueToSet === null ? before === undefined : beforeTrimmed === afterTrimmed;
+    if (unchanged) {
       return {
         ok: true,
         already: true,
         serviceName: env.serviceName,
-        enabled: enable,
+        key: keyName,
+        section: sectionName,
         restartRequired: true,
         restartMessage,
-        docUrl: DEBUG_MEMORY_DOCS_URL,
       };
     }
+    const createSection = sectionName.toLowerCase() === 'general';
     await this.mutateIniKeys(
       env.iniPath,
-      'General',
-      [
-        enable
-          ? { key: 'DebugThreadUsedMemory', value: '1' }
-          : { key: 'DebugThreadUsedMemory', value: null },
-      ],
-      { createSection: true },
+      sectionName,
+      [{ key: keyName, value: valueToSet }],
+      { createSection },
     );
     this.audit.record({
       actor,
-      action: 'Monitor de memória (DebugThreadUsedMemory)',
-      target: env.serviceName,
+      action: 'Correção de lentidão .ini',
+      target: `${env.serviceName} / ${sectionName} / ${keyName}`,
       result: 'success',
-      detail: { serviceName: env.serviceName, iniPath: env.iniPath, ativado: enable },
+      detail: {
+        serviceName: env.serviceName,
+        section: sectionName,
+        key: keyName,
+        iniPath: env.iniPath,
+        antes: before === undefined ? '(ausente)' : beforeTrimmed,
+        depois: valueToSet === null ? '(removida)' : afterTrimmed,
+      },
     });
     this.logger.log(
-      `DebugThreadUsedMemory ${enable ? 'ativado' : 'removido'} em "${env.iniPath}" por "${actor}" (restart pendente).`,
+      `Correção de lentidão .ini em [${sectionName}] ${keyName} de "${env.iniPath}" por "${actor}" (restart pendente).`,
     );
     return {
       ok: true,
       serviceName: env.serviceName,
-      enabled: enable,
+      key: keyName,
+      section: sectionName,
       restartRequired: true,
       restartMessage,
-      docUrl: DEBUG_MEMORY_DOCS_URL,
     };
   }
 

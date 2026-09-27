@@ -191,45 +191,46 @@ export class UtilsController {
     return Math.min(24 * 60, Math.floor(n));
   }
 
-  /** Estado dos toggles de diagnóstico .ini por appserver (leitura). */
-  @Get('ini-toggles')
-  async iniToggles() {
-    return this.utils.getIniToggles();
+  /** Achados de lentidão nos appserver.ini (leitura, viewer). */
+  @Get('ini-perf-findings')
+  async iniPerfFindings() {
+    return this.utils.getIniPerfFindings();
   }
 
-  /** Modo diagnóstico IXBLOG=NORUN numa seção de ambiente (operator). */
-  @Post('ini-toggles/ixblog')
-  async setIxblog(
-    @Body() body: { serviceName?: string; environmentName?: string; enable?: boolean },
+  /** Aplica a correção de um achado de lentidão no .ini (operator). */
+  @Post('ini-perf-fix')
+  async fixIniPerf(
+    @Body()
+    body: {
+      serviceName?: string;
+      section?: string;
+      key?: string;
+      valueToSet?: string | null;
+    },
     @Req() req?: Request,
   ) {
     const serviceName = this.requiredString(body?.serviceName, 'serviceName');
-    const environmentName = this.requiredString(
-      body?.environmentName,
-      'environmentName',
-    );
-    const enable = this.requiredBoolean(body?.enable);
-    return this.utils.setIxblog(
+    const section = this.requiredString(body?.section, 'section');
+    const key = this.requiredString(body?.key, 'key');
+    const valueToSet = this.requiredValueToSet(body?.valueToSet);
+    return this.utils.fixIniPerfFinding(
       serviceName,
-      environmentName,
-      enable,
+      section,
+      key,
+      valueToSet,
       actorFromRequest(req ?? {}),
     );
   }
 
-  /** Monitor de memória DebugThreadUsedMemory na [General] (operator). */
-  @Post('ini-toggles/debug-memory')
-  async setDebugMemory(
-    @Body() body: { serviceName?: string; enable?: boolean },
-    @Req() req?: Request,
-  ) {
-    const serviceName = this.requiredString(body?.serviceName, 'serviceName');
-    const enable = this.requiredBoolean(body?.enable);
-    return this.utils.setDebugThreadUsedMemory(
-      serviceName,
-      enable,
-      actorFromRequest(req ?? {}),
-    );
+  /** Valida valueToSet do corpo: texto ou null (remover a chave). */
+  private requiredValueToSet(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'string') {
+      throw new BadRequestException(
+        'Informe "valueToSet" como texto ou null (remover a chave).',
+      );
+    }
+    return value;
   }
 
   /** Valida string obrigatória do corpo (400 PT-BR). */
@@ -238,14 +239,6 @@ export class UtilsController {
       throw new BadRequestException(`Informe "${field}" com um valor válido.`);
     }
     return value.trim();
-  }
-
-  /** Valida boolean obrigatório do corpo (400 PT-BR). */
-  private requiredBoolean(value: unknown): boolean {
-    if (typeof value !== 'boolean') {
-      throw new BadRequestException('Informe "enable" como true ou false.');
-    }
-    return value;
   }
 
   /** Resolve o RootPath do preview: path direto OU ambiente por nome de serviço. */

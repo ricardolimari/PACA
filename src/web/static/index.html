@@ -1511,16 +1511,14 @@
         </div>
 
         <div class="config-section" id="utils-ini-card">
-          <h3>Diagnóstico &amp; monitoramento .ini <span class="h3-note">— IXBLOG (item 2.2) e DebugThreadUsedMemory (2.6)</span></h3>
-          <p class="field-hint">Ativa chaves de diagnóstico direto nos <code style="font-family:var(--font-mono);">appserver.ini</code> descobertos: <code style="font-family:var(--font-mono);">IXBLOG=NORUN</code> desliga pontos de entrada do ambiente e <code style="font-family:var(--font-mono);">DebugThreadUsedMemory</code> mede memória por programa.</p>
+          <h3>Análise de lentidão no appserver.ini</h3>
+          <p class="field-hint">Lê os <code style="font-family:var(--font-mono);">appserver.ini</code> da pasta bin e lista configurações conhecidas por causar lentidão (Trace, AdvSQLReplay, LogProfiler, console.log sem limite, KillStack, ShowStatus no License Server).</p>
           <div class="form-row">
-            <button id="utils-ini-refresh" class="ghost">Ler estado dos .ini</button>
+            <button id="utils-ini-refresh" class="ghost">Analisar .ini agora</button>
             <span id="utils-ini-status" class="exec-updated" aria-live="polite"></span>
-            <a class="utils-doc-link" href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener">Artigo lentidão (IXBLOG)</a>
-            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/DebugThreadUsedMemory" target="_blank" rel="noopener">DebugThreadUsedMemory (TDN)</a>
+            <a class="utils-doc-link" href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener">Artigo lentidão TOTVS</a>
           </div>
-          <div id="utils-ini-note" class="field-hint hidden">DebugThreadUsedMemory em ambiente balanceado deve ser habilitado em todos os appsservers, inclusive o Master/Broker.</div>
-          <div id="utils-ini-empty" class="empty" aria-live="polite">O estado dos toggles é lido automaticamente ao abrir esta página.</div>
+          <div id="utils-ini-empty" class="empty" aria-live="polite">A análise dos .ini é executada automaticamente ao abrir esta página.</div>
           <div id="utils-ini-list" aria-live="polite"></div>
         </div>
 
@@ -1539,7 +1537,7 @@
           </div>
           <div id="utils-mem-empty" class="empty" aria-live="polite">Aguardando amostras — a coleta roda a cada 60s no serviço PACA.</div>
           <div id="utils-mem-list" aria-live="polite"></div>
-          <p class="field-hint">Consumo crescente contínuo pode indicar vazamento — compare com DebugThreadUsedMemory para identificar o programa.</p>
+          <p class="field-hint">Consumo crescente contínuo pode indicar vazamento — colete evidências e abra chamado TOTVS se necessário.</p>
         </div>
 
         <div class="config-section" id="utils-db-card">
@@ -8846,8 +8844,8 @@
          POST /api/utils/system-cleanup      — { environmentId } | { rootPath } (operator)
          POST /api/utils/power-plan          — { } (operator)
          POST /api/utils/disable-indexing    — { drive: "E" } (operator)
-         GET  /api/utils/ini-toggles         — toggles de diagnóstico .ini (viewer)
-         POST /api/utils/ini-toggles/*       — ixblog | debug-memory (operator)
+         GET  /api/utils/ini-perf-findings    — achados de lentidão nos .ini (viewer)
+         POST /api/utils/ini-perf-fix        — { serviceName, section, key, valueToSet } (operator)
          GET  /api/utils/memory/history      — ?minutes=60 (viewer)
          GET  /api/utils/db/status           — SGBD + status do banco (viewer)
          POST /api/utils/db/mssql-stats|mssql-reindex|oracle-analyze|pg-vacuum (operator) */
@@ -8976,12 +8974,11 @@
         }
       }
 
-      /* ---------- Diagnóstico & monitoramento .ini (Fase 2) ----------
+      /* ---------- Análise de lentidão no appserver.ini ----------
          Endpoints (src/web/utils.controller.ts):
-         GET  /api/utils/ini-toggles              — estado por appserver (viewer)
-         POST /api/utils/ini-toggles/ixblog       — { serviceName, environmentName, enable }
-         POST /api/utils/ini-toggles/debug-memory — { serviceName, enable }
-         Restart pós-toggle reutiliza runAction() da página Ambientes. */
+         GET  /api/utils/ini-perf-findings — achados por appserver (viewer)
+         POST /api/utils/ini-perf-fix       — { serviceName, section, key, valueToSet } (operator)
+         Restart pós-correção reutiliza runAction() da página Ambientes. */
       let utilsIniData = null;
       const utilsIniPendingRestart = new Set();
 
@@ -8991,22 +8988,22 @@
         const listEl = $('utils-ini-list');
         const btn = $('utils-ini-refresh');
         if (btn) btn.disabled = true;
-        if (statusEl) statusEl.textContent = 'Lendo .ini dos appservers…';
+        if (statusEl) statusEl.textContent = 'Analisando os .ini dos appservers…';
         try {
-          const res = await fetch('/api/utils/ini-toggles');
+          const res = await fetch('/api/utils/ini-perf-findings');
           const data = await res.json().catch(() => null);
           if (!res.ok || !data || data.ok !== true) {
             throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
           }
           utilsIniData = data;
           renderUtilsIniToggles();
-          if (statusEl) statusEl.textContent = 'Estado lido às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+          if (statusEl) statusEl.textContent = 'Análise concluída às ' + new Date().toLocaleTimeString('pt-BR') + '.';
         } catch (e) {
           const msg = (e && e.message) ? e.message : String(e);
           utilsIniData = null;
           if (listEl) listEl.innerHTML = '';
-          if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Erro ao ler os toggles: ' + msg; }
-          setStatus('Falha ao ler os toggles de .ini: ' + msg, 'error');
+          if (emptyEl) { emptyEl.classList.remove('hidden'); emptyEl.textContent = 'Erro ao analisar os .ini: ' + msg; }
+          setStatus('Falha ao analisar os .ini: ' + msg, 'error');
           if (statusEl) statusEl.textContent = '';
         } finally {
           if (btn) btn.disabled = false;
@@ -9017,13 +9014,18 @@
         const data = utilsIniData;
         const emptyEl = $('utils-ini-empty');
         const listEl = $('utils-ini-list');
-        const noteEl = $('utils-ini-note');
         if (!data || !emptyEl || !listEl) return;
         const servers = Array.isArray(data.servers) ? data.servers : [];
-        if (noteEl) noteEl.classList.toggle('hidden', servers.length < 2);
         if (!servers.length) {
           emptyEl.classList.remove('hidden');
           emptyEl.textContent = 'Nenhum appserver descoberto — escaneie a pasta bin na página Ambientes primeiro.';
+          listEl.innerHTML = '';
+          return;
+        }
+        const total = servers.reduce(function(n, s){ return n + (Array.isArray(s.findings) ? s.findings.length : 0); }, 0);
+        if (!total) {
+          emptyEl.classList.remove('hidden');
+          emptyEl.textContent = 'Nenhuma configuração de lentidão encontrada nos appserver.ini analisados.';
           listEl.innerHTML = '';
           return;
         }
@@ -9031,16 +9033,21 @@
         listEl.innerHTML = servers.map(utilsIniServerHtml).join('');
       }
 
-      function utilsIniToggleBtn(kind, svc, envName, enable, label, variant) {
-        return '<button class="small ' + (variant || 'ghost') + '" data-require="operate" data-ini-toggle="' + kind +
-          '" data-svc="' + escapeHtml(svc) + '"' + (envName ? ' data-env="' + escapeHtml(envName) + '"' : '') +
-          ' data-enable="' + (enable ? '1' : '0') + '">' + escapeHtml(label) + '</button>';
+      function utilsIniSeverityPill(severity) {
+        const pill = severity === 'warn' ? 'warn' : 'neutral';
+        const label = severity === 'warn' ? 'atenção' : 'informativo';
+        return '<span class="pill ' + pill + '">' + escapeHtml(label) + '</span>';
       }
 
-      function utilsIniChip(label, active, activeIsWarn) {
-        const pill = active ? (activeIsWarn ? 'warn' : 'ok') : 'neutral';
-        const state = active ? 'ATIVO' : 'inativo';
-        return '<span class="pill ' + pill + '" title="' + escapeHtml(label) + '">' + escapeHtml(label) + ' · ' + state + '</span>';
+      function utilsIniFixBtn(svc, finding) {
+        const action = finding.fixAction || {};
+        const label = finding.id === 'consolemaxsize' ? 'Limitar a 50MB' : 'Desativar';
+        return '<button class="small ghost" data-require="operate" data-ini-fix="1"' +
+          ' data-svc="' + escapeHtml(svc) + '"' +
+          ' data-section="' + escapeHtml(action.section || finding.section || '') + '"' +
+          ' data-key="' + escapeHtml(action.key || finding.key || '') + '"' +
+          ' data-value="' + escapeHtml(action.valueToSet === null || action.valueToSet === undefined ? '' : String(action.valueToSet)) + '"' +
+          ' data-remove="' + (action.valueToSet === null ? '1' : '0') + '">' + escapeHtml(label) + '</button>';
       }
 
       function utilsIniServerHtml(srv) {
@@ -9053,79 +9060,57 @@
             '</div>' +
           '</div>';
         }
-        const envs = Array.isArray(srv.environments) ? srv.environments : [];
-        const envRows = envs.map(function(env){
-          const name = String(env.name || '');
-          const active = env.ixblog === true;
-          return '<div class="utils-card-row">' +
-            '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">' + escapeHtml(name) + '</span>' +
-            utilsIniChip('IXBLOG=NORUN', active, true) +
-            '<span style="flex:1 1 auto;"></span>' +
-            utilsIniToggleBtn('ixblog', svc, name, !active,
-              active ? 'Desativar diagnóstico' : 'Ativar diagnóstico',
-              active ? 'ghost' : 'danger-ghost') +
+        const findings = Array.isArray(srv.findings) ? srv.findings : [];
+        if (!findings.length) {
+          return '<div class="utils-item ok">' +
+            '<div class="utils-item-main">' +
+              '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill ok">sem achados</span></div>' +
+              '<div class="utils-item-detail" style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(srv.iniPath || '') + '</div>' +
+            '</div>' +
           '</div>';
-        }).join('');
-        const dbg = srv.debugThreadUsedMemory === true;
+        }
+        const hasWarn = findings.some(function(f){ return f.severity === 'warn'; });
         const restartBtn = utilsIniPendingRestart.has(svc)
           ? '<button class="small danger-ghost" data-require="operate" data-ini-restart="' + escapeHtml(svc) + '">Reiniciar ' + escapeHtml(svc) + ' agora</button>'
           : '';
-        return '<div class="utils-item ' + (envs.some(function(e){ return e.ixblog; }) ? 'warn' : 'ok') + '">' +
+        const rows = findings.map(function(f){
+          const where = f.environment
+            ? 'ambiente ' + f.environment
+            : 'seção [' + (f.section || '?') + ']';
+          return '<div class="utils-card-row">' +
+            '<span style="font-family:var(--font-mono);font-size:12px;">' + escapeHtml(f.key || '') + '=' + escapeHtml(f.currentValue || '') + '</span>' +
+            utilsIniSeverityPill(f.severity) +
+            '<span style="flex:1 1 auto;"></span>' +
+            (f.fixable ? utilsIniFixBtn(svc, f) : '') +
+          '</div>' +
+          '<div class="utils-item-detail">' + escapeHtml(f.message || '') + ' <span style="color:var(--faint);">(' + escapeHtml(where) + ')</span></div>';
+        }).join('');
+        return '<div class="utils-item ' + (hasWarn ? 'warn' : 'ok') + '">' +
           '<div class="utils-item-main">' +
             '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill neutral">appserver</span>' + restartBtn + '</div>' +
             '<div class="utils-item-detail" style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(srv.iniPath || '') + '</div>' +
-            envRows +
-            '<div class="utils-card-row">' +
-              '<span style="font-family:var(--font-mono);font-size:12px;min-width:200px;">DebugThreadUsedMemory</span>' +
-              utilsIniChip('memória por programa', dbg, false) +
-              '<span style="flex:1 1 auto;"></span>' +
-              utilsIniToggleBtn('debug', svc, null, !dbg, dbg ? 'Desativar' : 'Ativar') +
-            '</div>' +
+            rows +
           '</div>' +
         '</div>';
       }
 
-      async function utilsIniToggle(kind, svc, envName, enable) {
-        const cfg = {
-          ixblog: {
-            route: '/api/utils/ini-toggles/ixblog',
-            payload: { serviceName: svc, environmentName: envName, enable: enable },
-            title: (enable ? 'Ativar' : 'Desativar') + ' modo diagnóstico (IXBLOG=NORUN)',
-            body: enable
-              ? 'A chave IXBLOG=NORUN será adicionada ao ambiente ' + envName + ' do appserver ' + svc + ' e o serviço precisará ser REINICIADO para valer.'
-              : 'A chave IXBLOG=NORUN será removida do ambiente ' + envName + ' do appserver ' + svc + ' e o serviço precisará ser REINICIADO para valer.',
-            detail: enable
-              ? 'Com IXBLOG=NORUN ativo, pontos de entrada não executam — rotinas customizadas ficam desativadas neste ambiente. Continuar?'
-              : 'Os pontos de entrada voltam a executar neste ambiente após o restart. Continuar?',
-            variant: enable ? 'error' : 'warn',
-            okLabel: enable ? 'Ativar diagnóstico' : 'Desativar diagnóstico',
-            done: enable ? 'Modo diagnóstico ativado' : 'Modo diagnóstico desativado',
-          },
-          debug: {
-            route: '/api/utils/ini-toggles/debug-memory',
-            payload: { serviceName: svc, enable: enable },
-            title: (enable ? 'Ativar' : 'Desativar') + ' DebugThreadUsedMemory em ' + svc,
-            body: 'A chave DebugThreadUsedMemory=' + (enable ? '1' : '(removida)') + ' será gravada na seção [General] do appserver ' + svc + '.',
-            detail: 'A chave só é considerada no boot do appserver — REINICIE o serviço para valer. Em ambiente balanceado, habilite em todos os appservers, inclusive o Master/Broker. Continuar?',
-            variant: 'warn',
-            okLabel: enable ? 'Ativar monitor' : 'Desativar monitor',
-            done: enable ? 'DebugThreadUsedMemory ativado' : 'DebugThreadUsedMemory desativado',
-          },
-        }[kind];
-        if (!cfg) return;
+      async function utilsIniFix(svc, section, key, valueToSet, remove) {
+        const describe = remove
+          ? 'A chave ' + key + ' será REMOVIDA da seção [' + section + '] do appserver ' + svc + '.'
+          : 'A chave ' + key + ' será gravada como "' + valueToSet + '" na seção [' + section + '] do appserver ' + svc + '.';
         const okToGo = await confirmAction({
-          title: cfg.title,
-          body: cfg.body,
-          detail: cfg.detail,
-          variant: cfg.variant,
-          okLabel: cfg.okLabel,
+          title: 'Corrigir lentidão: ' + key + ' em ' + svc,
+          body: describe + ' O serviço precisará ser REINICIADO para valer.',
+          detail: 'Após a correção, reinicie o serviço ' + svc + ' fora do horário de pico. Continuar?',
+          variant: 'warn',
+          okLabel: 'Aplicar correção',
         });
         if (!okToGo) return;
         try {
-          const res = await fetch(cfg.route, {
+          const res = await fetch('/api/utils/ini-perf-fix', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(cfg.payload),
+            body: JSON.stringify({ serviceName: svc, section: section, key: key, valueToSet: remove ? null : valueToSet }),
           });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data || data.ok !== true) {
@@ -9134,11 +9119,11 @@
           if (data.restartRequired && !data.already) utilsIniPendingRestart.add(svc);
           if (!data.restartRequired) utilsIniPendingRestart.delete(svc);
           setStatus(data.already
-            ? cfg.title + ': já estava ' + (enable ? 'ativo' : 'inativo') + ' — nada a alterar.'
-            : cfg.done + ' em ' + svc + '.' + (data.restartRequired ? ' Reinicie o serviço para valer.' : ''), 'ok');
+            ? key + ' em ' + svc + ': já estava corrigido — nada a alterar.'
+            : 'Correção aplicada em ' + svc + ' (restart pendente). Reinicie o serviço para valer.', 'ok');
         } catch (e) {
           const msg = (e && e.message) ? e.message : String(e);
-          setStatus(cfg.title + ' falhou: ' + msg, 'error');
+          setStatus('Correção de ' + key + ' em ' + svc + ' falhou: ' + msg, 'error');
         }
         await loadUtilsIniToggles();
       }
@@ -9754,15 +9739,17 @@
       const _utilsIniList = $('utils-ini-list');
       if (_utilsIniList) {
         _utilsIniList.addEventListener('click', function(e){
-          const t = e.target && e.target.closest ? e.target.closest('[data-ini-toggle],[data-ini-restart]') : null;
+          const t = e.target && e.target.closest ? e.target.closest('[data-ini-fix],[data-ini-restart]') : null;
           if (!t || !_utilsIniList.contains(t)) return;
           const restart = t.getAttribute('data-ini-restart');
           if (restart) { void utilsIniRestart(restart); return; }
-          const kind = t.getAttribute('data-ini-toggle');
+          if (!t.getAttribute('data-ini-fix')) return;
           const svc = t.getAttribute('data-svc') || '';
-          const envName = t.getAttribute('data-env') || '';
-          const enable = t.getAttribute('data-enable') === '1';
-          void utilsIniToggle(kind, svc, envName, enable);
+          const section = t.getAttribute('data-section') || '';
+          const key = t.getAttribute('data-key') || '';
+          const remove = t.getAttribute('data-remove') === '1';
+          const value = t.getAttribute('data-value') || '';
+          void utilsIniFix(svc, section, key, value, remove);
         });
       }
       const _utilsPreviewBtn = $('utils-cleanup-preview-btn');

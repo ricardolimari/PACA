@@ -735,7 +735,7 @@ describe('UtilsService — ações do servidor Windows', () => {
   });
 });
 
-describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUsedMemory)', () => {
+describe('UtilsService — análise de lentidão no appserver.ini', () => {
   let tmpRoot: string;
   let oldDataDir: string;
 
@@ -778,41 +778,155 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     return iconv.decode(readFileSync(fullPath), 'cp1252');
   }
 
-  it('getIniToggles reporta IXBLOG por ambiente e DebugThreadUsedMemory', async () => {
+  it('detecta Trace/AdvSQLReplay/LogProfiler/KillStack por ambiente (case-insensitive)', async () => {
     const env1 = makeAppserverIni(
       'APP_PROD',
-      '[General]\r\nApp_Environment=ENV1\r\nDebugThreadUsedMemory=1\r\n' +
-        '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n' +
-        '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n',
+      '[general]\r\nApp_Environment=ENV1\r\n' +
+        '[env1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTRACE=1\r\nAdvSQLReplay=1\r\n' +
+        '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\nlogprofiler=1\r\nkillstack=1\r\n',
       ['ENV1', 'ENV2'],
     );
-    const env2 = makeAppserverIni(
-      'APP_REST',
-      '[General]\r\n' + '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
-    );
-    const { service } = makeService({ envs: [env1, env2] });
+    const { service } = makeService({ envs: [env1] });
 
-    const report = await service.getIniToggles();
+    const report = await service.getIniPerfFindings();
 
     expect(report.ok).toBe(true);
-    expect(report.balanced).toBe(true); // >1 appserver: recomendação
-    expect(report.servers).toHaveLength(2);
+    expect(report.servers).toHaveLength(1);
     const prod = report.servers.find((s) => s.serviceName === 'APP_PROD');
     expect(prod?.error).toBeUndefined();
-    expect(prod?.debugThreadUsedMemory).toBe(true);
-    expect(prod?.environments).toEqual([
-      { name: 'ENV1', ixblog: true },
-      { name: 'ENV2', ixblog: false },
-    ]);
-    const rest = report.servers.find((s) => s.serviceName === 'APP_REST');
-    expect(rest?.debugThreadUsedMemory).toBe(false);
-    expect(rest?.environments).toEqual([{ name: 'ENV1', ixblog: false }]);
+    const byId = new Map((prod?.findings ?? []).map((f) => [f.id, f]));
+    expect(byId.get('trace')).toMatchObject({
+      key: 'Trace',
+      section: 'ENV1',
+      environment: 'ENV1',
+      currentValue: '1',
+      severity: 'warn',
+      fixable: true,
+      fixAction: { key: 'Trace', section: 'ENV1', valueToSet: '0' },
+    });
+    expect(byId.get('trace')?.message).toContain('linha a linha');
+    expect(byId.get('advsqreplay')).toMatchObject({
+      severity: 'warn',
+      fixable: true,
+      fixAction: { key: 'AdvSQLReplay', section: 'ENV1', valueToSet: null },
+    });
+    expect(byId.get('logprofiler')).toMatchObject({
+      key: 'LogProfiler',
+      section: 'ENV2',
+      severity: 'warn',
+      fixable: true,
+      fixAction: { key: 'LogProfiler', section: 'ENV2', valueToSet: null },
+    });
+    expect(byId.get('killstack')).toMatchObject({
+      severity: 'info',
+      fixable: false,
+    });
+    expect(byId.get('killstack')?.fixAction).toBeUndefined();
   });
 
-  it('getIniToggles: .ini ilegível vira item com erro sem derrubar o relatório', async () => {
+  it('console.log gigante: ConsoleLog=1 sem limite ou acima de 50MB é achado; limitado não é', async () => {
+    const unbounded = makeAppserverIni(
+      'APP_UNLIMITED',
+      '[General]\r\nConsoleLog=1\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const over = makeAppserverIni(
+      'APP_OVER',
+      '[General]\r\nConsoleLog=1\r\nConsoleMaxSize=104857600\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const limited = makeAppserverIni(
+      'APP_OK',
+      '[General]\r\nConsoleLog=1\r\nConsoleMaxSize=1048576\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const off = makeAppserverIni(
+      'APP_OFF',
+      '[General]\r\nConsoleLog=0\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const { service } = makeService({ envs: [unbounded, over, limited, off] });
+
+    const report = await service.getIniPerfFindings();
+
+    const bySvc = new Map(report.servers.map((s) => [s.serviceName, s]));
+    const un = (bySvc.get('APP_UNLIMITED')?.findings ?? []).find(
+      (f) => f.id === 'consolemaxsize',
+    );
+    expect(un).toMatchObject({
+      key: 'ConsoleMaxSize',
+      section: 'General',
+      severity: 'warn',
+      fixable: true,
+      fixAction: {
+        key: 'ConsoleMaxSize',
+        section: 'General',
+        valueToSet: '52428800',
+      },
+    });
+    expect(un?.currentValue).toContain('ausente');
+    const ov = (bySvc.get('APP_OVER')?.findings ?? []).find(
+      (f) => f.id === 'consolemaxsize',
+    );
+    expect(ov?.currentValue).toBe('104857600');
+    expect(
+      (bySvc.get('APP_OK')?.findings ?? []).some((f) => f.id === 'consolemaxsize'),
+    ).toBe(false);
+    expect(bySvc.get('APP_OFF')?.findings).toEqual([]);
+  });
+
+  it('ShowStatus=1 só é achado no License Server (kind license), não no appserver', async () => {
+    const licensePath = writeCp1252Ini(
+      join(tmpRoot, 'license', 'appserver.ini'),
+      '[General]\r\nShowStatus=1\r\n',
+    );
+    const license = new ProtheusEnvironment({
+      iniPath: licensePath,
+      serviceName: 'LICENSE',
+      serviceDisplayName: 'LICENSE',
+      type: 'license',
+      config: {},
+    });
+    const app = makeAppserverIni(
+      'APP_PROD',
+      '[General]\r\nShowStatus=1\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
+    );
+    const { service } = makeService({ envs: [license, app] });
+
+    const report = await service.getIniPerfFindings();
+
+    const bySvc = new Map(report.servers.map((s) => [s.serviceName, s]));
+    expect(bySvc.get('LICENSE')?.findings).toEqual([
+      expect.objectContaining({
+        id: 'showstatus',
+        key: 'ShowStatus',
+        section: 'General',
+        severity: 'warn',
+        fixable: true,
+        fixAction: { key: 'ShowStatus', section: 'General', valueToSet: '0' },
+      }),
+    ]);
+    expect(
+      (bySvc.get('APP_PROD')?.findings ?? []).some((f) => f.id === 'showstatus'),
+    ).toBe(false);
+  });
+
+  it('sem achados: findings vazio (estado positivo no frontend)', async () => {
+    const env = makeAppserverIni(
+      'APP_CLEAN',
+      '[General]\r\nApp_Environment=ENV1\r\nConsoleLog=0\r\n' +
+        '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=0\r\n',
+    );
+    const { service } = makeService({ envs: [env] });
+
+    const report = await service.getIniPerfFindings();
+
+    expect(report.ok).toBe(true);
+    expect(report.servers).toHaveLength(1);
+    expect(report.servers[0].findings).toEqual([]);
+    expect(report.servers[0].error).toBeUndefined();
+  });
+
+  it('getIniPerfFindings: .ini ilegível vira item com erro sem derrubar o relatório', async () => {
     const ok = makeAppserverIni(
       'APP_OK',
-      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n',
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=1\r\n',
     );
     const broken = new ProtheusEnvironment({
       iniPath: join(tmpRoot, 'bin', 'ausente', 'appserver.ini'),
@@ -823,29 +937,35 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     });
     const { service } = makeService({ envs: [ok, broken] });
 
-    const report = await service.getIniToggles();
+    const report = await service.getIniPerfFindings();
 
     expect(report.ok).toBe(true);
     const brokenItem = report.servers.find((s) => s.serviceName === 'APP_BROKEN');
     expect(brokenItem?.error).toMatch(/não foi possível ler o .ini/);
+    expect(brokenItem?.findings).toEqual([]);
     const okItem = report.servers.find((s) => s.serviceName === 'APP_OK');
     expect(okItem?.error).toBeUndefined();
-    expect(okItem?.environments).toEqual([{ name: 'ENV1', ixblog: true }]);
+    expect(okItem?.findings.map((f) => f.id)).toEqual(['trace']);
   });
 
-  it('setIxblog ativa IXBLOG=NORUN na seção do ambiente preservando o resto e o EOL', async () => {
+  it('fix desativa Trace=1 gravando Trace=0, preservando o resto e o EOL', async () => {
     const original =
       '[GENERAL]\r\nApp_Environment=ENV1\r\n\r\n' +
-      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nRootPath=C:\\protheus_data\r\n\r\n' +
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=1\r\nRootPath=C:\\protheus_data\r\n\r\n' +
       '[ENV2]\r\nSourcePath=C:\\protheus_data\\apo2\r\n';
     const env = makeAppserverIni('APP_PROD', original, ['ENV1', 'ENV2']);
     const { service, audit } = makeService({ envs: [env] });
 
-    const result = await service.setIxblog('APP_PROD', 'env1', true, 'tester');
+    const result = await service.fixIniPerfFinding(
+      'APP_PROD',
+      'env1',
+      'Trace',
+      '0',
+      'tester',
+    );
 
     expect(result.ok).toBe(true);
     expect(result.already).toBeUndefined();
-    expect(result.enabled).toBe(true);
     expect(result.restartRequired).toBe(true);
     expect(result.restartMessage).toMatch(/REINICIAR o serviço APP_PROD/);
     const content = readIni(env.iniPath);
@@ -853,46 +973,68 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     expect(content.replace(/\r\n/g, '')).not.toContain('\n'); // sem LF solto
     // linhas não tocadas preservadas byte-a-byte
     for (const line of original.split('\r\n').filter(Boolean)) {
+      if (line === 'Trace=1') continue;
       expect(content.split('\r\n')).toContain(line);
     }
-    // IXBLOG inserido dentro de [ENV1], antes de [ENV2]
     const env1Block = content.split('[ENV2]')[0];
-    expect(env1Block).toContain('\r\nIXBLOG=NORUN\r\n');
-    expect(content).not.toMatch(/\[ENV2\][\s\S]*IXBLOG/);
+    expect(env1Block).toContain('Trace=0');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'tester',
-        action: 'Modo diagnóstico (IXBLOG=NORUN)',
-        target: 'APP_PROD / env1',
-        detail: expect.objectContaining({ ativado: true }),
+        action: 'Correção de lentidão .ini',
+        target: 'APP_PROD / env1 / Trace',
+        detail: expect.objectContaining({ antes: '1', depois: '0' }),
       }),
     );
   });
 
-  it('setIxblog desativa removendo só a linha IXBLOG', async () => {
+  it('fix com valueToSet null remove só a linha da chave', async () => {
     const original =
-      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\nRootPath=C:\\protheus_data\r\n';
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nAdvSQLReplay=1\r\nRootPath=C:\\protheus_data\r\n';
     const env = makeAppserverIni('APP_PROD', original);
     const { service, audit } = makeService({ envs: [env] });
 
-    const result = await service.setIxblog('APP_PROD', 'ENV1', false, 'tester');
+    const result = await service.fixIniPerfFinding(
+      'APP_PROD',
+      'ENV1',
+      'AdvSQLReplay',
+      null,
+      'tester',
+    );
 
     expect(result.ok).toBe(true);
-    expect(result.enabled).toBe(false);
     const content = readIni(env.iniPath);
     expect(content).toBe(
       '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nRootPath=C:\\protheus_data\r\n',
     );
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
-        action: 'Modo diagnóstico (IXBLOG=NORUN)',
-        detail: expect.objectContaining({ ativado: false }),
+        action: 'Correção de lentidão .ini',
+        detail: expect.objectContaining({ depois: '(removida)' }),
       }),
     );
   });
 
-  it('setIxblog idempotente: já ativo retorna already sem segunda escrita', async () => {
-    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nIXBLOG=NORUN\r\n';
+  it('fix limita o console.log gravando ConsoleMaxSize=52428800', async () => {
+    const original =
+      '[General]\r\nConsoleLog=1\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n';
+    const env = makeAppserverIni('APP_PROD', original);
+    const { service } = makeService({ envs: [env] });
+
+    const result = await service.fixIniPerfFinding(
+      'APP_PROD',
+      'General',
+      'ConsoleMaxSize',
+      '52428800',
+      'tester',
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readIni(env.iniPath)).toContain('ConsoleMaxSize=52428800');
+  });
+
+  it('fix idempotente: já corrigido retorna already sem segunda escrita', async () => {
+    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=0\r\n';
     const env = makeAppserverIni('APP_PROD', original);
     const { service, audit } = makeService({ envs: [env] });
     // mtime no passado: qualquer reescrita mudaria o mtime
@@ -900,14 +1042,20 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     utimesSync(env.iniPath, past, past);
     const before = readIni(env.iniPath);
 
-    const result = await service.setIxblog('APP_PROD', 'ENV1', true, 'tester');
+    const result = await service.fixIniPerfFinding(
+      'APP_PROD',
+      'ENV1',
+      'Trace',
+      '0',
+      'tester',
+    );
 
     expect(result.already).toBe(true);
     expect(readIni(env.iniPath)).toBe(before);
     expect(audit.record).not.toHaveBeenCalled();
   });
 
-  it('setIxblog com ambiente inexistente rejeita BadRequest PT-BR', async () => {
+  it('fix com serviço inexistente rejeita BadRequest PT-BR', async () => {
     const env = makeAppserverIni(
       'APP_PROD',
       '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n',
@@ -915,43 +1063,8 @@ describe('UtilsService — toggles de diagnóstico .ini (IXBLOG / DebugThreadUse
     const { service } = makeService({ envs: [env] });
 
     await expect(
-      service.setIxblog('APP_PROD', 'NAO_EXISTE', true, 'tester'),
-    ).rejects.toThrow(/Ambiente "NAO_EXISTE" não encontrado/);
-    await expect(
-      service.setIxblog('SERVICO_FANTASMA', 'ENV1', true, 'tester'),
+      service.fixIniPerfFinding('SERVICO_FANTASMA', 'ENV1', 'Trace', '0', 'tester'),
     ).rejects.toThrow(/Serviço "SERVICO_FANTASMA" não encontrado/);
-  });
-
-  it('setDebugThreadUsedMemory cria [General] no fim quando ausente; remove ao desativar; idempotente', async () => {
-    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n';
-    const env = makeAppserverIni('APP_PROD', original);
-    const { service, audit } = makeService({ envs: [env] });
-
-    const on = await service.setDebugThreadUsedMemory('APP_PROD', true, 'tester');
-    expect(on.ok).toBe(true);
-    expect(on.restartRequired).toBe(true);
-    expect(readIni(env.iniPath)).toBe(
-      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n[General]\r\nDebugThreadUsedMemory=1\r\n',
-    );
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'Monitor de memória (DebugThreadUsedMemory)',
-        detail: expect.objectContaining({ ativado: true }),
-      }),
-    );
-
-    // idempotente: já ativo
-    audit.record.mockClear();
-    const again = await service.setDebugThreadUsedMemory('APP_PROD', true, 'tester');
-    expect(again.already).toBe(true);
-    expect(audit.record).not.toHaveBeenCalled();
-
-    // desativar remove só a chave (resto preservado)
-    const off = await service.setDebugThreadUsedMemory('APP_PROD', false, 'tester');
-    expect(off.ok).toBe(true);
-    const after = readIni(env.iniPath);
-    expect(after).not.toContain('DebugThreadUsedMemory');
-    expect(after).toContain('[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n');
   });
 });
 
