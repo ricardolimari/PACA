@@ -55,7 +55,7 @@ export class ResidentService implements OnApplicationShutdown {
     this.auditPurgeTimer = setInterval(() => {
       this.purgeAudit();
     }, this.auditPurgeMs);
-    // Amostras dos utilitários (latência/memória): no boot + a cada 60s, em
+    // Amostras dos utilitários (memória): no boot + a cada 60s, em
     // timer próprio para não pesar o tick de agendamentos. Falhas são
     // engolidas com warn — amostragem nunca derruba o daemon.
     void this.sampleUtils();
@@ -68,10 +68,9 @@ export class ResidentService implements OnApplicationShutdown {
     }, this.samplePruneMs);
   }
 
-  /** Amostra silenciosa de latência + memória (nunca lança). */
+  /** Amostra silenciosa de memória (nunca lança). */
   async sampleUtils(): Promise<void> {
     try {
-      await this.utils.sampleLatencies();
       await this.utils.sampleMemory();
     } catch (error) {
       this.logger.warn(`Falha na amostragem de utilitários: ${String(error)}`);

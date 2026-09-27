@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
@@ -59,7 +58,6 @@ interface EnvOptions {
   binPath: string;
   rootPath?: string;
   sourcePath?: string;
-  tcpPort?: number;
   dbServer?: string;
   dbPort?: number;
   type?: 'appserver' | 'dbaccess';
@@ -71,7 +69,6 @@ function makeEnv(opts: EnvOptions): ProtheusEnvironment {
   if (opts.rootPath) section['RootPath'] = opts.rootPath;
   if (opts.sourcePath) section['SourcePath'] = opts.sourcePath;
   if (Object.keys(section).length > 0) config['ENV1'] = section;
-  if (opts.tcpPort) config['TCP'] = { Port: String(opts.tcpPort) };
   if (opts.dbServer) {
     config['DBAccess'] = {
       Server: opts.dbServer,
@@ -141,11 +138,9 @@ interface ExecScenario {
   power?: string;
   indexing?: string | null;
   bustype?: string | null;
-  defenderError?: boolean;
-  exclusions?: string[];
 }
 
-/** Handler padrão: powercfg pt-BR + PowerShell (Win32_Volume / Defender). */
+/** Handler padrão: powercfg pt-BR + PowerShell (Win32_Volume). */
 function scenarioExec(scenario: ExecScenario = {}) {
   return (file: string, argv: string[]): string => {
     if (file === 'powercfg') {
@@ -154,16 +149,6 @@ function scenarioExec(scenario: ExecScenario = {}) {
     }
     if (file === 'powershell.exe') {
       const cmd = argv[argv.length - 1] ?? '';
-      if (cmd.includes('Add-MpPreference')) return '';
-      if (cmd.includes('Get-MpPreference')) {
-        if (scenario.defenderError) {
-          throw new Error('Get-MpPreference : o cmdlet não existe');
-        }
-        const exclusions = (scenario.exclusions ?? ['C:\\Protheus']).join('\r\n');
-        return cmd.includes('---PATH---')
-          ? `---PATH---\r\n${exclusions}\r\n---PROCESS---\r\nappserver.exe\r\n`
-          : `${exclusions}\r\n`;
-      }
       if (cmd.includes('SetAttributes')) {
         return 'BEFORE=True\r\nAFTER=False\r\n';
       }
@@ -227,7 +212,7 @@ describe('UtilsService — checkup de performance', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it('executa as 12 verificações sem rejeitar e classifica cada uma', async () => {
+  it('executa as 10 verificações sem rejeitar e classifica cada uma', async () => {
     const root = join(tmpRoot, 'protheus_data');
     const systemDir = join(root, 'system');
     mkdirSync(systemDir, { recursive: true });
@@ -253,14 +238,14 @@ describe('UtilsService — checkup de performance', () => {
       settings: { lastLicensePath: licenseIni, lastDbaPath: dbaccessIni },
     });
     installExec(
-      scenarioExec({ power: POWER_BALANCED_PT, indexing: 'False', exclusions: [root] }),
+      scenarioExec({ power: POWER_BALANCED_PT, indexing: 'False' }),
     );
 
     const report = await service.getCheckup();
 
     expect(report.ok).toBe(true);
     expect(report.hostname).toBe(hostname());
-    expect(report.results).toHaveLength(12);
+    expect(report.results).toHaveLength(10);
     const byId = new Map(report.results.map((r) => [r.id, r]));
     // system-files: 3 arquivos, 2 limpáveis → ok (abaixo de 6000)
     expect(byId.get('system-files')?.status).toBe('ok');
@@ -272,8 +257,6 @@ describe('UtilsService — checkup de performance', () => {
     // disk-indexing: False → ok
     expect(byId.get('disk-indexing')?.status).toBe('ok');
     expect(byId.get('disk-indexing')?.fixAction).toBeNull();
-    // defender: RootPath coberto → ok
-    expect(byId.get('defender-exclusions')?.status).toBe('ok');
     // showstatus: 1 → warn
     expect(byId.get('showstatus')?.status).toBe('warn');
     expect(byId.get('showstatus')?.detail).toContain('ShowStatus=1');
@@ -285,9 +268,6 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('appserver-cohesion')?.status).toBe('ok');
     // dbaccess-colocation: outro host → ok
     expect(byId.get('dbaccess-colocation')?.status).toBe('ok');
-    // latency: sem porta TCP → ok sem alvos
-    expect(byId.get('latency')?.status).toBe('ok');
-    expect(byId.get('latency')?.detail).toContain('Nenhum alvo');
     // versions: só 1 appserver → ok sem comparação
     expect(byId.get('versions')?.status).toBe('ok');
     // smartclient-advice: dica informativa (recomendação TOTVS)
@@ -436,38 +416,6 @@ describe('UtilsService — checkup de performance', () => {
     expect(item?.status).toBe('warn');
   });
 
-  it('defender-exclusions: caminho sem cobertura é warn listando os faltantes', async () => {
-    const root = join('C:', 'Protheus', 'protheus_data');
-    const env = makeEnv({
-      serviceName: 'APP_PROD',
-      binPath: join('C:', 'Protheus', 'bin'),
-      rootPath: root,
-      sourcePath: join(root, 'rpo'),
-    });
-    const { service } = makeService({ envs: [env] });
-    installExec(scenarioExec({ exclusions: ['C:\\OutraPasta'] }));
-
-    const report = await service.getCheckup();
-    const item = report.results.find((r) => r.id === 'defender-exclusions');
-
-    expect(item?.status).toBe('warn');
-    expect(item?.fixAction).toBe('defender-exclusions');
-    const missing = (item?.data as { missing?: string[] } | undefined)?.missing ?? [];
-    expect(missing).toContain(root);
-    expect(missing).toContain(join(root, 'rpo'));
-  });
-
-  it('defender-exclusions: antivírus não-Defender é ok com nota manual', async () => {
-    const { service } = makeService();
-    installExec(scenarioExec({ defenderError: true }));
-
-    const report = await service.getCheckup();
-    const item = report.results.find((r) => r.id === 'defender-exclusions');
-
-    expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('Antivírus não-Defender');
-  });
-
   it('showstatus/traceindex/index-monitor: flags ligadas são warn (ini CP1252)', async () => {
     const licenseIni = writeCp1252Ini(
       join(tmpRoot, 'license', 'appserver.ini'),
@@ -565,41 +513,6 @@ describe('UtilsService — checkup de performance', () => {
     expect(item?.status).toBe('ok');
     expect(item?.detail).toContain('idênticos');
   });
-
-  it('latency: conexão local dentro do limiar é ok; alvo sem escuta é crítico', async () => {
-    const server = createServer((socket) => socket.end());
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    try {
-      const env = makeEnv({
-        serviceName: 'APP_LAT',
-        binPath: join(tmpRoot, 'bin'),
-        tcpPort: port,
-      });
-      const { service } = makeService({ envs: [env] });
-      installExec(scenarioExec());
-
-      const report = await service.getCheckup();
-      const item = report.results.find((r) => r.id === 'latency');
-      expect(item?.status).toBe('ok');
-      expect(item?.detail).toContain(`porta ${port}`);
-    } finally {
-      server.close();
-    }
-
-    // Porta fechada (servidor acima encerrado): 3 amostras falham → crítico.
-    const envDown = makeEnv({
-      serviceName: 'APP_DOWN',
-      binPath: join(tmpRoot, 'bin'),
-      tcpPort: port,
-    });
-    const { service: service2 } = makeService({ envs: [envDown] });
-    installExec(scenarioExec());
-    const report2 = await service2.getCheckup();
-    const item2 = report2.results.find((r) => r.id === 'latency');
-    expect(item2?.status).toBe('critical');
-    expect(item2?.detail).toContain('sem conexão');
-  }, 15000);
 });
 
 describe('UtilsService — limpeza da pasta system', () => {
@@ -777,53 +690,6 @@ describe('UtilsService — ações do servidor Windows', () => {
         result: 'success',
       }),
     );
-  });
-
-  it('addDefenderExclusions: uma única chamada Add-MpPreference com array e lista atual', async () => {
-    let addCommand = '';
-    installExec((file, argv) => {
-      if (file === 'powershell.exe') {
-        const cmd = argv[argv.length - 1] ?? '';
-        if (cmd.includes('Add-MpPreference')) {
-          addCommand = cmd;
-          return '';
-        }
-        if (cmd.includes('Get-MpPreference')) {
-          return 'C:\\Protheus\r\nD:\\rpo\r\n';
-        }
-      }
-      return '';
-    });
-    const { service, audit } = makeService();
-
-    const result = await service.addDefenderExclusions(
-      ['C:\\Protheus', 'D:\\rpo\\apo'],
-      'tester',
-    );
-
-    expect(result.ok).toBe(true);
-    expect(result.exclusions).toEqual(['C:\\Protheus', 'D:\\rpo']);
-    expect(addCommand).toContain(
-      "Add-MpPreference -ExclusionPath @('C:\\Protheus','D:\\rpo\\apo')",
-    );
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        actor: 'tester',
-        action: 'Exclusões do antivírus (Defender)',
-        result: 'success',
-      }),
-    );
-  });
-
-  it('addDefenderExclusions: sem Defender responde BadRequest PT-BR', async () => {
-    installExec(() => {
-      throw new Error('Get-MpPreference : o cmdlet não existe');
-    });
-    const { service } = makeService();
-
-    await expect(
-      service.addDefenderExclusions(['C:\\Protheus'], 'tester'),
-    ).rejects.toThrow(/Defender não disponível — configure as exclusões manualmente/);
   });
 
   it('disableVolumeIndexing: desabilita via NotContentIndexed (.NET) e devolve o novo estado', async () => {
@@ -1107,58 +973,6 @@ describe('UtilsService — amostradores de histórico (Fase 3)', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it('sampleLatencies: alvo acessível (TCP efêmero real) grava row com value >= 0', async () => {
-    const server = createServer((socket) => socket.end());
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    try {
-      const env = makeEnv({
-        serviceName: 'APP_LAT',
-        binPath: join(tmpRoot, 'bin'),
-        tcpPort: port,
-      });
-      const { service, samples } = makeService({ envs: [env] });
-
-      const count = await service.sampleLatencies();
-
-      expect(count).toBe(1); // 1 alvo: svc:APP_LAT (porta [TCP])
-      const rows = samples.recent('latency', new Date(0).toISOString());
-      expect(rows).toHaveLength(1);
-      expect(rows[0].target).toBe('svc:APP_LAT');
-      expect(rows[0].value).toBeGreaterThanOrEqual(0);
-      expect(JSON.parse(rows[0].extra ?? '{}')).toEqual({ ok: true, connected: true });
-    } finally {
-      server.close();
-    }
-  }, 15000);
-
-  it('sampleLatencies: porta fechada grava row value=-1 com erro (nunca lança)', async () => {
-    // Reserva e libera uma porta efêmera para garantir que está fechada.
-    const probe = createServer();
-    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-    const port = (probe.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
-    const env = makeEnv({
-      serviceName: 'APP_DOWN',
-      binPath: join(tmpRoot, 'bin'),
-      tcpPort: port,
-    });
-    const { service, samples } = makeService({ envs: [env] });
-
-    const count = await service.sampleLatencies();
-
-    expect(count).toBe(1);
-    const rows = samples.recent('latency', new Date(0).toISOString());
-    expect(rows).toHaveLength(1);
-    expect(rows[0].target).toBe('svc:APP_DOWN');
-    expect(rows[0].value).toBe(-1);
-    const extra = JSON.parse(rows[0].extra ?? '{}') as Record<string, unknown>;
-    expect(extra.ok).toBe(false);
-    expect(extra.connected).toBe(false);
-    expect(typeof extra.error).toBe('string');
-    expect((extra.error as string).length).toBeGreaterThan(0);
-  }, 15000);
-
   it('sampleMemory: grava rows com value=bytes e extra {pid, cpuPct, stopped, state}', async () => {
     const { service, maintenance, samples } = makeService();
     const snapSpy = jest
@@ -1197,71 +1011,6 @@ describe('UtilsService — amostradores de histórico (Fase 3)', () => {
       stopped: true,
       state: 'Stopped',
     });
-  });
-
-  it('getLatencyHistory: avg só com sucessos, p95, max, fails, last, janela e clamp de minutes', () => {
-    const { service, samples } = makeService();
-    const target = 'svc:APP_HIST';
-    const now = Date.now();
-    // 23 pontos em ordem cronológica: 20 sucessos (1..20 ms) + 3 falhas.
-    const timeline: Array<{ v: number; err?: string }> = [
-      { v: 1 }, { v: 2 }, { v: 3 }, { v: 4 }, { v: 5 }, { v: 6 },
-      { v: -1, err: 'connect ECONNREFUSED' },
-      { v: 7 }, { v: 8 }, { v: 9 }, { v: 10 }, { v: 11 }, { v: 12 },
-      { v: -1, err: 'timeout de 2000 ms' },
-      { v: 13 }, { v: 14 }, { v: 15 }, { v: 16 },
-      { v: -1, err: 'connect ECONNREFUSED' },
-      { v: 17 }, { v: 18 }, { v: 19 }, { v: 20 },
-    ];
-    const base = now - timeline.length * 60_000;
-    timeline.forEach((point, i) => {
-      samples.insert({
-        kind: 'latency',
-        target,
-        value: point.v,
-        extra: point.v < 0 ? { ok: false, error: point.err } : { ok: true },
-        sampledAt: new Date(base + i * 60_000).toISOString(),
-      });
-    });
-    // Sucesso antigo (90 min): fora da janela de 60 min, dentro da de 120 min.
-    samples.insert({
-      kind: 'latency',
-      target,
-      value: 999,
-      extra: { ok: true },
-      sampledAt: new Date(now - 90 * 60_000).toISOString(),
-    });
-
-    const report = service.getLatencyHistory(60);
-
-    expect(report.ok).toBe(true);
-    expect(report.kind).toBe('latency');
-    expect(report.minutes).toBe(60);
-    expect(report.targets).toHaveLength(1);
-    const series = report.targets[0];
-    expect(series.target).toBe(target);
-    expect(series.points).toHaveLength(23); // row de 90 min fora da janela
-    expect(series.avg).toBe(10.5); // (1+..+20)/20 — falhas (-1) não entram
-    expect(series.p95).toBe(19); // sorted[ceil(20*0.95)-1] = sorted[18]
-    expect(series.max).toBe(20);
-    expect(series.fails).toBe(3);
-    expect(series.points.map((p) => p.err)).toEqual(
-      timeline.map((p) => p.err ?? null),
-    );
-    const lastPoint = series.points[series.points.length - 1];
-    expect(lastPoint.v).toBe(20);
-    expect(series.last).toEqual({ v: 20, t: lastPoint.t });
-    expect(series.lastExtra).toEqual({ ok: true });
-
-    // Janela mais ampla inclui o row antigo.
-    const wide = service.getLatencyHistory(120);
-    expect(wide.minutes).toBe(120);
-    expect(wide.targets[0].points).toHaveLength(24);
-    expect(wide.targets[0].max).toBe(999);
-
-    // Clamp: minutes<=0 usa 60; acima de 24h vira 1440.
-    expect(service.getLatencyHistory(0).minutes).toBe(60);
-    expect(service.getLatencyHistory(99999).minutes).toBe(1440);
   });
 
   it('getMemoryHistory: séries por serviço com avg/p95/max/last/lastExtra; kind latency não vaza', () => {
@@ -1338,46 +1087,6 @@ describe('UtilsService — amostradores de histórico (Fase 3)', () => {
     expect(latencyRows[0].value).toBe(3);
     expect(samples.recent('memory', new Date(0).toISOString())).toHaveLength(0);
   });
-
-  it('sampleNow: dispara ambos os amostradores e devolve contagens + rows dos dois kinds', async () => {
-    const server = createServer((socket) => socket.end());
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    try {
-      const env = makeEnv({
-        serviceName: 'APP_NOW',
-        binPath: join(tmpRoot, 'bin'),
-        tcpPort: port,
-      });
-      const { service, maintenance, samples } = makeService({ envs: [env] });
-      const snapSpy = jest
-        .spyOn(maintenance, 'snapshotProcessMetrics')
-        .mockResolvedValue([
-          { serviceName: 'APP_NOW', state: 'Running', pid: 99, memoryBytes: 2048, cpuPct: 3 },
-        ]);
-      const latencySpy = jest.spyOn(service, 'sampleLatencies');
-      const memorySpy = jest.spyOn(service, 'sampleMemory');
-
-      const result = await service.sampleNow();
-
-      expect(result.ok).toBe(true);
-      expect(new Date(result.sampledAt).getTime()).not.toBeNaN();
-      expect(result.latency).toBe(1);
-      expect(result.memory).toBe(1);
-      expect(latencySpy).toHaveBeenCalledTimes(1);
-      expect(memorySpy).toHaveBeenCalledTimes(1);
-      expect(snapSpy).toHaveBeenCalledTimes(1);
-      const latRows = samples.recent('latency', new Date(0).toISOString());
-      expect(latRows).toHaveLength(1);
-      expect(latRows[0].target).toBe('svc:APP_NOW');
-      expect(latRows[0].value).toBeGreaterThanOrEqual(0);
-      const memRows = samples.recent('memory', new Date(0).toISOString());
-      expect(memRows).toHaveLength(1);
-      expect(memRows[0].value).toBe(2048);
-    } finally {
-      server.close();
-    }
-  }, 15000);
 });
 
 describe('UtilsService — banco de dados (Fase 4)', () => {

@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { hostname } from 'node:os';
-import { createConnection } from 'node:net';
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ProtheusDiscoveryService } from './discovery.service';
@@ -66,15 +65,9 @@ export const CLEANUP_PATTERNS = [
   'sc*',
 ] as const;
 
-const LATENCY_SAMPLES = 3;
-const LATENCY_TIMEOUT_MS = 2000;
-/** Limiar oficial TOTVS (item 2.4): latência de conexão acima de 40ms degrada. */
-const LATENCY_WARN_MS = 40;
-
 export type CheckupStatus = 'ok' | 'warn' | 'critical';
 export type CheckupFixAction =
   | 'high-performance'
-  | 'defender-exclusions'
   | 'system-cleanup'
   | 'disable-indexing'
   | null;
@@ -902,20 +895,11 @@ function truthyIniFlag(value: string | undefined): boolean {
   return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
 }
 
-function median(values: number[]): number {
-  if (values.length === 0) return Number.NaN;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1
-    ? sorted[mid]
-    : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 /**
  * Utilitários de diagnóstico e performance do artigo TOTVS "Lentidão no
- * Protheus 12": checkup de performance (12 verificações), limpeza da pasta
- * system (arquivos temporários sc* e *.tmp), plano de energia Alto Desempenho,
- * exclusões do Defender e indexação de disco.
+ * Protheus 12": checkup de performance (10 verificações), limpeza da pasta
+ * system (arquivos temporários sc* e *.tmp), plano de energia Alto Desempenho
+ * e indexação de disco.
  */
 @Injectable()
 export class UtilsService {
@@ -966,12 +950,6 @@ export class UtilsService {
         run: () => this.checkDiskIndexing(envs),
       },
       {
-        id: 'defender-exclusions',
-        title: 'Exclusões do antivírus (Defender)',
-        docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkDefenderExclusions(envs),
-      },
-      {
         id: 'showstatus',
         title: 'ShowStatus no License Server',
         docsUrl: TOTVS_DOCS_URL,
@@ -1000,12 +978,6 @@ export class UtilsService {
         title: 'DBAccess na máquina do banco',
         docsUrl: TOTVS_DOCS_URL,
         run: () => this.checkDbaccessColocation(dbaccessIni),
-      },
-      {
-        id: 'latency',
-        title: 'Latência de conexão TCP',
-        docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkLatency(envs),
       },
       {
         id: 'versions',
@@ -1259,58 +1231,6 @@ export class UtilsService {
     };
   }
 
-  /** Item 2.14: antivírus deve ignorar as pastas do Protheus (RootPath/SourcePath). */
-  private async checkDefenderExclusions(
-    envs: ProtheusEnvironment[],
-  ): Promise<Partial<CheckupItem>> {
-    let exclusionPaths: string[];
-    let exclusionProcesses: string[];
-    try {
-      const out = await this.runPowerShell(
-        '$p = Get-MpPreference; ' +
-          "Write-Output '---PATH---'; @($p.ExclusionPath) | ForEach-Object { Write-Output $_ }; " +
-          "Write-Output '---PROCESS---'; @($p.ExclusionProcess) | ForEach-Object { Write-Output $_ }",
-      );
-      const pathPart = out.split('---PROCESS---')[0] ?? '';
-      const processPart = out.split('---PROCESS---')[1] ?? '';
-      exclusionPaths = pathPart
-        .replace('---PATH---', '')
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      exclusionProcesses = processPart
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-    } catch {
-      return {
-        status: 'ok',
-        detail:
-          'Antivírus não-Defender ou indisponível — verifique manualmente as exclusões recomendadas (RootPath, SourcePath e binários do Protheus).',
-        fixAction: null,
-      };
-    }
-    const candidates = this.protheusCandidatePaths(envs);
-    const missing = candidates.filter(
-      (path) => !isCoveredByExclusion(path, exclusionPaths),
-    );
-    if (missing.length > 0) {
-      return {
-        status: 'warn',
-        detail:
-          `${missing.length} caminho(s) do Protheus sem exclusão no antivírus: ` +
-          `${missing.join('; ')}. A TOTVS recomenda excluir as pastas do Protheus da varredura em tempo real.`,
-        fixAction: 'defender-exclusions',
-        data: { missing, exclusionPaths, exclusionProcesses },
-      };
-    }
-    return {
-      status: 'ok',
-      detail: `RootPath e SourcePath dos ambientes cobertos pelas exclusões do Defender (${exclusionPaths.length} exclusão(ões) de caminho).`,
-      fixAction: null,
-    };
-  }
-
   /** Item 2.7: ShowStatus=1 no License Server grava volume alto no console.log. */
   private async checkShowStatus(
     licenseIni: IniFile | null,
@@ -1486,67 +1406,6 @@ export class UtilsService {
     return {
       status: 'ok',
       detail: `DBAccess em ${hostname()} e banco em ${server} — separados conforme a recomendação TOTVS.`,
-      fixAction: null,
-    };
-  }
-
-  /** Item 2.4: latência de conexão acima de 40ms degrada (limiar oficial TOTVS). */
-  private async checkLatency(
-    envs: ProtheusEnvironment[],
-  ): Promise<Partial<CheckupItem>> {
-    const targets = this.latencyTargets(envs);
-    if (targets.length === 0) {
-      return {
-        status: 'ok',
-        detail:
-          'Nenhum alvo de latência encontrado (sem porta [TCP] nos appservers escaneados).',
-        fixAction: null,
-      };
-    }
-    const lines: string[] = [];
-    let anyFailed = false;
-    let worst = 0;
-    for (const target of targets) {
-      const samples: number[] = [];
-      for (let i = 0; i < LATENCY_SAMPLES; i++) {
-        try {
-          samples.push(
-            await this.tcpPing(target.host, target.port, LATENCY_TIMEOUT_MS),
-          );
-        } catch {
-          /* amostra falhou — conta como falha do alvo */
-        }
-      }
-      if (samples.length === 0) {
-        anyFailed = true;
-        lines.push(`${target.label}: sem conexão`);
-        continue;
-      }
-      const med = median(samples);
-      worst = Math.max(worst, med);
-      lines.push(
-        `${target.label}: ${med.toFixed(1)} ms (mediana de ${samples.length} amostra(s))`,
-      );
-    }
-    if (anyFailed) {
-      return {
-        status: 'critical',
-        detail: `Falha de conexão em ao menos um alvo — verifique os serviços envolvidos. ${lines.join(' | ')}`,
-        fixAction: null,
-      };
-    }
-    if (worst > LATENCY_WARN_MS) {
-      return {
-        status: 'warn',
-        detail:
-          `Latência acima do limiar TOTVS (${LATENCY_WARN_MS} ms): pior mediana ${worst.toFixed(1)} ms. ` +
-          `${lines.join(' | ')}`,
-        fixAction: null,
-      };
-    }
-    return {
-      status: 'ok',
-      detail: `Latência dentro do limiar TOTVS (${LATENCY_WARN_MS} ms). ${lines.join(' | ')}`,
       fixAction: null,
     };
   }
@@ -1821,47 +1680,6 @@ export class UtilsService {
       `Plano de energia alterado por "${actor}": "${before}" → "${after}".`,
     );
     return { ok, before, after };
-  }
-
-  /** Adiciona exclusões de caminho no Windows Defender (idempotente). */
-  async addDefenderExclusions(
-    paths: string[],
-    actor = 'web-ui',
-  ): Promise<{ ok: true; added: string[]; exclusions: string[] }> {
-    const list = (paths ?? [])
-      .map((p) => String(p ?? '').trim())
-      .filter(Boolean);
-    if (list.length === 0) {
-      throw new BadRequestException(
-        'Informe ao menos um caminho para excluir no antivírus.',
-      );
-    }
-    const psLiteral =
-      '@(' + list.map((p) => `'${p.replace(/'/g, "''")}'`).join(',') + ')';
-    const defenderUnavailable =
-      'Defender não disponível — configure as exclusões manualmente no seu antivírus.';
-    try {
-      await this.runPowerShell(`Add-MpPreference -ExclusionPath ${psLiteral}`);
-    } catch {
-      throw new BadRequestException(defenderUnavailable);
-    }
-    let exclusions: string[];
-    try {
-      exclusions = await this.listDefenderExclusionPaths();
-    } catch {
-      throw new BadRequestException(defenderUnavailable);
-    }
-    this.audit.record({
-      actor,
-      action: 'Exclusões do antivírus (Defender)',
-      target: list.join('; '),
-      result: 'success',
-      detail: { added: list, exclusions },
-    });
-    this.logger.log(
-      `Exclusões do Defender adicionadas por "${actor}": ${list.join(', ')}.`,
-    );
-    return { ok: true, added: list, exclusions };
   }
 
   /** Desabilita a indexação de arquivo de um volume (ex.: onde fica o protheus_data). */
@@ -2143,49 +1961,6 @@ export class UtilsService {
   // ------------------------------------------- amostradores (daemon, Fase 3)
 
   /**
-   * Uma amostra de latência TCP por alvo (appservers descobertos + DBAccess
-   * do .ini salvo + banco quando a porta é identificável). NUNCA lança:
-   * falha de um alvo vira row com value=-1 e `extra.error`.
-   * Retorna quantas amostras foram gravadas.
-   */
-  async sampleLatencies(): Promise<number> {
-    try {
-      const targets = await this.latencySampleTargets();
-      const sampledAt = new Date().toISOString();
-      const results = await Promise.allSettled(
-        targets.map(async (t) => {
-          try {
-            const ms = await this.tcpPing(t.host, t.port, LATENCY_TIMEOUT_MS);
-            this.samples.insert({
-              kind: 'latency',
-              target: t.target,
-              value: ms,
-              extra: { ok: true, connected: true },
-              sampledAt,
-            });
-          } catch (error) {
-            this.samples.insert({
-              kind: 'latency',
-              target: t.target,
-              value: -1,
-              extra: {
-                ok: false,
-                connected: false,
-                error: errorMessage(error),
-              },
-              sampledAt,
-            });
-          }
-        }),
-      );
-      return results.length;
-    } catch (error) {
-      this.logger.warn(`Amostragem de latência falhou: ${errorMessage(error)}`);
-      return 0;
-    }
-  }
-
-  /**
    * Uma amostra de memória (working set + %CPU) por serviço gerenciado, via
    * `snapshotProcessMetrics()` do MaintenanceService (1 PowerShell por tick).
    * Serviço parado grava value=0 com `extra.stopped=true` (sem erro).
@@ -2215,25 +1990,6 @@ export class UtilsService {
       this.logger.warn(`Amostragem de memória falhou: ${errorMessage(error)}`);
       return 0;
     }
-  }
-
-  /** Dispara uma amostra imediata dos dois tipos (botão "Medir agora"). */
-  async sampleNow(): Promise<{
-    ok: true;
-    sampledAt: string;
-    latency: number;
-    memory: number;
-  }> {
-    const [latency, memory] = await Promise.all([
-      this.sampleLatencies(),
-      this.sampleMemory(),
-    ]);
-    return { ok: true, sampledAt: new Date().toISOString(), latency, memory };
-  }
-
-  /** Séries de latência dos últimos N minutos (default 60). */
-  getLatencyHistory(minutes = 60): UtilHistoryReport {
-    return this.buildHistory('latency', minutes);
   }
 
   /** Séries de memória dos últimos N minutos (default 60). */
@@ -2315,70 +2071,6 @@ export class UtilsService {
       generatedAt: new Date().toISOString(),
       targets,
     };
-  }
-
-  /**
-   * Alvos de amostra de latência com rótulo estável para o histórico:
-   * `svc:<serviço>` (porta [TCP] de cada appserver), `dba:<host:porta>`
-   * (listener do DBAccess do .ini salvo) e `db:<host:porta>` (banco, quando
-   * a porta do RDBMS é identificável no dbaccess.ini — senão pula sem erro).
-   */
-  private async latencySampleTargets(): Promise<
-    Array<{ target: string; host: string; port: number }>
-  > {
-    const seen = new Set<string>();
-    const out: Array<{ target: string; host: string; port: number }> = [];
-    const push = (target: string, host: string, port: number) => {
-      const key = `${target}|${host.toLowerCase()}:${port}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push({ target, host, port });
-    };
-    const envs = await this.discoveredEnvironments();
-    for (const env of envs) {
-      if (env.kind !== 'appserver') continue;
-      const tcpPort = Number((env.getConfigValue('TCP', 'Port') ?? '').trim());
-      if (Number.isFinite(tcpPort) && tcpPort > 0) {
-        push(`svc:${env.serviceName}`, 'localhost', tcpPort);
-      }
-    }
-    const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
-    if (dbaccessIni) {
-      const dbaPort = Number(
-        (
-          dbaccessIni.get('General', 'Port') ??
-          dbaccessIni.getFromAnySection('Port') ??
-          ''
-        ).trim(),
-      );
-      if (Number.isFinite(dbaPort) && dbaPort > 0) {
-        push(`dba:127.0.0.1:${dbaPort}`, '127.0.0.1', dbaPort);
-      }
-      const server = (
-        dbaccessIni.get('DBAccess', 'Server') ??
-        dbaccessIni.getFromAnySection('Server') ??
-        ''
-      ).trim();
-      if (server) {
-        const hostPort = server.match(/^(.+):(\d+)$/);
-        if (hostPort) {
-          push(`db:${hostPort[1]}:${hostPort[2]}`, hostPort[1], Number(hostPort[2]));
-        } else {
-          const dbPort = Number(
-            (
-              dbaccessIni.getFromAnySection('DbPort') ??
-              dbaccessIni.getFromAnySection('DatabasePort') ??
-              ''
-            ).trim(),
-          );
-          if (Number.isFinite(dbPort) && dbPort > 0) {
-            push(`db:${server}:${dbPort}`, server, dbPort);
-          }
-          // Porta não identificável: pula o alvo de banco sem erro.
-        }
-      }
-    }
-    return out;
   }
 
   // ------------------------------------------------- banco de dados (Fase 4)
@@ -3484,61 +3176,6 @@ export class UtilsService {
     return first;
   }
 
-  /** Caminhos do Protheus candidatos a exclusão de antivírus. */
-  private protheusCandidatePaths(envs: ProtheusEnvironment[]): string[] {
-    const paths = new Set<string>();
-    for (const env of envs) {
-      const rootPath = this.rootPathOfEnv(env);
-      if (rootPath) paths.add(rootPath);
-      for (const rpo of env.rpoEnvironments) {
-        const resolved = env.resolveFromBin(rpo.sourcePath);
-        if (resolved) paths.add(resolved);
-      }
-    }
-    return [...paths];
-  }
-
-  /** Alvos de latência: porta [TCP] de cada appserver + DBAccess do .ini dele. */
-  private latencyTargets(
-    envs: ProtheusEnvironment[],
-  ): Array<{ label: string; host: string; port: number }> {
-    const seen = new Set<string>();
-    const targets: Array<{ label: string; host: string; port: number }> = [];
-    const push = (label: string, host: string, port: number) => {
-      const key = `${host.toLowerCase()}:${port}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      targets.push({ label, host, port });
-    };
-    for (const env of envs) {
-      if (env.kind !== 'appserver') continue;
-      const tcpPort = Number((env.getConfigValue('TCP', 'Port') ?? '').trim());
-      if (Number.isFinite(tcpPort) && tcpPort > 0) {
-        push(`${env.serviceName} (porta ${tcpPort})`, 'localhost', tcpPort);
-      }
-      const dbServer = (env.getConfigValue('DBAccess', 'Server') ?? '').trim();
-      let dbHost = dbServer;
-      let dbPort = Number(
-        (env.getConfigValue('DBAccess', 'Port') ?? '').trim(),
-      );
-      const hostPort = dbServer.match(/^(.+):(\d+)$/);
-      if (hostPort) {
-        dbHost = hostPort[1];
-        if (!Number.isFinite(dbPort) || dbPort <= 0) {
-          dbPort = Number(hostPort[2]);
-        }
-      }
-      if (dbHost && Number.isFinite(dbPort) && dbPort > 0) {
-        push(
-          `DBAccess de ${env.serviceName} (${dbHost}:${dbPort})`,
-          dbHost,
-          dbPort,
-        );
-      }
-    }
-    return targets;
-  }
-
   /** Nome amigável do plano de energia ativo (texto entre parênteses do powercfg). */
   private async getActivePowerPlan(): Promise<string> {
     const { stdout } = await execFileAsync(
@@ -3548,17 +3185,6 @@ export class UtilsService {
     );
     const match = stdout.match(/\(([^)]+)\)/);
     return (match ? match[1] : stdout).trim() || 'desconhecido';
-  }
-
-  /** Lista as exclusões de caminho atuais do Defender. */
-  private async listDefenderExclusionPaths(): Promise<string[]> {
-    const out = await this.runPowerShell(
-      '@((Get-MpPreference).ExclusionPath) | ForEach-Object { Write-Output $_ }',
-    );
-    return out
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
   }
 
   /** Executa PowerShell com output UTF-8 e timeout defensivo. */
@@ -3575,48 +3201,11 @@ export class UtilsService {
     );
     return stdout;
   }
-
-  /** TCP-connect ping: resolve com o tempo de conexão em ms. */
-  private tcpPing(
-    host: string,
-    port: number,
-    timeoutMs: number,
-  ): Promise<number> {
-    return new Promise((resolve, reject) => {
-      const startedAt = process.hrtime.bigint();
-      const socket = createConnection({ host, port }, () => {
-        const elapsedMs =
-          Number(process.hrtime.bigint() - startedAt) / 1_000_000;
-        socket.destroy();
-        resolve(elapsedMs);
-      });
-      socket.once('error', (error) => {
-        socket.destroy();
-        reject(error);
-      });
-      socket.setTimeout(timeoutMs, () => {
-        socket.destroy();
-        reject(new Error(`timeout de ${timeoutMs} ms`));
-      });
-    });
-  }
 }
 
 /** Plano de energia é "Alto Desempenho"? (Windows pt-BR e en-US). */
 export function isHighPerformancePlan(name: string): boolean {
   return /alto desempenho|high performance/i.test(name);
-}
-
-/** Um caminho é coberto por alguma exclusão do antivírus? */
-function isCoveredByExclusion(path: string, exclusions: string[]): boolean {
-  const normalized = normalizeWinPath(path);
-  return exclusions.some((exclusion) => {
-    const candidate = normalizeWinPath(exclusion);
-    if (!candidate) return false;
-    return (
-      normalized === candidate || normalized.startsWith(candidate + '\\')
-    );
-  });
 }
 
 /** Letras de unidade únicas de uma lista de caminhos (para o seletor de drive). */

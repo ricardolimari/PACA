@@ -26,7 +26,7 @@ import {
 export class UtilsController {
   constructor(private readonly utils: UtilsService) {}
 
-  /** Checkup de performance completo (12 verificações, leitura). */
+  /** Checkup de performance completo (10 verificações, leitura). */
   @Get('checkup')
   async checkup() {
     return this.utils.getCheckup();
@@ -58,26 +58,6 @@ export class UtilsController {
     return this.utils.setPowerPlan(actorFromRequest(req ?? {}));
   }
 
-  /** Adiciona exclusões de caminho no Windows Defender. */
-  @Post('defender-exclusions')
-  @HttpCode(200)
-  async defenderExclusions(
-    @Body() body: { paths?: string[] },
-    @Req() req?: Request,
-  ) {
-    const raw = body?.paths;
-    if (!Array.isArray(raw) || raw.length === 0) {
-      throw new BadRequestException(
-        'Informe "paths" com ao menos um caminho a excluir.',
-      );
-    }
-    const paths = raw.map((p) => validateWindowsPathInput(p, 'caminho'));
-    return this.utils.addDefenderExclusions(
-      paths,
-      actorFromRequest(req ?? {}),
-    );
-  }
-
   /** Desabilita a indexação de arquivo de um volume. */
   @Post('disable-indexing')
   @HttpCode(200)
@@ -92,22 +72,10 @@ export class UtilsController {
     );
   }
 
-  /** Histórico de latência TCP dos últimos N minutos (viewer). */
-  @Get('latency/history')
-  latencyHistory(@Query('minutes') minutes?: string) {
-    return this.utils.getLatencyHistory(this.parseMinutes(minutes));
-  }
-
   /** Histórico de memória dos serviços dos últimos N minutos (viewer). */
   @Get('memory/history')
   memoryHistory(@Query('minutes') minutes?: string) {
     return this.utils.getMemoryHistory(this.parseMinutes(minutes));
-  }
-
-  /** Dispara uma amostra imediata de latência + memória (operator). */
-  @Post('sample-now')
-  async sampleNow() {
-    return this.utils.sampleNow();
   }
 
   // ------------------------------------------------ banco de dados (Fase 4)
