@@ -985,17 +985,6 @@ export class UtilsService {
         docsUrl: TOTVS_DOCS_URL,
         run: () => this.checkVersions(envs),
       },
-      {
-        id: 'smartclient-advice',
-        title: 'Smartclient no desktop do usuário',
-        docsUrl: TOTVS_DOCS_URL,
-        run: async () => ({
-          status: 'ok',
-          detail:
-            'Sempre execute o Smartclient instalado localmente na estação do usuário — executar por compartilhamento de rede degrada a inicialização e o uso diário.',
-          fixAction: null,
-        }),
-      },
     ];
     const results = await Promise.all(
       checks.map((check) => this.safeCheck(check)),

@@ -245,7 +245,7 @@ describe('UtilsService — checkup de performance', () => {
 
     expect(report.ok).toBe(true);
     expect(report.hostname).toBe(hostname());
-    expect(report.results).toHaveLength(10);
+    expect(report.results).toHaveLength(9);
     const byId = new Map(report.results.map((r) => [r.id, r]));
     // system-files: 3 arquivos, 2 limpáveis → ok (abaixo de 6000)
     expect(byId.get('system-files')?.status).toBe('ok');
@@ -270,12 +270,6 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('dbaccess-colocation')?.status).toBe('ok');
     // versions: só 1 appserver → ok sem comparação
     expect(byId.get('versions')?.status).toBe('ok');
-    // smartclient-advice: dica informativa (recomendação TOTVS)
-    expect(byId.get('smartclient-advice')?.status).toBe('ok');
-    expect(byId.get('smartclient-advice')?.fixAction).toBeNull();
-    expect(byId.get('smartclient-advice')?.docsUrl).toBe(TOTVS_DOCS_URL);
-    expect(byId.get('smartclient-advice')?.detail).toMatch(/Smartclient/);
-    expect(byId.get('smartclient-advice')?.detail).not.toMatch(/SCPing/i);
   });
 
   it(
