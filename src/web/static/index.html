@@ -9120,7 +9120,7 @@
           const msg = (e && e.message) ? e.message : String(e);
           setStatus('Correção de ' + key + ' em ' + svc + ' falhou: ' + msg, 'error');
         }
-        await loadUtilsIniToggles();
+        
       }
 
       async function utilsIniRestart(svc) {
@@ -9548,7 +9548,6 @@
           } catch { /* melhor esforço: seletor fica com os ambientes já conhecidos */ }
         }
         utilsFillEnvSelect();
-        void loadUtilsIniToggles();
         void loadUtilsMemory();
         void loadUtilsDbStatus();
       }
