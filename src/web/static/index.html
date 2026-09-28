@@ -1517,7 +1517,6 @@
           <div class="form-row">
             <button id="utils-ini-refresh" class="ghost">Analisar .ini agora</button>
             <span id="utils-ini-status" class="exec-updated" aria-live="polite"></span>
-            <a class="utils-doc-link" href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener">Artigo lentidão TOTVS</a>
           </div>
           <div id="utils-ini-empty" class="empty" aria-live="polite">Clique em "Analisar .ini agora" para executar a análise.</div>
           <div id="utils-ini-list" aria-live="polite"></div>
@@ -1547,8 +1546,6 @@
           <div class="form-row">
             <button id="utils-db-refresh" class="ghost">Verificar agora</button>
             <span id="utils-db-status" class="exec-updated" aria-live="polite"></span>
-            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/DBAccess+-+Banco+de+dados" target="_blank" rel="noopener">DBAccess (TDN)</a>
-            <a class="utils-doc-link" href="https://tdn.totvs.com/display/tec/Protheus+-+Banco+de+dados+homologados" target="_blank" rel="noopener">Bancos homologados (TDN)</a>
           </div>
           <div id="utils-db-meta" class="utils-summary hidden" aria-live="polite"></div>
           <div id="utils-db-list" aria-live="polite"></div>
@@ -1573,9 +1570,6 @@
           <div id="utils-cleanup-result" class="empty" aria-live="polite">Escolha o ambiente e clique em "Analisar arquivos temporários".</div>
         </div>
 
-        <p class="field-hint">
-          Ver <a href="https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552" target="_blank" rel="noopener" style="color:var(--accent);">recomendações TOTVS completas</a> — artigo "Lentidão no Protheus 12".
-        </p>
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -8850,7 +8844,6 @@
          GET  /api/utils/memory/history      — ?minutes=60 (viewer)
          GET  /api/utils/db/status           — SGBD + status do banco (viewer)
          POST /api/utils/db/mssql-stats|mssql-reindex|oracle-analyze|pg-vacuum (operator) */
-      const UTILS_TOTVS_DOCS = 'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
       const UTILS_STATUS_LABEL = { ok: 'ok', warn: 'atenção', critical: 'crítico' };
       const UTILS_STATUS_PILL = { ok: 'ok', warn: 'warn', critical: 'bad' };
       const UTILS_FIX_LABEL = {
@@ -8923,7 +8916,7 @@
       function utilsCheckupItemHtml(item) {
         const cls = item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : 'critical';
         const pill = UTILS_STATUS_PILL[cls] || 'neutral';
-        let actions = '<a class="utils-doc-link" href="' + escapeHtml(item.docsUrl || UTILS_TOTVS_DOCS) + '" target="_blank" rel="noopener">Documentação TOTVS</a>';
+        let actions = '';
         if (item.fixAction) {
           actions += '<button class="small ghost" data-require="operate" data-utils-fix="' + escapeHtml(item.fixAction) + '" data-utils-fix-id="' + escapeHtml(item.id || '') + '">' + escapeHtml(UTILS_FIX_LABEL[item.fixAction] || 'Corrigir') + '</button>';
         }
@@ -9261,8 +9254,6 @@
          POST /api/utils/db/pg-vacuum      — { database, user, password, reindex? } (operator)
          Credenciais: write-only — nunca salvas, nunca logadas. */
       const UTILS_DB_LABEL = { mssql: 'SQL Server', oracle: 'Oracle', postgres: 'PostgreSQL' };
-      const UTILS_DB_TDN_DOCS = 'https://tdn.totvs.com/display/tec/DBAccess+-+Banco+de+dados';
-      const UTILS_DB_HOMOLOGADOS_DOCS = 'https://tdn.totvs.com/display/tec/Protheus+-+Banco+de+dados+homologados';
       let utilsDbData = null;
 
       function utilsDbInputValue(id) {
@@ -9372,7 +9363,7 @@
             '<div class="utils-item-title">' + escapeHtml(item.title || '') + '<span class="pill ' + pill + '">' + escapeHtml(UTILS_STATUS_LABEL[cls] || cls) + '</span></div>' +
             '<div class="utils-item-detail">' + escapeHtml(item.detail || '') + '</div>' +
           '</div>' +
-          '<div class="utils-item-actions"><a class="utils-doc-link" href="' + escapeHtml(item.docsUrl || UTILS_DB_TDN_DOCS) + '" target="_blank" rel="noopener">Documentação TOTVS</a></div>' +
+          '<div class="utils-item-actions"></div>' +
         '</div>';
       }
 
