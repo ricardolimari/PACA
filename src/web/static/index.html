@@ -9023,13 +9023,6 @@
           listEl.innerHTML = '';
           return;
         }
-        const total = servers.reduce(function(n, s){ return n + (Array.isArray(s.findings) ? s.findings.length : 0); }, 0);
-        if (!total) {
-          emptyEl.classList.remove('hidden');
-          emptyEl.textContent = 'Nenhuma configuração de lentidão encontrada nos appserver.ini analisados.';
-          listEl.innerHTML = '';
-          return;
-        }
         emptyEl.classList.add('hidden');
         listEl.innerHTML = servers.map(utilsIniServerHtml).join('');
       }
@@ -9065,7 +9058,7 @@
         if (!findings.length) {
           return '<div class="utils-item ok">' +
             '<div class="utils-item-main">' +
-              '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill ok">sem achados</span></div>' +
+              '<div class="utils-item-title">' + escapeHtml(svc) + '<span class="pill ok">OK</span></div>' +
               '<div class="utils-item-detail" style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(srv.iniPath || '') + '</div>' +
             '</div>' +
           '</div>';
