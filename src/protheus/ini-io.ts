@@ -301,6 +301,13 @@ async function writeIniAtomicInner(
 ): Promise<void> {
   const { fullPath, content, originalBuffer, expectExact, expectKeys, logger } =
     opts;
+  // Rede de segurança (catch-all): garante o sidecar mesmo quando o call
+  // site esqueceu o helper explícito. Best-effort, nunca bloqueia a escrita.
+  // Quando o caller já gravou o sidecar com o mesmo buffer, o dedup por
+  // conteúdo evita a segunda cópia.
+  if (originalBuffer) {
+    await writeIniSidecarBackup(fullPath, originalBuffer, logger);
+  }
   const encoded = iconv.encode(content, 'cp1252') as Buffer;
   await sweepStaleTmps(fullPath, logger);
   await writeBufferAtomic(fullPath, encoded);
@@ -487,4 +494,113 @@ export async function pruneIniBackups(keepPerFile = 30): Promise<void> {
   } catch {
     /* best-effort */
   }
+}
+
+/** Quantidade máxima de sidecars mantidos por arquivo original (inclui o novo). */
+const SIDECAR_KEEP = 3;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function sidecarStamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+/**
+ * Backup local (sidecar) ao lado do `.ini` original: <ini>.paca-bak-<stamp>.bak
+ * Diferente do backup central (`backups/ini/`), este é VISÍVEL ao operador
+ * que abre a pasta do appserver. Best-effort: falha NUNCA aborta a escrita
+ * (o backup central continua sendo a garantia). Retorna o caminho gravado
+ * ou null.
+ */
+export async function writeIniSidecarBackup(
+  fullPath: string,
+  originalBuffer: Buffer,
+  logger?: IniLogger,
+): Promise<string | null> {
+  try {
+    // Arquivo novo (ainda não existe no disco): sem o que copiar, sem sidecar.
+    if (!originalBuffer || originalBuffer.length === 0) {
+      return null;
+    }
+    const dir = dirname(fullPath);
+    const base = basename(fullPath);
+    const pattern = new RegExp(`^${escapeRegExp(base)}\\.paca-bak-.*\\.bak$`);
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch (error) {
+      logger?.warn(
+        `Backup local (sidecar) de "${fullPath}" ignorado: ${String(error)}.`,
+      );
+      return null;
+    }
+    const matches = entries.filter((entry) => pattern.test(entry));
+    if (matches.length > 0) {
+      const withMtime = await Promise.all(
+        matches.map(async (entry) => ({
+          entry,
+          mtime: await mtimeOrZero(join(dir, entry)),
+        })),
+      );
+      withMtime.sort((a, b) => b.mtime - a.mtime);
+      // Dedup por conteúdo: byte-idêntico ao sidecar mais recente → pula
+      // a gravação (evita encher a pasta com cópias idênticas quando o
+      // helper explícito e o catch-all disparam na mesma edição).
+      try {
+        const newest = await readFile(join(dir, withMtime[0].entry));
+        if (newest.equals(originalBuffer)) {
+          return join(dir, withMtime[0].entry);
+        }
+      } catch {
+        /* ilegível: segue para gravar um novo */
+      }
+      // Rotação local: manter no máximo SIDECAR_KEEP incluindo a nova.
+      for (const stale of withMtime.slice(SIDECAR_KEEP - 1)) {
+        await safeUnlink(join(dir, stale.entry));
+      }
+    }
+    const stamp = sidecarStamp();
+    let candidate = join(dir, `${base}.paca-bak-${stamp}.bak`);
+    let suffix = 1;
+    while (matches.includes(basename(candidate))) {
+      candidate = join(dir, `${base}.paca-bak-${stamp}-${suffix}.bak`);
+      suffix += 1;
+    }
+    await writeFile(candidate, originalBuffer);
+    return candidate;
+  } catch (error) {
+    logger?.warn(
+      `Backup local (sidecar) de "${fullPath}" ignorado: ${String(error)}.`,
+    );
+    return null;
+  }
+}
+
+/**
+ * Backup central versionado de `.ini` (`backups/ini/`, fonte de verdade
+ * para restore + retenção) + sidecar local visível ao lado do original.
+ * Substitui os blocos duplicados de mkdir/stamp/writeFile/index/prune
+ * espalhados pelos writers. Retorna o caminho central e o do sidecar
+ * (null quando o sidecar foi pulado — best-effort).
+ */
+export async function backupIniFile(
+  fullPath: string,
+  originalBuffer: Buffer,
+  opts: { logger?: IniLogger } = {},
+): Promise<{ backupPath: string; sidecarBackupPath: string | null }> {
+  const backupDir = iniBackupsDir();
+  await mkdir(backupDir, { recursive: true });
+  const stamp = sidecarStamp();
+  const backupPath = join(backupDir, `${basename(fullPath)}-${stamp}.bak`);
+  await writeFile(backupPath, originalBuffer);
+  await recordIniBackupIndex(backupPath, fullPath);
+  await pruneIniBackups();
+  const sidecarBackupPath = await writeIniSidecarBackup(
+    fullPath,
+    originalBuffer,
+    opts.logger,
+  );
+  return { backupPath, sidecarBackupPath };
 }

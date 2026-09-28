@@ -1,20 +1,18 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { IniFile } from './ini-file';
 import {
+  backupIniFile,
   decodeIniBuffer,
   dominantEol,
-  pruneIniBackups,
-  recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
 } from './ini-io';
 import { ScService } from './sc.service';
 import { RpoDeployService, rpoAnchorFolder } from './rpo-deploy.service';
 import { AuditLogService } from '../persistence';
-import { pacaConfig } from '../config/paca.config';
 
 /** Nome de ambiente Protheus: só A-Z, 0-9 e _ em maiúsculo. */
 export const ENV_NAME_RE = /^[A-Z0-9_]+$/;
@@ -259,16 +257,9 @@ export class EnvironmentCreateService {
     // Ciclo do .ini dentro do lock (leitura → backup → escrita).
     const backupPath = await withIniLock(full, async () => {
       const original = await readFile(full);
-      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-      await mkdir(backupDir, { recursive: true });
-      const stamp = new Date()
-        .toISOString()
-        .replace(/[:.]/g, '-')
-        .slice(0, 19);
-      const candidate = join(backupDir, `${basename(full)}-${stamp}.bak`);
-      await writeFile(candidate, original);
-      await recordIniBackupIndex(candidate, full);
-      await pruneIniBackups();
+      const { backupPath: candidate } = await backupIniFile(full, original, {
+        logger: this.logger,
+      });
       const text = decodeIniBuffer(original);
       const next = this.duplicateSection(text, baseKey, newName, newFolder);
       await writeIniAtomic({

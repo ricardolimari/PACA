@@ -1,5 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as iconv from 'iconv-lite';
 import { BadRequestException } from '@nestjs/common';
@@ -57,6 +57,16 @@ describe('IniEditService (FS temporário)', () => {
     expect(res.path).toBe(full);
     // Backup preserva os bytes originais.
     expect(iconv.decode(readFileSync(res.backupPath), 'cp1252')).toBe(ORIGINAL);
+    // Sidecar visível ao lado do .ini, com o mesmo conteúdo pré-escrita.
+    expect(res.sidecarBackupPath).toMatch(/\.paca-bak-.*\.bak$/);
+    expect(dirname(res.sidecarBackupPath as string)).toBe(base);
+    expect(iconv.decode(readFileSync(res.sidecarBackupPath as string), 'cp1252')).toBe(
+      ORIGINAL,
+    );
+    const sidecars = readdirSync(base).filter((entry) =>
+      entry.includes('.paca-bak-'),
+    );
+    expect(sidecars).toHaveLength(1);
     // Arquivo gravado em CP1252.
     expect(iconv.decode(readFileSync(full), 'cp1252')).toBe(next);
     expect(recorded).toHaveLength(1);

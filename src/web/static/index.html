@@ -1311,6 +1311,7 @@
 
         <div class="config-section">
           <h3>3. Backups de .ini</h3>
+          <p class="field-hint">Também há uma cópia de segurança local junto ao arquivo original (<code>appserver.ini.paca-bak-*.bak</code> na mesma pasta do .ini), útil para restauração rápida manual.</p>
           <p class="field-hint">Histórico versionado de backups (mais recentes primeiro). <code>Ver diff</code> compara o .ini de origem com o backup; <code>Restaurar</code> substitui o conteúdo atual pelo backup, com backup automático do estado atual antes da troca.</p>
           <div class="form-row" style="margin-top:8px;">
             <button id="ini-backups-reload" class="ghost">Atualizar backups</button>
@@ -7786,7 +7787,7 @@
           if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível salvar o arquivo.'));
           iniSavedContent = content;
           iniSyncGutter();
-          setStatus('Arquivo salvo com backup.', 'ok');
+          setStatus('Arquivo salvo com backup em ' + (data.backupPath || '(central)') + (data.sidecarBackupPath ? ' | Cópia local: ' + data.sidecarBackupPath : '') + '.', 'ok');
           void iniLoadBackups();
         } catch (e) {
           setStatus((e && e.message) || 'Não foi possível salvar o arquivo.', 'error');
@@ -9118,9 +9119,10 @@
           }
           if (data.restartRequired && !data.already) utilsIniPendingRestart.add(svc);
           if (!data.restartRequired) utilsIniPendingRestart.delete(svc);
-          setStatus(data.already
+          var fixMsg = data.already
             ? key + ' em ' + svc + ': já estava corrigido — nada a alterar.'
-            : 'Correção aplicada em ' + svc + ' (restart pendente). Reinicie o serviço para valer.', 'ok');
+            : 'Correção aplicada em ' + svc + ' (restart pendente). Backup: ' + (data.backupPath || '(backup central indisponível)') + (data.sidecarBackupPath ? ' | Cópia local: ' + data.sidecarBackupPath : '');
+          setStatus(fixMsg, 'ok');
         } catch (e) {
           const msg = (e && e.message) ? e.message : String(e);
           setStatus('Correção de ' + key + ' em ' + svc + ' falhou: ' + msg, 'error');

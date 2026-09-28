@@ -19,9 +19,8 @@ import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { IniFile, type IniDocument } from './ini-file';
 import {
+  backupIniFile,
   dominantEol,
-  pruneIniBackups,
-  recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
   type IniExpectedKey,
@@ -3511,19 +3510,9 @@ export class RpoDeployService {
         );
         return false;
       }
-      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-      await mkdir(backupDir, { recursive: true });
-      const stamp = new Date()
-        .toISOString()
-        .replace(/[:.]/g, '-')
-        .slice(0, 19);
-      const backupPath = join(
-        backupDir,
-        `${basename(iniPath)}-${stamp}.bak`,
-      );
-      await writeFile(backupPath, originalBuffer);
-      await recordIniBackupIndex(backupPath, iniPath);
-      await pruneIniBackups();
+      await backupIniFile(iniPath, originalBuffer, {
+        logger: this.logger,
+      });
       await writeIniAtomic({
         fullPath: iniPath,
         content: result.content,

@@ -7,7 +7,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as iconv from 'iconv-lite';
 import {
@@ -19,6 +19,7 @@ import {
   recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
+  writeIniSidecarBackup,
   iniBackupsDir,
 } from './ini-io';
 import { pacaConfig } from '../config/paca.config';
@@ -265,6 +266,92 @@ describe('ini-io (FS temporário)', () => {
     expect(readIniBackupIndex()).toEqual({
       '/bk/a.bak': '/orig/appserver.ini',
       '/bk/b.bak': '/orig/dbaccess.ini',
+    });
+  });
+
+  describe('writeIniSidecarBackup', () => {
+    it('grava <base>.paca-bak-<stamp>.bak ao lado do ini com o conteúdo do buffer', async () => {
+      const full = makeIni('appserver.ini', '[A]\r\nK=1\r\n');
+      const original = readFileSync(full);
+      const sidecar = await writeIniSidecarBackup(full, original);
+      expect(sidecar).not.toBeNull();
+      expect(dirname(sidecar as string)).toBe(base);
+      expect(basename(sidecar as string)).toMatch(
+        /^appserver\.ini\.paca-bak-.*\.bak$/,
+      );
+      expect(readFileSync(sidecar as string)).toEqual(original);
+    });
+
+    it('mantém no máximo 3 sidecars por arquivo (apaga as mais antigas)', async () => {
+      const full = makeIni('appserver.ini', '[A]\r\nK=1\r\n');
+      const now = Date.now();
+      for (let n = 1; n <= 5; n++) {
+        const name = `appserver.ini.paca-bak-2026-01-0${n}T10-00-00.bak`;
+        writeFileSync(join(base, name), `v${n}`);
+        const mtime = new Date(now - (6 - n) * 60_000);
+        utimesSync(join(base, name), mtime, mtime);
+      }
+      // Conteúdo novo (diferente de todos) para não cair no dedup.
+      const fresh = iconv.encode('[A]\r\nK=NOVO\r\n', 'cp1252');
+      const sidecar = await writeIniSidecarBackup(full, fresh);
+      expect(sidecar).not.toBeNull();
+      const rest = readdirSync(base)
+        .filter((entry) => entry.includes('.paca-bak-'))
+        .sort();
+      expect(rest).toHaveLength(3);
+      expect(rest).not.toContain(
+        'appserver.ini.paca-bak-2026-01-01T10-00-00.bak',
+      );
+      expect(rest).not.toContain(
+        'appserver.ini.paca-bak-2026-01-02T10-00-00.bak',
+      );
+      expect(rest).not.toContain(
+        'appserver.ini.paca-bak-2026-01-03T10-00-00.bak',
+      );
+      expect(rest).toContain(
+        'appserver.ini.paca-bak-2026-01-04T10-00-00.bak',
+      );
+      expect(rest).toContain(
+        'appserver.ini.paca-bak-2026-01-05T10-00-00.bak',
+      );
+    });
+
+    it('nunca lança quando a pasta não existe (resolve null)', async () => {
+      const missing = join(base, 'pasta-ausente', 'appserver.ini');
+      await expect(
+        writeIniSidecarBackup(missing, Buffer.from('[A]\n')),
+      ).resolves.toBeNull();
+    });
+
+    it('buffer vazio (arquivo novo) pula o sidecar e resolve null', async () => {
+      const full = join(base, 'novo.ini');
+      await expect(
+        writeIniSidecarBackup(full, Buffer.alloc(0)),
+      ).resolves.toBeNull();
+      expect(readdirSync(base)).not.toContain('novo.ini.paca-bak-test.bak');
+    });
+
+    it('dedup: conteúdo byte-idêntico ao sidecar mais recente não grava segundo arquivo', async () => {
+      const full = makeIni('appserver.ini', '[A]\r\nK=1\r\n');
+      const original = readFileSync(full);
+      const first = await writeIniSidecarBackup(full, original);
+      expect(first).not.toBeNull();
+      const second = await writeIniSidecarBackup(full, original);
+      expect(second).toBe(first);
+      const rest = readdirSync(base).filter((entry) =>
+        entry.includes('.paca-bak-'),
+      );
+      expect(rest).toHaveLength(1);
+    });
+
+    it('ignora sidecar legado sem stamp (<ini>.paca-bak) na rotação', async () => {
+      const full = makeIni('appserver.ini', '[A]\r\nK=1\r\n');
+      writeFileSync(join(base, 'appserver.ini.paca-bak'), 'legado');
+      const fresh = iconv.encode('[A]\r\nK=2\r\n', 'cp1252');
+      await writeIniSidecarBackup(full, fresh);
+      expect(readFileSync(join(base, 'appserver.ini.paca-bak'), 'utf8')).toBe(
+        'legado',
+      );
     });
   });
 });

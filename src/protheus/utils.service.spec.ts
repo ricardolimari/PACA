@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
@@ -1031,6 +1031,12 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
 
     expect(result.ok).toBe(true);
     expect(readIni(env.iniPath)).toContain('ConsoleMaxSize=52428800');
+    // Contrato novo: o fix reporta o backup central e o sidecar visível.
+    expect(result.backupPath).toMatch(/\.bak$/);
+    expect(result.sidecarBackupPath).toMatch(/\.paca-bak-.*\.bak$/);
+    expect(readFileSync(result.sidecarBackupPath as string)).toEqual(readFileSync(result.backupPath as string));
+    const sidecars = readdirSync(dirname(env.iniPath)).filter((entry) => entry.includes('.paca-bak-'));
+    expect(sidecars).toHaveLength(1);
   });
 
   it('fix idempotente: já corrigido retorna already sem segunda escrita', async () => {

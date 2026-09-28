@@ -14,6 +14,7 @@ import {
   recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
+  writeIniSidecarBackup,
 } from './ini-io';
 import { ProtheusDiscoveryService } from './discovery.service';
 
@@ -91,13 +92,22 @@ export class IniEditService {
     rawPath: string,
     content: string,
     actor = 'web-ui',
-  ): Promise<{ ok: true; path: string; backupPath: string }> {
+  ): Promise<{
+    ok: true;
+    path: string;
+    backupPath: string;
+    sidecarBackupPath: string | null;
+  }> {
     const normalized = this.validateContent(content);
     const full = this.requireIniFile(rawPath);
     // Ciclo completo dentro do lock (leitura → backup → escrita).
     return withIniLock(full, async () => {
       const original = await readFile(full);
-      const backupPath = await this.backupIni(full, original, 0);
+      const { backupPath, sidecarBackupPath } = await this.backupIni(
+        full,
+        original,
+        0,
+      );
       await writeIniAtomic({
         fullPath: full,
         content: normalized,
@@ -111,9 +121,9 @@ export class IniEditService {
         action: 'Edição de .ini',
         target: full,
         result: 'success',
-        detail: { backupPath },
+        detail: { backupPath, sidecarBackupPath },
       });
-      return { ok: true as const, path: full, backupPath };
+      return { ok: true as const, path: full, backupPath, sidecarBackupPath };
     });
   }
 
@@ -143,7 +153,7 @@ export class IniEditService {
     for (const item of planned) {
       const result = await withIniLock(item.full, async () => {
         const original = await readFile(item.full);
-        const backupPath = await this.backupIni(
+        const { backupPath } = await this.backupIni(
           item.full,
           original,
           backups.length,
@@ -263,7 +273,7 @@ export class IniEditService {
           expectExact: true,
           logger: this.logger,
         });
-        return created;
+        return created.backupPath;
       });
       this.logger.log(
         `Backup de .ini restaurado: "${backupPath}" -> "${target}" (backup do estado anterior em "${novoBackupPath}").`,
@@ -518,7 +528,7 @@ export class IniEditService {
     fullPath: string,
     original: Buffer,
     index: number,
-  ): Promise<string> {
+  ): Promise<{ backupPath: string; sidecarBackupPath: string | null }> {
     const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
     await mkdir(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -532,7 +542,12 @@ export class IniEditService {
     await writeFile(candidate, original);
     await recordIniBackupIndex(candidate, fullPath);
     await pruneIniBackups();
-    return candidate;
+    const sidecarBackupPath = await writeIniSidecarBackup(
+      fullPath,
+      original,
+      this.logger,
+    );
+    return { backupPath: candidate, sidecarBackupPath };
   }
 
   private async writeAtomic(fullPath: string, content: string): Promise<void> {

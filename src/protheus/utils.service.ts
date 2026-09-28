@@ -23,6 +23,7 @@ import {
   recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
+  writeIniSidecarBackup,
   type IniExpectedKey,
 } from './ini-io';
 import type { ProtheusEnvironment } from './protheus-environment';
@@ -175,6 +176,10 @@ export interface IniPerfFixResult {
   /** true quando a chave só passa a valer após restart do serviço. */
   restartRequired?: boolean;
   restartMessage?: string;
+  /** Caminho do backup central gravado (null quando nada foi escrito). */
+  backupPath?: string | null;
+  /** Cópia local visível ao lado do .ini (null quando pulada). */
+  sidecarBackupPath?: string | null;
 }
 
 /** Operação cirúrgica de chave de .ini: grava, grava-só-se-ausente ou remove. */
@@ -1931,10 +1936,12 @@ export class UtilsService {
         section: sectionName,
         restartRequired: true,
         restartMessage,
+        backupPath: null,
+        sidecarBackupPath: null,
       };
     }
     const createSection = sectionName.toLowerCase() === 'general';
-    await this.mutateIniKeys(
+    const { backupPath, sidecarBackupPath } = await this.mutateIniKeys(
       env.iniPath,
       sectionName,
       [{ key: keyName, value: valueToSet }],
@@ -1964,6 +1971,8 @@ export class UtilsService {
       section: sectionName,
       restartRequired: true,
       restartMessage,
+      backupPath,
+      sidecarBackupPath,
     };
   }
 
@@ -1994,7 +2003,7 @@ export class UtilsService {
     sectionName: string,
     ops: IniKeyOp[],
     opts: { createSection: boolean },
-  ): Promise<boolean> {
+  ): Promise<{ changed: boolean; backupPath: string | null; sidecarBackupPath: string | null }> {
     return withIniLock(iniPath, async () => {
       const originalBuffer = await readFile(iniPath);
       const original = decodeIniBuffer(originalBuffer);
@@ -2005,8 +2014,13 @@ export class UtilsService {
         );
       }
       if (!result.changed) {
-        return false;
+        return { changed: false, backupPath: null, sidecarBackupPath: null };
       }
+      const sidecarPath = await writeIniSidecarBackup(
+        iniPath,
+        originalBuffer,
+        this.logger,
+      );
       const backupDir = iniBackupsDir();
       await mkdir(backupDir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -2021,7 +2035,7 @@ export class UtilsService {
         expectKeys: result.expected.length > 0 ? result.expected : undefined,
         logger: this.logger,
       });
-      return true;
+      return { changed: true, backupPath, sidecarBackupPath: sidecarPath };
     });
   }
 

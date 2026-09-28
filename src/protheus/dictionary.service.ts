@@ -7,7 +7,6 @@ import {
   readFile,
   rename,
   stat,
-  writeFile,
 } from 'node:fs/promises';
 import { existsSync, statfsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -18,10 +17,9 @@ import { AuditLogService } from '../persistence';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
 import {
+  backupIniFile,
   decodeIniBuffer,
   dominantEol,
-  pruneIniBackups,
-  recordIniBackupIndex,
   withIniLock,
   writeIniAtomic,
 } from './ini-io';
@@ -451,13 +449,9 @@ export class DictionaryService {
         );
         return { changed: false };
       }
-      const backupDir = join(pacaConfig.dataDir, 'backups', 'ini');
-      await mkdir(backupDir, { recursive: true });
-      const stamp = stampNow();
-      const backupPath = join(backupDir, `${basename(iniPath)}-${stamp}.bak`);
-      await writeFile(backupPath, originalBuffer);
-      await recordIniBackupIndex(backupPath, iniPath);
-      await pruneIniBackups();
+      const { backupPath } = await backupIniFile(iniPath, originalBuffer, {
+        logger: this.logger,
+      });
       await writeIniAtomic({
         fullPath: iniPath,
         content: updated,

@@ -220,10 +220,15 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     // Conteúdo do backup aplicado; estado anterior preservado no novo backup.
     expect(readIni(target)).toBe('[A]\nK=antigo\n');
     expect(readIni(res.novoBackupPath)).toBe('[A]\nK=atual\n');
-    // Sem resto de tmp ao lado do ini.
+    // Sem resto de tmp ao lado do ini (só o sidecar visível da edição).
     expect(
-      readdirSync(base).filter((f) => f.includes('.paca-')),
+      readdirSync(base).filter((f) => f.includes('.paca-') && f.endsWith('.tmp')),
     ).toEqual([]);
+    const sidecars = readdirSync(base).filter((f) =>
+      f.includes('.paca-bak-'),
+    );
+    expect(sidecars).toHaveLength(1);
+    expect(readIni(join(base, sidecars[0]))).toBe('[A]\nK=atual\n');
     // Auditoria de sucesso registrada.
     expect(recorded).toContainEqual(
       expect.objectContaining({
