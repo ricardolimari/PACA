@@ -945,29 +945,23 @@ export class UtilsService {
       this.loadSpecialIni('dbaccess', 'lastDbaPath'),
     ]);
     const checks: Array<{
-      id: string;
-      title: string;
-      docsUrl: string;
-      run: () => Promise<Partial<CheckupItem>>;
-    }> = [
-      {
-        id: 'system-files',
-        title: 'Arquivos temporários na pasta system',
-        docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkSystemFiles(envs),
-      },
-      {
-        id: 'power-plan',
-        title: 'Plano de energia do servidor',
-        docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkPowerPlan(),
-      },
-      {
-        id: 'disk-indexing',
-        title: 'Indexação de disco',
-        docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkDiskIndexing(envs),
-      },
+          id: string;
+          title: string;
+          docsUrl: string;
+          run: () => Promise<Partial<CheckupItem>>;
+        }> = [
+          {
+            id: 'power-plan',
+            title: 'Plano de energia do servidor',
+            docsUrl: TOTVS_DOCS_URL,
+            run: () => this.checkPowerPlan(),
+          },
+          {
+            id: 'disk-indexing',
+            title: 'Indexação de disco',
+            docsUrl: TOTVS_DOCS_URL,
+            run: () => this.checkDiskIndexing(envs),
+          },
       {
         id: 'showstatus',
         title: 'ShowStatus no License Server',
@@ -1401,16 +1395,24 @@ export class UtilsService {
       };
     }
     const local = hostname().toLowerCase();
-    const dbHost = server.toLowerCase();
-    if (dbHost === local || ['localhost', '127.0.0.1', '(local)', '.'].includes(dbHost)) {
-      return {
-        status: 'critical',
-        detail:
-          `O DBAccess está na MESMA máquina do banco de dados (${server}) — ` +
-          'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
-        fixAction: null,
-      };
-    }
+        const dbHost = server.toLowerCase();
+        const dbHostShort = dbHost.split('.')[0];
+        const localShort = local.split('.')[0];
+        if (
+          dbHost === local || 
+          dbHost === localShort ||
+          local === dbHostShort ||
+          dbHostShort === localShort ||
+          ['localhost', '127.0.0.1', '(local)', '.'].includes(dbHost)
+        ) {
+          return {
+            status: 'critical',
+            detail:
+              `O DBAccess está na MESMA máquina do banco de dados (${server}) — ` +
+              'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
+            fixAction: null,
+          };
+        }
     return {
       status: 'ok',
       detail: `DBAccess em ${hostname()} e banco em ${server} — separados conforme a recomendação TOTVS.`,

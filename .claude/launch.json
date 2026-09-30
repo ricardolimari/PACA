@@ -6,6 +6,16 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["dist/main.js"],
       "port": 1010
+    },
+    {
+      "name": "paca-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["dist/main.js"],
+      "env": {
+        "PACA_PORT": "4173",
+        "PACA_DATA_DIR": "C:\\Users\\Ricardo\\AppData\\Local\\Temp\\claude\\C--IA-PACA\\5f90ff13-da59-40d4-a38a-485525bde78a\\scratchpad\\pacatest"
+      },
+      "port": 4173
     }
   ]
 }

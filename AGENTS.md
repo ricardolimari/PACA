@@ -72,6 +72,15 @@ npm run build:installer      # build + sync + makensis
 - Code style: Prettier (`singleQuote: true`, `trailingComma: "all"`). ESLint `recommendedTypeChecked`; `no-explicit-any` off, `no-floating-promises` warn. Run `npm run format`/lint before finishing.
 - **Passing tests proves the source code logic is correct. It does NOT prove the running installation reflects it.** Ver "Implantação completa" abaixo.
 
+## Guardrail de UI em `src/web/static/index.html` — regra permanente
+
+Esse arquivo é um único `<script>` inline gigante (9000+ linhas). Um erro de sintaxe em QUALQUER parte dele invalida o `<script>` inteiro — nada executa, nem o `preventDefault()` do formulário de login, que então cai no fallback HTML nativo e faz o navegador mostrar o JSON cru da API em vez do painel. Isso já aconteceu de verdade neste projeto mais de uma vez (edições incompletas deixando fragmentos de código órfãos) — ver `CHANGELOG.md`. Uma referência direta (`$('algum-id')` ou `document.getElementById('algum-id')`) a um id que não existe mais no HTML tem o mesmo efeito: lança exceção em tempo de execução e pode travar a inicialização do resto do script.
+
+- **`npm run build` roda `check-web-ui.js` automaticamente antes de compilar (via `prebuild`)** — ele extrai o `<script>` de `index.html`, valida a sintaxe (`node:vm`) e confere que todo `$('id')`/`getElementById('id')` encadeado direto (sem checar null) aponta pra um id que realmente existe no HTML. Se algo estiver quebrado, o build falha com uma mensagem clara e `deploy-local.ps1` aborta — **não é possível implantar essa classe de bug por acidente**, mesmo que quem editou esqueça de testar manualmente.
+- **Qualquer edição em `index.html` — sua ou de outra ferramenta/agente — deve rodar `npm run check:web-ui` antes de considerar a tarefa pronta.** Não desative, não contorne e não pule esse check para "economizar tempo"; ele existe especificamente por causa de um incidente real de login quebrado.
+- Ao remover um elemento do HTML (id, botão, seção), sempre confira se algum `$('aquele-id')` no JS ainda referencia ele direto. Se o elemento é opcional de verdade, use o padrão já estabelecido no arquivo: `const el = $('id'); if (el) el.algumaCoisa(...)`.
+- Não amplie `check-web-ui.js` para virar um linter genérico — ele é deliberadamente restrito a essas duas classes de erro. Para lint completo, use ESLint/Prettier (já configurados para os arquivos `.ts`).
+
 ## Knowledge graph
 
 `graphify-out/` holds a queryable code graph of this repo (`graph.html` to view, `GRAPH_REPORT.md` for the audit). Prefer a graphify query over manual hunting for "how does X connect to Y".

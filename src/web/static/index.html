@@ -121,7 +121,7 @@
         font-size: 14px;
         line-height: 1.45;
         display: grid;
-        grid-template-columns: 236px 1fr;
+        grid-template-columns: 200px 1fr;
         min-height: 100vh;
         -webkit-tap-highlight-color: rgba(1,226,250,0.22);
         touch-action: manipulation;
@@ -173,10 +173,23 @@
       .nav-item .sep { flex: 1; }
       .side-foot { border-top: 1px solid var(--border); padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
       #theme-toggle {
-        background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
-        border-radius: 6px; padding: 5px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--font-ui);
+        flex: 0 0 auto;
+        width: 26px;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--text);
+        cursor: pointer;
+        font-size: 13px;
+        padding: 0;
+        line-height: 1;
       }
-      #theme-toggle:hover { color: var(--text); border-color: var(--border-2); background: var(--panel); }
+      #theme-toggle:hover { background: var(--panel-2); border-color: var(--border-2); }
+      #theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .side-foot .version { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); }
       .menu-toggle { display: none; }
       .sidebar-backdrop { display: none; }
@@ -318,19 +331,7 @@
         color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border);
         border-radius: var(--radius-sm);
       }
-      /* Banner persistente do modo exclusivo (manutenção) */
-      #exclusive-banner {
-        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-        margin: 0 0 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 600;
-        letter-spacing: 0.01em; line-height: 1.5;
-        color: var(--warn); background: var(--warn-bg);
-        border: 1px solid var(--warn-border, rgba(245,158,11,0.22)); border-radius: var(--radius-sm);
-      }
-      #exclusive-banner.hidden { display: none; }
-      #exclusive-banner-text { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
-      #exclusive-banner-title { font-size: 12.5px; }
-      #exclusive-banner-detail { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; font-weight: 400; }
-      #exclusive-release { min-height: 44px; }
+      
       .exec-updated { color: var(--faint); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
       /* Servidor e PACA (dentro da Página Inicial): cards compostos, número em destaque mono */
       .sys-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
@@ -769,7 +770,7 @@
         .sidebar .brand .brand-logo { height: 52px; }
         .sidebar .brand .tag { font-size: 10px; }
         .side-foot { flex-direction: column; gap: 6px; align-items: stretch; }
-        #theme-toggle { width: 100%; text-align: center; }
+        #theme-toggle { align-self: flex-start; }
         .menu-toggle { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
         .menu-toggle:hover { background: var(--panel-2); }
         .quick-grid, .stat-grid { grid-template-columns: 1fr; }
@@ -837,7 +838,7 @@
         .progress-wrap { flex-direction: column; align-items: stretch; gap: 6px; }
         .progress-text { text-align: center; }
         .side-foot { flex-direction: column; gap: 6px; }
-        #theme-toggle { width: 100%; text-align: center; }
+        #theme-toggle { align-self: flex-start; }
       }
       @media (max-width: 768px) { .env-table td[data-label]::before { content: attr(data-label); } }
       /* ============================================================
@@ -955,7 +956,7 @@
         </div>
         <h2 id="auth-title">Entrar no PACA</h2>
         <p id="auth-desc" class="auth-desc">Informe seu usuário e senha para acessar o painel.</p>
-        <form id="auth-login-form" method="post" action="#">
+        <form id="auth-login-form" method="post" action="/api/auth/login">
           <label class="auth-label" for="auth-user">Usuário</label>
           <input type="text" id="auth-user" name="username" autocomplete="username" required maxlength="64" spellcheck="false" />
           <label class="auth-label" for="auth-pass">Senha</label>
@@ -963,7 +964,7 @@
           <div id="auth-login-error" class="auth-error hidden" role="alert" aria-live="assertive"></div>
           <button type="submit" id="auth-login-btn" class="primary auth-submit">Entrar</button>
         </form>
-        <form id="auth-setup-form" class="hidden" method="post" action="#">
+        <form id="auth-setup-form" class="hidden" method="post" action="/api/auth/setup">
           <label class="auth-label" for="auth-setup-user">Usuário administrador</label>
           <input type="text" id="auth-setup-user" name="username" autocomplete="username" required minlength="3" maxlength="64" spellcheck="false" />
           <label class="auth-label" for="auth-setup-pass">Senha (mínimo 8 caracteres)</label>
@@ -978,7 +979,7 @@
     <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
 <div class="brand" data-goto="exec" role="link" tabindex="0" title="Ir para a Página Inicial" aria-label="PACA — ir para a Página Inicial" style="cursor:pointer;">
         <img src="/logo.png" alt="PACA — logo" width="120" height="80" style="height:56px;width:auto;display:block;" loading="eager" fetchpriority="high" decoding="async">
-        <span class="tag" translate="no">Protheus Administration &amp; Control Agent</span>
+        <span class="tag" translate="no">Protheus<br>Administration &<br>Control<br>Agent</span>
       </div>
       <nav aria-label="Navegação principal">
         <button class="nav-item active" data-page="exec">
@@ -1031,12 +1032,13 @@
          </button>
        </nav>
        <div class="side-foot">
+         <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">🌙</button>
          <div id="user-chip" class="user-chip hidden" aria-live="polite">
-           <span id="user-chip-name" class="user-chip-name"></span>
+           <span id="user-chip-name" class="user-chip-name hidden"></span>
            <span id="user-chip-role" class="pill neutral">viewer</span>
            <button id="logout-btn" class="ghost small" title="Encerrar sessão">Sair</button>
          </div>
-         <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">🌙 Escuro</button>
+
          <span class="version" id="app-version">v…</span>
        </div>
     </aside>
@@ -1106,10 +1108,6 @@
           <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
           <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
           <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo e deixa rodando: License + DBAccess + appserver exclusivo (ms config)">Modo Exclusivo</button>
-        </div>
-        <div id="exclusive-banner" class="hidden" role="status">
-          <span id="exclusive-banner-text"><span id="exclusive-banner-title">Modo Exclusivo — produção parada para manutenção.</span><span id="exclusive-banner-detail"></span></span>
-          <button id="exclusive-release" class="small" data-require="operate" title="Restaura os serviços parados pelo modo exclusivo">Liberar</button>
         </div>
         <div id="env-body">
           <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
@@ -1540,31 +1538,10 @@
           <p class="field-hint">Consumo crescente contínuo pode indicar vazamento — colete evidências e abra chamado TOTVS se necessário.</p>
         </div>
 
-        <div class="config-section" id="utils-db-card">
-          <h3>Banco de dados <span class="h3-note">— estatísticas, fragmentação e VACUUM (seção 3 do artigo TOTVS)</span></h3>
-          <p class="field-hint">Detecta o SGBD do Protheus pelo <code style="font-family:var(--font-mono);">dbaccess.ini</code> (ou seção [DBACCESS]/[ORACLE] do appserver.ini) e consulta versão, fragmentação de índices e idade das estatísticas — os pontos de manutenção do artigo de lentidão.</p>
-          <div class="form-row">
-            <button id="utils-db-refresh" class="ghost">Verificar agora</button>
-            <span id="utils-db-status" class="exec-updated" aria-live="polite"></span>
-          </div>
-          <div id="utils-db-meta" class="utils-summary hidden" aria-live="polite"></div>
-          <div id="utils-db-list" aria-live="polite"></div>
-          <div class="form-row" id="utils-db-creds-row" style="flex-wrap:wrap;gap:8px;">
-            <input id="utils-db-name" type="text" autocomplete="off" spellcheck="false" placeholder="base" aria-label="Nome da base ou schema" style="min-width:170px;" />
-            <input id="utils-db-user" type="text" autocomplete="off" spellcheck="false" placeholder="usuário" aria-label="Usuário do banco" style="min-width:130px;" />
-            <input id="utils-db-password" type="password" autocomplete="new-password" placeholder="senha" aria-label="Senha do banco" style="min-width:130px;" />
-          </div>
-          <p class="field-hint" id="utils-db-creds-note">Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação.</p>
-          <div class="form-row" id="utils-db-actions"></div>
-          <div id="utils-db-result" class="hidden" aria-live="polite"></div>
-        </div>
-
         <div class="config-section" id="utils-cleanup-card">
           <h3>Limpeza da pasta system <span class="h3-note">— arquivos temporários sc* e *.tmp (item 2.10)</span></h3>
           <p class="field-hint">Lista os arquivos temporários no topo da pasta <code style="font-family:var(--font-mono);">system</code> do ambiente: <code style="font-family:var(--font-mono);">*.tmp</code>, <code style="font-family:var(--font-mono);">sc*.log</code>, <code style="font-family:var(--font-mono);">sc*.dtc</code>, <code style="font-family:var(--font-mono);">sc*.cdx</code> e <code style="font-family:var(--font-mono);">sc*</code> sem extensão. Acima de 6000 arquivos, a TOTVS recomenda limpeza.</p>
           <div class="form-row">
-            <label class="path-label" for="utils-cleanup-env">Ambiente</label>
-            <select id="utils-cleanup-env" disabled title="Escanee ambientes primeiro"></select>
             <button id="utils-cleanup-preview-btn" class="ghost">Analisar arquivos temporários</button>
           </div>
           <div id="utils-cleanup-result" class="empty" aria-live="polite">Escolha o ambiente e clique em "Analisar arquivos temporários".</div>
@@ -2107,6 +2084,85 @@
         showAuthOverlay('login');
       }
 
+      /* ---------- Auth FASE B: bindings ----------
+         Registrado logo após bootAuth(), antes de qualquer outro binding de UI
+         da página — propositalmente, para que login/setup nunca dependam de
+         nenhum outro elemento do resto do arquivo existir. Se algo mais abaixo
+         (um botão removido, um id renomeado) lançar exceção durante a
+         inicialização top-level do script, a autenticação já está garantida. */
+      (function() {
+        const loginForm = $('auth-login-form');
+        const setupForm = $('auth-setup-form');
+        if (!loginForm) return;
+
+        // Fallback para formulários HTML tradicionais (quando JS não interfere)
+        // O backend aceita tanto JSON quanto form-urlencoded
+        loginForm.setAttribute('action', '/api/auth/login');
+        loginForm.setAttribute('method', 'post');
+        loginForm.setAttribute('data-json', 'true');
+
+        loginForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const u = $('auth-user') && $('auth-user').value.trim();
+          const p = $('auth-pass') && $('auth-pass').value;
+          if (!u || !p) {
+            authFormError('auth-login-error', 'Informe o usuário e a senha.');
+            return;
+          }
+          authFormError('auth-login-error', '');
+          const btn = $('auth-login-btn');
+          if (btn) btn.disabled = true;
+          doLogin(u, p).then(async (user) => {
+            AuthSession = user;
+            applyRoleToUI();
+            hideAuthOverlay();
+            if ($('auth-pass')) $('auth-pass').value = '';
+            await bootPanel().catch(() => {});
+          }).catch((err) => {
+            authFormError('auth-login-error', (err && err.message) || 'Usuário ou senha inválidos.');
+            try {
+              if ($('auth-pass')) { $('auth-pass').focus(); $('auth-pass').select(); }
+            } catch (e2) {}
+          }).finally(() => {
+            if (btn) btn.disabled = false;
+          });
+        });
+
+        if (setupForm) {
+          setupForm.setAttribute('action', '/api/auth/setup');
+          setupForm.setAttribute('method', 'post');
+          setupForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const u = $('auth-setup-user') && $('auth-setup-user').value.trim();
+            const p1 = $('auth-setup-pass') && $('auth-setup-pass').value;
+            const p2 = $('auth-setup-confirm') && $('auth-setup-confirm').value;
+            if (!u || !p1 || !p2) {
+              authFormError('auth-setup-error', 'Preencha todos os campos.');
+              return;
+            }
+            if (p1 !== p2) {
+              authFormError('auth-setup-error', 'As senhas não coincidem.');
+              return;
+            }
+            authFormError('auth-setup-error', '');
+            const btn = $('auth-setup-btn');
+            if (btn) btn.disabled = true;
+            doSetup(u, p1).then(async (user) => {
+              AuthSession = user;
+              applyRoleToUI();
+              hideAuthOverlay();
+              await bootPanel().catch(() => {});
+            }).catch((err) => {
+              authFormError('auth-setup-error', (err && err.message) || 'Não foi possível criar o administrador.');
+              try { if ($('auth-setup-pass')) $('auth-setup-pass').focus(); } catch (e2) {}
+            }).finally(() => {
+              if (btn) btn.disabled = false;
+            });
+          });
+        }
+      })();
+      void bootAuth();
+
       /* ---------- Gestão de usuários (só admin) ---------- */
       const USER_ROLE_LABEL = { admin: 'admin', operator: 'operator', viewer: 'viewer' };
       function usersError(msg) {
@@ -2256,7 +2312,10 @@
       function applyTheme(theme) {
         document.documentElement.dataset.theme = theme;
         const btn = $('theme-toggle');
-        if (btn) btn.textContent = theme === 'light' ? '☀️ Claro' : '🌙 Escuro';
+        if (btn) {
+          btn.textContent = theme === 'light' ? '☀️' : '🌙';
+          btn.title = theme === 'light' ? 'Tema claro — clique para escuro' : 'Tema escuro — clique para claro';
+        }
       }
       function initTheme() {
         let saved = null;
@@ -2272,9 +2331,10 @@
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
       const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','ini','logs','dbclone','utils','audit','config','users']);
+      const DEFAULT_PAGE = 'exec';
       function goTo(page) {
-        if (!VALID_PAGES.has(page)) page = 'exec';
-        if (page === 'users' && !isAdmin()) page = 'exec';
+        if (!VALID_PAGES.has(page)) page = DEFAULT_PAGE;
+        if (page === 'users' && !isAdmin()) page = DEFAULT_PAGE;
         document.querySelectorAll('.nav-item').forEach((n) =>
           n.classList.toggle('active', n.dataset.page === page),
         );
@@ -2333,12 +2393,18 @@
           }
         }
       }
+      // Initialize page based on current hash
+      goTo(location.hash ? location.hash.slice(1) : '');
       window.addEventListener('hashchange', () => {
         const h = location.hash ? location.hash.slice(1) : '';
         if (h && VALID_PAGES.has(h)) goTo(h);
         // hash vazio (barra limpa) ou inválido → Página Inicial; replaceState não dispara hashchange (sem loop)
         else if (location.hash !== '#exec') goTo('exec');
       });
+      // Garante que ao carregar a URL base (sem hash) o PACA já abre a Página Inicial
+      if (!location.hash) {
+        try { history.replaceState(null, '', '#exec'); } catch { location.hash = '#exec'; }
+      }
 
       /* ---------- Severidade de estado ---------- */
       const STATE_LABEL = {
@@ -2658,7 +2724,6 @@
         try { await refreshAllServiceStates(); } catch {}
         try { renderEnvironments(); } catch {}
         try { refreshDash(); } catch {}
-        try { await refreshExclusiveStatus(); } catch {}
       }
 
       /* ---------- Página Inicial + dots de saúde (só leitura) ----------
@@ -3088,7 +3153,7 @@
       async function nativeBrowse(inputId, mode, multi = false) {
         if (mode === 'folder') return openFsModal(inputId, mode, multi);
         const input = $(inputId);
-        const startPath = input.value.trim() || '';
+        const startPath = input ? input.value.trim() : '';
         setStatus('Abrindo seletor do Windows...', '', { silent: true });
         try {
           const res = await fetch('/api/browse', {
@@ -3402,7 +3467,8 @@
         async function scan(opts) {
          const _silent = !!(opts && opts.silent);
          const _s = _silent ? { silent: true } : undefined;
-         const path = $('path').value.trim();
+         const _pathEl = $('path');
+        const path = _pathEl ? _pathEl.value.trim() : '';
          if (!path) {
            setStatus('Configure a pasta bin do Protheus nas Configurações.', 'error', _s);
            return;
@@ -3448,7 +3514,6 @@
            if (_sb2 && _sb2 !== _scanBtn) _sb2.disabled = false;
            hideProgress();
            refreshDash();
-           try { await refreshExclusiveStatus(); } catch {}
          }
       }
 
@@ -3627,45 +3692,10 @@
         await executeAction(serviceName, action);
       }
 
-      /* ---------- Criar ambiente + Modo exclusivo ----------
-         Backend (src/web/environments.controller.ts + maintenance.controller.ts):
-         GET /api/environments/sections?iniPath= -> { ok, iniPath, serviceName, sections[] }
-         POST /api/environments/create { iniPath, baseSection, newName } -> { ok, newFolder, restarted, ... }
-         GET /api/maintenance/status -> { ok, active, snapshot }
-         POST /api/maintenance/exclusive { on, keepService } -> { ok, stopped, started, failed } */
+      
       const ENV_NAME_RE = /^[A-Z0-9_]+$/;
-      function exclusiveBannerEl() { return $('exclusive-banner'); }
-      async function refreshExclusiveStatus() {
-        const banner = exclusiveBannerEl();
-        if (!banner) return;
-        try {
-          const res = await fetch('/api/maintenance/status');
-          const data = await res.json();
-          if (data && data.active && data.snapshot) {
-            const snap = data.snapshot;
-            const stopped = Array.isArray(snap.stopped) ? snap.stopped.length : 0;
-            const failed = Array.isArray(snap.failed) ? snap.failed.length : 0;
-            let since = '—';
-            try {
-              if (snap.startedAt) {
-                const d = new Date(snap.startedAt);
-                since = isNaN(d.getTime()) ? String(snap.startedAt)
-                  : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-              }
-            } catch { since = String(snap.startedAt || '—'); }
-            $('exclusive-banner-title').textContent =
-              'Modo Exclusivo — produção parada para manutenção.';
-            $('exclusive-banner-detail').textContent =
-              'Mantido: ' + (snap.keepService || '—') +
-              ' · Parados: ' + stopped +
-              (failed ? ' · Falhas: ' + failed + ' (retomar manualmente)' : '') +
-              ' · Desde: ' + since;
-            banner.classList.remove('hidden');
-          } else {
-            banner.classList.add('hidden');
-          }
-        } catch { /* status indisponível: mantém banner como está */ }
-      }
+      
+      
       function envCreateError(msg) {
         const el = $('env-create-detail');
         if (!el) return;
@@ -4011,12 +4041,14 @@
       }
 
       function applyPatchAppServerToTarget() {
+        const patchEnvEl = $('patch-env');
+        if (!patchEnvEl) return;
         if (!patchAppServer) {
-          $('patch-env').value = '';
+          patchEnvEl.value = '';
           return;
         }
         const env = envCache.find((e) => e.serviceName === patchAppServer);
-        if (env) $('patch-env').value = env.binPath;
+        if (env) patchEnvEl.value = env.binPath;
       }
 
       function setPatchAppServer(serviceName) {
@@ -4388,7 +4420,8 @@
       let _lastSchedJson = '';
       async function silentRefreshServices() {
         const tasks = [];
-        const binPath = $('path').value.trim();
+        const _pathEl = $('path');
+        const binPath = _pathEl ? _pathEl.value.trim() : '';
         if (binPath) {
           tasks.push(fetch('/api/environments/scan?path=' + encodeURIComponent(binPath)).then(r=>r.json()).then(data=>{
             if (data && Array.isArray(data.environments)) {
@@ -4396,19 +4429,22 @@
             }
           }).catch(()=>{}));
         }
-        const dbaPath = $('dba-path').value.trim();
+        const _dbaEl = $('dba-path');
+        const dbaPath = _dbaEl ? _dbaEl.value.trim() : '';
         if (dbaPath) {
           tasks.push(fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
             envGroups.dbaccess = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.dbaccess}));
           }).catch(()=>{}));
         }
-        const licPath = $('lic-path').value.trim();
+        const _licEl = $('lic-path');
+        const licPath = _licEl ? _licEl.value.trim() : '';
         if (licPath) {
           tasks.push(fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath)).then(r=>r.json()).then(data=>{
             envGroups.license = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.license}));
           }).catch(()=>{}));
         }
-        const tssPath = $('tss-path').value.trim();
+        const _tssEl = $('tss-path');
+        const tssPath = _tssEl ? _tssEl.value.trim() : '';
         if (tssPath) {
           tasks.push(fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
             envGroups.tss = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.tss}));
@@ -4574,7 +4610,8 @@
          }
          try {
          // 1. Bin
-         const binPath = $('path').value.trim();
+         const _pathEl = $('path');
+         const binPath = _pathEl ? _pathEl.value.trim() : '';
          if (binPath) {
            attempted++;
            progress('Escaneando bin: ' + binPath + '...');
@@ -4600,7 +4637,8 @@
          } else { step++; }
 
          // 2. DBAccess
-         const dbaPath = $('dba-path').value.trim();
+         const _dbaEl = $('dba-path');
+         const dbaPath = _dbaEl ? _dbaEl.value.trim() : '';
          if (dbaPath) {
            attempted++;
            progress('Adicionando DBAccess: ' + dbaPath + '...');
@@ -4615,7 +4653,8 @@
          } else { step++; }
 
          // 3. License
-         const licPath = $('lic-path').value.trim();
+         const _licEl = $('lic-path');
+         const licPath = _licEl ? _licEl.value.trim() : '';
          if (licPath) {
            attempted++;
            progress('Adicionando License: ' + licPath + '...');
@@ -4630,7 +4669,8 @@
          } else { step++; }
 
          // 4. TSS
-         const tssPath = $('tss-path').value.trim();
+         const _tssEl = $('tss-path');
+         const tssPath = _tssEl ? _tssEl.value.trim() : '';
          if (tssPath) {
            attempted++;
            progress('Adicionando TSS: ' + tssPath + '...');
@@ -4645,7 +4685,8 @@
           } else { step++; }
 
           // 5. Includes
-         const incPath = $('config-rpo-includes').value.trim();
+          const _incEl = $('config-rpo-includes');
+          const incPath = _incEl ? _incEl.value.trim() : '';
          if (incPath) {
            attempted++;
            progress('Salvando… Includes: ' + incPath + '...');
@@ -4713,10 +4754,13 @@
         const _autoSilent = { silent: true };
         showProgress('Escaneando tudo…', 0);
         try {
-          if ($('path').value.trim()) await scan(_autoSilent);
+          const _pathEl2 = $('path');
+          if (_pathEl2 && _pathEl2.value.trim()) await scan(_autoSilent);
           await scanSpecial('dbaccess', _autoSilent);
-          await scanSpecial('license', _autoSilent);
-          if ($('tss-path').value.trim()) await scanSpecial('tss', _autoSilent);
+          const _licEl2 = $('lic-path');
+          if (_licEl2 && _licEl2.value.trim()) await scanSpecial('license', _autoSilent);
+          const _tssEl2 = $('tss-path');
+          if (_tssEl2 && _tssEl2.value.trim()) await scanSpecial('tss', _autoSilent);
           setStatus(`Varredura geral concluída: ${mergedEnvironments().length} ambiente(s).`, 'ok');
         } finally {
           hideProgress();
@@ -7051,8 +7095,11 @@
            setStatus('Pasta lembrada: ' + $('path').value + '. Varredura automática...', '', _autoSilent);
            await scan(_autoSilent);
            await scanSpecial('dbaccess', _autoSilent);
-           await scanSpecial('license', _autoSilent);
-           if ($('tss-path').value.trim()) await scanSpecial('tss', _autoSilent);
+           // license and tss are optional; only scan if user provided path
+           const _licElAuto = $('lic-path');
+           if (_licElAuto && _licElAuto.value.trim()) await scanSpecial('license', _autoSilent);
+           const _tssElAuto = $('tss-path');
+           if (_tssElAuto && _tssElAuto.value.trim()) await scanSpecial('tss', _autoSilent);
             try {
               const total = mergedEnvironments().length;
               if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok', _autoSilent);
@@ -7309,7 +7356,8 @@
         }
       });
       $('exclusive-btn').addEventListener('click', () => void openExclusive());
-      $('exclusive-release').addEventListener('click', () => void releaseExclusive());
+      const _exclusiveReleaseBtn = $('exclusive-release');
+      if (_exclusiveReleaseBtn) _exclusiveReleaseBtn.addEventListener('click', () => void releaseExclusive());
       $('env-create-cancel').addEventListener('click', () => closeEnvCreate());
       $('env-create-ok').addEventListener('click', () => void submitEnvCreate());
       $('env-create-ini').addEventListener('change', () => void loadEnvCreateSections());
@@ -7318,8 +7366,6 @@
         e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '');
         try { e.target.setSelectionRange(pos, pos); } catch {}
       });
-      // Banner do modo exclusivo reflete o backend a cada varredura.
-      void refreshExclusiveStatus();
       // Etiqueta de ambiente: select + custom input
       $('env-body').addEventListener('change', (e) => {
         const sel = e.target.closest('[data-tag-service]');
@@ -7481,48 +7527,6 @@
         if (btn) void rpoRollback(btn.dataset.rpoRollback);
       });
 
-      /* ---------- Auth FASE B: bindings ---------- */
-      $('auth-login-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const u = $('auth-user').value.trim();
-        const p = $('auth-pass').value;
-        if (!u || !p) { authFormError('auth-login-error', 'Informe o usuário e a senha.'); return; }
-        authFormError('auth-login-error', '');
-        const btn = $('auth-login-btn');
-        btn.disabled = true;
-        doLogin(u, p).then(async (user) => {
-          AuthSession = user;
-          applyRoleToUI();
-          hideAuthOverlay();
-          $('auth-pass').value = '';
-          await bootPanel();
-        }).catch((err) => {
-          authFormError('auth-login-error', (err && err.message) || 'Usuário ou senha inválidos.');
-          try { $('auth-pass').focus(); $('auth-pass').select(); } catch (e2) {}
-        }).finally(() => { btn.disabled = false; });
-      });
-      $('auth-setup-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const u = $('auth-setup-user').value.trim();
-        const p1 = $('auth-setup-pass').value;
-        const p2 = $('auth-setup-confirm').value;
-        if (u.length < 3) { authFormError('auth-setup-error', 'O nome de usuário deve ter ao menos 3 caracteres.'); return; }
-        if (p1.length < 8) { authFormError('auth-setup-error', 'A senha deve ter ao menos 8 caracteres.'); return; }
-        if (p1 !== p2) { authFormError('auth-setup-error', 'As senhas não conferem.'); return; }
-        authFormError('auth-setup-error', '');
-        const btn = $('auth-setup-btn');
-        btn.disabled = true;
-        doSetup(u, p1).then(async (user) => {
-          AuthSession = user;
-          applyRoleToUI();
-          hideAuthOverlay();
-          $('auth-setup-pass').value = '';
-          $('auth-setup-confirm').value = '';
-          await bootPanel();
-        }).catch((err) => {
-          authFormError('auth-setup-error', (err && err.message) || 'Não foi possível criar o administrador.');
-        }).finally(() => { btn.disabled = false; });
-      });
       $('logout-btn').addEventListener('click', () => void doLogout());
       $('users-create-form').addEventListener('submit', (e) => {
         e.preventDefault();
@@ -8956,16 +8960,6 @@
       function utilsJumpToCleanup(item) {
         const card = $('utils-cleanup-card');
         if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        const rows = (item && item.data && Array.isArray(item.data.paths)) ? item.data.paths : [];
-        const over = rows.filter(function(r){ return r && r.exists && r.files > 6000; });
-        const target = (over[0] || rows[0] || {}).serviceName;
-        if (target) {
-          const sel = $('utils-cleanup-env');
-          if (sel) {
-            const has = Array.from(sel.options).some(function(o){ return o.value === target; });
-            if (has) sel.value = target;
-          }
-        }
       }
 
       /* ---------- Análise de lentidão no appserver.ini ----------
@@ -9245,282 +9239,7 @@
         '</div>';
       }
 
-      /* ---------- Banco de dados (Fase 4) ----------
-         Endpoints (src/web/utils.controller.ts):
-         GET  /api/utils/db/status         — SGBD detectado + itens de status (viewer)
-         POST /api/utils/db/mssql-stats    — { database, user?, password?, setAuto } (operator)
-         POST /api/utils/db/mssql-reindex  — { database, user?, password? } (operator)
-         POST /api/utils/db/oracle-analyze — { schema, user, password, tns? } (operator)
-         POST /api/utils/db/pg-vacuum      — { database, user, password, reindex? } (operator)
-         Credenciais: write-only — nunca salvas, nunca logadas. */
-      const UTILS_DB_LABEL = { mssql: 'SQL Server', oracle: 'Oracle', postgres: 'PostgreSQL' };
-      let utilsDbData = null;
-
-      function utilsDbInputValue(id) {
-        const el = $(id);
-        return el ? String(el.value || '') : '';
-      }
-
-      /** Query string write-only de credenciais p/ GET status (padrão do pgclone). */
-      function utilsDbCredsQuery() {
-        const params = new URLSearchParams();
-        const user = utilsDbInputValue('utils-db-user').trim();
-        const pass = utilsDbInputValue('utils-db-password');
-        if (user) params.set('user', user);
-        if (pass) params.set('password', pass);
-        const q = params.toString();
-        return q ? '?' + q : '';
-      }
-
-      async function loadUtilsDbStatus() {
-        const statusEl = $('utils-db-status');
-        const btn = $('utils-db-refresh');
-        if (btn) btn.disabled = true;
-        if (statusEl) statusEl.textContent = 'Consultando o banco…';
-        try {
-          const res = await fetch('/api/utils/db/status' + utilsDbCredsQuery());
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data || data.ok !== true) {
-            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
-          }
-          utilsDbData = data;
-          renderUtilsDb();
-          if (statusEl) statusEl.textContent = 'Verificado às ' + new Date().toLocaleTimeString('pt-BR') + '.';
-        } catch (e) {
-          const msg = (e && e.message) ? e.message : String(e);
-          utilsDbData = null;
-          renderUtilsDb();
-          if (statusEl) statusEl.textContent = '';
-          setStatus('Falha ao consultar o banco: ' + msg, 'error');
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      }
-
-      function renderUtilsDb() {
-        const metaEl = $('utils-db-meta');
-        const listEl = $('utils-db-list');
-        const actionsEl = $('utils-db-actions');
-        const credsRow = $('utils-db-creds-row');
-        const noteEl = $('utils-db-creds-note');
-        const nameEl = $('utils-db-name');
-        const resultEl = $('utils-db-result');
-        if (!metaEl || !listEl || !actionsEl) return;
-        const data = utilsDbData;
-        if (resultEl) resultEl.classList.add('hidden');
-        if (!data) {
-          // Erro de carga: card volta ao convite à ação, sem conteúdo velho.
-          if (metaEl) metaEl.classList.add('hidden');
-          if (credsRow) credsRow.hidden = true;
-          if (noteEl) noteEl.hidden = true;
-          actionsEl.innerHTML = '';
-          listEl.innerHTML = '<div class="empty">Não foi possível consultar o banco — clique em "Verificar agora" para tentar novamente.</div>';
-          return;
-        }
-        const db = data.db;
-        const tool = data.tool || { available: false, name: null, hint: null };
-        if (!db) {
-          // Sem SGBD: card informativo, sem form e sem ações.
-          if (metaEl) metaEl.classList.add('hidden');
-          if (credsRow) credsRow.hidden = true;
-          if (noteEl) noteEl.hidden = true;
-          actionsEl.innerHTML = '';
-          listEl.innerHTML = (data.items || []).map(utilsDbItemHtml).join('');
-          return;
-        }
-        const label = UTILS_DB_LABEL[db.type] || db.type;
-        const mono = 'font-family:var(--font-mono);font-size:11.5px;color:var(--muted);';
-        if (metaEl) {
-          metaEl.classList.remove('hidden');
-          metaEl.innerHTML =
-            '<span class="pill neutral">' + escapeHtml(label) + '</span>' +
-            '<span class="pill ' + (tool.available ? 'ok' : 'bad') + '">' + (tool.available ? 'ferramenta disponível' : 'sem ferramenta') + '</span>' +
-            '<span style="' + mono + 'word-break:break-all;">' + escapeHtml(db.host + ':' + db.port) +
-              (db.name ? ' · base "' + escapeHtml(db.name) + '"' : '') + '</span>';
-        }
-        if (credsRow) credsRow.hidden = !tool.available;
-        if (noteEl) {
-          noteEl.hidden = !tool.available;
-          noteEl.textContent = db.type === 'mssql'
-            ? 'Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação. No SQL Server, deixe usuário/senha em branco para usar a autenticação Windows do serviço.'
-            : 'Credenciais não são salvas e não aparecem em logs — usadas apenas nesta operação.';
-        }
-        if (nameEl) {
-          if (db.type === 'oracle') nameEl.placeholder = 'schema (owner)';
-          else if (db.type === 'postgres') nameEl.placeholder = 'banco (ex.: protheus12)';
-          else nameEl.placeholder = 'banco (ex.: PROTHEUS12)';
-          if (!utilsDbInputValue('utils-db-name').trim() && db.name) nameEl.value = db.name;
-        }
-        listEl.innerHTML = (data.items || []).map(utilsDbItemHtml).join('');
-        actionsEl.innerHTML = utilsDbActionsHtml(db, tool);
-      }
-
-      function utilsDbItemHtml(item) {
-        const cls = item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : 'critical';
-        const pill = UTILS_STATUS_PILL[cls] || 'neutral';
-        return '<div class="utils-item ' + cls + '">' +
-          '<div class="utils-item-main">' +
-            '<div class="utils-item-title">' + escapeHtml(item.title || '') + '<span class="pill ' + pill + '">' + escapeHtml(UTILS_STATUS_LABEL[cls] || cls) + '</span></div>' +
-            '<div class="utils-item-detail">' + escapeHtml(item.detail || '') + '</div>' +
-          '</div>' +
-          '<div class="utils-item-actions"></div>' +
-        '</div>';
-      }
-
-      function utilsDbActionsHtml(db, tool) {
-        if (!db || !tool || !tool.available) return '';
-        if (db.type === 'mssql') {
-          return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);">' +
-              '<input type="checkbox" id="utils-db-mssql-autostats" /> ligar AUTO_UPDATE/AUTO_CREATE_STATISTICS</label>' +
-            '<button class="small ghost" data-require="operate" data-db-action="mssql-stats">Atualizar estatísticas</button>' +
-            '<button class="small danger-ghost" data-require="operate" data-db-action="mssql-reindex">Reconstruir índices (30%+)</button>';
-        }
-        if (db.type === 'oracle') {
-          return '<button class="small danger-ghost" data-require="operate" data-db-action="oracle-analyze">Atualizar estatísticas (dbms_stats)</button>';
-        }
-        return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);">' +
-            '<input type="checkbox" id="utils-db-pg-reindex" /> executar REINDEX DATABASE depois</label>' +
-          '<button class="small danger-ghost" data-require="operate" data-db-action="pg-vacuum">VACUUM (ANALYZE)</button>';
-      }
-
-      /** Config de cada ação: rota, payload, modal (repete banco/operação/efeito) e resumo. */
-      function utilsDbActionConfig(kind, db, name, user, pass, opts) {
-        const onde = UTILS_DB_LABEL[db.type] + ' ' + db.host + ':' + db.port;
-        const efeito = 'Efeito: pode travar leituras por instantes — execute fora de horário de pico.';
-        const at = onde + (db.name ? ', base "' + db.name + '"' : '');
-        if (kind === 'mssql-stats') {
-          const setAuto = opts.setAuto === true;
-          return {
-            route: '/api/utils/db/mssql-stats',
-            payload: { database: name, user: user || undefined, password: pass || undefined, setAuto },
-            missing: !name ? 'Informe o nome do banco antes de atualizar as estatísticas.' : '',
-            title: 'Atualizar estatísticas do SQL Server',
-            body: 'Será executado EXEC sp_updatestats no banco "' + name + '" (' + at + ') — recalcula as estatísticas de todas as tabelas para o otimizador de consultas.' +
-              (setAuto ? ' Será executado também ALTER DATABASE para ligar AUTO_UPDATE_STATISTICS e AUTO_CREATE_STATISTICS.' : ''),
-            detail: efeito,
-            variant: 'warn',
-            okLabel: 'Atualizar estatísticas',
-          };
-        }
-        if (kind === 'mssql-reindex') {
-          return {
-            route: '/api/utils/db/mssql-reindex',
-            payload: { database: name, user: user || undefined, password: pass || undefined },
-            missing: !name ? 'Informe o nome do banco antes de reconstruir os índices.' : '',
-            title: 'Reconstruir índices do SQL Server',
-            body: 'Serão reconstruídos (ALTER INDEX … REBUILD, com fallback REORGANIZE) os índices com fragmentação acima de 30% do banco "' + name + '" (' + at + ') — no máximo 20 tabelas por execução; as demais ficam para próximas rodadas.',
-            detail: efeito + ' O REBUILD bloqueia a tabela durante a operação.',
-            variant: 'error',
-            okLabel: 'Reconstruir índices',
-          };
-        }
-        if (kind === 'oracle-analyze') {
-          return {
-            route: '/api/utils/db/oracle-analyze',
-            payload: { schema: name, user, password: pass, tns: db.name || '' },
-            missing: !name ? 'Informe o schema (owner) antes de atualizar as estatísticas.' : (!user || !pass ? 'Informe usuário e senha do Oracle no card antes de atualizar as estatísticas.' : ''),
-            title: 'Atualizar estatísticas Oracle (dbms_stats)',
-            body: 'Será executado dbms_stats.gather_dictionary_stats e gather_schema_stats no schema "' + name + '" (' + at + '), com CASCADE=>TRUE e METHOD_OPT para colunas indexadas.',
-            detail: efeito,
-            variant: 'warn',
-            okLabel: 'Atualizar estatísticas',
-          };
-        }
-        const reindex = opts.reindex === true;
-        return {
-          route: '/api/utils/db/pg-vacuum',
-          payload: { database: name, user, password: pass, reindex },
-          missing: !name ? 'Informe o nome do banco antes do VACUUM.' : (!user || !pass ? 'Informe usuário e senha do PostgreSQL no card antes do VACUUM.' : ''),
-          title: 'VACUUM (ANALYZE) PostgreSQL',
-          body: 'Será executado VACUUM (ANALYZE) no banco "' + name + '" (' + at + ') — recupera tuplas mortas e atualiza as estatísticas de todas as tabelas.' +
-            (reindex ? ' Será executado também REINDEX DATABASE após o VACUUM.' : ''),
-          detail: efeito,
-          variant: 'warn',
-          okLabel: 'Executar VACUUM',
-        };
-      }
-
-      async function utilsDbRunAction(kind) {
-        const data = utilsDbData;
-        const resultEl = $('utils-db-result');
-        if (!data || !data.db) return;
-        const db = data.db;
-        const name = utilsDbInputValue('utils-db-name').trim();
-        const user = utilsDbInputValue('utils-db-user').trim();
-        const pass = utilsDbInputValue('utils-db-password');
-        const opts = {
-          setAuto: Boolean($('utils-db-mssql-autostats') && $('utils-db-mssql-autostats').checked),
-          reindex: Boolean($('utils-db-pg-reindex') && $('utils-db-pg-reindex').checked),
-        };
-        const cfg = utilsDbActionConfig(kind, db, name, user, pass, opts);
-        if (cfg.missing) {
-          setStatus(cfg.missing, 'warn');
-          return;
-        }
-        const okToGo = await confirmAction({
-          title: cfg.title,
-          body: cfg.body,
-          detail: cfg.detail,
-          variant: cfg.variant,
-          okLabel: cfg.okLabel,
-        });
-        if (!okToGo) return;
-        const buttons = document.querySelectorAll('#utils-db-actions button[data-db-action]');
-        buttons.forEach(function (b) { b.disabled = true; });
-        if (resultEl) { resultEl.classList.remove('hidden'); resultEl.innerHTML = '<span style="color:var(--muted);font-size:12.5px;">Executando ' + escapeHtml(cfg.title.toLowerCase()) + '…</span>'; }
-        try {
-          const res = await fetch(cfg.route, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(cfg.payload),
-          });
-          const out = await res.json().catch(() => null);
-          if (!res.ok || !out) {
-            throw new Error((out && (out.message || out.error)) || ('HTTP ' + res.status));
-          }
-          if (resultEl) resultEl.innerHTML = utilsDbResultHtml(kind, out);
-          void loadUtilsDbStatus();
-        } catch (e) {
-          const msg = (e && e.message) ? e.message : String(e);
-          if (resultEl) { resultEl.classList.remove('hidden'); resultEl.innerHTML = '<span class="pill bad">falha</span> <span style="color:var(--critical);font-size:12.5px;">' + escapeHtml(msg) + '</span>'; }
-          setStatus(cfg.title + ' falhou: ' + msg, 'error');
-        } finally {
-          buttons.forEach(function (b) { b.disabled = false; });
-        }
-      }
-
-      /** Linha de resumo pós-ação (padrão do card de limpeza). */
-      function utilsDbResultHtml(kind, out) {
-        const secs = (((out.durationMs || 0) / 1000).toFixed(1)) + 's';
-        let line = '';
-        if (kind === 'mssql-stats') {
-          const n = (out.detail && out.detail.updatedStats) ?? null;
-          line = 'Estatísticas atualizadas no banco "' + (out.database || '') + '" (' + (n === null ? '?' : n) + ' objeto(s), ' + secs + ')' +
-            (out.detail && out.detail.setAuto ? ' — AUTO_UPDATE/AUTO_CREATE_STATISTICS ligados.' : '.');
-        } else if (kind === 'mssql-reindex') {
-          const processed = (out.detail && Array.isArray(out.detail.processed)) ? out.detail.processed : [];
-          const failed = (out.detail && Array.isArray(out.detail.failed)) ? out.detail.failed : [];
-          const remaining = (out.detail && out.detail.remaining) ?? 0;
-          line = 'Reconstruídos ' + processed.length + ' índice(s) em ' + (out.database || '') + (remaining > 0 ? ' — ' + remaining + ' tabela(s) restante(s) para próximas rodadas' : '') + ' (' + secs + ').';
-          const failHtml = failed.length
-            ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
-                failed.map(function (f){ return escapeHtml(f.table) + ': ' + escapeHtml(f.erro); }).join('<br>') + '</div>'
-            : '';
-          return '<div class="utils-summary" style="padding-top:0;">' +
-              '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
-              '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
-            '</div>' + failHtml;
-        } else if (kind === 'oracle-analyze') {
-          line = 'Estatísticas atualizadas no schema "' + (out.schema || '') + '" via dbms_stats (' + secs + ').';
-        } else {
-          line = 'VACUUM concluído no banco "' + (out.database || '') + '"' +
-            (out.detail && out.detail.reindex ? ' + REINDEX DATABASE' : '') + ' (' + secs + ').';
-        }
-        return '<div class="utils-summary" style="padding-top:0;">' +
-          '<span class="pill ok">resultado</span>' +
-          '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
-        '</div>';
-      }
+      /* ---------- Banco de dados (Fase 4) ---------- */
 
       async function loadUtilsPage() {
         if (!envCache.length) {
@@ -9540,50 +9259,102 @@
         }
         utilsFillEnvSelect();
         void loadUtilsMemory();
-        void loadUtilsDbStatus();
       }
 
       function utilsFillEnvSelect() {
-        const sel = $('utils-cleanup-env');
-        if (!sel) return;
-        const prev = sel.value;
-        const list = envCache.filter(function(e){
-          return Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.length > 0;
-        });
-        sel.disabled = list.length === 0;
-        sel.innerHTML = list.length
-          ? '<option value="">— Selecione o ambiente —</option>' +
-            list.map(function(e){
-              return '<option value="' + escapeHtml(e.serviceName) + '">' + escapeHtml(serviceDisplay(e)) + '</option>';
-            }).join('')
-          : '<option value="">Nenhum ambiente escaneado</option>';
-        if (prev && list.some(function(e){ return e.serviceName === prev; })) sel.value = prev;
+        // Dropdown de ambiente removido — limpeza da pasta system agora usa o ambiente principal automaticamente.
       }
 
       async function utilsPreviewCleanup() {
-        const sel = $('utils-cleanup-env');
-        const resultEl = $('utils-cleanup-result');
-        const svc = sel ? sel.value : '';
-        if (!svc) {
-          setStatus('Escolha o ambiente antes de analisar os arquivos temporários.', 'warn');
-          return;
-        }
-        utilsCleanupPreview = null;
-        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Analisando arquivos temporários…'; }
-        try {
-          const res = await fetch('/api/utils/cleanup-preview?env=' + encodeURIComponent(svc));
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data || data.ok !== true) {
-            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
-          }
-          utilsCleanupPreview = { data, env: svc };
-          renderUtilsCleanupPreview();
-        } catch (e) {
-          const msg = (e && e.message) ? e.message : String(e);
-          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
-          setStatus('Falha ao analisar a pasta system: ' + msg, 'error');
-        }
-      }
+              const resultEl = $('utils-cleanup-result');
+              const svc = getMainEnvironmentServiceName();
+              if (!svc) {
+                setStatus('Não foi possível determinar o ambiente principal. Configure as pastas e escaneie ambientes primeiro.', 'warn');
+                return;
+              }
+              utilsCleanupPreview = null;
+              if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Analisando arquivos temporários…'; }
+              try {
+                const res = await fetch('/api/utils/cleanup-preview?env=' + encodeURIComponent(svc));
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data || data.ok !== true) {
+                  throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+                }
+                utilsCleanupPreview = { data, env: svc };
+                renderUtilsCleanupPreview();
+              } catch (e) {
+                const msg = (e && e.message) ? e.message : String(e);
+                if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+                setStatus('Falha ao analisar a pasta system: ' + msg, 'error');
+              }
+            }
+
+            /** Normaliza um caminho para comparação (minúsculas, barras invertidas, sem barra final) */
+            function normalizePath(path) {
+              if (!path) return '';
+              let normalized = path.toLowerCase();
+              normalized = normalized.split('/').join('\\');
+              while (normalized.endsWith('\\')) {
+                normalized = normalized.slice(0, -1);
+              }
+              return normalized;
+            }
+
+            /** Resolve o nome do serviço do ambiente principal (com toggle "Principal" ativado),
+             *  verificando primeiro se data-prod contém diretamente o serviceName,
+             *  depois tentando mapear de INI path para serviceName. */
+            function getMainEnvironmentServiceName() {
+              // 1. Tenta obter o serviceName diretamente do data-prod do toggle marcado
+              const toggle = document.querySelector('input.paca-toggle[data-prod]:checked');
+              if (toggle) {
+                const dataProd = toggle.dataset.prod || '';
+                // Tentativa 1: interpretar data-prod como serviceName diretamente
+                if (dataProd && envCache.some(e => e.serviceName === dataProd)) {
+                  return dataProd;
+                }
+                // Tentativa 2: interpretar data-prod como INI path e mapear para serviceName
+                if (dataProd) {
+                  const normalizedProdIni = normalizePath(dataProd);
+                  for (const env of envCache) {
+                    if (env.iniPath && normalizePath(env.iniPath) === normalizedProdIni) {
+                      return env.serviceName;
+                    }
+                    if (Array.isArray(env.rpoEnvironments)) {
+                      for (const re of env.rpoEnvironments) {
+                        if (re.iniPath && normalizePath(re.iniPath) === normalizedProdIni) {
+                          return env.serviceName;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+        
+              // 2. Fallback: usa rpoConfig.primaryProdIni (que deve ser atualizado em tempo real quando o toggle é marcado)
+                            const primaryIniFromConfig = rpoConfig.primaryProdIni || '';
+                            if (primaryIniFromConfig) {
+                              const normalizedPrimaryIni = normalizePath(primaryIniFromConfig);
+                              for (const env of envCache) {
+                                if (env.iniPath && normalizePath(env.iniPath) === normalizedPrimaryIni) {
+                                  return env.serviceName;
+                                }
+                                if (Array.isArray(env.rpoEnvironments)) {
+                                  for (const re of env.rpoEnvironments) {
+                                    if (re.iniPath && normalizePath(re.iniPath) === normalizedPrimaryIni) {
+                                      return env.serviceName;
+                                    }
+                                  }
+                                }
+                              }
+                              // Se não encontrou por INI path exato, tente correspondência parcial (por serviceName)
+                              const partialMatch = envCache.find(e => e.serviceName && primaryIniFromConfig.includes(e.serviceName));
+                              if (partialMatch) return partialMatch.serviceName;
+                            }
+
+                            // 3. Fallback final: primeiro appserver em envCache
+                            const firstAppserver = envCache.find(e => e.type === 'appserver');
+                            return firstAppserver ? firstAppserver.serviceName : '';
+            }
 
       function renderUtilsCleanupPreview() {
         const resultEl = $('utils-cleanup-result');
@@ -9743,18 +9514,7 @@
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');
       if (_utilsMemPeriod) _utilsMemPeriod.addEventListener('change', function(){ void loadUtilsMemory(); });
-      const _utilsDbRefresh = $('utils-db-refresh');
-      if (_utilsDbRefresh) _utilsDbRefresh.addEventListener('click', function(){ void loadUtilsDbStatus(); });
-      const _utilsDbActions = $('utils-db-actions');
-      if (_utilsDbActions) {
-        _utilsDbActions.addEventListener('click', function(e){
-          const t = e.target && e.target.closest ? e.target.closest('button[data-db-action]') : null;
-          if (!t || !_utilsDbActions.contains(t) || t.disabled) return;
-          void utilsDbRunAction(t.getAttribute('data-db-action'));
-        });
-      }
 
-      void bootAuth();
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
 
 </script>

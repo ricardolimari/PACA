@@ -286,6 +286,63 @@ if (-not $running) {
   Write-Host "ERRO: serviço PACA não está RUNNING após deploy." -ForegroundColor Red
   exit 1
 }
+
+# 6b. Validar endpoints críticos após deploy
+Write-Host "[6b/6] Validando endpoints críticos pós-deploy ..." -ForegroundColor Cyan
+$validationPassed = $true
+
+# Testa GET /api/auth/status
+Write-Host "  Testando GET /api/auth/status ..." -ForegroundColor DarkGray
+try {
+  $statusResp = Invoke-WebRequest -Uri 'http://127.0.0.1:1010/api/auth/status' -Method Get -UseBasicParsing -TimeoutSec 10
+  if ($statusResp.StatusCode -eq 200) {
+    $statusBody = $statusResp.Content | ConvertFrom-Json
+    if ($statusBody.ok -eq $true) {
+      Write-Host "  OK: GET /api/auth/status — servidor saudável" -ForegroundColor Green
+    } else {
+      Write-Host "  ERRO: GET /api/auth/status — resposta inesperada (ok != true)" -ForegroundColor Red
+      $validationPassed = $false
+    }
+  } else {
+    Write-Host "  ERRO: GET /api/auth/status — status HTTP $($statusResp.StatusCode)" -ForegroundColor Red
+    $validationPassed = $false
+  }
+} catch {
+  Write-Host "  ERRO: GET /api/auth/status — falha de conexão: $($_.Exception.Message)" -ForegroundColor Red
+  $validationPassed = $false
+}
+
+# Testa POST /api/auth/login (com credenciais inválidas - deve retornar 401, não 404)
+Write-Host "  Testando POST /api/auth/login (credenciais inválidas - esperado: 401) ..." -ForegroundColor DarkGray
+try {
+  $loginResp = Invoke-WebRequest -Uri 'http://127.0.0.1:1010/api/auth/login' -Method Post -UseBasicParsing -TimeoutSec 10 -Body @{ username = 'teste'; password = 'wrong' } -ContentType 'application/x-www-form-urlencoded'
+  if ($loginResp.StatusCode -eq 401) {
+    Write-Host "  OK: POST /api/auth/login — endpoint funciona (401 esperado)" -ForegroundColor Green
+  } elseif ($loginResp.StatusCode -eq 200) {
+    Write-Host "  ERRO: POST /api/auth/login — retorno 200 inesperado (credenciais inválidas)" -ForegroundColor Red
+    $validationPassed = $false
+  } else {
+    Write-Host "  ERRO: POST /api/auth/login — status HTTP $($loginResp.StatusCode)" -ForegroundColor Red
+    $validationPassed = $false
+  }
+} catch {
+  # Se o erro for um WebException com status 401, é OK
+  if ($_.Exception.Response -and $_.Exception.Response.StatusCode -eq 401) {
+    Write-Host "  OK: POST /api/auth/login — endpoint funciona (401 esperado)" -ForegroundColor Green
+  } else {
+    Write-Host "  ERRO: POST /api/auth/login — falha de conexão: $($_.Exception.Message)" -ForegroundColor Red
+    $validationPassed = $false
+  }
+}
+
+if (-not $validationPassed) {
+  Write-Host "ERRO: validação de endpoints críticos falhou." -ForegroundColor Red
+  Write-Host "  O serviço está rodando, mas os endpoints de auth não estão respondendo corretamente." -ForegroundColor Yellow
+  Write-Host "  Verifique os logs do PACA e tente novamente." -ForegroundColor Yellow
+  exit 1
+}
+
+Write-Host "[6b/6] Validação de endpoints críticos OK" -ForegroundColor Green
 # Resumo final de integridade — só chega aqui se tudo passou
 $totalVerified = 0
 if (Get-Variable -Name verifiedDistCount -ErrorAction SilentlyContinue) { $totalVerified += $verifiedDistCount }

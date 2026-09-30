@@ -386,21 +386,21 @@ export class MaintenanceService {
    * falha de um serviço individual.
    */
   async snapshotProcessMetrics(): Promise<ProcessMetricEntry[]> {
-    const managed = await this.listManagedServices();
-    const names = managed.all;
-    if (names.length === 0) return [];
-    const literal =
-      '@(' + names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',') + ')';
-    const script =
-      `$names = ${literal}; ` +
-      `$perf = @{}; ` +
-      `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | ForEach-Object { $perf[[int]$_.IDProcess] = $_ }; ` +
-      `Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name } | ForEach-Object { ` +
-      `  $ws = 0; $cpu = ''; ` +
-      `  $p = $perf[[int]$_.ProcessId]; ` +
-      `  if ($p) { $ws = [long]$p.WorkingSetLarge; $cpu = [string][int]$p.PercentProcessorTime }; ` +
-      `  Write-Output ($_.Name + '|' + $_.State + '|' + [int]$_.ProcessId + '|' + $ws + '|' + $cpu) ` +
-      `}`;
+      const managed = await this.listManagedServices();
+      const names = managed.all;
+      if (names.length === 0) return [];
+      const literal =
+        '@(' + names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',') + ')';
+      const script =
+        `$names = ${literal}; ` +
+        `$perf = @{}; ` +
+        `Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $perf[[int]$_.Id] = $_ }; ` +
+        `Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name } | ForEach-Object { ` +
+        `  $ws = 0; $cpu = ''; ` +
+        `  $p = $perf[[int]$_.ProcessId]; ` +
+        `  if ($p) { $ws = [long]$p.WorkingSet64; $cpu = [string][int]$p.CPU }; ` +
+        `  Write-Output ($_.Name + '|' + $_.State + '|' + [int]$_.ProcessId + '|' + $ws + '|' + $cpu) ` +
+        `}`;
     const seen = new Map<string, ProcessMetricEntry>();
     try {
       const { stdout } = await execFileAsync(
