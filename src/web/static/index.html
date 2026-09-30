@@ -1001,9 +1001,9 @@
           Binários
         </button>
           <button class="nav-item" data-page="rpo">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
-            Patch
-          </button>
+                      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
+                      Patchs / Fontes
+                    </button>
           <button class="nav-item" data-page="ini">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>
             Arquivos .ini
@@ -1172,11 +1172,11 @@
         </div>
       </section>
 
-      <!-- ==================== Patch ==================== -->
+      <!-- ==================== Patchs / Fontes ==================== -->
       <section id="rpo" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Patch</h2>
+            <h2>Patchs / Fontes</h2>
           </div>
         </div>
 
@@ -1706,7 +1706,7 @@
             <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)…" aria-label="Caminho do advpls" autocomplete="off" spellcheck="false" />
             <button id="config-rpo-detect" class="ghost small">Detectar</button>
           </div>
-          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patch</code> lê essa configuração na hora de aplicar.</p>
+          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patchs / Fontes</code> lê essa configuração na hora de aplicar.</p>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-ferramentas-save" data-require="config.manage">Salvar</button>
           </div>
@@ -5809,7 +5809,7 @@
           }
         } catch {}
       }
-      // Poll periódico do estado do botão (trava concorrente visível) — inclui quando aba Patch está aberta
+      // Poll periódico do estado do botão (trava concorrente visível) — inclui quando aba Patchs / Fontes está aberta
       setInterval(() => {
         const rpoPage = document.getElementById('rpo');
         if (rpoPage && !rpoPage.classList.contains('hidden')) updateDeployButtonState();
