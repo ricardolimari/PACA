@@ -164,6 +164,14 @@ Antes de codar uma tela nova: descreva a paleta, a fonte de interface e a de dad
 - **`deploy-local.ps1` faz o ciclo completo**: para serviço → build → substitui `dist`/`node_modules` → reinicia serviço. Nenhuma tarefa está concluída sem rodar esse script até o fim com sucesso.
 - **Dependências novas não viajam sozinhas** — ver seção "Dependências" acima. Sempre que uma tarefa tocar `package.json`, confirme que as duas cópias (instalação viva e fonte do instalador) foram atualizadas.
 - **Se `deploy-local.ps1` não puder rodar por falta de privilégio de administrador: isso NÃO é implantação parcial aceitável.** Não substitua por "build manual + robocopy" silencioso.
+- **Contorno para sessão sem privilégio de administrador (Claude Code, Hermes/OpenCode, etc.): existe a tarefa agendada `PACA-Deploy`**, registrada rodando como `SYSTEM` (mesma identidade do serviço PACA), que permite disparar um deploy real sem precisar de UAC:
+  ```powershell
+  schtasks /run /tn "PACA-Deploy"
+  # aguarde uns 30-90s (o deploy-local.ps1 completo roda por trás), depois:
+  schtasks /query /tn "PACA-Deploy" /v /fo LIST   # "Last Result": 0 = sucesso
+  sc.exe query PACA                                # confirmação real, sempre
+  ```
+  **Essa tarefa vive só no Agendador de Tarefas do Windows — não é rastreada pelo git e pode sumir silenciosamente** (atualização do Windows, limpeza manual, reinstalação do PACA). Se `schtasks /run /tn "PACA-Deploy"` falhar com "não pode encontrar o arquivo especificado", ou `Get-ScheduledTask -TaskName "PACA-Deploy"` não achar nada, a tarefa foi perdida — rode `setup-deploy-task.ps1` como Administrador (uma vez) para recriá-la. **Não tente contornar a ausência dela inventando outro mecanismo de elevação** (ex.: salvar credenciais, `runas`, desabilitar UAC) — só recrie a tarefa ou peça ao usuário para rodar `deploy-local.ps1` ele mesmo como Administrador.
 - **Se a implantação real não aconteceu, a tarefa NÃO pode ser reportada como concluída** — nem com todos os testes automatizados passando. Testes provam que o código-fonte está certo; não provam que a instalação real reflete isso.
 - **A frase de aviso precisa ser literalmente a primeira linha da resposta, não um parágrafo em algum lugar do meio ou fim de um relatório técnico longo.** Formato exigido, sempre que a implantação não tiver completado:
   > ⚠️ AINDA NÃO IMPLANTADO NA INSTALAÇÃO REAL — rode `deploy-local.ps1` como Administrador antes desta correção valer.
