@@ -27,14 +27,14 @@ describe('matriz de permissão (roles)', () => {
   });
 
   it('leitura (GET) libera para viewer (só autenticação)', () => {
-    expect(requiredPermFor('GET', '/api/environments/scan')).toBeNull();
+    expect(requiredPermFor('GET', '/api/services/scan')).toBeNull();
     expect(requiredPermFor('GET', '/api/rpo/history')).toBeNull();
     expect(requiredPermFor('GET', '/api/schedules')).toBeNull();
     expect(requiredPermFor('GET', '/api/audit')).toBeNull();
   });
 
   it('mutação operacional exige "operate"', () => {
-    expect(requiredPermFor('POST', '/api/environments/svc/start')).toBe(
+    expect(requiredPermFor('POST', '/api/services/svc/start')).toBe(
       PERM_OPERATE,
     );
     expect(requiredPermFor('POST', '/api/rpo/deploy')).toBe(PERM_OPERATE);
@@ -47,7 +47,7 @@ describe('matriz de permissão (roles)', () => {
 
   it('configuração exige "config.manage" (só admin)', () => {
     expect(requiredPermFor('POST', '/api/settings')).toBe(PERM_CONFIG_MANAGE);
-    expect(requiredPermFor('POST', '/api/environments/rpo')).toBe(
+    expect(requiredPermFor('POST', '/api/services/rpo')).toBe(
       PERM_CONFIG_MANAGE,
     );
     expect(requiredPermFor('POST', '/api/rpo/config')).toBe(PERM_CONFIG_MANAGE);

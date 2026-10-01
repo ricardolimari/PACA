@@ -712,10 +712,8 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5"/></svg>
           Início
         </button>
-        <button class="nav-item" data-page="environments">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
-          Ambientes
-        </button>
+        <button class="nav-item" data-page="services">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Serviços </button>
         <button class="nav-item" data-page="schedules">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           Agendamentos
@@ -774,7 +772,7 @@
         </div>
 
         <div class="stat-grid">
-          <div class="stat-card"><div class="stat-num" id="stat-total">—“</div><div class="stat-label">Ambientes</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-total">—“</div><div class="stat-label">Serviços</div></div>
           <div class="stat-card ok"><div class="stat-num" id="stat-running">—“</div><div class="stat-label">Em execução</div></div>
           <div class="stat-card bad"><div class="stat-num" id="stat-stopped">—“</div><div class="stat-label">Parados</div></div>
           <div class="stat-card warn"><div class="stat-num" id="stat-pending">—“</div><div class="stat-label">Com pendência</div></div>
@@ -783,7 +781,7 @@
 
         <div class="dash-grid">
           <div class="panel">
-            <div class="panel-head"><h3>Ambientes</h3><button class="small ghost" data-goto="environments">Ver todos</button></div>
+            <div class="panel-head"><h3>Serviços</h3><button class="small ghost" data-goto="services">Ver todos</button></div>
             <div id="dash-envs"></div>
           </div>
           <div class="panel">
@@ -798,11 +796,11 @@
         </div>
       </section>
 
-      <!-- ==================== Ambientes ==================== -->
-      <section id="environments" class="page hidden">
+      <!-- ==================== Serviços ==================== -->
+      <section id="services" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Ambientes</h2>
+            <h2>Serviços</h2>
             <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
           </div>
           <div class="actions">
@@ -818,7 +816,7 @@
         </div>
         <div id="env-body">
           <div class="empty" id="environments-empty">
-            Nenhum ambiente encontrado ainda.
+            Nenhum serviço encontrado ainda.
             <div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div>
           </div>
         </div>
@@ -1177,7 +1175,7 @@
         if (page === 'schedules') loadSchedules();
         if (page === 'system') loadSystem();
         if (page === 'patch') loadBackups();
-        if (page === 'environments') renderEnvironments();
+        if (page === 'services') renderEnvironments();
         if (page === 'rpo') {
           fillRpoEnvSelect();
           if (envCache.length) void loadRpoConfig();
@@ -1446,7 +1444,7 @@
         }
       }
 
-      /* ---------- Ambientes ---------- */
+      /* ---------- Serviços ---------- */
       function cardActions(env) {
         if (!env.serviceFound) {
           return '<div class="btn-group"><button class="small ghost" disabled title="Serviço não encontrado">Serviço não encontrado</button></div>';
@@ -1468,7 +1466,7 @@
         const el = $('env-body');
         if (!list || !list.length) {
           el.innerHTML =
-            '<div class="empty" id="environments-empty">Nenhum ambiente encontrado. Configure as pastas e escaneie.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
+            '<div class="empty" id="environments-empty">Nenhum serviço encontrado. Configure as pastas e escaneie.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
           return;
         }
 el.innerHTML = `
@@ -1567,7 +1565,7 @@ el.innerHTML = `
         setStatus('Escaneando...', '');
         showProgress('Escaneando pasta bin...');
         try {
-          const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
+          const res = await fetch('/api/services/scan?path=' + encodeURIComponent(path));
           let data;
           try {
             data = await res.json();
@@ -1612,7 +1610,7 @@ el.innerHTML = `
         showProgress(`${label} ${decodeURIComponent(serviceName)}...`);
         try {
           const res = await fetch(
-            `/api/environments/${serviceName}/${action}`,
+            `/api/services/${serviceName}/${action}`,
             { method: 'POST' },
           );
           const data = await res.json();
@@ -1674,7 +1672,7 @@ el.innerHTML = `
           showProgress(`${label} ${name} (${done + 1}/${total})...`, (done / total) * 100);
           setStatus(`${label} ${name} (${done + 1}/${total})...`);
           try {
-            const res = await fetch(`/api/environments/${svc}/${action}`, {
+            const res = await fetch(`/api/services/${svc}/${action}`, {
               method: 'POST',
             });
             const data = await res.json();
@@ -2231,7 +2229,7 @@ if (!ok) {
         showProgress('Descobrindo ' + GROUP_LABEL[kind] + '...');
         try {
           const res = await fetch(
-            '/api/environments/discover?kind=' + encodeURIComponent(kind) +
+            '/api/services/discover?kind=' + encodeURIComponent(kind) +
             '&path=' + encodeURIComponent(path),
           );
           const data = await res.json();
@@ -2273,7 +2271,7 @@ if (!ok) {
           return;
         }
         try {
-          const res = await fetch('/api/environments/rpo', {
+          const res = await fetch('/api/services/rpo', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ path }),
@@ -3020,7 +3018,7 @@ if (!ok) {
       $('save-rpo-btn').addEventListener('click', () => void saveRpo());
       $('path').addEventListener('keydown', (e) => e.key === 'Enter' && scan());
 
-      /* ---------- Ambientes ---------- */
+      /* ---------- Serviços ---------- */
       $('refresh-btn').addEventListener('click', () => {
         if ($('path').value.trim()) scan();
       });

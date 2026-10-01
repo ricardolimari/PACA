@@ -27,7 +27,7 @@
  * - GET /api/auth/me, POST /api/auth/logout
  * - GET /api/audit
  * - GET /api/settings
- * - GET /api/environments/scan, /refresh, /discover, /rpo
+ * - GET /api/services/scan, /refresh, /discover, /rpo
  * - GET /api/system
  * - GET /api/fs/detect, /api/fs/list
  * - POST /api/browse (navegação, sem mutação)
@@ -44,7 +44,7 @@
  * - GET /api/ini/list, /api/ini/content, /api/ini/backups
   *
  * Mutação operacional (operator ou admin, permissão "operate"):
- * - POST /api/environments/scan, POST /api/environments/:serviço/start|stop|restart
+ * - POST /api/services/scan, POST /api/services/:serviço/start|stop|restart
  * - POST /api/patch/apply, POST /api/patch/restore
  * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
  * - POST /api/compare/sources
@@ -57,7 +57,7 @@
   *
  * Administração (só admin, permissão "config.manage"):
  * - POST /api/settings
- * - POST /api/environments/rpo
+ * - POST /api/services/rpo
  * - POST /api/rpo/config
  *
  * Administração (só admin, permissão "users.manage", reservada):
@@ -118,7 +118,7 @@ export function requiredPermFor(
   // Configuração do sistema: só admin.
   if (
     (verb === 'POST' && path === '/api/settings') ||
-    (verb === 'POST' && path === '/api/environments/rpo') ||
+    (verb === 'POST' && path === '/api/services/rpo') ||
     (verb === 'POST' && path === '/api/rpo/config')
   ) {
     return PERM_CONFIG_MANAGE;

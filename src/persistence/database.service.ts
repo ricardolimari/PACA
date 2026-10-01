@@ -11,14 +11,14 @@ import { pacaConfig } from '../config/paca.config';
  * literais já usados nos services/controllers.
  */
 export const AUDIT_ACTION_BACKFILL: Readonly<Record<string, string>> = {
-  'environments.discover': 'Descoberta de ambientes',
-  'environments.scan': 'Varredura de ambientes',
-  'environments.refresh': 'Varredura de ambientes',
-  'environments.start': 'Inicialização de serviço',
-  'environments.stop': 'Parada de serviço',
-  'environments.restart': 'Reinício de serviço',
-  'environments.rpo': 'Definição da pasta RPO',
-  'environments.create': 'Criação de ambiente',
+  'services.discover': 'Descoberta de serviços',
+  'services.scan': 'Varredura de serviços',
+  'services.refresh': 'Varredura de serviços',
+  'services.start': 'Inicialização de serviço',
+  'services.stop': 'Parada de serviço',
+  'services.restart': 'Reinício de serviço',
+  'services.rpo': 'Definição da pasta RPO',
+  'services.create': 'Criação de serviço',
   'rpo.deploy': 'Aplicação de patch',
   'rpo.rollback': 'Rollback de RPO',
   'rpo.config': 'Configuração RPO',

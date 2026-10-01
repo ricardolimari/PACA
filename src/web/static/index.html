@@ -986,10 +986,8 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
           Página Inicial
         </button>
-        <button class="nav-item" data-page="environments">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
-          Ambientes
-          <span class="health-dot hidden" id="nav-health-dot" title="Saúde dos serviços" aria-hidden="true"></span>
+        <button class="nav-item" data-page="services">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Serviços <span class="health-dot hidden" id="nav-health-dot" title="Saúde dos serviços" aria-hidden="true"></span>
         </button>
          <button class="nav-item" data-page="schedules">
            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -1076,7 +1074,7 @@
           <div class="stat-card bad"><div class="stat-num" id="exec-num-stopped" aria-live="polite">—</div><div class="stat-label">Serviços parados</div></div>
           <div class="stat-card" id="exec-disk-card"><div class="stat-num" id="exec-num-disk" aria-live="polite">—</div><div class="stat-label">Disco mais cheio</div><div class="exec-sub" id="exec-disk-label">—</div></div>
           <div class="stat-card"><div class="stat-num" id="exec-num-mem" aria-live="polite">—</div><div class="stat-label">Memória em uso</div><div class="exec-sub" id="exec-mem-label">—</div></div>
-          <div class="stat-card"><div class="stat-num" id="exec-num-envs" aria-live="polite">—</div><div class="stat-label">Ambientes</div></div>
+          <div class="stat-card"><div class="stat-num" id="exec-num-envs" aria-live="polite">—</div><div class="stat-label">Serviços</div></div>
         </div>
         <div class="panel">
           <div class="panel-head"><h3>Métricas do servidor</h3></div>
@@ -1092,11 +1090,11 @@
         </div>
       </section>
 
-      <!-- ==================== Ambientes ==================== -->
-      <section id="environments" class="page hidden">
+      <!-- ==================== Serviços ==================== -->
+      <section id="services" class="page hidden">
         <div class="page-head">
           <div>
-            <h2>Ambientes</h2>
+            <h2>Serviços</h2>
             <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
           </div>
           <div class="actions">
@@ -1110,9 +1108,9 @@
           <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo e deixa rodando: License + DBAccess + appserver exclusivo (ms config)">Modo Exclusivo</button>
         </div>
         <div id="env-body">
-          <div class="empty" id="environments-empty" data-empty="env" aria-live="polite">
-            Nenhum ambiente por aqui ainda — vamos escanear?
-            <div class="cta"><button id="env-first-scan" class="small" data-require="operate">Escanear pasta bin do Protheus</button></div>
+          <div class="empty" id="services-empty" data-empty="service" aria-live="polite">
+            Nenhum serviço por aqui ainda — vamos escanear?
+            <div class="cta"><button id="serv-first-scan" class="small" data-require="operate">Escanear pasta bin do Protheus</button></div>
           </div>
         </div>
       </section>
@@ -1493,15 +1491,10 @@
         </div>
 
         <div class="config-section">
-          <h3>Checkup de Performance <span class="h3-note">— pontos do artigo TOTVS "Lentidão no Protheus 12"</span></h3>
+          <h3>Checkup de Performance</h3>
           <span id="utils-checkup-status" class="exec-updated" aria-live="polite"></span>
           <div id="utils-checkup-empty" class="empty" aria-live="polite">
             <div>O checkup verifica os pontos de performance recomendados pela TOTVS:</div>
-            <div style="margin-top:8px;text-align:left;display:inline-block;line-height:1.8;">
-              pasta <code style="font-family:var(--font-mono);">system</code> com excesso de arquivos temporários, plano de energia e indexação do disco,<br />
-              parâmetros de trace no License Server e no DBAccess,<br />
-              divergência de binários entre serviços.
-            </div>
             <div class="cta"><button class="small" data-utils-checkup-run>Executar checkup agora</button></div>
           </div>
           <div id="utils-checkup-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="display:none;"></div>
@@ -2330,7 +2323,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','environments','schedules','patch','rpo','ini','logs','dbclone','utils','audit','config','users']);
+      const VALID_PAGES = new Set(['exec','services','schedules','patch','rpo','ini','logs','dbclone','utils','audit','config','users']);
       const DEFAULT_PAGE = 'exec';
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = DEFAULT_PAGE;
@@ -2348,7 +2341,7 @@
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
         if (page === 'patch') loadBackups();
-        if (page === 'environments') renderEnvironments();
+        if (page === 'services') renderEnvironments();
         if (page === 'rpo') {
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
           void loadRpoHistory();
@@ -2633,10 +2626,10 @@
           'environments.start': 'Iniciou o serviço',
           'environments.stop': 'Parou o serviço',
           'environments.restart': 'Reiniciou o serviço',
-          'environments.scan': 'Escaneou ambientes',
-          'environments.discover': 'Descobriu ambiente',
+          'environments.scan': 'Escaneou serviços',
+          'environments.discover': 'Descobriu serviço',
           'environments.rpo': 'Configurou RPO',
-          'environments.refresh': 'Atualizou ambientes',
+          'environments.refresh': 'Atualizou serviços',
           'patch.apply': 'Aplicou patch',
           'patch.restore': 'Restaurou backup',
           'patch': 'Patch',
@@ -3001,7 +2994,7 @@
         }
       }
 
-      /* ---------- Ambientes ---------- */
+      /* ---------- Serviços ---------- */
       function cardActions(env) {
         if (!env.serviceFound) {
           return '<div class="btn-group"><button class="small ghost" disabled title="Serviço não encontrado">Serviço não encontrado</button></div>';
@@ -3023,7 +3016,7 @@
         const el = $('env-body');
         if (!list || !list.length) {
           el.innerHTML =
-            '<div class="empty" id="environments-empty" data-empty="env" aria-live="polite">Nenhum ambiente por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="env-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
+            '<div class="empty" id="services-empty" data-empty="service" aria-live="polite">Nenhum serviço por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="serv-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
           return;
         }
         const groups = new Map();
@@ -3478,7 +3471,7 @@
          setStatus('Escaneando…', '', _s);
          showProgress('Escaneando pasta bin...');
          try {
-           const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(path));
+           const res = await fetch('/api/services/scan?path=' + encodeURIComponent(path));
            let data;
            try {
              data = await res.json();
@@ -3525,7 +3518,7 @@
         showProgress(`${label} ${decodeURIComponent(serviceName)}...`);
         try {
           const res = await fetch(
-            `/api/environments/${serviceName}/${action}`,
+            `/api/services/${serviceName}/${action}`,
             { method: 'POST' },
           );
           const data = await res.json();
@@ -3544,7 +3537,7 @@
                 card.className = (sev === 'ok' ? 'row-ok' : sev === 'bad' ? 'row-critical' : sev === 'warn' ? 'row-warn' : '');
               }
               // garante que Ambientes reflita imediatamente sem precisar navegar
-              if (!document.getElementById('environments').classList.contains('hidden')) {
+              if (!document.getElementById('services').classList.contains('hidden')) {
                 renderEnvironments();
               }
             } else {
@@ -3614,7 +3607,7 @@
             const svc = encodeURIComponent(env.serviceName);
             const name = serviceDisplay(env);
             try {
-              const res = await fetch(`/api/environments/${svc}/${action}`, {
+              const res = await fetch(`/api/services/${svc}/${action}`, {
                 method: 'POST',
               });
               const data = await res.json();
@@ -3727,7 +3720,7 @@
           baseSel.disabled = true;
         }
         try {
-          const res = await fetch('/api/environments/sections?iniPath=' + encodeURIComponent(iniPath));
+          const res = await fetch('/api/services/sections?iniPath=' + encodeURIComponent(iniPath));
           const data = await res.json();
           const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
           if (!sections.length) {
@@ -3785,7 +3778,7 @@
         // Confirmação explícita: restart do serviço dono incluso.
         let owner = '';
         try {
-          const res = await fetch('/api/environments/sections?iniPath=' + encodeURIComponent(iniPath));
+          const res = await fetch('/api/services/sections?iniPath=' + encodeURIComponent(iniPath));
           const data = await res.json();
           owner = (data && data.serviceName) || '';
         } catch {}
@@ -3800,7 +3793,7 @@
         closeEnvCreate();
         showProgress('Criando ambiente ' + newName + '...', null);
         try {
-          const res = await fetch('/api/environments/create', {
+          const res = await fetch('/api/services/create', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ iniPath, baseSection, newName }),
@@ -4423,7 +4416,7 @@
         const _pathEl = $('path');
         const binPath = _pathEl ? _pathEl.value.trim() : '';
         if (binPath) {
-          tasks.push(fetch('/api/environments/scan?path=' + encodeURIComponent(binPath)).then(r=>r.json()).then(data=>{
+          tasks.push(fetch('/api/services/scan?path=' + encodeURIComponent(binPath)).then(r=>r.json()).then(data=>{
             if (data && Array.isArray(data.environments)) {
               envGroups.bin = data.environments.map(e=>({...e, sourceLabel: GROUP_LABEL.bin}));
             }
@@ -4432,21 +4425,21 @@
         const _dbaEl = $('dba-path');
         const dbaPath = _dbaEl ? _dbaEl.value.trim() : '';
         if (dbaPath) {
-          tasks.push(fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
+          tasks.push(fetch('/api/services/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
             envGroups.dbaccess = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.dbaccess}));
           }).catch(()=>{}));
         }
         const _licEl = $('lic-path');
         const licPath = _licEl ? _licEl.value.trim() : '';
         if (licPath) {
-          tasks.push(fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath)).then(r=>r.json()).then(data=>{
+          tasks.push(fetch('/api/services/discover?kind=license&path=' + encodeURIComponent(licPath)).then(r=>r.json()).then(data=>{
             envGroups.license = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.license}));
           }).catch(()=>{}));
         }
         const _tssEl = $('tss-path');
         const tssPath = _tssEl ? _tssEl.value.trim() : '';
         if (tssPath) {
-          tasks.push(fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
+          tasks.push(fetch('/api/services/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
             envGroups.tss = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.tss}));
           }).catch(()=>{}));
         }
@@ -4560,7 +4553,7 @@
          showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
          try {
            const res = await fetch(
-             '/api/environments/discover?kind=' + encodeURIComponent(kind) +
+             '/api/services/discover?kind=' + encodeURIComponent(kind) +
              '&path=' + encodeURIComponent(path),
            );
            const data = await res.json();
@@ -4616,7 +4609,7 @@
            attempted++;
            progress('Escaneando bin: ' + binPath + '...');
            try {
-             const res = await fetch('/api/environments/scan?path=' + encodeURIComponent(binPath));
+             const res = await fetch('/api/services/scan?path=' + encodeURIComponent(binPath));
              const data = await res.json().catch(() => ({}));
              if (data && Array.isArray(data.environments)) {
                envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
@@ -4643,7 +4636,7 @@
            attempted++;
            progress('Adicionando DBAccess: ' + dbaPath + '...');
            try {
-             const res = await fetch('/api/environments/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
+             const res = await fetch('/api/services/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
              const data = await res.json();
              envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
              renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
@@ -4659,7 +4652,7 @@
            attempted++;
            progress('Adicionando License: ' + licPath + '...');
            try {
-             const res = await fetch('/api/environments/discover?kind=license&path=' + encodeURIComponent(licPath));
+             const res = await fetch('/api/services/discover?kind=license&path=' + encodeURIComponent(licPath));
              const data = await res.json();
              envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
              renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
@@ -4675,7 +4668,7 @@
            attempted++;
            progress('Adicionando TSS: ' + tssPath + '...');
            try {
-             const res = await fetch('/api/environments/discover?kind=tss&path=' + encodeURIComponent(tssPath));
+             const res = await fetch('/api/services/discover?kind=tss&path=' + encodeURIComponent(tssPath));
              const data = await res.json();
              envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
              renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
@@ -7351,7 +7344,7 @@
       $('env-body').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-service-action]');
         if (btn) void runAction(btn.dataset.service, btn.dataset.serviceAction);
-        if (e.target.closest('#env-first-scan')) {
+        if (e.target.closest('#serv-first-scan')) {
           void scan();
         }
       });
@@ -9208,11 +9201,19 @@
         const hasData = t.last && t.last.v > 0;
         const stopped = lastPoint && lastPoint.v === 0;
         const growing = utilsMemoryGrowing(t.points);
-        const pill = !hasData
-          ? (stopped ? '<span class="pill neutral">parado</span>' : '<span class="pill neutral">sem dados</span>')
-          : growing
-            ? '<span class="pill warn">crescimento contínuo</span>'
-            : '<span class="pill ok">ok</span>';
+        // Look up service state to check if stopped
+        const env = envCache.find(e => e.serviceName === name);
+        const isStopped = env && (env.state === 'STOPPED' || env.state === 'STOP_PENDING');
+        let pill;
+        if (isStopped) {
+          pill = '<span class="pill neutral">parado</span>';
+        } else if (!hasData) {
+          pill = (stopped ? '<span class="pill neutral">parado</span>' : '<span class="pill neutral">sem dados</span>');
+        } else if (growing) {
+          pill = '<span class="pill warn">crescimento contínuo</span>';
+        } else {
+          pill = '<span class="pill ok">ok</span>';
+        }
         const mono = 'font-family:var(--font-mono);font-size:11.5px;color:var(--muted);';
         // PID/CPU vêm do extra da última amostra quando disponíveis.
         let pidCpu = '';
@@ -9248,7 +9249,7 @@
             const s = await res.json().catch(() => null);
             const bin = s && s.lastBinPath;
             if (bin) {
-              const scanRes = await fetch('/api/environments/scan?path=' + encodeURIComponent(bin));
+              const scanRes = await fetch('/api/services/scan?path=' + encodeURIComponent(bin));
               const data = await scanRes.json().catch(() => null);
               if (data && Array.isArray(data.environments) && data.environments.length) {
                 envGroups.bin = data.environments.map(function(e){ return { ...e, sourceLabel: GROUP_LABEL.bin }; });

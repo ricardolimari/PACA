@@ -60,12 +60,12 @@ describe('backfillAuditActionLabels (rótulos amigáveis da auditoria)', () => {
 
   it('cobre os códigos técnicos históricos conhecidos', () => {
     for (const legacy of [
-      'environments.discover',
-      'environments.scan',
-      'environments.start',
-      'environments.stop',
-      'environments.restart',
-      'rpo.rollback',
+      'services.discover',
+      'services.scan',
+      'services.start',
+      'services.stop',
+      'services.restart',
+      'services.rpo',
       'schedule.execute',
       'pgclone.clone',
       'maintenance.exclusive.on',

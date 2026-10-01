@@ -32,7 +32,7 @@ const SETTING_FOR_KIND: Record<SpecialKind, string> = {
   tss: 'lastTssPath',
 };
 
-@Controller('api/environments')
+@Controller('api/services')
 export class EnvironmentsController {
   private readonly logger = new Logger(EnvironmentsController.name);
 
@@ -46,12 +46,12 @@ export class EnvironmentsController {
 
   @Get('scan')
   async scan(@Query('path') path?: string) {
-    return this.doScan(path, 'environments.scan');
+    return this.doScan(path, 'services.scan');
   }
 
   @Get('refresh')
   async refresh(@Query('path') path?: string) {
-    return this.doScan(path, 'environments.refresh');
+    return this.doScan(path, 'services.refresh');
   }
 
   private async doScan(path: string | undefined, action: string) {
@@ -102,7 +102,7 @@ export class EnvironmentsController {
       `Varredura de "${path}": ${environments.length} ambiente(s).`,
     );
 
-    if (action === 'environments.scan') {
+    if (action === 'services.scan') {
       this.settings.set('lastBinPath', path);
     }
 
@@ -307,6 +307,6 @@ export class EnvironmentsController {
         'Informe o campo "path" com a pasta bin do Protheus.',
       );
     }
-    return this.doScan(path, 'environments.scan');
+    return this.doScan(path, 'services.scan');
   }
 }
