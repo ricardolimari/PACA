@@ -1018,16 +1018,17 @@
              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
              Utilitários
            </button>
-           <div class="nav-sep" aria-hidden="true"></div>
-         <button class="nav-item" data-page="audit">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
-          Auditoria
-        </button>
-          <div class="nav-sep" aria-hidden="true"></div>
-           <button class="nav-item" data-page="users" data-require="users.manage">    <button class="nav-item" data-page="ambiente-ajustes">Ajustes de Ambiente</button>
-           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
-           Usuários
-         </button>
+           </button>
+            <button class="nav-item" data-page="users" data-require="users.manage">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
+              Usuários
+            </button>
+            <div class="nav-sep" aria-hidden="true"></div>
+            <button class="nav-item" data-page="ambiente-ajustes">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="8" cy="8" r="2"/><circle cx="16" cy="8" r="2"/><circle cx="12" cy="16" r="2"/></svg>
+              Ajustes de Ambiente
+            </button>
+            <div class="nav-sep" aria-hidden="true"></div>
        </nav>
        <div class="side-foot">
          <button id="theme-toggle" title="Alternar tema escuro/claro" aria-label="Alternar tema escuro/claro">🌙</button>
@@ -9261,6 +9262,350 @@
         }
         utilsFillEnvSelect();
         void loadUtilsMemory();
+      }
+      async function loadAmbienteAjustes() {
+        // Environment selector
+        const envSelect = $('ambiente-ajustes-env-select');
+        if (!envSelect) return;
+        // Populate with known environments from envCache (global from services page)
+        if (envCache.length === 0) {
+          envSelect.innerHTML = '<option value="">— Escanee ambientes primeiro —</option>';
+          envSelect.disabled = true;
+          // Clear any existing values
+          $('ambiente-ajustes-save').disabled = true;
+          $('ambiente-ajustes-restart').disabled = true;
+          $('ambiente-ajustes-result').className = 'empty';
+          $('ambiente-ajustes-result').textContent = 'Nenhum ambiente encontrado. Escaneie a pasta bin na página Ambientes primeiro.';
+          return;
+        }
+        envSelect.disabled = false;
+        let options = '<option value="">— Selecione um ambiente —</option>';
+        for (const env of envCache) {
+          options += `<option value="${env.serviceName}">${env.serviceDisplayName || env.serviceName}</option>`;
+        }
+        envSelect.innerHTML = options;
+        // Restore last selected if any
+        const last = localStorage.getItem('ambiente-ajustes-last-env');
+        if (last && envSelect.options.length) {
+          for (let i = 0; i < envSelect.options.length; i++) {
+            if (envSelect.options[i].value === last) {
+              envSelect.selectedIndex = i;
+              break;
+            }
+          }
+        }
+        // Load values for the selected environment
+        await loadAmbienteAjustesValues();
+      }
+
+      async function loadAmbienteAjustesValues() {
+        const envSelect = $('ambiente-ajustes-env-select');
+        if (!envSelect) return;
+        const envId = envSelect.value;
+        if (!envId) {
+          // No environment selected, clear fields
+          $('max-string-size').value = '';
+          $('max-query-size').value = '';
+          $('console-max-size').value = '';
+          $('check-special-key').checked = false;
+          $('logloja-enable').checked = false;
+          $('ixblog').value = '0';
+          $('topmemo-mega').checked = false;
+          $('fw-trace-log').checked = false;
+          $('kill-stack').checked = false;
+          $('inactive-timeout').value = '';
+          $('max-locks').value = '';
+          $('ambiente-ajustes-save').disabled = true;
+          $('ambiente-ajustes-restart').disabled = true;
+          $('ambiente-ajustes-result').className = 'empty';
+          $('ambiente-ajustes-result').textContent = 'Selecione um ambiente para carregar suas configurações.';
+          return;
+        }
+        // Enable save and restart buttons
+        $('ambiente-ajustes-save').disabled = false;
+        $('ambiente-ajustes-restart').disabled = false;
+        // Fetch the current environment's .ini content via the discovery service? 
+        // We'll need to get the iniPath for this environment from envCache.
+        const env = envCache.find(e => e.serviceName === envId);
+        if (!env || !env.iniPath) {
+          $('ambiente-ajustes-result').className = 'error';
+          $('ambiente-ajustes-result').textContent = 'Não foi possível determinar o caminho do .ini para este ambiente.';
+          return;
+        }
+        try {
+          const resp = await fetch(`/api/ini/content?path=${encodeURIComponent(env.iniPath)}`);
+          if (!resp.ok) {
+            throw new Error(`Falha ao ler .ini: ${resp.status}`);
+          }
+          const data = await resp.json();
+          if (!data || !data.ok || !data.content) {
+            throw new Error('Resposta inválida ao ler .ini');
+          }
+          const iniContent = data.content;
+          // Parse the INI to get values
+          const parsed = {};
+          let currentSection = '';
+          for (const line of iniContent.split(/\r?\n/)) {
+            const headerMatch = line.match(/^\s*\[(.+?)\]\s*$/);
+            if (headerMatch) {
+              currentSection = headerMatch[1].toLowerCase();
+              continue;
+            }
+            const match = line.match(/^\s*([^\s=]+)\s*=\s*(.*)$/);
+            if (match) {
+              const key = match[1].toLowerCase();
+              const value = match[2];
+              if (!parsed[currentSection]) parsed[currentSection] = {};
+              parsed[currentSection][key] = value;
+            }
+          }
+          // Fill global settings (from [General])
+          const general = parsed['general'] || {};
+          $('max-string-size').value = general.maxstringsize || '';
+          $('max-query-size').value = general.maxquerysize || '';
+          $('console-max-size').value = general.consolemaxsize || '';
+          $('check-special-key').checked = (general.checkspecialkey || '0') === '1';
+          $('logloja-enable').checked = (general.loglojaenable || '0') === '1';
+          // Fill environment-specific settings (from the environment's section, e.g., [TESTE_LIMPO])
+          const envSection = parsed[envId.toLowerCase()] || {};
+          // Ixblog: 0 = Desativado, 1 = LOGRUN, 2 = NORUN
+          const ixblogVal = envSection.ixblog || '0';
+          $('ixblog').value = ixblogVal;
+          $('topmemo-mega').checked = (envSection.topmemomega || '0') === '1';
+          $('fw-trace-log').checked = (envSection.fwtracelog || '0') === '1';
+          $('kill-stack').checked = (envSection.killstack || '0') === '1';
+          $('inactive-timeout').value = envSection.inactivedtimeout || '';
+          $('max-locks').value = envSection.maxlocks || '';
+          // Success
+          $('ambiente-ajustes-result').className = 'ok';
+          $('ambiente-ajustes-result').textContent = `Configurações carregadas para o ambiente ${env.serviceDisplayName || envId}.`;
+        } catch (e) {
+          $('ambiente-ajustes-result').className = 'error';
+          $('ambiente-ajustes-result').textContent = `Erro ao carregar configurações: ${e.message}`;
+        }
+      }
+
+      // Save function for the Save button
+      async function saveAmbienteAjustes() {
+        const envSelect = $('ambiente-ajustes-env-select');
+        if (!envSelect) return;
+        const envId = envSelect.value;
+        if (!envId) {
+          await showSaveResult({ title: 'Nenhum ambiente selecionado', body: 'Selecione um ambiente antes de salvar.', variant: 'warn' });
+          return;
+        }
+        const env = envCache.find(e => e.serviceName === envId);
+        if (!env || !env.iniPath) {
+          await showSaveResult({ title: 'Ambiente inválido', body: 'Não foi possível determinar o caminho do .ini para este ambiente.', variant: 'error' });
+          return;
+        }
+        // Gather values from fields
+        const maxStringSize = $('max-string-size').value.trim();
+        const maxQuerySize = $('max-query-size').value.trim();
+        const consoleMaxSize = $('console-max-size').value.trim();
+        const checkSpecialKey = $('check-special-key').checked ? '1' : '0';
+        const loglojaEnable = $('logloja-enable').checked ? '1' : '0';
+        const ixblog = $('ixblog').value; // 0,1,2
+        const topmemoMega = $('topmemo-mega').checked ? '1' : '0';
+        const fwTraceLog = $('fw-trace-log').checked ? '1' : '0';
+        const killStack = $('kill-stack').checked ? '1' : '0';
+        const inactiveTimeout = $('inactive-timeout').value.trim();
+        const maxLocks = $('max-locks').value.trim();
+        // Basic validation
+        if (maxStringSize !== '' && (!/^\d+$/.test(maxStringSize) || Number(maxStringSize) <= 0)) {
+          await showSaveResult({ title: 'Valor inválido para MaxStringSize', body: 'Deve ser um número inteiro positivo.', variant: 'error' });
+          return;
+        }
+        if (maxQuerySize !== '' && (!/^\d+$/.test(maxQuerySize) || Number(maxQuerySize) <= 0)) {
+          await showSaveResult({ title: 'Valor inválido para MaxQuerySize', body: 'Deve ser um número inteiro positivo.', variant: 'error' });
+          return;
+        }
+        if (consoleMaxSize !== '' && (!/^\d+$/.test(consoleMaxSize) || Number(consoleMaxSize) <= 0)) {
+          await showSaveResult({ title: 'Valor inválido para ConsoleMaxSize', body: 'Deve ser um número inteiro positivo (bytes).', variant: 'error' });
+          return;
+        }
+        if (inactiveTimeout !== '' && (!/^\d+$/.test(inactiveTimeout) || Number(inactiveTimeout) < 0)) {
+          await showSaveResult({ title: 'Valor inválido para InactiveTimeout', body: 'Deve ser um número inteiro não negativo.', variant: 'error' });
+          return;
+        }
+        if (maxLocks !== '' && (!/^\d+$/.test(maxLocks) || Number(maxLocks) < 0)) {
+          await showSaveResult({ title: 'Valor inválido para maxLocks', body: 'Deve ser um número inteiro não negativo.', variant: 'error' });
+          return;
+        }
+        // Build the changes
+        const changes = [];
+        // General section
+        if (maxStringSize !== '') changes.push({ section: 'General', key: 'MaxStringSize', value: maxStringSize });
+        if (maxQuerySize !== '') changes.push({ section: 'General', key: 'MaxQuerySize', value: maxQuerySize });
+        if (consoleMaxSize !== '') changes.push({ section: 'General', key: 'ConsoleMaxSize', value: consoleMaxSize });
+        changes.push({ section: 'General', key: 'CheckSpecialKey', value: checkSpecialKey });
+        changes.push({ section: 'General', key: '[LOGLOJA] enable', value: loglojaEnable });
+        // Environment-specific section
+        if (ixblog !== '') changes.push({ section: envId, key: 'Ixblog', value: ixblog });
+        if (topmemoMega !== '') changes.push({ section: envId, key: 'TOPMemoMega', value: topmemoMega });
+        if (fwTraceLog !== '') changes.push({ section: envId, key: 'FwTraceLog', value: fwTraceLog });
+        if (killStack !== '') changes.push({ section: envId, key: 'KillStack', value: killStack });
+        if (inactiveTimeout !== '') changes.push({ section: envId, key: 'InactiveTimeout', value: inactiveTimeout });
+        if (maxLocks !== '') changes.push({ section: envId, key: 'maxLocks', value: maxLocks });
+        // If no changes, inform user
+        if (changes.length === 0) {
+          await showSaveResult({ title: 'Nenhuma alteração', body: 'Nenhum campo foi modificado.', variant: 'info' });
+          return;
+        }
+        // Prepare to write the INI: we need to read the full file, apply changes, and write back atomically.
+        // We'll use the existing endpoint PUT /api/ini/content with batch? Actually we have writeContent and writeBatch.
+        // We'll use writeBatch to update multiple keys atomically.
+        const writeItems = changes.map(change => ({
+          path: env.iniPath,
+          // We'll need to construct the new content; easier: we can fetch the whole file, apply changes locally, then send the whole content.
+          // But the endpoint expects content. Let's just fetch the file, modify, and send the whole content via writeContent.
+          // We'll do that below.
+        }));
+        // Instead of batch, we'll fetch, modify, and write the whole file.
+        try {
+          // Fetch current content
+          const resp = await fetch(`/api/ini/content?path=${encodeURIComponent(env.iniPath)}`);
+          if (!resp.ok) {
+            throw new Error(`Falha ao ler .ini para gravação: ${resp.status}`);
+          }
+          const data = await resp.json();
+          if (!data || !data.ok || !data.content) {
+            throw new Error('Resposta inválida ao ler .ini');
+          }
+          let iniContent = data.content;
+          // Apply changes to iniContent lines
+          const lines = iniContent.split(/\r?\n/);
+          let currentSection = '';
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const headerMatch = line.match(/^\s*\[(.+?)\]\s*$/);
+            if (headerMatch) {
+              currentSection = headerMatch[1].toLowerCase();
+              continue;
+            }
+            const match = line.match(/^\s*([^\s=]+)\s*=\s*(.*)$/);
+            if (match) {
+              const key = match[1].toLowerCase();
+              // Find if this key matches any of our changes for the current section
+              const change = changes.find(c => 
+                c.section.toLowerCase() === currentSection && 
+                c.key.toLowerCase() === key
+              );
+              if (change) {
+                lines[i] = `${match[1]} = ${change.value}`; // preserve original key casing? we'll keep as is.
+                // Remove this change from list so we don't apply twice
+                const idx = changes.indexOf(change);
+                if (idx !== -1) changes.splice(idx, 1);
+              }
+            }
+          }
+          // If any changes remain (meaning the key wasn't found), we need to add them.
+          // We'll append to the appropriate section, or create section if missing.
+          for (const change of changes) {
+            let targetSection = change.section.toLowerCase();
+            // Find if section exists
+            let sectionIndex = -1;
+            for (let i = 0; i < lines.length; i++) {
+              if (lines[i].match(new RegExp(`^\s*\\[${targetSection}\\]\s*$`, 'i'))) {
+                sectionIndex = i;
+                break;
+              }
+            }
+            if (sectionIndex !== -1) {
+              // Insert after the section header, but before next section or end of file.
+              // Find end of section: next line that starts with '[' or end of lines.
+              let insertAt = sectionIndex + 1;
+              while (insertAt < lines.length && !lines[insertAt].match(/^\s*\[/)) {
+                insertAt++;
+              }
+              lines.splice(insertAt, 0, `${change.key} = ${change.value}`);
+            } else {
+              // Section not found, add it at the end of file
+              lines.push(''); // empty line before new section
+              lines.push(`[${change.section}]`);
+              lines.push(`${change.key} = ${change.value}`);
+            }
+          }
+          const newContent = lines.join('\r\n'); // Assuming Windows line endings; we'll keep original? We'll use \r\n to be safe.
+          // Write back
+          const writeResp = await fetch('/api/ini/content', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: env.iniPath, content: newContent })
+          });
+          if (!writeResp.ok) {
+            const errorData = await writeResp.json().catch(() => ({}));
+            throw new Error(errorData.message || `Falha ao gravar .ini: ${writeResp.status}`);
+          }
+          // Success
+          await showSaveResult({ 
+            title: 'Configurações salvas com sucesso', 
+            body: `As alterações foram salvas no arquivo ${env.iniPath}. O serviço precisará ser reiniciado para que as mudanças tenham efeito.`, 
+            variant: 'ok' 
+          });
+          // Remember last selected environment
+          localStorage.setItem('ambiente-ajustes-last-env', envId);
+        } catch (e) {
+          await showSaveResult({ 
+            title: 'Erro ao salvar configurações', 
+            body: `Falha ao gravar o arquivo .ini: ${e.message}`, 
+            variant: 'error' 
+          });
+        }
+      }
+
+      // Restart environment function
+      async function restartAmbienteAjustes() {
+        const envSelect = $('ambiente-ajustes-env-select');
+        if (!envSelect) return;
+        const envId = envSelect.value;
+        if (!envId) {
+          await showSaveResult({ title: 'Nenhum ambiente selecionado', body: 'Selecione um ambiente antes de reiniciar.', variant: 'warn' });
+          return;
+        }
+        const env = envCache.find(e => e.serviceName === envId);
+        if (!env) {
+          await showSaveResult({ title: 'Ambiente inválido', body: 'Ambiente não encontrado.', variant: 'error' });
+          return;
+        }
+        const ok = await confirmAction({
+          title: 'Reiniciar ambiente',
+          body: `Isso vai parar e iniciar novamente o serviço do ambiente ${env.serviceDisplayName || envId}. Todos os usuários conectados serão desconectados.`,
+          detail: 'O ambiente ficará fora de operação até que o serviço seja iniciado novamente. Continuar?',
+          variant: 'warn',
+          okLabel: 'Reiniciar',
+          cancelLabel: 'Cancelar'
+        });
+        if (!ok) return;
+        try {
+          await runAction(envId, 'restart');
+          await showSaveResult({ title: 'Ambiente reiniciado', body: `O serviço do ambiente ${env.serviceDisplayName || envId} foi reiniciado com sucesso.`, variant: 'ok' });
+        } catch (e) {
+          await showSaveResult({ title: 'Erro ao reiniciar ambiente', body: `Falha ao reiniciar o serviço: ${e.message}`, variant: 'error' });
+        }
+      }
+
+      // Rescan environments button
+      async function rescanAmbienteAjustes() {
+        // Trigger a scan of the services page (which updates envCache)
+        // We'll just call the services scan endpoint and then reload the environment selector.
+        try {
+          await fetch('/api/services/scan', { method: 'POST' }); // This might need a path parameter; but the scan endpoint expects a path query.
+          // Actually we need to know the bin path. We'll instead trigger a reload by going to services page and back? Simpler: just call loadAmbienteAjustes() which will use existing envCache.
+          // But to actually rescan, we need to know the bin path from settings.
+          // Let's fetch the lastBinPath from settings and then scan.
+          const settingsResp = await fetch('/api/settings');
+          if (!settingsResp.ok) throw new Error('Falha ao obter configurações');
+          const settings = await settingsResp.json();
+          const binPath = settings.lastBinPath;
+          if (!binPath) throw new Error('Caminho do bin do Protheus não configurado.');
+          await fetch(`/api/services/scan?path=${encodeURIComponent(binPath)}`, { method: 'POST' });
+          // Now reload the environment selector
+          await loadAmbienteAjustes();
+          await showSaveResult({ title: 'Varredura concluída', body: 'A lista de ambientes foi atualizada.', variant: 'ok' });
+        } catch (e) {
+          await showSaveResult({ title: 'Erro ao varrer ambientes', body: `Falha ao varrer a pasta bin: ${e.message}`, variant: 'error' });
+        }
       }
 
       async function loadAmbienteAjustes() {
