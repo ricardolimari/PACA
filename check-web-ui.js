@@ -22,8 +22,27 @@
  *      mais abaixo no arquivo — incluindo os bindings de autenticação,
  *      se estiverem depois do ponto que quebrou.
  *
- * Isso NÃO é um linter genérico — é um teste bem específico para essa
- * classe exata de regressão, porque apenar ela já aconteceu de verdade
+ *   3. Uma `<section id="..." class="page ...">` (uma página do painel)
+ *      posicionada FORA de `<main>` — por exemplo colada depois de
+ *      `</script></body>` em vez de dentro de `<main>` junto das outras
+ *      páginas. O JS de navegação (`goTo()`) acha e desoculta a seção
+ *      normalmente (`querySelectorAll` busca o documento inteiro), mas
+ *      ela não faz parte do grid de layout da página — o resultado é a
+ *      tela central ficar vazia ao clicar no item do menu. Já aconteceu
+ *      de verdade (tela "Ajustes de Ambiente" implementada inteira, só
+ *      que colada no lugar errado do arquivo).
+ *
+ *   4. A mesma função (`function nome(...)`/`async function nome(...)`)
+ *      declarada mais de uma vez no nível raiz do `<script>`. A segunda
+ *      declaração sobrescreve a primeira silenciosamente (não lança
+ *      erro), mas é um sinal forte de que um bloco inteiro foi colado
+ *      duas vezes — normalmente por causa de uma sessão de IA que perdeu
+ *      o fio e regerou um trecho que já tinha escrito antes. Também já
+ *      aconteceu de verdade (toda a lógica da tela "Ajustes de Ambiente"
+ *      apareceu duplicada, lado a lado, no mesmo arquivo).
+ *
+ * Isso NÃO é um linter genérico — é um teste bem específico para essas
+ * classes exatas de regressão, porque cada uma já aconteceu de verdade
  * neste projeto (ver CHANGELOG.md). Não expanda este arquivo para virar
  * um linter completo; se quiser mais cobertura, use ESLint de verdade.
  */
@@ -46,6 +65,50 @@ function fail(title, details) {
       'do PACA mais de uma vez. Corrija antes de continuar.\n',
   );
   process.exitCode = 1;
+}
+
+/**
+ * Dado um código JS e uma lista de índices (ordenados crescente), devolve a
+ * profundidade de chaves `{}` em cada um desses índices — ignorando chaves
+ * dentro de comentários, strings e template literals. Não é um parser JS
+ * completo (não lida com `${...}` aninhado dentro de template literal como
+ * código real, por exemplo), só o suficiente para separar "declarado direto
+ * no <script>" de "declarado dentro de outra função" neste arquivo.
+ */
+function depthAtIndices(code, indices) {
+  const results = new Array(indices.length);
+  let nextIdx = 0;
+  let depth = 0;
+  let state = 'normal'; // normal | line-comment | block-comment | squote | dquote | template
+  for (let i = 0; i < code.length; i++) {
+    while (nextIdx < indices.length && indices[nextIdx] === i) {
+      results[nextIdx] = depth;
+      nextIdx++;
+    }
+    const c = code[i];
+    const next = code[i + 1];
+    if (state === 'normal') {
+      if (c === '/' && next === '/') { state = 'line-comment'; i++; continue; }
+      if (c === '/' && next === '*') { state = 'block-comment'; i++; continue; }
+      if (c === "'") { state = 'squote'; continue; }
+      if (c === '"') { state = 'dquote'; continue; }
+      if (c === '`') { state = 'template'; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') depth--;
+    } else if (state === 'line-comment') {
+      if (c === '\n') state = 'normal';
+    } else if (state === 'block-comment') {
+      if (c === '*' && next === '/') { state = 'normal'; i++; }
+    } else if (state === 'squote' || state === 'dquote') {
+      if (c === '\\') { i++; continue; }
+      if ((state === 'squote' && c === "'") || (state === 'dquote' && c === '"')) state = 'normal';
+    } else if (state === 'template') {
+      if (c === '\\') { i++; continue; }
+      if (c === '`') state = 'normal';
+    }
+  }
+  while (nextIdx < indices.length) { results[nextIdx] = depth; nextIdx++; }
+  return results;
 }
 
 function main() {
@@ -132,7 +195,84 @@ function main() {
     return;
   }
 
-  console.log('check-web-ui: OK (sintaxe do <script> válida, nenhum id órfão referenciado direto).');
+  // ---------- 3) Seção de página fora de <main> ----------
+  const mainOpenMatch = /<main\b[^>]*>/.exec(html);
+  const mainCloseIdx = html.indexOf('</main>');
+  if (!mainOpenMatch || mainCloseIdx === -1) {
+    fail(
+      'Não encontrei <main>...</main> em index.html',
+      'Esperado um único elemento <main> contendo todas as páginas (<section\n' +
+        'class="page">). Se a estrutura mudou de propósito, ajuste este checker.',
+    );
+    return;
+  }
+  const mainStart = mainOpenMatch.index + mainOpenMatch[0].length;
+  const mainEnd = mainCloseIdx;
+
+  const sectionRe = /<section\s+id="([a-zA-Z0-9_-]+)"\s+class="page\b[^"]*"/g;
+  const outside = [];
+  let sMatch;
+  while ((sMatch = sectionRe.exec(html))) {
+    if (sMatch.index < mainStart || sMatch.index > mainEnd) {
+      const line = html.slice(0, sMatch.index).split('\n').length;
+      outside.push({ id: sMatch[1], line });
+    }
+  }
+  if (outside.length > 0) {
+    fail(
+      'Seção de página fora de <main> em index.html',
+      outside
+        .map((o) => `  - <section id="${o.id}" class="page ...">, linha ${o.line}, está fora de <main>...</main>.`)
+        .join('\n') +
+        '\n\nMova essa(s) seção(ões) para dentro de <main>, junto das outras\n' +
+        '<section class="page">, antes de </main>. Fora dali o goTo() ainda\n' +
+        'consegue desocultar a seção (querySelectorAll busca o documento\n' +
+        'inteiro), mas ela cai fora do grid de layout e a tela central fica\n' +
+        'vazia — já aconteceu de verdade (tela "Ajustes de Ambiente").',
+    );
+    return;
+  }
+
+  // ---------- 4) Função duplicada no nível raiz do <script> ----------
+  // "Nível raiz" = declarada diretamente no <script>, fora de qualquer outra
+  // função/bloco (depth 0). Funções locais com o mesmo nome dentro de
+  // funções diferentes (closures distintas) são normais e não devem ser
+  // acusadas — por isso rastreamos profundidade de chaves de verdade
+  // (ignorando chaves dentro de strings/template literals/comentários) em
+  // vez de só confiar em indentação.
+  const fnRe = /(?:^|[^.\w$])(?:async\s+)?function\s+([a-zA-Z_$][\w$]*)\s*\(/g;
+  const fnLines = new Map();
+  for (const m of scriptMatches) {
+    const code = m[1];
+    const matches = [];
+    let f;
+    fnRe.lastIndex = 0;
+    while ((f = fnRe.exec(code))) {
+      matches.push({ name: f[1], index: f.index + f[0].indexOf('function') });
+    }
+    const depths = depthAtIndices(code, matches.map((x) => x.index));
+    matches.forEach((mm, i) => {
+      if (depths[i] !== 0) return; // nested — closure local legítima, ignora
+      const line = code.slice(0, mm.index).split('\n').length;
+      if (!fnLines.has(mm.name)) fnLines.set(mm.name, []);
+      fnLines.get(mm.name).push(line);
+    });
+  }
+  const duplicated = [...fnLines.entries()].filter(([, lines]) => lines.length > 1);
+  if (duplicated.length > 0) {
+    fail(
+      'Função declarada mais de uma vez em index.html',
+      duplicated
+        .map(([name, lines]) => `  - "${name}" declarada ${lines.length}x: linha(s) ${lines.join(', ')} do <script>.`)
+        .join('\n') +
+        '\n\nA última declaração sobrescreve as anteriores silenciosamente — sem\n' +
+        'erro nenhum — mas isso quase sempre é um bloco inteiro colado duas\n' +
+        'vezes por engano. Remova a(s) cópia(s) duplicada(s), mantendo só uma.',
+    );
+    return;
+  }
+
+  console.log('check-web-ui: OK (sintaxe do <script> válida, nenhum id órfão referenciado direto, nenhuma seção de página fora de <main>, nenhuma função duplicada).');
 }
 
 main();

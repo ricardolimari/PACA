@@ -29,6 +29,12 @@
   Get-ScheduledTask não achar a tarefa), é sinal de que ela foi removida
   de novo (atualização do Windows, limpeza manual, reinstalação) — rode
   este script de novo como Administrador para recriar.
+
+  Se em vez disso falhar com "ERRO: Acesso negado" numa sessão SEM
+  elevação, é a permissão da tarefa que está faltando (ela por padrão só
+  deixa Administradores/SYSTEM disparar) — rode este script de novo como
+  Administrador; ele já concede a permissão certa a "Authenticated Users"
+  automaticamente (idempotente, pode rodar quantas vezes precisar).
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -54,6 +60,31 @@ $settings = New-ScheduledTaskSettingsSet `
   -MultipleInstances IgnoreNew
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+
+# Por padrão, uma tarefa criada por um Administrador só pode ser consultada/
+# disparada por Administradores (ou SYSTEM) — uma sessão SEM elevação (o
+# caso normal do Claude Code e do Hermes/OpenCode) toma "Acesso negado" até
+# em `schtasks /query`, mesmo sendo a conta do dono um administrador (o token
+# não-elevado não carrega a associação ao grupo Administradores por causa do
+# UAC). Sem isso, a tarefa existe mas não serve pro propósito dela.
+# Concede leitura+execução a "Authenticated Users" (qualquer sessão de
+# usuário autenticado na máquina, elevada ou não) via o descritor de
+# segurança nativo do Task Scheduler (API COM — não há cmdlet pra isso).
+$service = New-Object -ComObject 'Schedule.Service'
+$service.Connect()
+$folder = $service.GetFolder('\')
+$registeredTask = $folder.GetTask($taskName)
+$sd = $registeredTask.GetSecurityDescriptor(0xF)
+if ($sd -notmatch '\(A;;GRGX;;;AU\)') {
+  # A ACE nova tem que entrar DEPOIS das flags do DACL (ex.: "D:AI", "D:PAI")
+  # e ANTES da primeira ACE existente — inserir antes das flags invalida a
+  # estrutura inteira do descritor (erro 0x80070538).
+  $sd = $sd -replace '^(.*?D:(?:P|AR|AI)*)', ('$1(A;;GRGX;;;AU)')
+  $registeredTask.SetSecurityDescriptor($sd, 0) | Out-Null
+  Write-Host "Permissão de execução concedida a 'Authenticated Users' (sessões sem admin agora conseguem disparar)." -ForegroundColor Green
+} else {
+  Write-Host "Permissão de execução para 'Authenticated Users' já estava concedida." -ForegroundColor DarkGray
+}
 
 Write-Host "Tarefa '$taskName' registrada com sucesso." -ForegroundColor Green
 Write-Host "Teste agora (não precisa ser admin):" -ForegroundColor Cyan

@@ -42,3 +42,11 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# Backups/scratch deixados por edições de agentes de IA (Hermes/Claude Code) —
+# nunca devem ser commitados; backup de verdade vai em .backup/ (ver AGENTS.md)
+*.bak
+*.backup
+*.backup[0-9]*
+/nul
+cookies.txt
