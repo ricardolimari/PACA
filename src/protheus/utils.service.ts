@@ -183,7 +183,7 @@ export interface IniPerfFixResult {
 }
 
 /** Operação cirúrgica de chave de .ini: grava, grava-só-se-ausente ou remove. */
-interface IniKeyOp {
+export interface IniKeyOp {
   key: string;
   /** null remove a linha da chave. */
   value: string | null;

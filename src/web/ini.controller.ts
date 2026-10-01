@@ -10,7 +10,11 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
-import { IniEditService, type IniWriteItem } from '../protheus/ini-edit.service';
+import {
+  IniEditService,
+  type IniGuidedSection,
+  type IniWriteItem,
+} from '../protheus/ini-edit.service';
 import { ProtheusDiscoveryService } from '../protheus/discovery.service';
 
 /**
@@ -58,6 +62,38 @@ export class IniController {
     return this.iniEdit.writeContent(
       body.path ?? '',
       body.content ?? '',
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  @Get('sections')
+  async sections(
+    @Query('path') rawPath?: string,
+    @Query('sections') rawSections?: string,
+  ) {
+    if (!rawPath?.trim()) {
+      throw new BadRequestException('Informe o parâmetro "path".');
+    }
+    const names = (rawSections ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (names.length === 0) {
+      throw new BadRequestException(
+        'Informe o parâmetro "sections" (nomes separados por vírgula).',
+      );
+    }
+    return this.iniEdit.readSections(rawPath.trim(), names);
+  }
+
+  @Put('guided-keys')
+  async writeGuidedKeys(
+    @Body() body: { path?: string; sections?: IniGuidedSection[] },
+    @Req() req?: Request,
+  ) {
+    return this.iniEdit.writeGuidedKeys(
+      body.path ?? '',
+      body.sections ?? [],
       actorFromRequest(req ?? {}),
     );
   }

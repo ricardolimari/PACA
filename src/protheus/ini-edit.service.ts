@@ -17,6 +17,16 @@ import {
   writeIniSidecarBackup,
 } from './ini-io';
 import { ProtheusDiscoveryService } from './discovery.service';
+import { IniFile } from './ini-file';
+import { surgicalSetKeys, type IniKeyOp } from './utils.service';
+
+export interface IniGuidedSection {
+  /** Nome da seção (ex.: "General", "LOGLOJA", ou o nome do ambiente). */
+  section: string;
+  ops: IniKeyOp[];
+  /** true = cria a seção no fim do arquivo se ela não existir ainda. */
+  createSection?: boolean;
+}
 
 export { decodeIniBuffer };
 
@@ -179,6 +189,119 @@ export class IniEditService {
       detail: { count: paths.length, paths, backups },
     });
     return { ok: true, count: paths.length, paths, backups };
+  }
+
+  /**
+   * Lê seções específicas de um `.ini` via `IniFile` (parse CP1252 +
+   * case-insensitive de seção/chave já embutido) — usado pelos "Ajustes
+   * guiados" dentro de Arquivos .ini, que nunca fazem parsing de `.ini` no
+   * frontend (isso já causou bugs reais de regex quebrada).
+   */
+  async readSections(
+    rawPath: string,
+    sectionNames: string[],
+  ): Promise<{ ok: true; path: string; sections: Record<string, Record<string, string>> }> {
+    const full = this.requireIniFile(rawPath);
+    const file = await IniFile.read(full);
+    const sections: Record<string, Record<string, string>> = {};
+    for (const name of sectionNames) {
+      const trimmed = (name || '').trim();
+      if (!trimmed) continue;
+      const sec = file.section(trimmed);
+      const out: Record<string, string> = {};
+      for (const key of Object.keys(sec)) {
+        const value = (sec as Record<string, unknown>)[key];
+        if (typeof value === 'string') out[key] = value;
+      }
+      sections[trimmed] = out;
+    }
+    return { ok: true, path: full, sections };
+  }
+
+  /**
+   * Grava chaves de uma ou mais seções de um `.ini` de forma cirúrgica
+   * (`surgicalSetKeys`), todas dentro do MESMO lock + backup + escrita
+   * atômica (uma seção não fica gravada enquanto outra falha). Usado pelos
+   * "Ajustes guiados" (chaves validadas pela TOTVS/TCloud) dentro de
+   * Arquivos .ini.
+   */
+  async writeGuidedKeys(
+    rawPath: string,
+    sections: IniGuidedSection[],
+    actor = 'web-ui',
+  ): Promise<{
+    ok: true;
+    path: string;
+    changed: boolean;
+    backupPath: string | null;
+    sidecarBackupPath: string | null;
+  }> {
+    if (!Array.isArray(sections) || sections.length === 0) {
+      throw new BadRequestException('Informe "sections" com ao menos uma seção.');
+    }
+    const full = this.requireIniFile(rawPath);
+    return withIniLock(full, async () => {
+      const originalBuffer = await readFile(full);
+      let content = decodeIniBuffer(originalBuffer);
+      let changed = false;
+      const expected: Array<{ section: string; key: string; value: string }> = [];
+      const touchedSections: string[] = [];
+      for (const entry of sections) {
+        const sectionName = (entry.section || '').trim();
+        const ops = Array.isArray(entry.ops) ? entry.ops : [];
+        if (!sectionName || ops.length === 0) continue;
+        const result = surgicalSetKeys(content, sectionName, ops, entry.createSection === true);
+        if (!result.sectionFound) {
+          throw new BadRequestException(
+            `Seção [${sectionName}] não encontrada em "${full}".`,
+          );
+        }
+        if (result.changed) {
+          changed = true;
+          content = result.content;
+          expected.push(...result.expected);
+          touchedSections.push(sectionName);
+        }
+      }
+      if (!changed) {
+        return {
+          ok: true as const,
+          path: full,
+          changed: false,
+          backupPath: null,
+          sidecarBackupPath: null,
+        };
+      }
+      const { backupPath, sidecarBackupPath } = await this.backupIni(
+        full,
+        originalBuffer,
+        0,
+      );
+      await writeIniAtomic({
+        fullPath: full,
+        content,
+        originalBuffer,
+        expectKeys: expected.length > 0 ? expected : undefined,
+        logger: this.logger,
+      });
+      this.logger.log(
+        `Ajustes guiados gravados em "${full}" (seções: ${touchedSections.join(', ')}; backup em "${backupPath}").`,
+      );
+      this.audit.record({
+        actor,
+        action: 'Ajustes guiados de .ini',
+        target: full,
+        result: 'success',
+        detail: { sections: touchedSections, backupPath, sidecarBackupPath },
+      });
+      return {
+        ok: true as const,
+        path: full,
+        changed: true,
+        backupPath,
+        sidecarBackupPath,
+      };
+    });
   }
 
   /**
