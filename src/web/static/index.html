@@ -2988,6 +2988,246 @@
         }
         return String(detail);
       }
+      /* Resumo amigável da coluna Detalhe (Auditoria): traduz o JSON técnico
+         para linguagem de operador. Retorna HTML já escapado; '' = sem resumo
+         (a célula mostra '—', sempre com o "ver técnico" ao lado). */
+      function auditFriendlyDetail(action, detail) {
+        const a = String(action || '');
+        let d = detail;
+        if (typeof d === 'string') {
+          const t = d.trim();
+          if (!t) return '';
+          try { d = JSON.parse(t); } catch { return escapeHtml(t); }
+        }
+        if (d == null) return '';
+        if (typeof d !== 'object') return escapeHtml(String(d));
+        const E = escapeHtml;
+        const base = function (p) {
+          const s = String(p == null ? '' : p);
+          return s.split(/[\\/]/).pop() || s;
+        };
+        const num = function (v) {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
+        const qty = function (n, one, many) {
+          return n === 1 ? '1 ' + one : n + ' ' + many;
+        };
+        const short = function (v, n) {
+          const s = String(v == null ? '' : v);
+          return s.length > (n || 60) ? s.slice(0, n || 60) + '…' : s;
+        };
+        const fail = function () {
+          const r = d.reason != null && d.reason !== '' ? d.reason : d.error;
+          return r ? 'Falhou: ' + E(String(r)) : '';
+        };
+        const svcVerb = {
+          'Inicialização de serviço': 'Iniciado',
+          'Parada de serviço': 'Parado',
+          'Reinício de serviço': 'Reiniciado',
+        };
+        if (svcVerb[a]) {
+          if (d.reason) return fail();
+          return svcVerb[a] + (d.state ? ' → ' + E(stateLabel(String(d.state))) : '');
+        }
+        switch (a) {
+          case 'Aplicação de patch': {
+            if (d.reason) return fail() + (d.rolledBack ? ' (com rollback)' : '');
+            const parts = [];
+            if (d.stamp) parts.push('Versão ' + E(String(d.stamp)));
+            if (d.folder) parts.push(E(base(d.folder)));
+            const nf = num(d.newFolders);
+            if (nf != null) parts.push(qty(nf, 'pasta', 'pastas'));
+            if (typeof d.restart === 'boolean') parts.push(d.restart ? 'com reinício' : 'sem reinício');
+            if (d.description) parts.push('“' + E(String(d.description)) + '”');
+            return parts.join(' · ');
+          }
+          case 'Rollback de RPO': {
+            if (d.reason) return fail();
+            let s = 'Revertido para ' + E(String(d.stamp || '—'));
+            if (d.physical) s += ' (cópia física)';
+            if (Array.isArray(d.secondaries) && d.secondaries.length) s += ' · ' + qty(d.secondaries.length, 'secundário', 'secundários');
+            return s;
+          }
+          case 'Reinicialização de serviços': {
+            if (d.reason && !(Array.isArray(d.services) && d.services.length)) return fail();
+            let s = Array.isArray(d.services) ? qty(d.services.length, 'serviço reiniciado', 'serviços reiniciados') : 'Serviços reiniciados';
+            if (Array.isArray(d.failed) && d.failed.length) s += ' · ' + qty(d.failed.length, 'falha', 'falhas');
+            return s;
+          }
+          case 'Execução de agendamento': {
+            const kinds = { rpoDeploy: 'deploy de RPO', patch: 'patch de binários', start: 'iniciar serviço', stop: 'parar serviço', restart: 'reiniciar serviço', dictionaryRun: 'dicionário' };
+            const kind = kinds[String(d.action || '')] || String(d.action || 'agendamento');
+            let s = 'Agendamento #' + E(String(d.scheduleId != null ? d.scheduleId : '—')) + ' (' + E(kind) + ') → ';
+            if (d.postponed) return s + 'adiado (serviço ocupado)';
+            if (d.reason) return s + 'falhou: ' + E(String(d.reason));
+            if (d.error) return s + 'falhou: ' + E(String(d.error));
+            if (d.stamp) return s + 'versão ' + E(String(d.stamp));
+            if (d.state) return s + E(stateLabel(String(d.state)));
+            return s + 'concluído';
+          }
+          case 'Configuração RPO': {
+            const n = Array.isArray(d.prodInis) ? d.prodInis.length : null;
+            return 'Compila ' + E(String(d.compilaService || d.compilaEnvironment || '—')) +
+              (n != null ? ' · ' + qty(n, 'produção', 'produções') : '');
+          }
+          case 'Compilação': {
+            const n = Array.isArray(d.files) ? d.files.length : null;
+            return (n != null ? qty(n, 'arquivo compilado', 'arquivos compilados') : 'Compilação') +
+              (d.exitCode != null && d.exitCode !== 0 ? ' (exit ' + E(String(d.exitCode)) + ')' : '');
+          }
+          case 'Cópia de dicionário (systemload)': {
+            if (d.error) return fail();
+            const n = Array.isArray(d.copied) ? d.copied.length : null;
+            let s = n != null ? qty(n, 'arquivo copiado', 'arquivos copiados') + ' para o systemload' : 'Dicionário copiado para o systemload';
+            if (Array.isArray(d.divergent) && d.divergent.length) s += ' · ' + qty(d.divergent.length, 'divergente', 'divergentes');
+            return s;
+          }
+          case 'Atualização de binários': {
+            let s = d.patchPath ? 'Aplicado ' + E(base(d.patchPath)) : 'Binários atualizados';
+            if (Array.isArray(d.failed) && d.failed.length) s += ' · ' + qty(d.failed.length, 'falha', 'falhas');
+            return s;
+          }
+          case 'Restauração de backup de binários': {
+            if (d.error) return fail();
+            return d.backupPath ? 'Backup ' + E(base(d.backupPath)) + ' restaurado' : 'Backup restaurado';
+          }
+          case 'Edição de .ini':
+            return 'Conteúdo atualizado (backup automático)';
+          case 'Edição em lote .ini': {
+            const n = num(d.count);
+            return (n != null ? qty(n, 'arquivo alterado', 'arquivos alterados') : 'Arquivos alterados') + ' (backup de cada)';
+          }
+          case 'Ajustes guiados de .ini': {
+            const n = Array.isArray(d.sections) ? d.sections.length : null;
+            return n != null ? 'Ajustes em ' + qty(n, 'seção', 'seções') + ' (backup automático)' : 'Ajustes aplicados (backup automático)';
+          }
+          case 'Restauração de backup de .ini': {
+            if (d.reason || d.error) return fail();
+            return d.backupPath ? 'Backup ' + E(base(d.backupPath)) + ' restaurado' : 'Backup restaurado';
+          }
+          case 'Ativação modo exclusivo': {
+            const off = Array.isArray(d.stopped) ? d.stopped.length : null;
+            const on = Array.isArray(d.started) ? d.started.length : null;
+            let s = (off != null ? qty(off, 'parado', 'parados') : '—') + ' · ' + (on != null ? qty(on, 'iniciado', 'iniciados') : '—') +
+              ' · mantido ' + E(String(d.keepService || '—'));
+            if (Array.isArray(d.failed) && d.failed.length) s += ' · ' + qty(d.failed.length, 'falha', 'falhas');
+            return s;
+          }
+          case 'Desativação modo exclusivo': {
+            const n = Array.isArray(d.started) ? d.started.length : null;
+            let s = (n != null ? qty(n, 'serviço retomado', 'serviços retomados') : 'Modo exclusivo liberado');
+            if (Array.isArray(d.failed) && d.failed.length) s += ' · ' + qty(d.failed.length, 'falha', 'falhas');
+            return s;
+          }
+          case 'Criação de ambiente': {
+            let s = '[' + E(String(d.newName || '—')) + '] a partir de [' + E(String(d.baseSection || d.sourceFolder || '—')) + ']';
+            if (d.restarted) s += ' · serviço reiniciado';
+            return s;
+          }
+          case 'Atualização Git': {
+            if (d.error) return fail();
+            return (d.branch ? E(String(d.branch)) + '@' : '') + E(String(d.commit || '').slice(0, 8) || '—') +
+              (Array.isArray(d.files) ? ' · ' + qty(d.files.length, 'arquivo', 'arquivos') : '');
+          }
+          case 'Preparação dicionário': {
+            if (d.error) return fail();
+            const c = num(d.copied);
+            const r = num(d.removed);
+            return (c != null ? qty(c, 'copiado', 'copiados') : '—') + ' · ' + (r != null ? qty(r, 'removido', 'removidos') : '—');
+          }
+          case 'Execução dicionário': {
+            if (d.error) return fail();
+            const n = Array.isArray(d.companies) ? d.companies.length : null;
+            return 'UPDDISTR' + (n != null ? ' em ' + qty(n, 'empresa', 'empresas') : '');
+          }
+          case 'Limpeza de logs': {
+            const n = num(d.count);
+            return (n != null ? qty(n, 'arquivo removido', 'arquivos removidos') : 'Logs removidos') +
+              (d.bytes != null ? ' · ' + E(fmtBytes(d.bytes)) : '');
+          }
+          case 'Limpeza da pasta system': {
+            const n = num(d.removed);
+            let s = (n != null ? qty(n, 'arquivo removido', 'arquivos removidos') : 'Pasta system limpa') +
+              (d.bytes != null ? ' · ' + E(fmtBytes(d.bytes)) : '');
+            const sk = num(d.skipped);
+            if (sk) s += ' · ' + qty(sk, 'pulado (em uso)', 'pulados (em uso)');
+            return s;
+          }
+          case 'Plano de energia (Alto Desempenho)':
+            return 'Plano ajustado' + (d.after ? ': ' + E(short(d.after, 40)) : '');
+          case 'Indexação do disco (desabilitada)':
+            return 'Unidade ' + E(String(d.drive || '—')) + ': indexação desativada';
+          case 'Correção de lentidão .ini': {
+            const antes = d.antes == null || d.antes === '' ? 'ausente' : String(d.antes);
+            const depois = d.depois == null || d.depois === '' ? 'removida' : String(d.depois);
+            return E(String(d.key || 'chave')) + ' em [' + E(String(d.section || '—')) + '] (' + E(String(d.serviceName || '—')) + '): ' +
+              E(short(antes, 30)) + ' → ' + E(short(depois, 30));
+          }
+          case 'Estatísticas SQL Server':
+            return 'UPDATE STATISTICS em ' + E(String(d.database || '—')) + (d.elapsedMs != null ? ' (' + E(String(d.elapsedMs)) + ' ms)' : '');
+          case 'Rebuild de índices SQL Server': {
+            const n = num(d.processed);
+            let s = n != null ? 'Rebuild de ' + qty(n, 'índice', 'índices') : 'Rebuild de índices';
+            s += ' em ' + E(String(d.database || '—'));
+            const rem = num(d.remaining);
+            if (rem) s += ' · ' + qty(rem, 'restante', 'restantes');
+            return s;
+          }
+          case 'Estatísticas Oracle (dbms_stats)':
+            return 'dbms_stats em ' + E(String(d.schema || '—'));
+          case 'VACUUM PostgreSQL':
+            return 'VACUUM em ' + E(String(d.database || '—')) + (d.reindex ? ' + REINDEX' : '');
+          case 'Réplica SQL Server':
+          case 'Réplica PostgreSQL':
+          case 'Réplica Oracle': {
+            if (d.error) return fail();
+            const src = d.sourceDb || d.sourceSchema || '—';
+            const dst = d.destDb || d.destSchema || '—';
+            return E(String(src)) + ' → ' + E(String(dst)) + (d.host ? ' (' + E(String(d.host)) + ')' : '');
+          }
+          case 'Navegação de arquivos': {
+            if (d.error) return fail();
+            if (d.cancelled) return 'Janela cancelada pelo usuário';
+            return 'Seletor ' + (d.native ? 'do Windows' : 'do painel');
+          }
+          case 'Alteração de papel':
+            return 'De ' + E(String(d.from || '—')) + ' para ' + E(String(d.to || '—'));
+          case 'Criação de usuário':
+            return d.role ? 'Perfil ' + E(String(d.role)) : '';
+          default: {
+            // Fallback genérico: só as chaves interessantes, nunca o dump.
+            const prio = ['reason', 'error', 'state', 'stamp', 'file', 'folder', 'path', 'count', 'removed', 'started', 'stopped', 'failed'];
+            const bits = [];
+            for (const k of prio) {
+              if (bits.length >= 4) break;
+              const v = d[k];
+              if (v == null || v === '') continue;
+              let s = String(Array.isArray(v) ? (typeof v[0] === 'object' ? v.length + ' item(ns)' : v.slice(0, 3).join(', ') + (v.length > 3 ? '… (+' + (v.length - 3) + ')' : '')) : v);
+              if (/[\\/]/.test(s) && s.length > 12) s = base(s);
+              if (k === 'state') { try { s = stateLabel(s); } catch {} }
+              bits.push(E(k) + ': ' + E(short(s, 60)));
+            }
+            if (!bits.length) {
+              const keys = Object.keys(d).filter(function (k) {
+                const v = d[k];
+                return v != null && v !== '' && typeof v !== 'object';
+              }).slice(0, 3);
+              for (const k of keys) bits.push(E(k) + ': ' + E(short(d[k], 60)));
+            }
+            return bits.join(' · ');
+          }
+        }
+      }
+      function auditDetailCell(action, detail) {
+        const friendly = auditFriendlyDetail(action, detail);
+        const raw = escapeHtml(compactDetail(detail));
+        const head = friendly || '<span style="color:var(--faint);">—</span>';
+        if (!raw) return head;
+        return head +
+          '<details style="margin-top:2px;"><summary style="cursor:pointer;font-size:10.5px;color:var(--faint);">ver técnico</summary>' +
+          '<pre style="white-space:pre-wrap;word-break:break-word;font-size:10.5px;max-height:160px;overflow:auto;margin:4px 0 0;">' + raw + '</pre></details>';
+      }
       const auditState = { action: '', actor: '', result: '', since: '', until: '', q: '', limit: 100, offset: 0, total: 0 };
       function auditQueryParams(includePaging) {
         const p = new URLSearchParams();
@@ -3056,7 +3296,7 @@
                 <td data-label="Usuário" style="font-family:var(--font-mono);">${escapeHtml(auditActor(a.actor))}</td>
                 <td data-label="Alvo">${escapeHtml(String(a.target ?? ''))}</td>
                 <td data-label="Resultado">${resultPill(String(a.result))}</td>
-                <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${escapeHtml(compactDetail(a.detail))}</td>
+                <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${auditDetailCell(a.action, a.detail)}</td>
               </tr>`)
               .join('') +
             '</tbody></table>';
