@@ -1662,7 +1662,7 @@
           </div>
           <div class="field">
             <label for="audit-f-q">Busca</label>
-            <input type="text" id="audit-f-q" placeholder="Alvo ou detalhe" autocomplete="off" spellcheck="false" />
+            <input type="text" id="audit-f-q" placeholder="Objeto ou detalhe" autocomplete="off" spellcheck="false" />
           </div>
         </div>
         <div class="audit-actions">
@@ -2985,6 +2985,35 @@
         const s = String(v ?? '').trim();
         return s || 'sistema';
       }
+      /* Nome de exibição do alvo (Auditoria): se o alvo é um serviceName
+         conhecido no cache, mostra o nome amigável (técnico no tooltip);
+         senão (cache vazio ou alvo não-serviço: caminho, banco, usuário),
+         mostra o texto cru. Retorna HTML já escapado. */
+      function auditTargetDisplay(target) {
+        const raw = String(target ?? '');
+        if (!raw) return '';
+        try {
+          const env =
+            typeof envCache !== 'undefined' && Array.isArray(envCache)
+              ? envCache.find(function (e) {
+                  return e && e.serviceName === raw;
+                })
+              : null;
+          if (env) {
+            const pretty = serviceDisplay(env);
+            if (pretty && pretty !== raw) {
+              return (
+                '<span title="' +
+                escapeHtml(raw) +
+                '">' +
+                escapeHtml(pretty) +
+                '</span>'
+              );
+            }
+          }
+        } catch {}
+        return escapeHtml(raw);
+      }
       /* Resumo amigável da coluna Detalhe (Auditoria): traduz o JSON técnico
          para linguagem de operador. Retorna HTML já escapado; '' = sem resumo
          (a célula mostra '—', sempre com o "ver técnico" ao lado). */
@@ -3286,13 +3315,13 @@
             return;
           }
           el.innerHTML =
-            '<table class="sched"><thead><tr><th>Hora</th><th>Ação</th><th>Usuário</th><th>Alvo</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>' +
+            '<table class="sched"><thead><tr><th>Hora</th><th>Ação</th><th>Usuário</th><th>Objeto</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>' +
             rows
               .map((a) => `<tr>
                 <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
                 <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(auditLabel(String(a.action)))}</td>
                 <td data-label="Usuário" style="font-family:var(--font-mono);">${escapeHtml(auditActor(a.actor))}</td>
-                <td data-label="Alvo">${escapeHtml(String(a.target ?? ''))}</td>
+                <td data-label="Objeto">${auditTargetDisplay(a.target)}</td>
                 <td data-label="Resultado">${resultPill(String(a.result))}</td>
                 <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${auditDetailCell(a.action, a.detail)}</td>
               </tr>`)
