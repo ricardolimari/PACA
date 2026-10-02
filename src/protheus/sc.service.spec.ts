@@ -123,6 +123,32 @@ describe('ScService actions', () => {
     expect(result.state).toBe('RUNNING');
   });
 
+  it('start: 1056 marca already=true (nada mudou)', async () => {
+    const service = makeSc();
+    rejectWith(1056);
+    resolveWith('STATE              : 4  RUNNING');
+
+    const promise = service.start('appserver');
+    await jest.runAllTimersAsync();
+    const result = await promise;
+
+    expect(result).toEqual({ found: true, state: 'RUNNING', already: true });
+  });
+
+  it('start: sem 1056 não marca already', async () => {
+    const service = makeSc();
+    resolveWith(
+      'SERVICE_NAME: appserver\n        STATE              : 2  START_PENDING',
+    );
+    resolveWith('STATE              : 4  RUNNING');
+
+    const promise = service.start('appserver');
+    await jest.runAllTimersAsync();
+    const result = await promise;
+
+    expect(result).toEqual({ found: true, state: 'RUNNING' });
+  });
+
   it('stop: código 1062 (já parado) é tratado como sucesso', async () => {
     const service = makeSc();
     rejectWith(1062);
@@ -133,6 +159,18 @@ describe('ScService actions', () => {
     const result = await promise;
 
     expect(result.state).toBe('STOPPED');
+  });
+
+  it('stop: 1062 marca already=true (nada mudou)', async () => {
+    const service = makeSc();
+    rejectWith(1062);
+    resolveWith('STATE              : 1  STOPPED');
+
+    const promise = service.stop('appserver');
+    await jest.runAllTimersAsync();
+    const result = await promise;
+
+    expect(result).toEqual({ found: true, state: 'STOPPED', already: true });
   });
 
   it('start: erro inesperado é propagado', async () => {

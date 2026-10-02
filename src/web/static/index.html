@@ -3102,7 +3102,7 @@
             if (d.reason) return s + 'falhou: ' + E(String(d.reason));
             if (d.error) return s + 'falhou: ' + E(String(d.error));
             if (d.stamp) return s + 'versão ' + E(String(d.stamp));
-            if (d.state) return s + E(stateLabel(String(d.state)));
+            if (d.state) return s + E(stateLabel(String(d.state))) + (d.already ? ' (já estava)' : '');
             return s + 'concluído';
           }
           case 'Configuração RPO': {
@@ -4677,15 +4677,16 @@
         // esperado (stop→STOPPED, start/restart→RUNNING). Vale para registros
         // novos e antigos — o resumo é calculado na exibição, sem migração.
         const svcVerbs = {
-          start: { inf: 'iniciar', past: 'Iniciado', expect: 'RUNNING' },
-          stop: { inf: 'parar', past: 'Parado', expect: 'STOPPED' },
-          restart: { inf: 'reiniciar', past: 'Reiniciado', expect: 'RUNNING' },
+          start: { inf: 'iniciar', past: 'Iniciado', expect: 'RUNNING', already: 'Já estava iniciado' },
+          stop: { inf: 'parar', past: 'Parado', expect: 'STOPPED', already: 'Já estava parado' },
+          restart: { inf: 'reiniciar', past: 'Reiniciado', expect: 'RUNNING', already: 'Já estava em execução' },
         };
         if (svcVerbs[a]) {
           const v = svcVerbs[a];
           const f = fail();
           if (f) return 'Falha ao ' + v.inf + ': ' + E(String(d.error != null && d.error !== '' ? d.error : d.reason));
           if (d.found === false) return 'Falha ao ' + v.inf + ': serviço não encontrado';
+          if (d.already) return v.already;
           if (d.state) {
             if (String(d.state) === v.expect) return v.past + ' com sucesso';
             let lbl = String(d.state);

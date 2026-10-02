@@ -19,6 +19,12 @@ const STATE_MAP: Record<string, ServiceStateEnum> = {
 export interface ScQueryResult {
   found: boolean;
   state: ServiceStateEnum;
+  /**
+   * true quando o sc.exe devolveu 1056 (start com serviço já em execução)
+   * ou 1062 (stop com serviço já parado): nada mudou, sucesso por no-op.
+   * Omitido nos demais casos (compat com asserts exatos dos specs).
+   */
+  already?: boolean;
 }
 
 @Injectable()
@@ -162,6 +168,7 @@ export class ScService {
   }
 
   async start(serviceName: string, timeoutMs = 45_000): Promise<ScQueryResult> {
+    let already = false;
     try {
       await execFileAsync(pacaConfig.scExecutable, ['start', serviceName]);
     } catch (error) {
@@ -170,11 +177,15 @@ export class ScService {
         throw error;
       }
       // 1056 = serviço já estava em execução: segue para aguardar RUNNING
+      already = true;
     }
-    return this.waitForState(serviceName, 'RUNNING', timeoutMs);
+    const started = await this.waitForState(serviceName, 'RUNNING', timeoutMs);
+    // already só vale com found: sem o serviço, 1056 inicial não significa nada
+    return already && started.found ? { ...started, already: true } : started;
   }
 
   async stop(serviceName: string, timeoutMs = 45_000): Promise<ScQueryResult> {
+    let already = false;
     try {
       await execFileAsync(pacaConfig.scExecutable, ['stop', serviceName]);
     } catch (error) {
@@ -183,8 +194,11 @@ export class ScService {
         throw error;
       }
       // 1062 = serviço já estava parado: segue para aguardar STOPPED
+      already = true;
     }
-    return this.waitForState(serviceName, 'STOPPED', timeoutMs);
+    const stopped = await this.waitForState(serviceName, 'STOPPED', timeoutMs);
+    // already só vale com found: sem o serviço, 1062 inicial não significa nada
+    return already && stopped.found ? { ...stopped, already: true } : stopped;
   }
 
   async restart(

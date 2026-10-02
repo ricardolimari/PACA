@@ -316,7 +316,11 @@ export class ResidentService implements OnApplicationShutdown {
                   : await this.sc.restart(serviceName);
             outcome = {
               ok: result.found && result.state !== 'UNKNOWN',
-              detail: { state: result.state, found: result.found },
+              detail: {
+                state: result.state,
+                found: result.found,
+                ...(result.already ? { already: true } : {}),
+              },
             };
           }
 
