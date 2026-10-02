@@ -145,6 +145,15 @@ export class DatabaseService implements OnModuleDestroy {
     if (!userCols.some((c) => c.name === 'active')) {
       this.db.exec(`ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`);
     }
+    // Autoria do agendamento: quem criou (para a auditoria mostrar o usuário
+    // em vez de 'resident-service' na execução). Nullable: agendamentos
+    // antigos ficam NULL e seguem com o fallback.
+    const scheduleCols = this.db
+      .prepare(`PRAGMA table_info(schedules)`)
+      .all() as Array<{ name: string }>;
+    if (!scheduleCols.some((c) => c.name === 'created_by')) {
+      this.db.exec(`ALTER TABLE schedules ADD COLUMN created_by TEXT`);
+    }
     // Backfill idempotente dos rótulos amigáveis da auditoria (histórico
     // com códigos técnicos → mesmos textos PT-BR das gravações novas).
     backfillAuditActionLabels(this.db);

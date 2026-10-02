@@ -126,6 +126,13 @@ export class ResidentService implements OnApplicationShutdown {
         const id = Number(schedule.id);
         const serviceName = String(schedule.environment_id);
         const action = String(schedule.action);
+        // Autoria: mostra quem CRIOU o agendamento (cai em
+        // 'resident-service' só nos antigos sem created_by).
+        const scheduleActor =
+          typeof schedule.created_by === 'string' &&
+          schedule.created_by.trim()
+            ? schedule.created_by.trim()
+            : 'resident-service';
 
         // Trava concorrente global: se qualquer deploy/rpo/dicionário em
         // andamento, adia agendamento
@@ -144,7 +151,7 @@ export class ResidentService implements OnApplicationShutdown {
             `agendamento #${id} (${action} em "${serviceName}") adiado: operação em andamento para "${busy.join(', ')}", reagendado para ${newTime}`,
           );
           this.audit.record({
-            actor: 'resident-service',
+            actor: scheduleActor,
             action: 'Execução de agendamento',
             target: serviceName,
             result: 'failure',
@@ -325,7 +332,7 @@ export class ResidentService implements OnApplicationShutdown {
             outcome.detail,
           );
           this.audit.record({
-            actor: 'resident-service',
+            actor: scheduleActor,
             action: 'Execução de agendamento',
             target: serviceName,
             result: outcome.ok ? 'success' : 'failure',
@@ -344,7 +351,7 @@ export class ResidentService implements OnApplicationShutdown {
             },
           );
           this.audit.record({
-            actor: 'resident-service',
+            actor: scheduleActor,
             action: 'Execução de agendamento',
             target: serviceName,
             result: 'failure',

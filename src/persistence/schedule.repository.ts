@@ -10,6 +10,8 @@ export interface Schedule {
   status: 'pending' | 'running' | 'done' | 'failed';
   payload?: unknown;
   createdAt: string;
+  /** Usuário que criou (para a auditoria da execução). Ausente nos antigos. */
+  createdBy?: string;
 }
 
 @Injectable()
@@ -19,8 +21,8 @@ export class ScheduleRepository {
   create(schedule: Omit<Schedule, 'id' | 'createdAt' | 'status'>): number {
     const result = this.db.instance
       .prepare(
-        `INSERT INTO schedules (name, environment_id, action, scheduled_for, status, payload, created_at)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
+        `INSERT INTO schedules (name, environment_id, action, scheduled_for, status, payload, created_at, created_by)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
       )
       .run(
         schedule.name,
@@ -31,6 +33,7 @@ export class ScheduleRepository {
           ? JSON.stringify(schedule.payload)
           : null,
         new Date().toISOString(),
+        schedule.createdBy ?? null,
       );
     return Number(result.lastInsertRowid);
   }

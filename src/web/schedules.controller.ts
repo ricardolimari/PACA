@@ -7,8 +7,13 @@ import {
   Param,
   Post,
   BadRequestException,
+  Req,
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
+import {
+  actorFromRequest,
+  type RequestWithUser,
+} from '../auth/current-user';
 
 const ALLOWED_ACTIONS = [
   'start',
@@ -50,6 +55,7 @@ export class SchedulesController {
         jobService?: string;
       };
     },
+    @Req() req?: RequestWithUser,
   ) {
     const environmentId = body.environmentId?.trim();
     const action = body.action?.trim();
@@ -111,6 +117,7 @@ export class SchedulesController {
       environmentId,
       action,
       scheduledFor: new Date(scheduledFor).toISOString(),
+      createdBy: actorFromRequest(req ?? {}),
       payload:
         action === 'patch' ||
         action === 'rpoDeploy' ||
