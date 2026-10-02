@@ -856,13 +856,13 @@
         color: var(--faint); background: var(--panel-2);
         border-right: 1px solid var(--border);
         overflow: hidden; white-space: pre; user-select: none;
-        min-height: 320px; max-height: 480px;
+        height: calc(100vh - 260px); min-height: 320px; max-height: none;
       }
       #ini-text {
         margin: 0; padding: 10px 12px; border: none; border-radius: 0;
         font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
         background: transparent; color: var(--text);
-        min-height: 320px; max-height: 480px; resize: vertical; width: 100%;
+        height: calc(100vh - 260px); min-height: 320px; max-height: none; resize: vertical; width: 100%;
         white-space: pre; overflow: auto; tab-size: 4;
       }
       #ini-text:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent-dim); }
