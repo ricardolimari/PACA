@@ -2458,18 +2458,10 @@
           }
         }
       }
-      // Initialize page based on current hash
-      goTo(location.hash ? location.hash.slice(1) : '');
-      window.addEventListener('hashchange', () => {
-        const h = location.hash ? location.hash.slice(1) : '';
-        if (h && VALID_PAGES.has(h)) goTo(h);
-        // hash vazio (barra limpa) ou inválido → Página Inicial; replaceState não dispara hashchange (sem loop)
-        else if (location.hash !== '#exec') goTo('exec');
-      });
-      // Garante que ao carregar a URL base (sem hash) o PACA já abre a Página Inicial
-      if (!location.hash) {
-        try { history.replaceState(null, '', '#exec'); } catch { location.hash = '#exec'; }
-      }
+      /* Navegação inicial pelo hash: executada no fim do script (ver bloco
+         "Init navegação" após todos os bindings), pois os ramos do goTo leem
+         lets declarados abaixo (ex.: rpoEnv) — chamar aqui Abortava o script
+         com TDZ no F5 de páginas como #rpo. */
 
       /* ---------- Severidade de estado ---------- */
       const STATE_LABEL = {
@@ -9859,6 +9851,25 @@
       if (_utilsMemPeriod) _utilsMemPeriod.addEventListener('change', function(){ void loadUtilsMemory(); });
 
       setTimeout(() => { if (AuthSession && !__authBooted) void bootPanel(); }, 5000);
+
+      /* ---------- Init navegação (ÚLTIMO bloco do script) ----------
+         Precisa rodar depois de TODAS as declarações: os ramos do goTo leem
+         lets/consts declarados ao longo do arquivo (rpoEnv, STATE_LABEL...).
+         Chamar goTo no meio do script quebrava o F5 com
+         "Cannot access ... before initialization" e abortava o resto
+         (tema, bindings finais). */
+      // Initialize page based on current hash
+      goTo(location.hash ? location.hash.slice(1) : '');
+      window.addEventListener('hashchange', () => {
+        const h = location.hash ? location.hash.slice(1) : '';
+        if (h && VALID_PAGES.has(h)) goTo(h);
+        // hash vazio (barra limpa) ou inválido → Página Inicial; replaceState não dispara hashchange (sem loop)
+        else if (location.hash !== '#exec') goTo('exec');
+      });
+      // Garante que ao carregar a URL base (sem hash) o PACA já abre a Página Inicial
+      if (!location.hash) {
+        try { history.replaceState(null, '', '#exec'); } catch { location.hash = '#exec'; }
+      }
 
 </script>
     </body>
