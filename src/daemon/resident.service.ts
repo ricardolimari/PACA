@@ -179,6 +179,7 @@ export class ResidentService implements OnApplicationShutdown {
               dictPaths?: string[];
               description?: string;
               restart?: boolean;
+              restartScope?: 'all' | 'separates';
             } = {};
             try {
               const raw =
@@ -190,6 +191,7 @@ export class ResidentService implements OnApplicationShutdown {
                 dictPaths?: string[];
                 description?: string;
                 restart?: boolean;
+                restartScope?: 'all' | 'separates';
               };
             } catch {
               /* payload inválido: aplica com vazio, o serviço reporta erro */
@@ -218,6 +220,7 @@ export class ResidentService implements OnApplicationShutdown {
                 restart: payload.restart !== false,
                 confirmCloneCompila: true,
                 dictPaths,
+                restartScope: payload.restartScope,
                 description:
                   typeof payload.description === 'string'
                     ? payload.description.slice(0, 500)

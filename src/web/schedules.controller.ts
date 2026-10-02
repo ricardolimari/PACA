@@ -44,6 +44,7 @@ export class SchedulesController {
         targetPath?: string;
         environmentId?: string;
         description?: string;
+        restartScope?: 'all' | 'separates';
         restart?: boolean;
         companies?: string[];
         jobService?: string;

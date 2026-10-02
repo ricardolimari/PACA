@@ -1014,10 +1014,14 @@
              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
              Réplica de Base
            </button>
-           <button class="nav-item" data-page="utils">
-             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-             Utilitários
-           </button>
+            <button class="nav-item" data-page="utils">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              Utilitários
+            </button>
+          <button class="nav-item" data-page="audit">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+            Auditoria
+          </button>
             <button class="nav-item" data-page="users" data-require="users.manage">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
               Usuários
@@ -2981,13 +2985,6 @@
         const s = String(v ?? '').trim();
         return s || 'sistema';
       }
-      function compactDetail(detail) {
-        if (detail == null) return '';
-        if (typeof detail === 'object') {
-          try { return JSON.stringify(detail); } catch { return String(detail); }
-        }
-        return String(detail);
-      }
       /* Resumo amigável da coluna Detalhe (Auditoria): traduz o JSON técnico
          para linguagem de operador. Retorna HTML já escapado; '' = sem resumo
          (a célula mostra '—', sempre com o "ver técnico" ao lado). */
@@ -3033,22 +3030,18 @@
         switch (a) {
           case 'Aplicação de patch': {
             if (d.reason) return fail() + (d.rolledBack ? ' (com rollback)' : '');
-            const parts = [];
-            if (d.stamp) parts.push('Versão ' + E(String(d.stamp)));
-            if (d.folder) parts.push(E(base(d.folder)));
-            const nf = num(d.newFolders);
-            if (nf != null) parts.push(qty(nf, 'pasta', 'pastas'));
-            if (typeof d.restart === 'boolean') {
-              parts.push(
-                !d.restart
-                  ? 'sem reinício'
-                  : d.restartRequested === false
-                    ? 'reinício forçado (RPOs separados)'
-                    : 'com reinício',
-              );
-            }
-            if (d.description) parts.push('“' + E(String(d.description)) + '”');
-            return parts.join(' · ');
+            // Formato: Versão {stamp} - {reinício} - "{descrição}".
+            // Critério do reinício é o PRINCIPAL (o dos usuários): scope
+            // 'separates' ou restart falso = principal a quente.
+            const phrase =
+              !d.restart || d.restartScope === 'separates'
+                ? 'sem reinício (a quente🔥)'
+                : d.restartRequested === false && d.restartScope == null
+                  ? 'reinício forçado (RPOs separados)'
+                  : 'com reinício';
+            let s = 'Versão ' + E(String(d.stamp || '—')) + ' - ' + phrase;
+            if (d.description) s += ' - “' + E(String(d.description)) + '”';
+            return s;
           }
           case 'Rollback de RPO': {
             if (d.reason) return fail();
@@ -3228,13 +3221,10 @@
         }
       }
       function auditDetailCell(action, detail) {
-        const friendly = auditFriendlyDetail(action, detail);
-        const raw = escapeHtml(compactDetail(detail));
-        const head = friendly || '<span style="color:var(--faint);">—</span>';
-        if (!raw) return head;
-        return head +
-          '<details style="margin-top:2px;"><summary style="cursor:pointer;font-size:10.5px;color:var(--faint);">ver técnico</summary>' +
-          '<pre style="white-space:pre-wrap;word-break:break-word;font-size:10.5px;max-height:160px;overflow:auto;margin:4px 0 0;">' + raw + '</pre></details>';
+        return (
+          auditFriendlyDetail(action, detail) ||
+          '<span style="color:var(--faint);">—</span>'
+        );
       }
       const auditState = { action: '', actor: '', result: '', since: '', until: '', q: '', limit: 100, offset: 0, total: 0 };
       function auditQueryParams(includePaging) {
@@ -6099,7 +6089,7 @@
       function confirmSeparateRpos(separate) {
         return confirmAction({
           title: 'RPOs separados detectados',
-          body: 'Os ambientes abaixo possuem RPO separados e os serviços terão que ser reiniciados para que sejam atualizados.\nDeseja continuar?',
+          body: 'Os ambientes abaixo possuem RPO separados e SÓ os serviços deles serão reiniciados para que sejam atualizados. O appserver principal segue a quente, sem reinício.\nDeseja continuar?',
           detailHtml: separateRpoListHtml(separate),
           variant: 'warn',
           okLabel: 'SIM',
@@ -6429,8 +6419,12 @@
           }
         }
         // Verificação obrigatória de RPOs separados (cenário 2), no último
-        // momento antes de executar: sem restart geral, o RPO separado não
-        // atualiza. SIM força o restart e prossegue; NÃO aborta sem tocar em nada.
+        // momento antes de executar: sem restart, o RPO separado não atualiza.
+        // SIM reinicia SÓ os separados (o principal segue a quente); NÃO aborta
+        // sem tocar em nada.
+        // restartScope: 'all' = caixinha marcada; 'separates' = forçado pelos
+        // separados (principal nunca reinicia); 'hot' = sem reinício.
+        let restartScope = restartRequested ? 'all' : 'hot';
         if (!restart) {
           const separate = await fetchSeparateRpos(rpoEnv);
           if (separate.length > 0) {
@@ -6440,6 +6434,7 @@
               return;
             }
             restart = true;
+            restartScope = 'separates';
           }
         }
         // Limpa painel de saída/resultado antes de iniciar novo deploy (Item 3)
@@ -6612,6 +6607,7 @@
                   description: rpoDescription,
                   restart,
                   restartRequested,
+                  restartScope,
                   confirmCloneCompila,
                   ...creds,
                 }),
@@ -7001,6 +6997,9 @@
         // momento antes de confirmar o agendamento: SIM agenda incluindo o
         // restart; NÃO aborta (limpa o upload temporário, sem tocar em nada).
         let scheduleRestart = isRestartChecked();
+        // Mesmo critério do deploy imediato: principal nunca reinicia sem a
+        // caixinha; SIM nos separados = só eles ('separates').
+        let scheduleRestartScope = scheduleRestart ? 'all' : 'hot';
         if (!scheduleRestart) {
           const fromDry = dry && Array.isArray(dry.separateRpos) ? dry.separateRpos : null;
           const separate = fromDry !== null ? fromDry : await fetchSeparateRpos(rpoEnv);
@@ -7023,6 +7022,7 @@
               return;
             }
             scheduleRestart = true;
+            scheduleRestartScope = 'separates';
           }
         }
         // Sem bloqueios: monta aviso não-bloqueante + disclaimer para confirmação final
@@ -7082,7 +7082,7 @@
               action: 'rpoDeploy',
               scheduledFor: when,
               payload: Object.assign(
-                { environmentId: rpoEnv, patchPaths, description: rpoSchedDescription },
+                { environmentId: rpoEnv, patchPaths, description: rpoSchedDescription, restartScope: scheduleRestartScope },
                 dictSel.length > 0 ? { dictPaths: dictSel } : null,
                 scheduleRestart ? { restart: true } : null,
               ),

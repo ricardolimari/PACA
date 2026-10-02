@@ -241,6 +241,7 @@ export class RpoController {
       description?: string;
       restart?: boolean;
       restartRequested?: boolean;
+      restartScope?: 'all' | 'separates';
       tdsUser?: string;
       tdsPsw?: string;
       saveCredentials?: boolean;
@@ -340,6 +341,7 @@ export class RpoController {
       {
         restart: body.restart,
         restartRequested: body.restartRequested,
+        restartScope: body.restartScope,
         tdsUser: body.tdsUser,
         tdsPsw: body.tdsPsw,
         saveCredentials: body.saveCredentials,
@@ -538,6 +540,7 @@ export class RpoController {
           patchPath: e.manifest.patchPath,
           description: e.manifest.description ?? '',
           restartRequested: e.manifest.restartRequested ?? null,
+          restartScope: e.manifest.restartScope ?? null,
           rpoFolder: e.manifest.rpoFolder,
           distinctPaths: e.manifest.distinctPaths?.length ?? 0,
           inis: e.manifest.inis.length,

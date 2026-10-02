@@ -133,6 +133,11 @@ export interface RpoManifest {
    */
   restartRequested?: boolean;
   /**
+   * Escopo efetivo do reinício deste deploy (`hot` = sem reinício).
+   * Ausente nos manifests antigos.
+   */
+  restartScope?: 'all' | 'separates' | 'hot';
+  /**
    * Descrição livre informada pelo operador ao aplicar (obrigatória na UI).
    * Opcional para compatibilidade: manifests antigos não têm o campo e o
    * histórico os exibe sem descrição.
@@ -180,6 +185,14 @@ export interface RpoDeployOptions {
    * fluxos antigos/agendados — nesses, o histórico usa o `restart` puro.
    */
   restartRequested?: boolean;
+  /**
+   * Escopo do reinício pós-promoção. `'all'` (padrão) reinicia principal +
+   * separados; `'separates'` reinicia SÓ os RPOs separados — o principal
+   * (serviço dos usuários) segue a quente e fica com `restartPending: true`.
+   * Enviado pela UI quando a caixinha de restart está desmarcada e o SIM dos
+   * separados é confirmado (imediato e agendado).
+   */
+  restartScope?: 'all' | 'separates';
 }
 
 export interface RpoDeployResult {
@@ -5135,7 +5148,20 @@ export class RpoDeployService {
 
       // Reinício opcional: manual pode aplicar sem reiniciar (hot patch suportado pela TOTVS).
       // O restart SÓ acontece aqui — depois do patch validado, aplicado, inis reescritos e secundários sobrescritos com sucesso.
+      // Scope 'separates': o PRINCIPAL (serviço dos usuários) NUNCA reinicia sem
+      // a caixinha marcada — só os RPOs separados. O principal fica pendente
+      // (restartPending) para o "Reiniciar agora" posterior.
       const restart = options.restart !== false;
+      const scope: 'all' | 'separates' | 'hot' = !restart
+        ? 'hot'
+        : options.restartScope === 'separates'
+          ? 'separates'
+          : 'all';
+      const principalSvc = (
+        cfg.iniServices[
+          parseProdIniEntry(primaryEntryForFolders ?? '').ini
+        ] ?? ''
+      ).trim();
       if (restart) {
         const services = [...allServicesToRestart].filter(Boolean);
         // Se não há serviços mapeados (iniServices vazio), fallback para inis
@@ -5149,22 +5175,38 @@ export class RpoDeployService {
             dedup.push(iniState.serviceName);
           }
         }
-        await progress(
-          `Patch promovido. Reiniciando ${dedup.length || inis.length} appserver(s) de produção em paralelo...`,
-        );
-        // Serviços independentes: Promise.allSettled (falha de um não aborta os demais)
-        const { failed: restartFailed } = await this.restartServicesParallel(
-          dedup,
-          progress,
-        );
-        if (restartFailed.length) {
-          throw new Error(
-            `Falha ao reiniciar ${restartFailed.length} appserver(s) de produção: ${restartFailed
-              .map((f) => `"${f.service}" (${f.error})`)
-              .join('; ')}`,
+        const toRestart =
+          scope === 'separates'
+            ? dedup.filter((s) => s !== principalSvc)
+            : dedup;
+        if (!toRestart.length) {
+          await progress(
+            'Principal mantido a quente (sem reinício) — nenhum RPO separado mapeado para reiniciar.',
+          );
+        } else {
+          await progress(
+            scope === 'separates'
+              ? `Patch promovido. Reiniciando ${toRestart.length} RPO(s) separado(s) em paralelo (principal segue a quente)...`
+              : `Patch promovido. Reiniciando ${toRestart.length || inis.length} appserver(s) de produção em paralelo...`,
+          );
+          // Serviços independentes: Promise.allSettled (falha de um não aborta os demais)
+          const { failed: restartFailed } = await this.restartServicesParallel(
+            toRestart,
+            progress,
+          );
+          if (restartFailed.length) {
+            throw new Error(
+              `Falha ao reiniciar ${restartFailed.length} appserver(s) de produção: ${restartFailed
+                .map((f) => `"${f.service}" (${f.error})`)
+                .join('; ')}`,
+            );
+          }
+          await progress(
+            scope === 'separates'
+              ? 'RPOs separados reiniciados com o novo RPO (principal a quente).'
+              : 'Produção reiniciada com o novo RPO.',
           );
         }
-        await progress('Produção reiniciada com o novo RPO.');
       } else {
         await progress(
           'Patch promovido. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico ("Reiniciar agora").',
@@ -5204,7 +5246,8 @@ export class RpoDeployService {
         // Conexões ativas não são mais medidas nestes fluxos (netstat removido
         // por custo): null = "não medido", não 0.
         connectionsKilled: null,
-        restartPending: !restart,
+        restartPending: scope === 'separates' ? true : !restart,
+        restartScope: scope,
         primaryProdIni: primaryProdIni,
         secondaryOverwrites: secondaryOverwrites.length
           ? secondaryOverwrites
@@ -5234,6 +5277,7 @@ export class RpoDeployService {
           connectionsKilled: manifest.connectionsKilled,
           description: manifest.description ?? '',
           restartRequested: manifest.restartRequested ?? null,
+          restartScope: manifest.restartScope ?? null,
         },
       });
       await this.notify.notify(
