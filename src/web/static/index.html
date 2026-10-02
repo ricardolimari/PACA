@@ -1124,7 +1124,7 @@
         </div>
         <div class="sched-form">
           <input type="text" id="sched-name" placeholder="Nome (opcional)…" aria-label="Nome do agendamento" autocomplete="off" spellcheck="false" />
-          <select id="sched-env" disabled title="Escanee ambientes primeiro" aria-label="Ambiente do agendamento"></select>
+          <select id="sched-env" disabled title="Escanee serviços primeiro" aria-label="Serviço do agendamento"></select>
           <select id="sched-action" aria-label="Ação do agendamento">
             <option value="start">Iniciar</option>
             <option value="stop">Parar</option>
@@ -4669,15 +4669,26 @@
           return r ? 'Falhou: ' + E(String(r)) : '';
         };
         const a = String(action || '');
-        if (a === 'start' || a === 'stop' || a === 'restart') {
+        // Ações de serviço no passado: o veredito combina ação + estado
+        // esperado (stop→STOPPED, start/restart→RUNNING). Vale para registros
+        // novos e antigos — o resumo é calculado na exibição, sem migração.
+        const svcVerbs = {
+          start: { inf: 'iniciar', past: 'Iniciado', expect: 'RUNNING' },
+          stop: { inf: 'parar', past: 'Parado', expect: 'STOPPED' },
+          restart: { inf: 'reiniciar', past: 'Reiniciado', expect: 'RUNNING' },
+        };
+        if (svcVerbs[a]) {
+          const v = svcVerbs[a];
           const f = fail();
-          if (f) return f;
-          if (d.found === false) return 'Serviço não encontrado';
+          if (f) return 'Falha ao ' + v.inf + ': ' + E(String(d.error != null && d.error !== '' ? d.error : d.reason));
+          if (d.found === false) return 'Falha ao ' + v.inf + ': serviço não encontrado';
           if (d.state) {
-            try { return E(stateLabel(String(d.state))); }
-            catch { return E(String(d.state)); }
+            if (String(d.state) === v.expect) return v.past + ' com sucesso';
+            let lbl = String(d.state);
+            try { lbl = stateLabel(lbl); } catch {}
+            return 'Falha ao ' + v.inf + ' (estado atual: ' + E(lbl) + ')';
           }
-          return '';
+          return st === 'failed' ? 'Falha ao ' + v.inf : v.past + ' com sucesso';
         }
         if (a === 'patch') {
           const f = fail();
@@ -4713,14 +4724,14 @@
           }
           const byName = new Map(envCache.map((e) => [e.serviceName, serviceDisplay(e)]));
           body.innerHTML =
-            '<table class="sched"><thead><tr><th>#</th><th>Nome</th><th>Ambiente</th><th>Ação</th><th>Quando</th><th>Status</th><th>Resultado</th><th></th></tr></thead><tbody>' +
+            '<table class="sched"><thead><tr><th>#</th><th>Nome</th><th>Serviços</th><th>Ação</th><th>Quando</th><th>Status</th><th>Resultado</th><th></th></tr></thead><tbody>' +
             rows
               .map(
                 (r) => `
             <tr>
               <td data-label="#">${r.id}</td>
               <td data-label="Nome">${escapeHtml(String(r.name ?? ''))}</td>
-              <td data-label="Ambiente">${escapeHtml(byName.get(String(r.environment_id)) || String(r.environment_id))}</td>
+              <td data-label="Serviços">${escapeHtml(byName.get(String(r.environment_id)) || String(r.environment_id))}</td>
               <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
               <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
               <td data-label="Status">${statusPill(String(r.status))}</td>
