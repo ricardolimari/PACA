@@ -4641,6 +4641,66 @@
         }
       }
 
+      /* Resumo amigável do Resultado (Agendamentos): o banco guarda o detail
+         serializado; a célula traduz para linguagem de operador. Retorna HTML
+         já escapado. */
+      function schedFriendlyResult(action, status, result) {
+        const st = String(status || '');
+        let d = result;
+        if (typeof d === 'string') {
+          const t = d.trim();
+          if (!t || t === 'null') d = null;
+          else {
+            try { d = JSON.parse(t); }
+            catch { return escapeHtml(t); }
+          }
+        }
+        if (d == null) {
+          return st === 'pending'
+            ? 'aguardando execução'
+            : st === 'running'
+              ? 'executando…'
+              : '<span style="color:var(--faint);">—</span>';
+        }
+        if (typeof d !== 'object') return escapeHtml(String(d));
+        const E = escapeHtml;
+        const fail = function () {
+          const r = d.error != null && d.error !== '' ? d.error : d.reason;
+          return r ? 'Falhou: ' + E(String(r)) : '';
+        };
+        const a = String(action || '');
+        if (a === 'start' || a === 'stop' || a === 'restart') {
+          const f = fail();
+          if (f) return f;
+          if (d.found === false) return 'Serviço não encontrado';
+          if (d.state) {
+            try { return E(stateLabel(String(d.state))); }
+            catch { return E(String(d.state)); }
+          }
+          return '';
+        }
+        if (a === 'patch') {
+          const f = fail();
+          if (f) return f;
+          const fails = Array.isArray(d.failed) ? d.failed.length : 0;
+          const applied = Number(d.copied);
+          let s = Number.isFinite(applied) ? applied + ' aplicado(s)' : 'Patch aplicado';
+          if (fails) s += ' · ' + fails + ' falha(s)';
+          return s;
+        }
+        if (a === 'rpoDeploy') {
+          if (d.error || d.reason) return fail() + (d.rolledBack ? ' (com rollback)' : '');
+          if (d.stamp) return 'versão ' + E(String(d.stamp)) + (d.rolledBack ? ' (com rollback)' : '');
+          return '';
+        }
+        if (a === 'dictionaryRun') {
+          const f = fail();
+          if (f) return f;
+          return d.stamp ? 'dicionário ' + E(String(d.stamp)) : '';
+        }
+        const g = fail();
+        return g || '<span style="color:var(--faint);">—</span>';
+      }
       async function loadSchedules() {
         const body = $('sched-body');
         body.innerHTML = '<div class="empty">Carregando…</div>';
@@ -4664,7 +4724,7 @@
               <td data-label="Ação">${ACTION_LABEL[String(r.action)] || escapeHtml(String(r.action))}</td>
               <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
               <td data-label="Status">${statusPill(String(r.status))}</td>
-              <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${escapeHtml(String(r.result ?? ''))}</td>
+              <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${schedFriendlyResult(r.action, r.status, r.result)}</td>
               <td data-label=""><button class="small ghost" data-sched-del="${r.id}" data-require="operate">Excluir</button></td>
             </tr>`,
               )
