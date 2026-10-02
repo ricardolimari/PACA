@@ -3038,7 +3038,15 @@
             if (d.folder) parts.push(E(base(d.folder)));
             const nf = num(d.newFolders);
             if (nf != null) parts.push(qty(nf, 'pasta', 'pastas'));
-            if (typeof d.restart === 'boolean') parts.push(d.restart ? 'com reinício' : 'sem reinício');
+            if (typeof d.restart === 'boolean') {
+              parts.push(
+                !d.restart
+                  ? 'sem reinício'
+                  : d.restartRequested === false
+                    ? 'reinício forçado (RPOs separados)'
+                    : 'com reinício',
+              );
+            }
             if (d.description) parts.push('“' + E(String(d.description)) + '”');
             return parts.join(' · ');
           }
@@ -6318,6 +6326,10 @@
           }
         } catch {}
         let restart = $('rpo-restart') ? $('rpo-restart').checked : false;
+        // Valor pedido na caixinha ANTES do forçamento dos RPOs separados
+        // (abaixo): o backend grava para o histórico distinguir "com reinício"
+        // de "reinício forçado (RPOs separados)".
+        const restartRequested = restart;
         // Sincroniza flag reutilizada applyOldProgram com checkbox de ação (desmarcado por padrão) — persiste para Config refletir
         const applyOldActionEl = $('rpo-apply-old-action');
         if (applyOldActionEl && rpoConfig.applyOldProgram !== applyOldActionEl.checked) {
@@ -6599,6 +6611,7 @@
                   ...(dictSel.length > 0 ? { dictPaths: dictSel } : {}),
                   description: rpoDescription,
                   restart,
+                  restartRequested,
                   confirmCloneCompila,
                   ...creds,
                 }),

@@ -240,6 +240,7 @@ export class RpoController {
       dictPaths?: string[];
       description?: string;
       restart?: boolean;
+      restartRequested?: boolean;
       tdsUser?: string;
       tdsPsw?: string;
       saveCredentials?: boolean;
@@ -338,6 +339,7 @@ export class RpoController {
       actorFromRequest(req ?? {}),
       {
         restart: body.restart,
+        restartRequested: body.restartRequested,
         tdsUser: body.tdsUser,
         tdsPsw: body.tdsPsw,
         saveCredentials: body.saveCredentials,
@@ -535,6 +537,7 @@ export class RpoController {
           actor: e.manifest.actor,
           patchPath: e.manifest.patchPath,
           description: e.manifest.description ?? '',
+          restartRequested: e.manifest.restartRequested ?? null,
           rpoFolder: e.manifest.rpoFolder,
           distinctPaths: e.manifest.distinctPaths?.length ?? 0,
           inis: e.manifest.inis.length,

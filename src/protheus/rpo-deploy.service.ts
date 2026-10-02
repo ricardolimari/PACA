@@ -128,6 +128,11 @@ export interface RpoManifest {
   restartPending: boolean;
   restartedAt?: string;
   /**
+   * Espelho de `RpoDeployOptions.restartRequested` (ver acima). Opcional
+   * para compatibilidade com manifests antigos/agendados.
+   */
+  restartRequested?: boolean;
+  /**
    * Descrição livre informada pelo operador ao aplicar (obrigatória na UI).
    * Opcional para compatibilidade: manifests antigos não têm o campo e o
    * histórico os exibe sem descrição.
@@ -168,6 +173,13 @@ export interface RpoDeployOptions {
    * e exibida no histórico de deploys.
    */
   description?: string;
+  /**
+   * Valor da caixinha "Reiniciar todos os appservers" no deploy imediato.
+   * Quando `restart` é true mas `restartRequested` é false, o reinício foi
+   * forçado pela confirmação de RPOs separados (cenário 2). Ausente nos
+   * fluxos antigos/agendados — nesses, o histórico usa o `restart` puro.
+   */
+  restartRequested?: boolean;
 }
 
 export interface RpoDeployResult {
@@ -5202,6 +5214,7 @@ export class RpoDeployService {
           typeof options.description === 'string'
             ? options.description.slice(0, 500)
             : '',
+        restartRequested: options.restartRequested,
       };
       await this.saveManifest(manifest);
       this.audit.record({
@@ -5220,6 +5233,7 @@ export class RpoDeployService {
           buildKillUsers: manifest.buildKillUsers,
           connectionsKilled: manifest.connectionsKilled,
           description: manifest.description ?? '',
+          restartRequested: manifest.restartRequested ?? null,
         },
       });
       await this.notify.notify(
