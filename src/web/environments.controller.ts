@@ -248,43 +248,26 @@ export class EnvironmentsController {
     };
     this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
-      const result =
-        action === 'start'
-          ? await this.sc.start(serviceName)
-          : action === 'stop'
-            ? await this.sc.stop(serviceName)
-            : await this.sc.restart(serviceName);
-
-      // Sucesso SÓ quando o estado final é o desejado: start/restart exigem
-      // RUNNING, stop exige STOPPED. Qualquer outro estado final (ex.: start
-      // que termina STOPPED) é falha com motivo explícito — nunca ok.
-      const desired = action === 'stop' ? 'STOPPED' : 'RUNNING';
-      const timeoutLabel = action === 'restart' ? '90s' : '45s';
-      const ok = result.found && result.state === desired;
-      const reason = !result.found
-        ? `Serviço "${serviceName}" não encontrado.`
-        : result.state === desired
-          ? undefined
-          : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
+      const exec = await this.execServiceAction(serviceName, action);
       this.audit.record({
         actor,
         action: labels[action],
         target: serviceName,
-        result: ok ? 'success' : 'failure',
+        result: exec.ok ? 'success' : 'failure',
         detail: {
-          state: result.state,
-          found: result.found,
-          desired,
-          ...(reason ? { reason } : {}),
+          state: exec.state,
+          found: exec.found,
+          desired: exec.desired,
+          ...(exec.reason ? { reason: exec.reason } : {}),
         },
       });
       return {
-        ok,
+        ok: exec.ok,
         serviceName,
         action,
-        state: result.state,
-        found: result.found,
-        error: ok ? undefined : reason,
+        state: exec.state,
+        found: exec.found,
+        error: exec.ok ? undefined : exec.reason,
       };
     } catch (error) {
       const msg = `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`;
@@ -298,6 +281,118 @@ export class EnvironmentsController {
       });
       return { ok: false, serviceName, action, error: msg };
     }
+  }
+
+  /**
+   * Executa start/stop/restart num serviço SEM auditar (o chamador decide o
+   * registro). Mesma regra de sucesso do individual: estado final desejado.
+   */
+  private async execServiceAction(
+    serviceName: string,
+    action: 'start' | 'stop' | 'restart',
+  ): Promise<{
+    ok: boolean;
+    state: string;
+    found: boolean;
+    desired: string;
+    reason?: string;
+  }> {
+    const result =
+      action === 'start'
+        ? await this.sc.start(serviceName)
+        : action === 'stop'
+          ? await this.sc.stop(serviceName)
+          : await this.sc.restart(serviceName);
+
+    // Sucesso SÓ quando o estado final é o desejado: start/restart exigem
+    // RUNNING, stop exige STOPPED. Qualquer outro estado final (ex.: start
+    // que termina STOPPED) é falha com motivo explícito — nunca ok.
+    const desired = action === 'stop' ? 'STOPPED' : 'RUNNING';
+    const timeoutLabel = action === 'restart' ? '90s' : '45s';
+    const ok = result.found && result.state === desired;
+    const reason = !result.found
+      ? `Serviço "${serviceName}" não encontrado.`
+      : result.state === desired
+        ? undefined
+        : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
+    return { ok, state: result.state, found: result.found, desired, reason };
+  }
+
+  /**
+   * Ação em massa (botões "Parar tudo" etc.): executa em todos os serviços
+   * em paralelo e grava UM registro de auditoria com o agregado — em vez de
+   * uma linha por serviço.
+   */
+  @Post('bulk')
+  async bulkServiceAction(
+    @Body() body: { action?: string; serviceNames?: string[] },
+    @Req() req?: Request,
+  ) {
+    const action = body.action;
+    const names = Array.isArray(body.serviceNames)
+      ? [
+          ...new Set(
+            body.serviceNames
+              .map((s) => String(s ?? '').trim())
+              .filter(Boolean),
+          ),
+        ]
+      : [];
+    if (
+      (action !== 'start' && action !== 'stop' && action !== 'restart') ||
+      names.length === 0
+    ) {
+      throw new BadRequestException(
+        'Informe "action" (start|stop|restart) e "serviceNames" (lista não vazia).',
+      );
+    }
+    const labels = {
+      start: 'Inicialização de todos os serviços',
+      stop: 'Parada de todos os serviços',
+      restart: 'Reinício de todos os serviços',
+    };
+    const actor = actorFromRequest(req ?? {});
+    this.logger.log(
+      `Ação em massa "${action}" em ${names.length} serviço(s) solicitada por "${actor}".`,
+    );
+    const settled = await Promise.all(
+      names.map(async (serviceName) => {
+        try {
+          const exec = await this.execServiceAction(serviceName, action);
+          return {
+            service: serviceName,
+            ok: exec.ok,
+            state: exec.state,
+            found: exec.found,
+            reason: exec.reason,
+          };
+        } catch (error) {
+          return {
+            service: serviceName,
+            ok: false,
+            state: 'UNKNOWN',
+            found: false,
+            reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
+          };
+        }
+      }),
+    );
+    const failed = settled.filter((r) => !r.ok);
+    this.audit.record({
+      actor,
+      action: labels[action],
+      target: 'todos os serviços',
+      result: failed.length ? 'failure' : 'success',
+      detail: {
+        services: names,
+        ok: settled.length - failed.length,
+        failed: failed.map((f) => ({
+          service: f.service,
+          reason: f.reason ?? 'falha desconhecida',
+        })),
+      },
+    });
+    return { ok: failed.length === 0, action, results: settled };
   }
 
   @Post('scan')

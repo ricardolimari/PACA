@@ -1,6 +1,8 @@
 # Changelog
 
 ## [não lançado]
+- feat(services): ação em massa (Parar/Iniciar/Reiniciar tudo) grava UM registro de auditoria — novo `POST /api/services/bulk` (executa em paralelo, agrega por serviço, 1 linha `…de todos os serviços` com lista e falhas); frontend usa o endpoint único (confirmação e toast-resumo iguais); individual inalterado
+- fix(ui): `Parado → Parado` vira `Parado` no resumo da Auditoria (verbo igual ao estado mostra uma vez só; vale pros antigos)
 - feat(svc): `start`/`stop` agendado em serviço que já estava no estado alvo vira `Já estava iniciado`/`Já estava parado` — `sc.exe` 1056/1062 agora retornam `already:true` (omitido nos demais casos), repassado no `detail` do agendamento e da auditoria; registros antigos mantêm o texto atual
 - fix(ui): pills de Status/Resultado em PT-BR
 - feat(ui): Resultado dos Agendamentos em linguagem humana no passado por ação (`Parado/Iniciado/Reiniciado com sucesso`, `Falha ao parar/iniciar/reiniciar…` com estado atual; vale para registros novos e antigos, sem migração) e coluna `Ambiente` renomeada para `Serviços` — novo `schedFriendlyResult()` traduz o JSON guardado (`Parado`/`Em execução`, `N aplicado(s)`, `versão …`, `dicionário …`, `Falhou: motivo`; pendente/executando por status)

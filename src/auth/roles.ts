@@ -45,6 +45,7 @@
   *
  * Mutação operacional (operator ou admin, permissão "operate"):
  * - POST /api/services/scan, POST /api/services/:serviço/start|stop|restart
+ * - POST /api/services/bulk (ação em massa: um registro de auditoria)
  * - POST /api/patch/apply, POST /api/patch/restore
  * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
  * - POST /api/compare/sources

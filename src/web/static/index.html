@@ -3063,7 +3063,13 @@
         };
         if (svcVerb[a]) {
           if (d.reason) return fail();
-          return svcVerb[a] + (d.state ? ' → ' + E(stateLabel(String(d.state))) : '');
+          const v = svcVerb[a];
+          let s = '';
+          if (d.state) {
+            try { s = stateLabel(String(d.state)); } catch { s = String(d.state); }
+          }
+          // Verbo igual ao estado ("Parado → Parado") vira um só ("Parado")
+          return !s || v === s ? v : v + ' → ' + E(s);
         }
         switch (a) {
           case 'Aplicação de patch': {
@@ -3234,6 +3240,39 @@
             return 'De ' + E(String(d.from || '—')) + ' para ' + E(String(d.to || '—'));
           case 'Criação de usuário':
             return d.role ? 'Perfil ' + E(String(d.role)) : '';
+          case 'Parada de todos os serviços':
+          case 'Inicialização de todos os serviços':
+          case 'Reinício de todos os serviços': {
+            const past =
+              a === 'Parada de todos os serviços'
+                ? 'Parados'
+                : a === 'Inicialização de todos os serviços'
+                  ? 'Iniciados'
+                  : 'Reiniciados';
+            const total = Array.isArray(d.services) ? d.services.length : null;
+            const okN = num(d.ok);
+            const fails = Array.isArray(d.failed) ? d.failed : [];
+            let s =
+              okN != null && total != null
+                ? past + ' ' + okN + ' de ' + total
+                : past + ' em massa';
+            if (fails.length) {
+              s +=
+                ' · ' +
+                fails
+                  .slice(0, 2)
+                  .map(function (f) {
+                    return (
+                      E(String((f && f.service) || '?')) +
+                      ': ' +
+                      E(short((f && f.reason) || 'falha desconhecida', 60))
+                    );
+                  })
+                  .join('; ') +
+                (fails.length > 2 ? ' (+' + (fails.length - 2) + ')' : '');
+            }
+            return s;
+          }
           default: {
             // Fallback genérico: só as chaves interessantes, nunca o dump.
             const prio = ['reason', 'error', 'state', 'stamp', 'file', 'folder', 'path', 'count', 'removed', 'started', 'stopped', 'failed'];
@@ -3943,36 +3982,50 @@
         }
         document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
         const total = list.length;
-        let done = 0;
-        showProgress(`${label} ${total} serviço(s) em paralelo (0/${total})...`, 0);
-        // Serviços independentes: dispara todos de uma vez e agrega no final
-        // (Promise.allSettled — falha de um não aborta os demais). Cada falha
-        // carrega serviço + motivo; o resumo final vai em estado de ERRO
-        // (toast de erro, ação explícita do usuário) — nunca "concluído".
-        const outcomes = await Promise.allSettled(
-          list.map(async (env) => {
+        showProgress(`${label} ${total} serviço(s) em paralelo...`);
+        // Um único POST agregado: o backend executa em paralelo e grava UM
+        // registro de auditoria (em vez de um por serviço). O resumo final
+        // vai em estado de ERRO (toast de erro, ação explícita do usuário).
+        let outcomes;
+        try {
+          const res = await fetch('/api/services/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, serviceNames: list.map((e) => e.serviceName) }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          const bySvc = new Map(
+            (Array.isArray(data.results) ? data.results : []).map((r) => [r && r.service, r]),
+          );
+          outcomes = list.map((env) => {
             const svc = encodeURIComponent(env.serviceName);
             const name = serviceDisplay(env);
-            try {
-              const res = await fetch(`/api/services/${svc}/${action}`, {
-                method: 'POST',
-              });
-              const data = await res.json();
-              if (data.ok) {
-                env.state = data.state;
+            const r = bySvc.get(env.serviceName);
+            if (r && r.ok) {
+              if (r.state) {
+                env.state = r.state;
                 const pill = $('#state-' + svc);
-                if (pill) pill.innerHTML = pillFor(data.state);
-                return { ok: true, name };
+                if (pill) pill.innerHTML = pillFor(r.state);
               }
-              return { ok: false, name, reason: (data && data.error) || 'falha desconhecida' };
-            } catch (e) {
-              return { ok: false, name, reason: e.message };
-            } finally {
-              done++;
-              showProgress(`${label} em paralelo (${done}/${total})...`, (done / total) * 100);
+              return { status: 'fulfilled', value: { ok: true, name } };
             }
-          }),
-        );
+            return {
+              status: 'fulfilled',
+              value: {
+                ok: false,
+                name,
+                reason: (r && (r.reason || (r.state ? 'estado final: ' + r.state : ''))) || 'falha desconhecida',
+              },
+            };
+          });
+        } catch (e) {
+          const msg = (e && e.message) || String(e);
+          outcomes = list.map((env) => ({
+            status: 'fulfilled',
+            value: { ok: false, name: serviceDisplay(env), reason: msg },
+          }));
+        }
         const failedDetails = [];
         for (const o of outcomes) {
           if (o.status === 'rejected') {

@@ -68,3 +68,57 @@ describe('EnvironmentsController.runServiceAction', () => {
     expect(String(res.error)).toContain('RUNNING');
   });
 });
+
+describe('EnvironmentsController.bulkServiceAction', () => {
+  it('stop em massa: um único registro de auditoria com o agregado', async () => {
+    const { ctl, audit } = makeController({
+      stop: () => Promise.resolve({ found: true, state: 'STOPPED' as const }),
+    });
+    const res = await ctl.bulkServiceAction(
+      { action: 'stop', serviceNames: ['A', 'B'] },
+      undefined,
+    );
+    expect(res.ok).toBe(true);
+    expect(res.results).toHaveLength(2);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Parada de todos os serviços',
+        target: 'todos os serviços',
+        result: 'success',
+      }),
+    );
+  });
+
+  it('bulk com uma falha: ok:false e detalhe com failed', async () => {
+    const { ctl, audit } = makeController({
+      stop: (name: string) =>
+        name === 'A'
+          ? Promise.resolve({ found: true, state: 'STOPPED' as const })
+          : Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    });
+    const res = await ctl.bulkServiceAction(
+      { action: 'stop', serviceNames: ['A', 'B'] },
+      undefined,
+    );
+    expect(res.ok).toBe(false);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: 'failure',
+        detail: expect.objectContaining({ services: ['A', 'B'] }),
+      }),
+    );
+  });
+
+  it('bulk rejeita ação inválida e lista vazia sem auditar', async () => {
+    const { ctl, audit } = makeController({});
+    await expect(
+      ctl.bulkServiceAction({ action: 'x', serviceNames: ['A'] }, undefined),
+    ).rejects.toThrow();
+    await expect(
+      ctl.bulkServiceAction({ action: 'stop', serviceNames: [] }, undefined),
+    ).rejects.toThrow();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+});
