@@ -177,6 +177,7 @@ export class ResidentService implements OnApplicationShutdown {
               patchPath?: string;
               patchPaths?: string[];
               dictPaths?: string[];
+              description?: string;
               restart?: boolean;
             } = {};
             try {
@@ -187,6 +188,7 @@ export class ResidentService implements OnApplicationShutdown {
                 patchPath?: string;
                 patchPaths?: string[];
                 dictPaths?: string[];
+                description?: string;
                 restart?: boolean;
               };
             } catch {
@@ -216,6 +218,10 @@ export class ResidentService implements OnApplicationShutdown {
                 restart: payload.restart !== false,
                 confirmCloneCompila: true,
                 dictPaths,
+                description:
+                  typeof payload.description === 'string'
+                    ? payload.description.slice(0, 500)
+                    : '',
               },
             );
             outcome = {

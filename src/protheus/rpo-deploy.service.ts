@@ -127,6 +127,12 @@ export interface RpoManifest {
   connectionsKilled: number | null;
   restartPending: boolean;
   restartedAt?: string;
+  /**
+   * Descrição livre informada pelo operador ao aplicar (obrigatória na UI).
+   * Opcional para compatibilidade: manifests antigos não têm o campo e o
+   * histórico os exibe sem descrição.
+   */
+  description?: string;
   /** Principal no momento do deploy (para rollback diferenciar cenários). */
   primaryProdIni?: string;
   /** Secundários com SourcePath diferente do principal que foram sobrescritos diretamente (sem pasta versionada). */
@@ -157,6 +163,11 @@ export interface RpoDeployOptions {
    * na cópia NÃO aborta o deploy do patch (fica no dictCopyError do result).
    */
   dictPaths?: string[];
+  /**
+   * Descrição livre do deploy (obrigatória via UI/API). Gravada no manifest
+   * e exibida no histórico de deploys.
+   */
+  description?: string;
 }
 
 export interface RpoDeployResult {
@@ -5187,6 +5198,10 @@ export class RpoDeployService {
           ? secondaryOverwrites
           : undefined,
         appliedSources,
+        description:
+          typeof options.description === 'string'
+            ? options.description.slice(0, 500)
+            : '',
       };
       await this.saveManifest(manifest);
       this.audit.record({
@@ -5204,6 +5219,7 @@ export class RpoDeployService {
           restartPending: !restart,
           buildKillUsers: manifest.buildKillUsers,
           connectionsKilled: manifest.connectionsKilled,
+          description: manifest.description ?? '',
         },
       });
       await this.notify.notify(

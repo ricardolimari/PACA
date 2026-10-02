@@ -1194,12 +1194,19 @@
                 <span id="rpo-upload-review-status" class="upload-review-status"></span>
               </div>
               <div id="rpo-file-list" class="upload-review-list"></div>
-              <label class="upload-review-selectall" style="display:flex;align-items:center;gap:6px;margin-top:6px;">
+              <label id="rpo-select-all-wrap" class="upload-review-selectall" style="display:flex;align-items:center;gap:6px;margin-top:6px;">
                 <input type="checkbox" id="rpo-select-all" style="width:auto;" />
                 <span id="rpo-select-all-label">Selecionar todos</span>
               </label>
               <div id="rpo-upload-review-error" style="display:none;color:var(--critical);margin-top:8px;font-size:12px;"></div>
             </div>
+            <div class="form-row" style="margin-top:8px;">
+              <label class="path-label" for="rpo-desc">Descrição do deploy</label>
+              <div class="path-group" style="flex:1;">
+                <input type="text" id="rpo-desc" maxlength="500" placeholder="Ex.: correção do cálculo de ICMS no FAT001.prw" aria-label="Descrição do deploy (obrigatória, aparece no histórico)" autocomplete="off" spellcheck="true" style="width:100%;" />
+              </div>
+            </div>
+            <p class="field-hint">Obrigatória — identifica o que foi aplicado no histórico de deploys.</p>
             <div class="form-row">
               <button id="rpo-deploy" data-require="operate">Aplicar Agora</button>
               <button id="rpo-schedule" class="ghost" data-require="operate">Agendar Aplicação</button>
@@ -4926,8 +4933,13 @@
           list: $('rpo-file-list'),
           selectAll: $('rpo-select-all'),
           selectAllLabel: $('rpo-select-all-label'),
+          selectAllWrap: $('rpo-select-all-wrap'),
           error: $('rpo-upload-review-error'),
         };
+      }
+      function getRpoDescription() {
+        const el = $('rpo-desc');
+        return el ? el.value.trim() : '';
       }
       function formatUploadSize(bytes) {
         const n = Number(bytes);
@@ -5077,6 +5089,8 @@
         if (els.selectAllLabel) {
           els.selectAllLabel.textContent = 'Selecionar todos (' + rpoSelectedPaths.length + '/' + rpoUploadedPaths.length + ')';
         }
+        // "Selecionar todos" só faz sentido com 2+ arquivos — com 1, esconde.
+        if (els.selectAllWrap) els.selectAllWrap.style.display = rpoUploadedPaths.length > 1 ? '' : 'none';
       }
       function clearUploadReviewState() {
         rpoUploadedPaths = [];
@@ -5084,6 +5098,8 @@
         rpoSelectedPaths = [];
         rpoUploadedDictFiles = [];
         rpoSelectedDictPaths = [];
+        const descEl = $('rpo-desc');
+        if (descEl) descEl.value = '';
         const els = rpoUploadReviewEls();
         if (els.section) els.section.classList.add('hidden');
         showUploadReviewError('');
@@ -6042,6 +6058,13 @@
           showDeployErrorBanner(m);
           return;
         }
+        const rpoDescription = getRpoDescription();
+        if (!rpoDescription) {
+          const m = 'Informe a descrição do deploy (obrigatória — aparece no histórico).';
+          setStatus(m, 'error');
+          showDeployErrorBanner(m);
+          return;
+        }
         // Trava concorrente: verifica antes de começar
         try {
           const busyCheck = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
@@ -6334,6 +6357,7 @@
                   environmentId: rpoEnv,
                   patchPaths,
                   ...(dictSel.length > 0 ? { dictPaths: dictSel } : {}),
+                  description: rpoDescription,
                   restart,
                   confirmCloneCompila,
                   ...creds,
@@ -6676,6 +6700,11 @@
           setStatus('Selecione pelo menos um arquivo para aplicar.', 'error');
           return;
         }
+        const rpoSchedDescription = getRpoDescription();
+        if (!rpoSchedDescription) {
+          setStatus('Informe a descrição do deploy (obrigatória — aparece no histórico).', 'error');
+          return;
+        }
         setStatus('Arquivos prontos (' + patchPaths.length + '). Validando pré-condições (dry-run)...', '', { silent: true });
         // Validação prévia (dry-run): checagem + patchValidate real contra o compila
         // (hideProgress nos retornos abaixo remove a mensagem ao concluir/falhar)
@@ -6800,7 +6829,7 @@
               action: 'rpoDeploy',
               scheduledFor: when,
               payload: Object.assign(
-                { environmentId: rpoEnv, patchPaths },
+                { environmentId: rpoEnv, patchPaths, description: rpoSchedDescription },
                 dictSel.length > 0 ? { dictPaths: dictSel } : null,
                 scheduleRestart ? { restart: true } : null,
               ),
@@ -6849,16 +6878,18 @@
           }
           el.className = '';
           el.innerHTML =
-            '<table class="sched"><thead><tr><th>Versão</th><th>Quando</th><th>PATCH / FONTE</th><th>RPO</th><th></th></tr></thead><tbody>' +
+            '<table class="sched"><thead><tr><th>Versão</th><th>Quando</th><th>PATCH / FONTE</th><th>Descrição</th><th>RPO</th><th></th></tr></thead><tbody>' +
             rows
               .map((r) => {
                 const isActive = !!r.isActive;
                 const rowCls = isActive ? ' class="row-active"' : '';
                 const activePill = isActive ? ' <span class="pill ok">Ativa agora</span>' : '';
+                const desc = r.description ? escapeHtml(r.description) : '—';
                 return `<tr${rowCls}>
                   <td>${escapeHtml(r.stamp)}${activePill}</td>
                   <td>${escapeHtml(new Date(r.createdAt).toLocaleString('pt-BR'))}</td>
                   <td style="color:var(--muted);font-size:11px;" title="${escapeHtml(r.patchPath)}">${escapeHtml((r.patchPath || '').split(',').map(s => s.trim().split(/[\\/]/).pop()).filter(Boolean).join(', ') || r.patchPath)}</td>
+                  <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${desc}">${desc}</td>
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
                   <td>${r.isActive ? '' : `<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="operate">Rollback</button>`}</td>
                 </tr>`;

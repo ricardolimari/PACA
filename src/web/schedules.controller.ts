@@ -43,6 +43,7 @@ export class SchedulesController {
         patchPaths?: string[];
         targetPath?: string;
         environmentId?: string;
+        description?: string;
         restart?: boolean;
         companies?: string[];
         jobService?: string;
@@ -86,6 +87,15 @@ export class SchedulesController {
     ) {
       throw new BadRequestException(
         'Para a ação "rpoDeploy" informe payload.environmentId e payload.patchPath.',
+      );
+    }
+    if (
+      action === 'rpoDeploy' &&
+      (typeof body.payload?.description !== 'string' ||
+        !body.payload.description.trim())
+    ) {
+      throw new BadRequestException(
+        'Para a ação "rpoDeploy" informe payload.description (obrigatória — aparece no histórico).',
       );
     }
 

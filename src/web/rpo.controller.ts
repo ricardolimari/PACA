@@ -238,6 +238,7 @@ export class RpoController {
       patchPath?: string;
       patchPaths?: string[];
       dictPaths?: string[];
+      description?: string;
       restart?: boolean;
       tdsUser?: string;
       tdsPsw?: string;
@@ -268,6 +269,13 @@ export class RpoController {
     if (patchPaths.length === 0) {
       throw new BadRequestException(
         'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
+      );
+    }
+    const description =
+      typeof body.description === 'string' ? body.description.trim() : '';
+    if (!description) {
+      throw new BadRequestException(
+        'Informe a "description" do deploy (obrigatória — aparece no histórico).',
       );
     }
     if (patchPaths.length === 0) {
@@ -335,6 +343,7 @@ export class RpoController {
         saveCredentials: body.saveCredentials,
         confirmCloneCompila: body.confirmCloneCompila,
         dictPaths,
+        description: description.slice(0, 500),
       },
     );
     // Evita unhandledRejection quando o timeout vence antes do deploy terminar
@@ -525,6 +534,7 @@ export class RpoController {
           createdAt: e.manifest.createdAt,
           actor: e.manifest.actor,
           patchPath: e.manifest.patchPath,
+          description: e.manifest.description ?? '',
           rpoFolder: e.manifest.rpoFolder,
           distinctPaths: e.manifest.distinctPaths?.length ?? 0,
           inis: e.manifest.inis.length,
