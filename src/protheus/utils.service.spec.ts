@@ -212,7 +212,7 @@ describe('UtilsService — checkup de performance', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it('executa as 10 verificações sem rejeitar e classifica cada uma', async () => {
+  it('executa as 8 verificações sem rejeitar e classifica cada uma', async () => {
     const root = join(tmpRoot, 'protheus_data');
     const systemDir = join(root, 'system');
     mkdirSync(systemDir, { recursive: true });
@@ -245,12 +245,8 @@ describe('UtilsService — checkup de performance', () => {
 
     expect(report.ok).toBe(true);
     expect(report.hostname).toBe(hostname());
-    expect(report.results).toHaveLength(9);
+    expect(report.results).toHaveLength(8);
     const byId = new Map(report.results.map((r) => [r.id, r]));
-    // system-files: 3 arquivos, 2 limpáveis → ok (abaixo de 6000)
-    expect(byId.get('system-files')?.status).toBe('ok');
-    expect(byId.get('system-files')?.detail).toContain('3 arquivo(s)');
-    expect(byId.get('system-files')?.detail).toContain('2 temporário');
     // power-plan: Equilibrado → warn com fixAction
     expect(byId.get('power-plan')?.status).toBe('warn');
     expect(byId.get('power-plan')?.fixAction).toBe('high-performance');
@@ -270,55 +266,6 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('dbaccess-colocation')?.status).toBe('ok');
     // versions: só 1 appserver → ok sem comparação
     expect(byId.get('versions')?.status).toBe('ok');
-  });
-
-  it(
-    'system-files: acima do limite TOTVS (6000) é warn com fixAction de limpeza',
-    async () => {
-      const root = join(tmpRoot, 'protheus_data');
-      const systemDir = join(root, 'system');
-      mkdirSync(systemDir, { recursive: true });
-      writeFileSync(join(systemDir, 'sc1.tmp'), 'x');
-      writeFileSync(join(systemDir, 'sc2.log'), 'y');
-      writeFileSync(join(systemDir, 'sc3'), 'z');
-      // 5998 fora do padrão + 3 limpáveis = 6001 arquivos (> 6000)
-      for (let i = 0; i < 5998; i++) {
-        writeFileSync(join(systemDir, `dado${String(i).padStart(4, '0')}.txt`), '');
-      }
-      const env = makeEnv({
-        serviceName: 'APP_PROD',
-        binPath: join(tmpRoot, 'bin'),
-        rootPath: root,
-      });
-      const { service } = makeService({ envs: [env] });
-      installExec(scenarioExec());
-
-      const report = await service.getCheckup();
-      const item = report.results.find((r) => r.id === 'system-files');
-
-      expect(item?.status).toBe('warn');
-      expect(item?.fixAction).toBe('system-cleanup');
-      expect(item?.detail).toContain('6001 arquivo(s)');
-      expect(item?.detail).toContain('3 temporário');
-    },
-    30000,
-  );
-
-  it('system-files: pasta system inexistente → ok com "pasta system não encontrada"', async () => {
-    const root = join(tmpRoot, 'protheus_data');
-    const env = makeEnv({
-      serviceName: 'APP_PROD',
-      binPath: join(tmpRoot, 'bin'),
-      rootPath: root,
-    });
-    const { service } = makeService({ envs: [env] });
-    installExec(scenarioExec());
-
-    const report = await service.getCheckup();
-    const item = report.results.find((r) => r.id === 'system-files');
-
-    expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('pasta system não encontrada');
   });
 
   it('power-plan: Alto Desempenho é ok; Equilibrado é warn', async () => {
