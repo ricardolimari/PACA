@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix(ui): pills de Status/Resultado em PT-BR (`Pendente`/`Executando`/`Concluído`/`Falhou`, `Sucesso`/`Falha`) em Agendamentos e Auditoria
 - feat(ui): Resultado dos Agendamentos em linguagem humana no passado por ação (`Parado/Iniciado/Reiniciado com sucesso`, `Falha ao parar/iniciar/reiniciar…` com estado atual; vale para registros novos e antigos, sem migração) e coluna `Ambiente` renomeada para `Serviços` — novo `schedFriendlyResult()` traduz o JSON guardado (`Parado`/`Em execução`, `N aplicado(s)`, `versão …`, `dicionário …`, `Falhou: motivo`; pendente/executando por status)
 - feat(schedules): auditoria mostra quem criou o agendamento — nova coluna `created_by` (migração automática) gravada no `POST /api/schedules`; daemon usa o autor nos 3 registros de `Execução de agendamento` (adiado/executado/exceção), com fallback `resident-service` nos antigos sem autor
 - fix(ui): Objeto `-` em Aplicação de patch e Rollback de RPO na Auditoria (o serviço do compila como alvo não dizia nada) — demais ações mantêm nome de exibição/cru

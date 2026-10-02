@@ -2505,12 +2505,16 @@
         return `<span class="pill ${stateSeverity(state)}">${escapeHtml(stateLabel(state))}</span>`;
       }
       function statusPill(status) {
-        const cls = status === 'done' ? 'ok' : status === 'failed' ? 'bad' : 'warn';
-        return `<span class="pill ${cls}">${status}</span>`;
+        const s = String(status || '');
+        const label = { pending: 'Pendente', running: 'Executando', done: 'Concluído', failed: 'Falhou' }[s] || s;
+        const cls = s === 'done' ? 'ok' : s === 'failed' ? 'bad' : 'warn';
+        return `<span class="pill ${cls}">${escapeHtml(label)}</span>`;
       }
       function resultPill(result) {
-        const cls = result === 'success' ? 'ok' : result === 'failure' ? 'bad' : 'warn';
-        return `<span class="pill ${cls}">${escapeHtml(String(result))}</span>`;
+        const s = String(result || '');
+        const label = { success: 'Sucesso', failure: 'Falha' }[s] || s;
+        const cls = s === 'success' ? 'ok' : s === 'failure' ? 'bad' : 'warn';
+        return `<span class="pill ${cls}">${escapeHtml(label)}</span>`;
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
