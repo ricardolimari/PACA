@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix(ui): Objeto `-` em Aplicação de patch e Rollback de RPO na Auditoria (o serviço do compila como alvo não dizia nada) — demais ações mantêm nome de exibição/cru
 - feat(ui): Auditoria mostra nome de exibição do serviço na coluna (novo `auditTargetDisplay`: resolve `serviceDisplayName` via cache, técnico no tooltip; caminho/banco/usuário seguem crus) e coluna `Alvo` renomeada para `Objeto` (th, mobile e placeholder da busca; CSV mantém o técnico)
 - fix(rpo): principal nunca reinicia sem a caixinha marcada — SIM nos RPOs separados agora reinicia SÓ os separados (`restartScope: separates`, imediato e agendado); principal segue a quente com `restartPending: true` (botão "Reiniciar agora" continua valendo pra ele); scope gravado no manifest/auditoria/histórico; modal dos separados e log de deploy refletem o comportamento
 - fix(ui): resumo `Aplicação de patch` na Auditoria no formato `Versão {stamp} - {reinício} - "{descrição}"` (sem pasta no meio; `sem reinício (a quente🔥)` quando o principal fica a quente); coluna Detalhe perde o "ver técnico" (só resumo ou `—`)

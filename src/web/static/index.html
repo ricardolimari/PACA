@@ -2985,11 +2985,16 @@
         const s = String(v ?? '').trim();
         return s || 'sistema';
       }
-      /* Nome de exibição do alvo (Auditoria): se o alvo é um serviceName
-         conhecido no cache, mostra o nome amigável (técnico no tooltip);
-         senão (cache vazio ou alvo não-serviço: caminho, banco, usuário),
-         mostra o texto cru. Retorna HTML já escapado. */
-      function auditTargetDisplay(target) {
+      /* Nome de exibição do alvo (Auditoria): em Aplicação de patch e
+         Rollback de RPO o alvo (serviço do compila) não diz nada — mostra '-'.
+         Senão, se o alvo é um serviceName conhecido no cache, mostra o nome
+         amigável (técnico no tooltip); senão (cache vazio ou alvo
+         não-serviço: caminho, banco, usuário), mostra o texto cru.
+         Retorna HTML já escapado. */
+      function auditTargetDisplay(action, target) {
+        if (action === 'Aplicação de patch' || action === 'Rollback de RPO') {
+          return '-';
+        }
         const raw = String(target ?? '');
         if (!raw) return '';
         try {
@@ -3321,7 +3326,7 @@
                 <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
                 <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(auditLabel(String(a.action)))}</td>
                 <td data-label="Usuário" style="font-family:var(--font-mono);">${escapeHtml(auditActor(a.actor))}</td>
-                <td data-label="Objeto">${auditTargetDisplay(a.target)}</td>
+                <td data-label="Objeto">${auditTargetDisplay(a.action, a.target)}</td>
                 <td data-label="Resultado">${resultPill(String(a.result))}</td>
                 <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${auditDetailCell(a.action, a.detail)}</td>
               </tr>`)
