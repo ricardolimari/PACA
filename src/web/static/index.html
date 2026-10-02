@@ -1295,6 +1295,7 @@
               <button id="ini-save" data-require="operate">Salvar</button>
               <button id="ini-discard" class="ghost">Descartar</button>
               <button id="ini-diff" class="ghost">Comparar</button>
+              <button id="ini-close" class="ghost">Fechar</button>
             </div>
             <div id="ini-diff-result" class="empty" aria-live="polite">Clique em Comparar para ver o editado lado a lado com o salvo.</div>
           </div>
@@ -1313,8 +1314,13 @@
 
         <div class="config-section">
           <h3>4. Aplicar em lote</h3>
-          <p class="field-hint">Marque N arquivos na lista acima e aplique <code>seção + chave=valor</code> em todos de uma vez (tudo-ou-nada, com backup de cada).</p>
-          <div class="ini-batch-grid">
+          <p class="field-hint">Marque os arquivos abaixo e aplique <code>seção + chave=valor</code> em todos de uma vez (tudo-ou-nada, com backup de cada). Use <code>Listar .ini</code> na seção 1 para carregar a lista.</p>
+          <div class="form-row" style="margin-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="ini-batch-select-all" style="width:auto;" /> Selecionar todos</label>
+            <span id="ini-batch-count" class="pill" aria-live="polite">0 marcados</span>
+          </div>
+          <div id="ini-batch-list" class="empty" aria-live="polite">Liste os .ini na seção 1 para escolher os alvos do lote.</div>
+          <div class="ini-batch-grid" style="margin-top:8px;">
             <div class="field">
               <label for="ini-batch-section">Seção</label>
               <input type="text" id="ini-batch-section" placeholder="General" aria-label="Seção do .ini" autocomplete="off" spellcheck="false" />
@@ -7742,9 +7748,37 @@
         hl.scrollLeft = ta.scrollLeft;
       }
       function iniCheckedPaths() {
-        return Array.prototype.slice.call(document.querySelectorAll('[data-ini-check]:checked'))
+        return Array.prototype.slice.call(document.querySelectorAll('#ini-batch-list [data-ini-check]:checked'))
           .map(function (c) { return c.getAttribute('data-ini-check'); })
           .filter(Boolean);
+      }
+      function iniUpdateBatchCount() {
+        const el = $('ini-batch-count');
+        if (!el) return;
+        const n = iniCheckedPaths().length;
+        el.textContent = n === 1 ? '1 marcado' : n + ' marcados';
+        const all = $('ini-batch-select-all');
+        if (all && iniFiles.length) all.checked = n > 0 && n === iniFiles.length;
+      }
+      function iniRenderBatchList() {
+        const box = $('ini-batch-list');
+        if (!box) return;
+        if (!iniFiles.length) {
+          box.className = 'empty';
+          box.textContent = 'Liste os .ini na seção 1 para escolher os alvos do lote.';
+          const allEmpty = $('ini-batch-select-all');
+          if (allEmpty) allEmpty.checked = false;
+          iniUpdateBatchCount();
+          return;
+        }
+        box.className = '';
+        box.innerHTML = '<table class="env-table"><thead><tr><th></th><th>Arquivo</th></tr></thead><tbody>' +
+          iniFiles.map(function (f) {
+            return '<tr><td data-label="Lote"><input type="checkbox" data-ini-check="' + escapeHtml(f) + '" aria-label="Incluir ' + escapeHtml(iniBasename(f)) + ' no lote" /></td>' +
+              '<td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(f)) + '</div>' +
+              '<div class="env-meta">' + escapeHtml(f) + '</div></td></tr>';
+          }).join('') + '</tbody></table>';
+        iniUpdateBatchCount();
       }
       async function iniList() {
         const folder = $('ini-folder').value.trim();
@@ -7764,16 +7798,17 @@
             box.innerHTML = '';
             box.className = 'empty';
             box.textContent = 'Nenhum .ini nesta pasta — confira o caminho ou escolha outra pasta.';
+            iniRenderBatchList();
             return;
           }
           box.className = '';
-          box.innerHTML = '<table class="env-table"><thead><tr><th></th><th>Arquivo</th><th>Ações</th></tr></thead><tbody>' +
+          box.innerHTML = '<table class="env-table"><thead><tr><th>Arquivo</th><th>Ações</th></tr></thead><tbody>' +
             iniFiles.map(function (f) {
-              return '<tr><td data-label="Lote"><input type="checkbox" data-ini-check="' + escapeHtml(f) + '" aria-label="Incluir ' + escapeHtml(iniBasename(f)) + ' no lote" /></td>' +
-                '<td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(f)) + '</div>' +
+              return '<tr><td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(f)) + '</div>' +
                 '<div class="env-meta">' + escapeHtml(f) + '</div></td>' +
                 '<td data-label="Ações"><button class="small ghost" data-ini-open="' + escapeHtml(f) + '">Abrir</button></td></tr>';
             }).join('') + '</tbody></table>';
+          iniRenderBatchList();
         } catch (e) {
           box.innerHTML = '';
           box.className = 'empty';
@@ -7808,6 +7843,30 @@
       function iniDiscard() {
         if (!iniCurrentPath) return;
         $('ini-text').value = iniSavedContent;
+        $('ini-diff-result').className = 'empty';
+        $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
+        iniSyncGutter();
+      }
+      async function iniClose() {
+        if (!iniCurrentPath) return;
+        const edited = $('ini-text').value !== iniSavedContent;
+        if (edited) {
+          const ok = await confirmAction({
+            title: 'Fechar sem salvar',
+            body: 'Vai fechar "' + iniCurrentPath + '" sem salvar as alterações.',
+            detail: 'As edições não salvas serão perdidas.',
+            variant: 'warn',
+            okLabel: 'Fechar sem salvar',
+          });
+          if (!ok) return;
+        }
+        iniCurrentPath = '';
+        iniSavedContent = '';
+        $('ini-text').value = '';
+        const cur = $('ini-current');
+        if (cur) { cur.textContent = ''; cur.title = ''; }
+        $('ini-editor-empty').classList.remove('hidden');
+        $('ini-editor').classList.add('hidden');
         $('ini-diff-result').className = 'empty';
         $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
         iniSyncGutter();
@@ -8006,7 +8065,14 @@
         const b = e.target.closest ? e.target.closest('[data-ini-open]') : null;
         if (b) void iniOpen(b.getAttribute('data-ini-open'));
       });
-      $('ini-list').addEventListener('change', () => {});
+      const iniBatchListEl = $('ini-batch-list');
+      if (iniBatchListEl) iniBatchListEl.addEventListener('change', () => iniUpdateBatchCount());
+      const iniBatchAllEl = $('ini-batch-select-all');
+      if (iniBatchAllEl) iniBatchAllEl.addEventListener('change', () => {
+        const boxes = document.querySelectorAll('#ini-batch-list [data-ini-check]');
+        Array.prototype.forEach.call(boxes, function (c) { c.checked = iniBatchAllEl.checked; });
+        iniUpdateBatchCount();
+      });
       $('ini-text').addEventListener('input', iniSyncGutter);
       $('ini-text').addEventListener('scroll', () => {
         const gut = $('ini-gutter');
@@ -8186,6 +8252,7 @@
       $('ini-save').addEventListener('click', () => void iniSave());
       $('ini-discard').addEventListener('click', () => void iniDiscard());
       $('ini-diff').addEventListener('click', () => void iniDiff());
+      $('ini-close').addEventListener('click', () => void iniClose());
       $('ini-batch-apply').addEventListener('click', () => void iniBatchApply());
       $('ini-guided-env-select')?.addEventListener('change', () => void loadIniGuidedValues());
       $('ini-guided-save')?.addEventListener('click', () => void saveIniGuided());
