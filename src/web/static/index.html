@@ -8014,6 +8014,25 @@
         const hl = $('ini-hl');
         if (hl) { hl.scrollTop = $('ini-text').scrollTop; hl.scrollLeft = $('ini-text').scrollLeft; }
       });
+      /* ResizeObserver: mantém .ini-gutter (e .ini-stage/#ini-hl) com a mesma altura do #ini-text.
+         O textarea tem 'resize: vertical' — ao arrastar, o navegador seta height inline só nele,
+         e como o gutter tem height explícito no CSS o stretch do grid não acompanha. */
+      try {
+        const iniTaObs = $('ini-text');
+        if (iniTaObs && typeof ResizeObserver !== 'undefined') {
+          const iniSyncEditorHeight = () => {
+            const h = iniTaObs.clientHeight;
+            if (!h) return;
+            const px = h + 'px';
+            const iniGutObs = $('ini-gutter');
+            if (iniGutObs) iniGutObs.style.height = px;
+            const iniStageObs = iniTaObs.closest ? iniTaObs.closest('.ini-stage') : null;
+            if (iniStageObs) iniStageObs.style.height = px;
+          };
+          new ResizeObserver(iniSyncEditorHeight).observe(iniTaObs);
+          iniSyncEditorHeight();
+        }
+      } catch {}
       /* ---------- Backups de .ini (seção 3) ----------
          Backend exato (src/web/ini.controller.ts + src/protheus/ini-edit.service.ts):
          GET /api/ini/backups -> { ok, count, backups: [{ backupPath, file, size, mtime, originalPath|null }] } (mtime desc)
