@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- feat(ui): senha salva exibe máscara `********` (Protheus e banco) — foco limpa pra digitar, máscara vale como vazio (nunca gravada/testada); `autocomplete=new-password` no Protheus mata o autofill fantasma; `POST /api/settings` trata qualquer só-asteriscos como manter
 - feat(config): seção Banco de dados com Conectar (valida + lista + salva) no lugar de Listar, e Salvar final no fim da seção; botão Listar removido
 - fix(ui): botão Listar bancos volt a se chamar Listar bancos (o `finally` escrevia "Clonar" por copy-paste)
 - feat(config): Modo exclusivo movido para abaixo de Definições de Compilação; appserver escolhido restaurado ao abrir a página (igual ao de compilação)

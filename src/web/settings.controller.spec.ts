@@ -77,7 +77,7 @@ describe('SettingsController.all (redact de segredos)', () => {
 });
 
 describe('SettingsController.set (write-only de segredos)', () => {
-  it('senha vazia ou "***" mantém a salva (não apaga)', () => {
+  it('senha vazia, "***" ou máscara mantém a salva (não apaga)', () => {
     const { ctl, set } = makeController({});
     expect(ctl.set({ key: 'pgclone.password', value: '' })).toEqual({
       ok: true,
@@ -85,6 +85,11 @@ describe('SettingsController.set (write-only de segredos)', () => {
       kept: true,
     });
     expect(ctl.set({ key: 'pgclone.password', value: '***' })).toEqual({
+      ok: true,
+      key: 'pgclone.password',
+      kept: true,
+    });
+    expect(ctl.set({ key: 'pgclone.password', value: '********' })).toEqual({
       ok: true,
       key: 'pgclone.password',
       kept: true,

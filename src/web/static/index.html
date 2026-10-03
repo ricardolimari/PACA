@@ -1721,7 +1721,7 @@
             <label class="path-label" for="config-rpo-tds-user">Usuário Protheus</label>
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)…" aria-label="Usuário Protheus" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="config-rpo-tds-psw" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</label>
-            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="current-password" spellcheck="false" style="flex:0 1 220px;" />
+            <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
             <span id="config-rpo-tds-saved" class="field-hint" style="margin:0;" role="status"></span>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
@@ -3847,6 +3847,13 @@
           .replaceAll('>', '&gt;')
           .replaceAll('"', '&quot;');
       }
+      /* Máscara visual de senha salva (8 asteriscos): o servidor nunca
+         devolve a senha real — o campo exibe isso quando há salva.
+         Máscara SEMPRE equivale a vazio (nunca é gravada nem testada). */
+      const PACA_PASS_MASK = '********';
+      function isPassMask(v) {
+        return /^\*+$/.test(String(v ?? ''));
+      }
 
         async function scan(opts) {
          const _silent = !!(opts && opts.silent);
@@ -5620,12 +5627,16 @@
           rpoUploadBusy = false;
         }
       }
-      // Senha Protheus é write-only: nunca volta do servidor; o indicador
-      // mostra se há senha salva (hasTdsPsw) sem exibir valor.
+      // Senha Protheus é write-only: nunca volta do servidor; com salva, o
+      // campo exibe a máscara (foco limpa para digitar) e o indicador avisa.
       function paintTdsPswSaved() {
         const el = $('config-rpo-tds-saved');
-        if (!el) return;
-        el.textContent = rpoConfig.hasTdsPsw ? 'Senha salva no servidor (deixe em branco para manter).' : '';
+        if (el) el.textContent = rpoConfig.hasTdsPsw ? 'Senha salva no servidor (deixe em branco para manter).' : '';
+        const inp = $('config-rpo-tds-psw');
+        if (inp && rpoConfig.hasTdsPsw && document.activeElement !== inp) {
+          inp.value = PACA_PASS_MASK;
+        }
+        if (inp && !rpoConfig.hasTdsPsw && isPassMask(inp.value)) inp.value = '';
       }
       function fillRpoEnvSelect() {
         const sel = $('config-rpo-compila');
@@ -5886,10 +5897,10 @@
         const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
         // write-only: só leva a senha ao POST quando o usuário digitar;
-        // nunca envia vazio nem '***' (o backend mantém a salva nesses casos)
+        // máscara ('********') ou vazio = mantém a salva no backend
         const tdsPswEl = $('config-rpo-tds-psw');
         const typedPsw = tdsPswEl ? tdsPswEl.value : '';
-        if (typedPsw && typedPsw !== '***') rpoConfig.tdsPsw = typedPsw;
+        if (typedPsw && !isPassMask(typedPsw)) rpoConfig.tdsPsw = typedPsw;
         else delete rpoConfig.tdsPsw;
         const includesEl = $('config-rpo-includes');
         rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
@@ -6008,10 +6019,10 @@
         const tdsUserEl = $('config-rpo-tds-user');
         rpoConfig.tdsUser = tdsUserEl ? tdsUserEl.value.trim() : '';
         // write-only: só leva a senha ao POST quando o usuário digitar;
-        // nunca envia vazio nem '***' (o backend mantém a salva nesses casos)
+        // máscara ('********') ou vazio = mantém a salva no backend
         const tdsPswEl = $('config-rpo-tds-psw');
         const typedCnxPsw = tdsPswEl ? tdsPswEl.value : '';
-        if (typedCnxPsw && typedCnxPsw !== '***') rpoConfig.tdsPsw = typedCnxPsw;
+        if (typedCnxPsw && !isPassMask(typedCnxPsw)) rpoConfig.tdsPsw = typedCnxPsw;
         else delete rpoConfig.tdsPsw;
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
@@ -9163,14 +9174,16 @@
           const host = ($('dbclone-host') && $('dbclone-host').value.trim()) || '';
           const portRaw = ($('dbclone-port') && String($('dbclone-port').value).trim()) || '';
           const user = ($('dbclone-user') && $('dbclone-user').value.trim()) || '';
-          const password = ($('dbclone-password') && $('dbclone-password').value) || '';
+          // máscara = senha salva (testa o salvo); vazio cai no salvo também
+          // (backend resolve ou responde "configure")
+          const rawPass = ($('dbclone-password') && $('dbclone-password').value) || '';
+          const password = isPassMask(rawPass) ? '' : rawPass;
           if (!host) throw new Error('Informe o servidor (host) ' + eng.label + '.');
           if (portRaw !== '') {
             const n = Number(portRaw);
             if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Porta inválida (1-65535).');
           }
           if (!user) throw new Error('Informe o usuário ' + eng.label + '.');
-          if (!password) throw new Error('Informe a senha ' + eng.label + '.');
           const explicit = { host: host, port: portRaw || String(eng.defaultPort), user: user, password: password };
           if (dbCloneEngine === 'oracle') {
             explicit.service = ($('dbclone-service') && $('dbclone-service').value.trim()) || 'ORCL';
@@ -9228,9 +9241,9 @@
             [keys.user, val('dbclone-user')],
             [keys.stagingDir, val('dbclone-staging')],
           ];
-          // write-only: vazio nunca apaga a salva (backend confirma kept:true)
+          // write-only: vazio ou máscara nunca apaga a salva (backend confirma kept:true)
           const pass = val('dbclone-password');
-          if (pass !== '') pairs.push([keys.password, pass]);
+          if (pass !== '' && !isPassMask(pass)) pairs.push([keys.password, pass]);
           if (keys.service) pairs.push([keys.service, val('dbclone-service')]);
           if (keys.dpDirectory) pairs.push([keys.dpDirectory, val('dbclone-dpdir')]);
           const src = $('dbclone-source');
@@ -9438,6 +9451,12 @@
           put('dbclone-staging', keys.stagingDir);
           put('dbclone-service', keys.service);
           put('dbclone-dpdir', keys.dpDirectory);
+          // Senha salva vira máscara visual (nunca o valor real); foco limpa
+          const pwEl = $('dbclone-password');
+          if (pwEl && s[keys.password] && document.activeElement !== pwEl) {
+            pwEl.value = PACA_PASS_MASK;
+          }
+          if (pwEl && !s[keys.password] && isPassMask(pwEl.value)) pwEl.value = '';
           // Origem/destino: sem opções até o Listar — guarda pendente
           if (keys.sourceDb && s[keys.sourceDb]) dbClonePendingSel.src = String(s[keys.sourceDb]);
           if (keys.destDb && s[keys.destDb]) dbClonePendingSel.dst = String(s[keys.destDb]);
@@ -9475,6 +9494,17 @@
       $('dbclone-eng-pg').addEventListener('click', () => dbCloneSetEngine('pg'));
       $('dbclone-eng-oracle').addEventListener('click', () => dbCloneSetEngine('oracle'));
       $('dbclone-connect').addEventListener('click', () => void dbCloneConnect());
+      // Máscara de senha salva limpa sozinha ao focar (evita virar senha)
+      for (const pid of ['config-rpo-tds-psw', 'dbclone-password']) {
+        const pEl = $(pid);
+        if (pEl) {
+          pEl.addEventListener('focus', () => {
+            try {
+              if (isPassMask(pEl.value)) pEl.value = '';
+            } catch {}
+          });
+        }
+      }
       $('dbclone-save').addEventListener('click', () => void dbCloneSave());
       $('dbclone-run').addEventListener('click', () => void dbCloneRun());
       $('dbclone-browse').addEventListener('click', () => void browseAuto('dbclone-staging', 'folder'));

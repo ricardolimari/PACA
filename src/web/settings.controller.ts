@@ -86,11 +86,11 @@ export class SettingsController {
     }
     const value = body.value ?? '';
     // Write-only para segredos (mesmo padrão do tdsPsw do RPO): vazio ou
-    // "***" mantém o valor salvo — nunca apaga credencial sem querer
-    // (ex.: formulário de senha enviado em branco).
+    // só-asteriscos (máscara visual `********`) mantém o valor salvo — nunca
+    // apaga credencial sem querer (ex.: formulário enviado sem digitar).
     if (
       isSensitiveSettingsKey(key) &&
-      (value.trim() === '' || value.trim() === REDACTED_VALUE)
+      (value.trim() === '' || /^\*+$/.test(value.trim()))
     ) {
       return { ok: true, key, kept: true };
     }
