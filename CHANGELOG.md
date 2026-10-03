@@ -1,8 +1,9 @@
 # Changelog
 
 ## [não lançado]
-- feat(config+banco): 10 ajustes — exclusivo usa só o definido (sem ele, oferece abrir a Config); Config volta ao menu (engrenagem removida); máscara de senha persiste (descasca ao salvar); hints removidos; origem/destino auto-listados + botão Atualizar; troca de SGBD limpa; porta placeholder; patch+dicionário numa linha de auditoria; texto do RPO Principal novo
-- feat(ui): senha salva exibe máscara `********` (Protheus e banco) — foco limpa pra digitar, máscara vale como vazio (nunca gravada/testada); `autocomplete=new-password` no Protheus mata o autofill fantasma; `POST /api/settings` trata qualquer só-asteriscos como manter
+- feat(exclusive+banco): 8 itens do retorno — `refreshExclusiveStatus` criada (era chamada sem existir e abortava o refresh: estados atualizam e o botão alterna Ativar/Desativar); modal no texto exato com display name; Oracle com dropdown Service Name/SID (`host:porta:SID`, salvo, probe respeita); engine inicial = salva-completa ou primeira completa; textos removidos; porta placeholder; progresso do deploy reanexado após F5
+- feat(config+banco): 10 ajustes — exclusivo usa só o definido (sem ele, oferece abrir a Config); Config volta ao menu (engrenagem removida); máscara de senha persiste (descasca `mask+texto→texto`, `mask→vazio`; sem foco-limpa nem textos "senha salva"); hints removidos; origem/destino auto-listados + botão Atualizar; troca de SGBD limpa; porta placeholder; patch+dicionário numa linha de auditoria; texto do RPO Principal novo
+- feat(ui): senha salva exibe máscara `********` persistente (Protheus e banco) — descasca `mask+texto→texto`, `mask→vazio` (nunca gravada/testada); `autocomplete=new-password` no Protheus mata o autofill fantasma; `POST /api/settings` trata qualquer só-asteriscos como manter
 - feat(config): seção Banco de dados com Conectar (valida + lista + salva) no lugar de Listar, e Salvar final no fim da seção; botão Listar removido
 - fix(ui): botão Listar bancos volt a se chamar Listar bancos (o `finally` escrevia "Clonar" por copy-paste)
 - feat(config): Modo exclusivo movido para abaixo de Definições de Compilação; appserver escolhido restaurado ao abrir a página (igual ao de compilação)

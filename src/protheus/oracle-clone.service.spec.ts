@@ -9,6 +9,7 @@ import {
   buildSqlplusScript,
   escapeOraIdent,
   friendlyAuthMessage,
+  normalizeOracleServiceKind,
   ORACLE_CLIENT_TOOLS_MISSING_ERROR,
   ORACLE_CLONE_COMMAND_TIMEOUT_MS,
   OracleCloneService,
@@ -329,8 +330,16 @@ describe('OracleCloneService', () => {
   });
 
   it('builders montam parfiles, script sqlplus e descritor de conexão', () => {
-    const required = { ...CREDS, port: 1521, service: 'ORCL' };
+    const required = {
+      ...CREDS,
+      port: 1521,
+      service: 'ORCL',
+      serviceKind: 'service' as const,
+    };
     expect(buildConnectDescriptor(required)).toBe('//oraserver:1521/ORCL');
+    expect(
+      buildConnectDescriptor({ ...required, serviceKind: 'sid' }),
+    ).toBe('oraserver:1521:ORCL');
     const exp = buildExpdpParfile({
       creds: required,
       sourceSchema: 'ORIG',
@@ -371,6 +380,14 @@ describe('OracleCloneService', () => {
       friendlyAuthMessage('ORA-01017: invalid username/password; logon denied'),
     ).toMatch(/usuário ou senha inválidos/i);
     expect(friendlyAuthMessage('ORA-12154: TNS:could not resolve')).toBeNull();
+  });
+
+  it('normalizeOracleServiceKind: só "sid" vira sid; resto é service', () => {
+    expect(normalizeOracleServiceKind('sid')).toBe('sid');
+    expect(normalizeOracleServiceKind('SID')).toBe('sid');
+    expect(normalizeOracleServiceKind('service')).toBe('service');
+    expect(normalizeOracleServiceKind(undefined)).toBe('service');
+    expect(normalizeOracleServiceKind('')).toBe('service');
   });
 
   it('log em arquivo registra as 6 etapas do clone', async () => {

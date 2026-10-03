@@ -20,11 +20,14 @@ export { friendlyDbAuthMessage as friendlyAuthMessage };
 const execFileAsync = promisify(execFile);
 
 /** Credenciais Oracle informadas por chamada (nunca persistidas). */
+export type OracleServiceKind = 'service' | 'sid';
 export interface OracleCloneCreds {
   host: string;
   port?: number;
-  /** Service name do banco (ex.: `ORCL`, `XEPDB1`). */
+  /** Service name do banco (ex.: `ORCL`, `XEPDB1`) ou SID (ver `serviceKind`). */
   service: string;
+  /** `service` (Easy Connect `//host:porta/service`) ou `sid` (`host:porta:SID`). */
+  serviceKind?: OracleServiceKind;
   user: string;
   password: string;
 }
@@ -136,11 +139,25 @@ function quoteParfileValue(value: string): string {
   return `"${value.replace(/"/g, '')}"`;
 }
 
-/** `//host:port/service` (Easy Connect). */
+/** Normaliza o tipo de identificador Oracle (default: service name). */
+export function normalizeOracleServiceKind(
+  value: unknown,
+): OracleServiceKind {
+  return String(value ?? '').trim().toLowerCase() === 'sid'
+    ? 'sid'
+    : 'service';
+}
+
+/** `//host:port/service` (Easy Connect) ou `host:port:SID`. */
 export function buildConnectDescriptor(
   creds: Required<OracleCloneCreds>,
 ): string {
-  return `//${creds.host}:${creds.port}/${creds.service}`;
+  const kind = normalizeOracleServiceKind(
+    (creds as Partial<OracleCloneCreds>).serviceKind,
+  );
+  return kind === 'sid'
+    ? `${creds.host}:${creds.port}:${creds.service}`
+    : `//${creds.host}:${creds.port}/${creds.service}`;
 }
 
 /** Conteúdo do parfile do `expdp` (schemas=origem → dumpfile). */
@@ -258,7 +275,14 @@ function requireCreds(raw: unknown): Required<OracleCloneCreds> {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Porta inválida (1-65535).');
   }
-  return { host, port, service, user, password };
+  return {
+    host,
+    port,
+    service,
+    serviceKind: normalizeOracleServiceKind(c.serviceKind),
+    user,
+    password,
+  };
 }
 
 /** Senha alfanumérica começando com letra (exigência do Oracle). */

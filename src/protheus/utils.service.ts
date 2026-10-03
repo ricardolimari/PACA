@@ -15,6 +15,7 @@ import {
   resolvePgBin,
   type PgCloneCreds,
 } from './pg-clone.service';
+import { normalizeOracleServiceKind } from './oracle-clone.service';
 import { pacaConfig } from '../config/paca.config';
 import {
   decodeIniBuffer,
@@ -1494,6 +1495,9 @@ export class UtilsService {
           );
         } else {
           const svc = (this.settings.get('oracleclone.service') ?? '').trim();
+          const svcKind = normalizeOracleServiceKind(
+            this.settings.get('oracleclone.serviceKind'),
+          );
           if (!svc) return null;
           out = await this.runSqlplusScript(
             { ...target, host },
@@ -1501,7 +1505,10 @@ export class UtilsService {
             {
               user: savedUser,
               password: savedPsw,
-              tns: `${host}:${target.port}/${svc}`,
+              tns:
+                svcKind === 'sid'
+                  ? `${host}:${target.port}:${svc}`
+                  : `${host}:${target.port}/${svc}`,
             },
             DB_LIVE_PROBE_TIMEOUT_MS,
           );

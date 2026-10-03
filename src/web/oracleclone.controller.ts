@@ -11,6 +11,7 @@ import {
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import {
+  normalizeOracleServiceKind,
   OracleCloneService,
   ORACLE_CLONE_DEFAULT_PORT,
   ORACLE_CLONE_DEFAULT_SERVICE,
@@ -48,7 +49,10 @@ export class OraclecloneController {
 
   private credsFrom(
     parts: Partial<
-      Record<'host' | 'port' | 'service' | 'user' | 'password', unknown>
+      Record<
+        'host' | 'port' | 'service' | 'serviceKind' | 'user' | 'password',
+        unknown
+      >
     >,
   ): OracleCloneCreds {
     const explicit = (v: unknown) => String(v ?? '').trim();
@@ -60,6 +64,9 @@ export class OraclecloneController {
       explicit(parts.service) ||
       this.saved('oracleclone.service') ||
       ORACLE_CLONE_DEFAULT_SERVICE;
+    const serviceKind =
+      explicit(parts.serviceKind) ||
+      this.saved('oracleclone.serviceKind');
     if (!host || !user || !password) {
       throw new BadRequestException(
         'Configure o acesso ao banco Oracle em Configurações (servidor, usuário e senha).',
@@ -76,7 +83,14 @@ export class OraclecloneController {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException('Porta inválida (1-65535).');
     }
-    return { host, port, service, user, password };
+    return {
+      host,
+      port,
+      service,
+      serviceKind: normalizeOracleServiceKind(serviceKind),
+      user,
+      password,
+    };
   }
 
   @Get('databases')
