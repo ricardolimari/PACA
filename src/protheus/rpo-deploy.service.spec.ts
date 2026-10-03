@@ -2557,4 +2557,22 @@ describe('RpoDeployService', () => {
       }),
     );
   });
+
+  it('copyDictionaryToSystemLoad com audit:false não grava auditoria própria (vai no patch)', async () => {
+    const { rootA } = setupDictEnv();
+    const systemLoad = join(rootA, 'systemload');
+    mkdirSync(systemLoad, { recursive: true });
+    const upDir = join(pacaConfig.dataDir, 'uploads', 'dict-2');
+    mkdirSync(upDir, { recursive: true });
+    writeFileSync(join(upDir, 'sx2.unq'), 'UNQ');
+
+    const result = await service.copyDictionaryToSystemLoad(
+      'DICTENV',
+      [join(upDir, 'sx2.unq')],
+      { actor: 'tester', stamp: 'S1', audit: false },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
 });

@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- feat(config+banco): 10 ajustes — exclusivo usa só o definido (sem ele, oferece abrir a Config); Config volta ao menu (engrenagem removida); máscara de senha persiste (descasca ao salvar); hints removidos; origem/destino auto-listados + botão Atualizar; troca de SGBD limpa; porta placeholder; patch+dicionário numa linha de auditoria; texto do RPO Principal novo
 - feat(ui): senha salva exibe máscara `********` (Protheus e banco) — foco limpa pra digitar, máscara vale como vazio (nunca gravada/testada); `autocomplete=new-password` no Protheus mata o autofill fantasma; `POST /api/settings` trata qualquer só-asteriscos como manter
 - feat(config): seção Banco de dados com Conectar (valida + lista + salva) no lugar de Listar, e Salvar final no fim da seção; botão Listar removido
 - fix(ui): botão Listar bancos volt a se chamar Listar bancos (o `finally` escrevia "Clonar" por copy-paste)

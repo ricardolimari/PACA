@@ -193,10 +193,6 @@
       .side-foot .version { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); }
       .menu-toggle { display: none; }
       .sidebar-backdrop { display: none; }
-      /* Engrenagem fixa — atalho para Configurações (fora do menu lateral) */
-      #gear-settings { position: fixed; top: 14px; right: calc(14px + env(safe-area-inset-right)); z-index: 50; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--text); cursor: pointer; }
-      #gear-settings:hover { background: var(--panel-2); border-color: var(--border-2); }
-      #gear-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       @supports (padding: env(safe-area-inset-left)) {
         .sidebar { padding-left: calc(12px + env(safe-area-inset-left)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
         main { padding-left: calc(30px + env(safe-area-inset-right)); padding-right: calc(30px + env(safe-area-inset-right)); }
@@ -1022,6 +1018,10 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
             Auditoria
           </button>
+          <button class="nav-item" data-page="config">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+            Configurações
+          </button>
             <button class="nav-item" data-page="users" data-require="users.manage">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.8.4 5 2.7 5 5.5"/></svg>
               Usuários
@@ -1043,9 +1043,6 @@
 <main id="main-content" tabindex="-1">
       <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false" aria-controls="sidebar">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-      </button>
-      <button id="gear-settings" data-goto="config" title="Configurações" aria-label="Configurações">
-        <svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
       <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
 
@@ -1688,7 +1685,7 @@
           </div>
           <div class="field-hint-row">
             <p class="field-hint">Marque aqui os RPOs de destino que serão atualizados ao compilar e aplicar um patch.</p>
-            <p class="field-hint">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> — o ambiente onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados são atualizados diretamente, sem histórico próprio.</p>
+            <p class="field-hint">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados serão sobrepostos.</p>
           </div>
           <div class="form-row" style="align-items:flex-start;">
             <span class="path-label">Produção (appservers)</span>
@@ -1701,7 +1698,7 @@
 
         <div class="config-section" id="cfg-exclusivo">
           <h3>Modo exclusivo</h3>
-          <p class="field-hint">Serviço que fica no ar quando o modo exclusivo é ativado. O modal do Modo Exclusivo já abre com ele pré-selecionado — ainda dá para trocar na hora.</p>
+          <p class="field-hint">Appserver mantido no ar quando o modo exclusivo é ativado — a ativação usa somente ele, sem lista de escolha.</p>
           <div class="form-row">
             <label class="path-label" for="config-exclusive-service">Serviço exclusivo</label>
             <select id="config-exclusive-service" aria-label="Serviço mantido no modo exclusivo" style="flex:1;min-width:240px;">
@@ -1715,14 +1712,11 @@
 
         <div class="config-section" id="cfg-conexao" data-config-sensitive>
           <h3>Conexão Protheus</h3>
-          <p class="field-hint">Conexão fixa em <code>localhost</code> — porta lida automaticamente do <code>appserver.ini</code> do compila (<code>[TCP] Port=</code>).</p>
-          <p class="field-hint">Credenciais <code>[authentication]</code> do TDS-CLI. Precisa permissão para aplicar patch.</p>
           <div class="form-row" style="gap:12px; flex-wrap:wrap; align-items:center;">
             <label class="path-label" for="config-rpo-tds-user">Usuário Protheus</label>
             <input type="text" id="config-rpo-tds-user" placeholder="usuário do Protheus (ex.: admin)…" aria-label="Usuário Protheus" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="config-rpo-tds-psw" style="width:auto; text-align:left; margin-left:8px;">Senha Protheus</label>
             <input type="password" id="config-rpo-tds-psw" placeholder="senha do usuário no Protheus…" aria-label="Senha Protheus" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
-            <span id="config-rpo-tds-saved" class="field-hint" style="margin:0;" role="status"></span>
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-conexao-save" data-require="config.manage">Salvar</button>
@@ -1777,7 +1771,7 @@
             <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
             <input type="password" id="dbclone-password" placeholder="Senha…" aria-label="Senha do banco (write-only, nunca exibida)" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
             <button id="dbclone-connect" data-require="operate" title="Testa a conexão listando os bancos e salva o acesso">Conectar</button>
-            <span id="dbclone-pass-state" class="exec-updated" aria-live="polite"></span>
+            <button id="dbclone-refresh" class="ghost" data-require="operate" title="Lista de novo (capta banco criado depois)">Atualizar</button>
           </div>
           <div class="form-row" id="dbclone-service-row" hidden>
             <label class="path-label" for="dbclone-service">Serviço (service name)</label>
@@ -1786,8 +1780,7 @@
           <div class="form-row">
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
-          <p class="field-hint">Listar bancos preenche as opções de origem e destino abaixo. No Postgres, o banco de origem é opcional na listagem (vazio tenta postgres/template1). A senha é write-only: nunca é exibida de volta e vazio nunca apaga a salva.</p>
-          <p class="field-hint" id="dbclone-pg-req" hidden>Pré-requisito no servidor do PACA: ferramentas cliente Postgres (<code>pg_dump</code>, <code>pg_restore</code>, <code>psql</code>) instaladas e no PATH do serviço. O PACA não baixa nem instala esses binários — sem elas, listar e clonar falham com aviso.</p>
+          <p class="field-hint">A senha é write-only: nunca é exibida de volta e vazio nunca apaga a salva.</p>
           <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
           <h4 style="margin:12px 0 4px;font-size:12.5px;">Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h4>
           <div class="form-row">
@@ -3090,6 +3083,10 @@
                   : 'com reinício';
             let s = 'Versão ' + E(String(d.stamp || '—')) + ' - ' + phrase;
             if (d.description) s += ' - “' + E(String(d.description)) + '”';
+            const dc = num(d.dictCopied);
+            if (dc != null && dc > 0) {
+              s += ' · + dicionário no systemload (' + qty(dc, 'arquivo', 'arquivos') + ')';
+            }
             return s;
           }
           case 'Rollback de RPO': {
@@ -3854,6 +3851,14 @@
       function isPassMask(v) {
         return /^\*+$/.test(String(v ?? ''));
       }
+      /* Descascador de máscara: '********' → ''; '********abc' → 'abc'
+         (usuário digitou por cima sem apagar); resto passa intacto. */
+      function unmaskPass(v) {
+        const s = String(v ?? '');
+        if (s === PACA_PASS_MASK) return '';
+        if (s.startsWith(PACA_PASS_MASK)) return s.slice(PACA_PASS_MASK.length);
+        return s;
+      }
 
         async function scan(opts) {
          const _silent = !!(opts && opts.silent);
@@ -4234,42 +4239,59 @@
           setStatus('Escaneie a pasta bin em Ambientes antes de ativar o modo exclusivo.', 'error');
           return;
         }
-        const running = list.filter((e) => e.state === 'RUNNING');
-        // Serviço mantido: pré-seleciona o salvo em Configurações
-        // (`maintenance.exclusiveService`); cai para o primeiro em execução.
-        let preferred = (exclusiveServiceSaved || '').trim();
+        // Serviço mantido: SOMENTE o definido em Configurações
+        // (`maintenance.exclusiveService`). Sem definido, oferece ir à Config.
+        let defined = (exclusiveServiceSaved || '').trim();
         try {
           const sRes = await fetch('/api/settings');
           const sData = await sRes.json();
           const saved = sData ? String(sData['maintenance.exclusiveService'] || '').trim() : '';
           if (saved) {
-            preferred = saved;
+            defined = saved;
             exclusiveServiceSaved = saved;
           }
         } catch { /* mantém preferência em memória */ }
-        const known = list.map((e) => e.serviceName);
-        const selected = preferred && known.includes(preferred)
-          ? preferred
-          : (running.length ? running[0].serviceName : list[0].serviceName);
-        // Serviço mantido: usa confirm com select? Simplifica: mantém o primeiro
-        // em execução por padrão e permite trocar via prompt nativo? Não — usa
-        // confirmAction com lista e mantém escolha via select embutido no detailHtml.
-        const opts = list.map((e) =>
-          '<option value="' + escapeHtml(e.serviceName) + '"' +
-          (e.serviceName === selected ? ' selected' : '') +
-          '>' + escapeHtml(serviceDisplay(e)) + ' (' + escapeHtml(e.state) + ')</option>'
-        ).join('');
+        const goConfig = async (title, body) => {
+          const go = await confirmAction({
+            title: title,
+            body: body,
+            detail: 'O modo exclusivo mantém no ar só o appserver escolhido.',
+            variant: 'warn',
+            okLabel: 'Abrir Configurações',
+            cancelLabel: 'Cancelar',
+          });
+          if (!go) { setStatus('Modo exclusivo cancelado.'); return; }
+          goTo('config');
+          try {
+            const anchor = document.getElementById('cfg-exclusivo');
+            if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } catch {}
+        };
+        if (!defined) {
+          await goConfig(
+            'Nenhum appserver exclusivo definido',
+            'Defina o appserver exclusivo em Configurações antes de ativar o modo exclusivo.',
+          );
+          return;
+        }
+        const kept = list.find((e) => e.serviceName === defined);
+        if (!kept) {
+          await goConfig(
+            'Appserver exclusivo não encontrado',
+            'O definido (' + defined + ') não apareceu no scan. Confira em Configurações.',
+          );
+          return;
+        }
+        const running = list.filter((e) => e.state === 'RUNNING');
+        const keepService = kept.serviceName;
         const ok = await confirmAction({
-          title: 'Ativar MODO EXCLUSIVO (' + list.length + ' serviços)',
-          body: 'Para tudo e deixa rodando: License + DBAccess + appserver exclusivo. Quem do trio estiver parado sobe (License → DBAccess → exclusivo). Escolha o appserver exclusivo:',
-          detailHtml: '<label for="exclusive-keep" style="display:block;margin-bottom:4px;">Appserver exclusivo no ar:</label>' +
-            '<select id="exclusive-keep" style="width:100%;">' + opts + '</select>' +
-            '<div style="margin-top:8px;">' + running.length + ' em execução fora do trio serão parados. Para liberar depois, use o botão Liberar no banner.</div>',
+          title: 'Ativar MODO EXCLUSIVO (manter ' + keepService + ')',
+          body: 'Para tudo e deixa rodando: License + DBAccess + ' + keepService + '. Quem do trio estiver parado sobe (License → DBAccess → exclusivo).',
+          detail: running.length + ' em execução fora do trio serão parados. Para liberar depois, use o botão Liberar no banner.',
+          variant: 'warn',
           okLabel: 'Parar tudo e subir trio exclusivo',
         });
         if (!ok) { setStatus('Modo exclusivo cancelado.'); return; }
-        const keepEl = document.getElementById('exclusive-keep');
-        const keepService = keepEl ? keepEl.value : '';
         showProgress('Ativando modo exclusivo...', null);
         try {
           const res = await fetch('/api/maintenance/exclusive', {
@@ -5628,10 +5650,8 @@
         }
       }
       // Senha Protheus é write-only: nunca volta do servidor; com salva, o
-      // campo exibe a máscara (foco limpa para digitar) e o indicador avisa.
+      // campo exibe a máscara (só some apagando).
       function paintTdsPswSaved() {
-        const el = $('config-rpo-tds-saved');
-        if (el) el.textContent = rpoConfig.hasTdsPsw ? 'Senha salva no servidor (deixe em branco para manter).' : '';
         const inp = $('config-rpo-tds-psw');
         if (inp && rpoConfig.hasTdsPsw && document.activeElement !== inp) {
           inp.value = PACA_PASS_MASK;
@@ -5899,8 +5919,8 @@
         // write-only: só leva a senha ao POST quando o usuário digitar;
         // máscara ('********') ou vazio = mantém a salva no backend
         const tdsPswEl = $('config-rpo-tds-psw');
-        const typedPsw = tdsPswEl ? tdsPswEl.value : '';
-        if (typedPsw && !isPassMask(typedPsw)) rpoConfig.tdsPsw = typedPsw;
+        const typedPsw = unmaskPass(tdsPswEl ? tdsPswEl.value : '');
+        if (typedPsw) rpoConfig.tdsPsw = typedPsw;
         else delete rpoConfig.tdsPsw;
         const includesEl = $('config-rpo-includes');
         rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
@@ -6021,8 +6041,8 @@
         // write-only: só leva a senha ao POST quando o usuário digitar;
         // máscara ('********') ou vazio = mantém a salva no backend
         const tdsPswEl = $('config-rpo-tds-psw');
-        const typedCnxPsw = tdsPswEl ? tdsPswEl.value : '';
-        if (typedCnxPsw && !isPassMask(typedCnxPsw)) rpoConfig.tdsPsw = typedCnxPsw;
+        const typedCnxPsw = unmaskPass(tdsPswEl ? tdsPswEl.value : '');
+        if (typedCnxPsw) rpoConfig.tdsPsw = typedCnxPsw;
         else delete rpoConfig.tdsPsw;
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
@@ -9032,7 +9052,7 @@
         box.innerHTML =
           '<table class="env-table"><tbody><tr>' +
           '<td data-label="Servidor"><div class="env-name">' + escapeHtml(eng.label) + ' · ' + escapeHtml(c.host) + '</div>' +
-          '<div class="env-meta">porta ' + escapeHtml(c.port) + (c.service ? ' · serviço ' + escapeHtml(c.service) : '') + ' · usuário ' + escapeHtml(c.user) + ' · ' + (c.hasPass ? 'senha salva' : 'SEM SENHA SALVA') + '</div></td>' +
+          '<div class="env-meta">porta ' + escapeHtml(c.port) + (c.service ? ' · serviço ' + escapeHtml(c.service) : '') + ' · usuário ' + escapeHtml(c.user) + '</div></td>' +
           '<td data-label="Bancos"><div class="env-name">' + (src || dst ? escapeHtml(src || '—') + ' → ' + escapeHtml(dst || '—') : 'origem/destino a definir') + '</div>' +
           '<div class="env-meta">' + (staging ? 'staging: ' + escapeHtml(staging) : 'staging padrão do servidor') + '</div></td>' +
           '</tr></tbody></table>';
@@ -9120,10 +9140,10 @@
         }
         return null;
       }
-      /* Lista os bancos. Com `explicit` (Conectar), testa os valores
-         digitados sem salvar; sem ele, usa o acesso salvo. Devolve
-         {ok:true,count} ou {ok:false,error}. */
-      async function dbCloneFetchDatabases(explicit) {
+      /* Lista os bancos. Com `explicit`, testa os valores digitados (Conectar);
+         sem ele, usa o acesso salvo. `quiet` (auto) não mostra toast/box de
+         erro — só o status. Devolve {ok:true,count} ou {ok:false,error}. */
+      async function dbCloneFetchDatabases(explicit, quiet) {
         dbCloneShowError('');
         showProgress('Listando bancos…', null);
         try {
@@ -9157,8 +9177,13 @@
           return { ok: true, count: n };
         } catch (e) {
           const m = (e && e.message) || 'Não foi possível listar os bancos.';
-          dbCloneShowError(m);
-          setStatus(m, 'error');
+          if (!quiet) {
+            dbCloneShowError(m);
+            setStatus(m, 'error');
+          } else {
+            const st = $('dbclone-conn-status');
+            if (st) st.textContent = m;
+          }
           return { ok: false, error: m };
         } finally {
           hideProgress();
@@ -9177,7 +9202,7 @@
           // máscara = senha salva (testa o salvo); vazio cai no salvo também
           // (backend resolve ou responde "configure")
           const rawPass = ($('dbclone-password') && $('dbclone-password').value) || '';
-          const password = isPassMask(rawPass) ? '' : rawPass;
+          const password = unmaskPass(rawPass);
           if (!host) throw new Error('Informe o servidor (host) ' + eng.label + '.');
           if (portRaw !== '') {
             const n = Number(portRaw);
@@ -9242,8 +9267,8 @@
             [keys.stagingDir, val('dbclone-staging')],
           ];
           // write-only: vazio ou máscara nunca apaga a salva (backend confirma kept:true)
-          const pass = val('dbclone-password');
-          if (pass !== '' && !isPassMask(pass)) pairs.push([keys.password, pass]);
+          const pass = unmaskPass(val('dbclone-password'));
+          if (pass !== '') pairs.push([keys.password, pass]);
           if (keys.service) pairs.push([keys.service, val('dbclone-service')]);
           if (keys.dpDirectory) pairs.push([keys.dpDirectory, val('dbclone-dpdir')]);
           const src = $('dbclone-source');
@@ -9445,6 +9470,13 @@
              if (!overwrite && el.value) return;
              el.value = String(s[key]);
            };
+          if (overwrite) {
+            // troca de SGBD mostra em branco (nunca dado de outro banco)
+            for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-password', 'dbclone-service']) {
+              const el = $(id);
+              if (el) el.value = '';
+            }
+          }
           put('dbclone-host', keys.host);
           put('dbclone-port', keys.port);
           put('dbclone-user', keys.user);
@@ -9460,8 +9492,15 @@
           // Origem/destino: sem opções até o Listar — guarda pendente
           if (keys.sourceDb && s[keys.sourceDb]) dbClonePendingSel.src = String(s[keys.sourceDb]);
           if (keys.destDb && s[keys.destDb]) dbClonePendingSel.dst = String(s[keys.destDb]);
-          const ps = $('dbclone-pass-state');
-          if (ps) ps.textContent = s[keys.password] ? 'senha salva' : '';
+          // Acesso completo salvo? Já deixa origem/destino selecionáveis
+          // (sem toast/box em falha — só o status)
+          if (
+            keys.host && String(s[keys.host] || '').trim() &&
+            keys.user && String(s[keys.user] || '').trim() &&
+            keys.password && s[keys.password]
+          ) {
+            void dbCloneFetchDatabases(null, true);
+          }
         } catch {}
         await dbCloneConnSummary();
       }
@@ -9494,17 +9533,8 @@
       $('dbclone-eng-pg').addEventListener('click', () => dbCloneSetEngine('pg'));
       $('dbclone-eng-oracle').addEventListener('click', () => dbCloneSetEngine('oracle'));
       $('dbclone-connect').addEventListener('click', () => void dbCloneConnect());
-      // Máscara de senha salva limpa sozinha ao focar (evita virar senha)
-      for (const pid of ['config-rpo-tds-psw', 'dbclone-password']) {
-        const pEl = $(pid);
-        if (pEl) {
-          pEl.addEventListener('focus', () => {
-            try {
-              if (isPassMask(pEl.value)) pEl.value = '';
-            } catch {}
-          });
-        }
-      }
+      $('dbclone-refresh').addEventListener('click', () => void dbCloneFetchDatabases(null, false));
+
       $('dbclone-save').addEventListener('click', () => void dbCloneSave());
       $('dbclone-run').addEventListener('click', () => void dbCloneRun());
       $('dbclone-browse').addEventListener('click', () => void browseAuto('dbclone-staging', 'folder'));

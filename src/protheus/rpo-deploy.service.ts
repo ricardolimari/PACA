@@ -3801,6 +3801,10 @@ export class RpoDeployService {
     opts: {
       actor?: string;
       progress?: (msg: string) => void | Promise<void>;
+      /** Stamp do deploy chamador (vai ao detail para vínculo). */
+      stamp?: string;
+      /** false = sem auditoria própria (o chamador incorpora ao dele). */
+      audit?: boolean;
     } = {},
   ): Promise<RpoDictCopyResult> {
     const actor = opts.actor?.trim() || 'web-ui';
@@ -3873,19 +3877,22 @@ export class RpoDeployService {
       error = e instanceof Error ? e.message : String(e);
       this.logger.error(`Falha ao copiar dicionário (systemload): ${error}`);
     }
-    this.audit.record({
-      actor,
-      action: 'Cópia de dicionário (systemload)',
-      target: environmentId,
-      result: error ? 'failure' : 'success',
-      detail: {
-        systemLoadPath,
-        copied: copied.length,
-        backedUp: backedUp.length,
-        divergent,
-        ...(error ? { error } : {}),
-      },
-    });
+    if (opts.audit !== false) {
+      this.audit.record({
+        actor,
+        action: 'Cópia de dicionário (systemload)',
+        target: environmentId,
+        result: error ? 'failure' : 'success',
+        detail: {
+          ...(opts.stamp ? { stamp: opts.stamp } : {}),
+          systemLoadPath,
+          copied: copied.length,
+          backedUp: backedUp.length,
+          divergent,
+          ...(error ? { error } : {}),
+        },
+      });
+    }
     return {
       ok: !error,
       copied,
@@ -4042,6 +4049,9 @@ export class RpoDeployService {
     // Falha da cópia de dicionário (systemload) não aborta o deploy do patch:
     // o motivo fica aqui e é devolvido no resultado final.
     let dictCopyError: string | undefined;
+    // Arquivos de dicionário copiados (vão ao detail da auditoria do patch —
+    // um registro só cobre deploy + dicionário).
+    let dictCopiedCount = 0;
     try {
       await progress(
         `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
@@ -4760,8 +4770,14 @@ export class RpoDeployService {
               actor,
               progress: (msg) =>
                 this.appendDeployLog(environmentId, stamp, msg),
+              stamp,
+              // Sem auditoria própria: incorporado ao 'Aplicação de patch'
+              audit: false,
             },
           );
+          if (dictResult.ok) {
+            dictCopiedCount = dictResult.copied.length;
+          }
           if (!dictResult.ok) {
             if (/^RootPath não encontrado/i.test(dictResult.error ?? '')) {
               await progress(
@@ -5280,6 +5296,7 @@ export class RpoDeployService {
           description: manifest.description ?? '',
           restartRequested: manifest.restartRequested ?? null,
           restartScope: manifest.restartScope ?? null,
+          ...(dictCopiedCount > 0 ? { dictCopied: dictCopiedCount } : {}),
         },
       });
       await this.notify.notify(
