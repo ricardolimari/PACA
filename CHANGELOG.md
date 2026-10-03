@@ -1,6 +1,10 @@
 # Changelog
 
 ## [não lançado]
+- feat(config): seção Banco de dados com Conectar (valida + lista + salva) no lugar de Listar, e Salvar final no fim da seção; botão Listar removido
+- fix(ui): botão Listar bancos volt a se chamar Listar bancos (o `finally` escrevia "Clonar" por copy-paste)
+- feat(config): Modo exclusivo movido para abaixo de Definições de Compilação; appserver escolhido restaurado ao abrir a página (igual ao de compilação)
+- feat(rpo): TDS-CLI sempre o embarcado — seção `4. Ferramentas` removida do painel (campo Detectar/Salvar e JS mortos junto); backend ignora caminho customizado salvo quando o embarcado existe
 - fix(db): erros de banco curtos e sem caminho de binário na Réplica — helper compartilhado (`db-error-message.ts`): auth PT/EN (`28P01`, `18456`, `ORA-01017`, "autenticação do tipo senha falhou") → "Usuário ou senha inválidos"; refused/timeout/DNS/TNS → "Não foi possível conectar em host:porta"; prefixo `Command failed:` removido (tail útil mantido); aplicado em listar/clonar dos 3 SGBDs
 - fix(security): senha do `POST /api/settings` não vaza mais no `paca.log` — redação cobre o envelope `{key,value}` (objeto e texto); quem salvou antes deve trocar a credencial, o log antigo segue com ela em claro
 - feat(db): acesso ao banco mora em Configurações — seção "Banco de dados" com as 3 logos, conexão (host/porta/usuário/senha write-only + service Oracle), Listar bancos e origem/destino/staging (origem/destino/engine persistem por SGBD); Réplica fica só com resumo + Clonar + log (só execução); controllers com fallback corpo → salvo; checkup e prova viva usam a salva; senha não trafega mais em query string

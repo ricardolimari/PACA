@@ -1699,6 +1699,20 @@
           </div>
         </div>
 
+        <div class="config-section" id="cfg-exclusivo">
+          <h3>Modo exclusivo</h3>
+          <p class="field-hint">Serviço que fica no ar quando o modo exclusivo é ativado. O modal do Modo Exclusivo já abre com ele pré-selecionado — ainda dá para trocar na hora.</p>
+          <div class="form-row">
+            <label class="path-label" for="config-exclusive-service">Serviço exclusivo</label>
+            <select id="config-exclusive-service" aria-label="Serviço mantido no modo exclusivo" style="flex:1;min-width:240px;">
+              <option value="">— Escaneie os ambientes primeiro —</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="config-exclusivo-save" data-require="config.manage">Salvar</button>
+          </div>
+        </div>
+
         <div class="config-section" id="cfg-conexao" data-config-sensitive>
           <h3>Conexão Protheus</h3>
           <p class="field-hint">Conexão fixa em <code>localhost</code> — porta lida automaticamente do <code>appserver.ini</code> do compila (<code>[TCP] Port=</code>).</p>
@@ -1712,20 +1726,6 @@
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-conexao-save" data-require="config.manage">Salvar</button>
-          </div>
-        </div>
-
-        <div class="config-section" id="cfg-ferramentas">
-          <h3>4. Ferramentas</h3>
-          <p class="field-hint">Deixe vazio para usar o <code>advpls</code> embarcado. Detectar procura na extensão TDS e pasta TOTVS.</p>
-          <div class="form-row">
-            <label class="path-label" for="config-rpo-advpls">advpls (TDS-CLI)</label>
-            <input type="text" id="config-rpo-advpls" placeholder="(vazio = usar o embarcado)…" aria-label="Caminho do advpls" autocomplete="off" spellcheck="false" />
-            <button id="config-rpo-detect" class="ghost small">Detectar</button>
-          </div>
-          <p class="field-hint">Salvo por ambiente em <code>settings rpo.&lt;environmentId&gt;</code> (SQLite). A página <code>Patchs / Fontes</code> lê essa configuração na hora de aplicar.</p>
-          <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-ferramentas-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
@@ -1744,20 +1744,6 @@
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-retencao-save" data-require="config.manage">Salvar</button>
-          </div>
-        </div>
-
-        <div class="config-section" id="cfg-exclusivo">
-          <h3>Modo exclusivo</h3>
-          <p class="field-hint">Serviço que fica no ar quando o modo exclusivo é ativado. O modal do Modo Exclusivo já abre com ele pré-selecionado — ainda dá para trocar na hora.</p>
-          <div class="form-row">
-            <label class="path-label" for="config-exclusive-service">Serviço exclusivo</label>
-            <select id="config-exclusive-service" aria-label="Serviço mantido no modo exclusivo" style="flex:1;min-width:240px;">
-              <option value="">— Escaneie os ambientes primeiro —</option>
-            </select>
-          </div>
-          <div style="display:flex; gap:8px; margin-top:12px;">
-            <button id="config-exclusivo-save" data-require="config.manage">Salvar</button>
           </div>
         </div>
 
@@ -1790,6 +1776,7 @@
             <input type="text" id="dbclone-user" placeholder="Usuário do banco…" aria-label="Usuário do banco" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
             <input type="password" id="dbclone-password" placeholder="Senha…" aria-label="Senha do banco (write-only, nunca exibida)" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
+            <button id="dbclone-connect" data-require="operate" title="Testa a conexão listando os bancos e salva o acesso">Conectar</button>
             <span id="dbclone-pass-state" class="exec-updated" aria-live="polite"></span>
           </div>
           <div class="form-row" id="dbclone-service-row" hidden>
@@ -1797,8 +1784,6 @@
             <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div class="form-row">
-            <button id="dbclone-list" class="ghost" data-require="operate">Listar bancos</button>
-            <button id="dbclone-save" class="ghost" data-require="config.manage" title="Salva acesso, origem, destino e staging nas configurações (só admin; senha write-only)">Salvar</button>
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
           <p class="field-hint">Listar bancos preenche as opções de origem e destino abaixo. No Postgres, o banco de origem é opcional na listagem (vazio tenta postgres/template1). A senha é write-only: nunca é exibida de volta e vazio nunca apaga a salva.</p>
@@ -1823,6 +1808,9 @@
               <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
               <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
             </div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button id="dbclone-save" data-require="config.manage" title="Salva tudo desta seção nas configurações (só admin; senha write-only)">Salvar</button>
           </div>
         </div>
       </section>
@@ -2475,6 +2463,15 @@
               compEl.value = has ? target : rpoEnv;
             }
           }
+          // exclusivo salvo sempre visível como o de compilação: restaura a
+          // memória a partir do settings e preenche o select
+          try {
+            fetch('/api/settings').then(r=>r.json()).then(s=>{
+              const saved = s && String(s['maintenance.exclusiveService'] || '').trim();
+              if (saved) exclusiveServiceSaved = saved;
+              try { fillExclusiveServiceSelect(); } catch {}
+            }).catch(()=>{});
+          } catch {}
         }
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
@@ -6034,35 +6031,6 @@
         }
       }
 
-      async function saveFerramentas() {
-        const btn = $('config-ferramentas-save');
-        if (btn) btn.disabled = true;
-        try {
-        if (!rpoEnv) {
-          setStatus('Selecione o AppServer de compilação primeiro.', 'error');
-          await showSaveResult({ title: 'Selecione o ambiente', body: 'Escolha o AppServer de compilação antes de salvar as Ferramentas.', detail: '', variant: 'warn' });
-          return;
-        }
-        const advplsEl = $('config-rpo-advpls');
-        rpoConfig.advplsPath = advplsEl ? advplsEl.value.trim() : '';
-          const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
-          const data = await res.json();
-          if (!data.ok) {
-            setStatus('Erro ao salvar Ferramentas: ' + (data.message || 'falha'), 'error');
-            await showSaveResult({ title: 'Não foi possível salvar', body: 'Falha ao salvar as Ferramentas: ' + (data.message || 'erro desconhecido') + '.', detail: '', variant: 'error' });
-            return;
-          }
-           Object.assign(rpoConfig, data.config);
-           try { paintTdsPswSaved(); } catch {}
-           setStatus('Ferramentas salvas com sucesso.', 'ok');
-        } catch (e) {
-          setStatus('Erro ao salvar Ferramentas: ' + (e.message || String(e)), 'error');
-          try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as Ferramentas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      }
-
       async function saveRetencao() {
         const btn = $('config-retencao-save');
         const el = $('config-rpo-retention');
@@ -6104,29 +6072,6 @@
         } catch (e) {
           setStatus('Erro ao salvar retenção: ' + (e.message || String(e)), 'error');
         } finally { if (btn) btn.disabled = false; }
-      }
-
-      async function detectAdvpls() {
-        try {
-          const res = await fetch('/api/rpo/detect');
-          const data = await res.json();
-          const list = data.candidates || [];
-          if (!list.length) {
-            setStatus(
-              'Nenhum advpls.exe encontrado. Deixe o campo vazio para usar o embarcado na instalação.',
-              'error',
-            );
-            return;
-          }
-          const advEl = $('config-rpo-advpls');
-          if (advEl) advEl.value = list[0];
-          setStatus(
-            'advpls encontrado: ' + list[0] + (list.length > 1 ? ` (+${list.length - 1} outro(s))` : ''),
-            'ok',
-          );
-        } catch (e) {
-          setStatus('Erro ao detectar: ' + e.message, 'error');
-        }
       }
 
       async function rpoDiscover() {
@@ -7934,8 +7879,7 @@
 
       /* ---------- Patch ---------- */
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }
-      { const el = $('rpo-detect'); if (el) el.addEventListener('click', () => void detectAdvpls()); }
-{ const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
+      { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
       $('cmp-run').addEventListener('click', () => void runCompare());
@@ -8017,8 +7961,6 @@
       if (cfgPipelineSave) cfgPipelineSave.addEventListener('click', () => void savePipeline());
       const cfgConexaoSave = $('config-conexao-save');
       if (cfgConexaoSave) cfgConexaoSave.addEventListener('click', () => void saveConexao());
-      const cfgFerramentasSave = $('config-ferramentas-save');
-      if (cfgFerramentasSave) cfgFerramentasSave.addEventListener('click', () => void saveFerramentas());
       const cfgRetencaoSave = $('config-retencao-save');
       if (cfgRetencaoSave) cfgRetencaoSave.addEventListener('click', () => void saveRetencao());
       const cfgExclusivoSave = $('config-exclusivo-save');
@@ -8028,8 +7970,6 @@
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
       const cfgDiscover = $('config-rpo-discover');
       if (cfgDiscover) cfgDiscover.addEventListener('click', () => void rpoDiscover());
-      const cfgDetect = $('config-rpo-detect');
-      if (cfgDetect) cfgDetect.addEventListener('click', () => void detectAdvpls());
       // Sincroniza config checkbox com ação
       const cfgApplyOld = $('config-rpo-apply-old');
       if (cfgApplyOld) cfgApplyOld.addEventListener('change', () => { const act = $('rpo-apply-old-action'); if (act) act.checked = cfgApplyOld.checked; });
@@ -9169,23 +9109,33 @@
         }
         return null;
       }
-      async function dbCloneList() {
+      /* Lista os bancos. Com `explicit` (Conectar), testa os valores
+         digitados sem salvar; sem ele, usa o acesso salvo. Devolve
+         {ok:true,count} ou {ok:false,error}. */
+      async function dbCloneFetchDatabases(explicit) {
         dbCloneShowError('');
-        const btn = $('dbclone-list');
-        if (btn) btn.disabled = true;
         showProgress('Listando bancos…', null);
         try {
-          // Credencial salva em Configurações (backend resolve; sem ela,
-          // devolve erro amigável pedindo para configurar).
           let q = dbCloneEng().base + '/databases';
+          const qp = [];
+          if (explicit) {
+            qp.push('host=' + encodeURIComponent(explicit.host || ''));
+            qp.push('port=' + encodeURIComponent(String(explicit.port || '')));
+            qp.push('user=' + encodeURIComponent(explicit.user || ''));
+            qp.push('password=' + encodeURIComponent(explicit.password || ''));
+            if (dbCloneEngine === 'oracle' && explicit.service) {
+              qp.push('service=' + encodeURIComponent(explicit.service));
+            }
+          }
           if (dbCloneEngine === 'pg') {
             // Listagem com origem opcional: vazio tenta postgres/template1
             // no servidor; o clone continua exigindo a origem.
             const src = (($('dbclone-source') && $('dbclone-source').value.trim()) || '');
-            q += '?sourceDb=' + encodeURIComponent(src);
+            qp.push('sourceDb=' + encodeURIComponent(src));
           }
+          if (qp.length) q += '?' + qp.join('&');
           const res = await fetch(q);
-          if (res.status === 401) return;
+          if (res.status === 401) return { ok: false, error: 'Sem sessão.' };
           const data = await res.json();
           if (!data.ok) throw new Error(data.error || 'Não foi possível listar os bancos.');
           dbCloneFillDbSelects(data.databases);
@@ -9193,13 +9143,73 @@
           const st = $('dbclone-conn-status');
           if (st) st.textContent = n === 1 ? '1 banco encontrado.' : n + ' bancos encontrados.';
           void dbCloneLoadLast();
+          return { ok: true, count: n };
         } catch (e) {
           const m = (e && e.message) || 'Não foi possível listar os bancos.';
           dbCloneShowError(m);
           setStatus(m, 'error');
+          return { ok: false, error: m };
         } finally {
           hideProgress();
-          if (btn) { btn.disabled = false; btn.textContent = 'Clonar'; }
+        }
+      }
+      /* Conectar = valida os campos + lista (testa) + salva a conexão.
+         Erro em qualquer etapa aborta antes de salvar. */
+      async function dbCloneConnect() {
+        const btn = $('dbclone-connect');
+        if (btn) btn.disabled = true;
+        try {
+          const eng = dbCloneEng();
+          const host = ($('dbclone-host') && $('dbclone-host').value.trim()) || '';
+          const portRaw = ($('dbclone-port') && String($('dbclone-port').value).trim()) || '';
+          const user = ($('dbclone-user') && $('dbclone-user').value.trim()) || '';
+          const password = ($('dbclone-password') && $('dbclone-password').value) || '';
+          if (!host) throw new Error('Informe o servidor (host) ' + eng.label + '.');
+          if (portRaw !== '') {
+            const n = Number(portRaw);
+            if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Porta inválida (1-65535).');
+          }
+          if (!user) throw new Error('Informe o usuário ' + eng.label + '.');
+          if (!password) throw new Error('Informe a senha ' + eng.label + '.');
+          const explicit = { host: host, port: portRaw || String(eng.defaultPort), user: user, password: password };
+          if (dbCloneEngine === 'oracle') {
+            explicit.service = ($('dbclone-service') && $('dbclone-service').value.trim()) || 'ORCL';
+          }
+          const listed = await dbCloneFetchDatabases(explicit);
+          if (!listed.ok) return;
+          const keys = eng.settings;
+          const pairs = [
+            [keys.host, host],
+            [keys.port, portRaw],
+            [keys.user, user],
+            [keys.password, password],
+          ];
+          if (keys.service) {
+            pairs.push([keys.service, ($('dbclone-service') && $('dbclone-service').value.trim()) || '']);
+          }
+          let savedAll = true;
+          for (const [key, value] of pairs) {
+            if (!key) continue;
+            const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: value }) });
+            if (res.status === 401) { savedAll = false; break; }
+            const data = await res.json();
+            if (!res.ok || (data.ok !== undefined && !data.ok)) throw new Error((data && (data.message || data.error)) || 'falha ao salvar ' + key);
+          }
+          const pe = $('dbclone-password');
+          if (pe) pe.value = '';
+          await dbCloneLoadSettings(true);
+          setStatus(
+            savedAll
+              ? 'Conectado (' + listed.count + (listed.count === 1 ? ' banco' : ' bancos') + ') e acesso salvo.'
+              : 'Listado, mas sem permissão para salvar o acesso.',
+            savedAll ? 'ok' : 'warn',
+          );
+        } catch (e) {
+          const m = (e && e.message) || String(e);
+          dbCloneShowError(m);
+          setStatus(m, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
       async function dbCloneSave() {
@@ -9464,7 +9474,7 @@
       $('dbclone-eng-mssql').addEventListener('click', () => dbCloneSetEngine('mssql'));
       $('dbclone-eng-pg').addEventListener('click', () => dbCloneSetEngine('pg'));
       $('dbclone-eng-oracle').addEventListener('click', () => dbCloneSetEngine('oracle'));
-      $('dbclone-list').addEventListener('click', () => void dbCloneList());
+      $('dbclone-connect').addEventListener('click', () => void dbCloneConnect());
       $('dbclone-save').addEventListener('click', () => void dbCloneSave());
       $('dbclone-run').addEventListener('click', () => void dbCloneRun());
       $('dbclone-browse').addEventListener('click', () => void browseAuto('dbclone-staging', 'folder'));

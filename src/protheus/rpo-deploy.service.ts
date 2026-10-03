@@ -482,13 +482,15 @@ export class RpoDeployService {
     return join(__dirname, '..', '..', 'bin', 'advpls', 'advpls.exe');
   }
 
-  // Caminho efetivo do advpls: o configurado (se existir) ou o embarcado.
+  // Caminho efetivo do advpls: SEMPRE o embarcado na instalação (o painel
+  // não oferece mais caminho customizado). Mantém o salvo como fallback só
+  // quando o embarcado não existir (ex.: ambiente de desenvolvimento).
   resolveAdvplsPath(cfg: RpoConfig): string {
-    if (cfg.advplsPath && existsSync(cfg.advplsPath)) {
-      return cfg.advplsPath;
-    }
     const embedded = this.embeddedAdvplsPath;
-    return existsSync(embedded) ? embedded : cfg.advplsPath;
+    if (existsSync(embedded)) {
+      return embedded;
+    }
+    return cfg.advplsPath;
   }
 
   constructor(
