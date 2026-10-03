@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { hostname } from 'node:os';
+import * as si from 'systeminformation';
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ProtheusDiscoveryService } from './discovery.service';
@@ -255,6 +256,8 @@ export const DB_ACTION_TIMEOUT_MS = 15 * 60 * 1000;
 export const DB_STATUS_TIMEOUT_MS = 30_000;
 /** Timeout da checagem de ferramenta (where/psql --version). */
 export const DB_TOOL_CHECK_TIMEOUT_MS = 10_000;
+/** Timeout de cada tentativa da prova viva de colocação (pergunta ao banco). */
+export const DB_LIVE_PROBE_TIMEOUT_MS = 5_000;
 /** Tamanho máximo do tail de erro da ferramenta devolvido ao operador. */
 export const DB_ERROR_TAIL_MAX = 500;
 
@@ -335,6 +338,34 @@ function defaultDbPort(type: DbmsType): number {
   if (type === 'oracle') return 1521;
   if (type === 'postgres') return 5432;
   return 1433;
+}
+
+/**
+ * Veredito de colocação a partir do endereço que o próprio banco respondeu
+ * (`inet_server_addr` / `local_net_address`): compara com os nomes/endereços
+ * da máquina local. Loopback é mesma máquina por construção (o servidor só
+ * devolve loopback para conexão local). Qualquer dúvida = 'unknown' (nunca
+ * acusa sem prova).
+ */
+export function colocationVerdictFromDbAddress(
+  answer: string | null | undefined,
+  localNames: string[],
+): 'colocated' | 'separate' | 'unknown' {
+  const a = String(answer ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0];
+  if (!a) return 'unknown';
+  if (a === 'localhost' || a === '127.0.0.1' || a === '::1') {
+    return 'colocated';
+  }
+  const set = new Set(
+    localNames
+      .map((n) => String(n ?? '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+  return set.has(a) ? 'colocated' : 'separate';
 }
 
 /** Busca case-insensitive numa seção do documento .ini (aspas removidas). */
@@ -990,7 +1021,7 @@ export class UtilsService {
         id: 'dbaccess-colocation',
         title: 'DBAccess na máquina do banco',
         docsUrl: TOTVS_DOCS_URL,
-        run: () => this.checkDbaccessColocation(dbaccessIni),
+        run: () => this.checkDbaccessColocation(dbaccessIni, envs),
       },
       {
         id: 'versions',
@@ -1277,6 +1308,7 @@ export class UtilsService {
    */
   private async checkDbaccessColocation(
     dbaccessIni: IniFile | null,
+    envs: ProtheusEnvironment[] = [],
   ): Promise<Partial<CheckupItem>> {
     if (!dbaccessIni) {
       return {
@@ -1291,12 +1323,9 @@ export class UtilsService {
       ''
     ).trim();
     if (!server) {
-      return {
-        status: 'ok',
-        detail:
-          'Host do banco não encontrado no dbaccess.ini — não foi possível determinar a colocação.',
-        fixAction: null,
-      };
+      // Formato novo (aliases de vendor, sem Server=): tenta a prova viva —
+      // pergunta ao próprio banco onde ele está, em vez de adivinhar .ini.
+      return this.checkDbaccessColocationLive(dbaccessIni, envs);
     }
     const local = hostname().toLowerCase();
         const dbHost = server.toLowerCase();
@@ -1322,6 +1351,159 @@ export class UtilsService {
       detail: `DBAccess em ${hostname()} e banco em ${server} — separados conforme a recomendação TOTVS.`,
       fixAction: null,
     };
+  }
+
+  /**
+   * Prova viva de colocação (formato novo do dbaccess.ini, sem `Server=`):
+   * resolve o SGBD/alvo, pergunta ao próprio banco seu endereço
+   * (`inet_server_addr` no Postgres, `local_net_address` no SQL Server) e
+   * compara com a máquina local. Sem credencial salva não há o que tentar
+   * além de auth local (trust/Windows) — qualquer falha vira "indeterminado",
+   * nunca veredito. Oracle: sem tentativa séria sem credencial.
+   */
+  private async checkDbaccessColocationLive(
+    dbaccessIni: IniFile,
+    envs: ProtheusEnvironment[],
+  ): Promise<Partial<CheckupItem>> {
+    const undetermined = (why: string): Partial<CheckupItem> => ({
+      status: 'ok',
+      detail:
+        `Host do banco não resolvido no dbaccess.ini (${why}) — ` +
+        'não foi possível determinar a colocação.',
+      fixAction: null,
+    });
+    let target: DbTarget | null = null;
+    try {
+      target = detectDbTargetFromIni(
+        dbaccessIni.document,
+        dbaccessIni.path,
+        envs,
+      );
+    } catch {
+      return undetermined('formato não reconhecido');
+    }
+    if (!target) return undetermined('SGBD não detectado');
+    if (target.type === 'oracle') {
+      return undetermined(
+        'Oracle exige credencial (use o card Banco de dados)',
+      );
+    }
+    const tool = await this.checkDbTool(target.type);
+    if (!tool.available) {
+      return undetermined(
+        `ferramenta ${tool.name ?? 'cliente'} indisponível`,
+      );
+    }
+    const answer = await this.probeDbServerAddress(
+      target,
+      tool.name,
+    ).catch(() => null);
+    if (!answer) {
+      return undetermined('banco inacessível sem credencial');
+    }
+    const verdict = colocationVerdictFromDbAddress(
+      answer,
+      await this.localMachineNames(),
+    );
+    if (verdict === 'colocated') {
+      return {
+        status: 'critical',
+        detail:
+          `O DBAccess está na MESMA máquina do banco de dados (o próprio banco respondeu ${answer}) — ` +
+          'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
+        fixAction: null,
+      };
+    }
+    if (verdict === 'separate') {
+      return {
+        status: 'ok',
+        detail: `DBAccess em ${hostname()} e banco em ${answer} — separados conforme a recomendação TOTVS.`,
+        fixAction: null,
+      };
+    }
+    return undetermined('resposta vazia do banco');
+  }
+
+  /**
+   * Pergunta ao banco seu próprio endereço, tentando `localhost` antes do
+   * host detectado (recusa local é instantânea; evita timeout quando não há
+   * banco aqui). Retorna a primeira linha não vazia ou null. Falha rápido
+   * sem credencial (trust/Windows auth ou nada).
+   */
+  private async probeDbServerAddress(
+    target: DbTarget,
+    toolName: string | null,
+  ): Promise<string | null> {
+    const hosts: string[] = [];
+    for (const h of ['localhost', target.host]) {
+      const t = String(h ?? '').trim();
+      if (
+        t &&
+        !hosts.some((x) => x.toLowerCase() === t.toLowerCase())
+      ) {
+        hosts.push(t);
+      }
+    }
+    for (const host of hosts) {
+      try {
+        const out =
+          target.type === 'postgres'
+            ? await this.psqlExec(
+                toolName ?? 'psql',
+                { ...target, host },
+                target.name ?? 'postgres',
+                ['-w', '-tAc', 'SELECT inet_server_addr()'],
+                { host, port: target.port, user: 'postgres', password: '' },
+                DB_LIVE_PROBE_TIMEOUT_MS,
+              )
+            : await this.sqlcmdExec(
+                { ...target, host },
+                null,
+                "SELECT CONNECTIONPROPERTY('local_net_address')",
+                {},
+                DB_LIVE_PROBE_TIMEOUT_MS,
+              );
+        const line = out
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find(Boolean);
+        if (line) return line;
+      } catch {
+        /* próximo candidato */
+      }
+    }
+    return null;
+  }
+
+  /** Hostname (curto e FQDN) + todos os IPs locais, para a comparação. */
+  private async localMachineNames(): Promise<string[]> {
+    const names = new Set<string>();
+    try {
+      const h = hostname().trim();
+      if (h) {
+        names.add(h.toLowerCase());
+        const short = h.split('.')[0];
+        if (short) names.add(short.toLowerCase());
+      }
+    } catch {
+      /* sem hostname: segue com IPs */
+    }
+    try {
+      const ifaces = await si.networkInterfaces();
+      for (const ni of Array.isArray(ifaces) ? ifaces : []) {
+        const rec = ni as unknown as Record<string, unknown>;
+        for (const key of ['ip4', 'ip6']) {
+          const v = String(rec[key] ?? '')
+            .trim()
+            .toLowerCase()
+            .split('%')[0];
+          if (v) names.add(v);
+        }
+      }
+    } catch {
+      /* sem interfaces: segue com hostname */
+    }
+    return [...names];
   }
 
   /**

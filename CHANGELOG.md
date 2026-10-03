@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- feat(utils): checkup "DBAccess na máquina do banco" ganha prova viva no formato novo (aliases sem `Server=`) — pergunta ao próprio banco seu endereço (`inet_server_addr` no PG, `local_net_address` no MSSQL, sem credencial: trust/Windows auth) e compara com os IPs locais; IP local = crítico, remoto = ok, qualquer falha/Oracle/ferramenta ausente = "não determinado" (nunca acusa sem prova); formato antigo intacto
 - feat(services): ação em massa (Parar/Iniciar/Reiniciar tudo) grava UM registro de auditoria — novo `POST /api/services/bulk` (executa em paralelo, agrega por serviço, 1 linha `…de todos os serviços` com lista e falhas); frontend usa o endpoint único (confirmação e toast-resumo iguais); individual inalterado
 - fix(ui): `Parado → Parado` vira `Parado` no resumo da Auditoria (verbo igual ao estado mostra uma vez só; vale pros antigos)
 - feat(svc): `start`/`stop` agendado em serviço que já estava no estado alvo vira `Já estava iniciado`/`Já estava parado` — `sc.exe` 1056/1062 agora retornam `already:true` (omitido nos demais casos), repassado no `detail` do agendamento e da auditoria; registros antigos mantêm o texto atual

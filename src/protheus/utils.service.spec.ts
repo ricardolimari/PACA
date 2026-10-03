@@ -11,6 +11,7 @@ import {
   validateWindowsPathInput,
   HIGH_PERFORMANCE_GUID,
   TOTVS_DOCS_URL,
+  colocationVerdictFromDbAddress,
   detectDbTargetFromIni,
   validateMssqlIdentifier,
   validateOracleSchema,
@@ -396,6 +397,19 @@ describe('UtilsService — checkup de performance', () => {
     expect(item?.detail).toContain('MESMA máquina');
   });
 
+  it('colocationVerdictFromDbAddress: loopback/local = colocated; resto = separate; vazio = unknown', () => {
+    const local = ['srv01', 'srv01.local', '192.168.1.50'];
+    expect(colocationVerdictFromDbAddress('127.0.0.1', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('localhost', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('[::1]', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('192.168.1.50', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('SRV01.LOCAL', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('192.0.2.10', local)).toBe('separate');
+    expect(colocationVerdictFromDbAddress('outro-host', local)).toBe('separate');
+    expect(colocationVerdictFromDbAddress('', local)).toBe('unknown');
+    expect(colocationVerdictFromDbAddress(null, local)).toBe('unknown');
+  });
+
   it('appserver-cohesion: RootPaths divergentes são warn; iguais são ok', async () => {
     const envA = makeEnv({
       serviceName: 'APP_A',
@@ -453,6 +467,146 @@ describe('UtilsService — checkup de performance', () => {
     item = report.results.find((r) => r.id === 'versions');
     expect(item?.status).toBe('ok');
     expect(item?.detail).toContain('idênticos');
+  });
+
+  function makeAliasEnv(dbServer: string): ProtheusEnvironment {
+    return new ProtheusEnvironment({
+      iniPath: join(tmpRoot, 'bin', 'appserver.ini'),
+      serviceName: 'APP_PROD',
+      serviceDisplayName: 'APP_PROD',
+      type: 'appserver',
+      config: {
+        General: { App_Environment: 'PROD' },
+        PROD: {
+          DBAlias: 'protheus',
+          DBServer: dbServer,
+          SourcePath: join(tmpRoot, 'rpo'),
+        },
+      },
+    });
+  }
+
+  function writeVendorDbaccessIni(): string {
+    return writeCp1252Ini(
+      join(tmpRoot, 'dbaccess-alias', 'dbaccess.ini'),
+      '[POSTGRES/protheus]\r\nuser=postgres\r\nDisable=0\r\n\r\n[POSTGRES]\r\nenvironments=protheus\r\n',
+    );
+  }
+
+  function colocationItem(report: { results: Array<{ id: string }> }) {
+    return report.results.find((r) => r.id === 'dbaccess-colocation') as
+      | { status: string; detail: string }
+      | undefined;
+  }
+
+  it('dbaccess-colocation: formato novo (alias) com prova viva local é crítico', async () => {
+    const dbaccessIni = writeVendorDbaccessIni();
+    const { service } = makeService({
+      envs: [makeAliasEnv('localhost')],
+      settings: { lastDbaPath: dbaccessIni },
+    });
+    const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
+    installExec((file, argv) => {
+      const cmd = file.toLowerCase();
+      if (cmd.endsWith('psql') || cmd.endsWith('psql.exe')) {
+        if (argv.join(' ').includes('inet_server_addr')) return ' 127.0.0.1\n';
+        throw new Error('psql indisponível no teste');
+      }
+      return base(file, argv);
+    });
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('critical');
+    expect(item?.detail).toContain('MESMA máquina');
+    expect(item?.detail).toContain('127.0.0.1');
+  });
+
+  it('dbaccess-colocation: prova viva remota é ok (separados)', async () => {
+    const dbaccessIni = writeVendorDbaccessIni();
+    const { service } = makeService({
+      envs: [makeAliasEnv('db-srv')],
+      settings: { lastDbaPath: dbaccessIni },
+    });
+    const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
+    installExec((file, argv) => {
+      const cmd = file.toLowerCase();
+      if (cmd.endsWith('psql') || cmd.endsWith('psql.exe')) {
+        if (argv.join(' ').includes('inet_server_addr')) return ' 192.0.2.10\n';
+        throw new Error('psql indisponível no teste');
+      }
+      return base(file, argv);
+    });
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('separados');
+  });
+
+  it('dbaccess-colocation: sem resposta (sem credencial) é indeterminado', async () => {
+    const dbaccessIni = writeVendorDbaccessIni();
+    const { service } = makeService({
+      envs: [makeAliasEnv('localhost')],
+      settings: { lastDbaPath: dbaccessIni },
+    });
+    const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
+    installExec((file, argv) => {
+      const cmd = file.toLowerCase();
+      if (cmd.endsWith('psql') || cmd.endsWith('psql.exe')) {
+        throw new Error('password authentication failed');
+      }
+      return base(file, argv);
+    });
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('não foi possível determinar');
+  });
+
+  it('dbaccess-colocation: MSSQL remoto via prova viva é ok', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess-mssql', 'dbaccess.ini'),
+      '[DBAccess]\r\nTYPE=MSSQL2012\r\nDBMSSERVER=db-srv\r\n',
+    );
+    const { service } = makeService({
+      settings: { lastDbaPath: dbaccessIni },
+    });
+    const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
+    installExec((file, argv) => {
+      if (file.toLowerCase() === 'sqlcmd') {
+        if (argv.join(' ').includes('local_net_address')) return ' 192.0.2.20\n';
+        throw new Error('sqlcmd indisponível no teste');
+      }
+      return base(file, argv);
+    });
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('separados');
+  });
+
+  it('dbaccess-colocation: Oracle sem Server= é indeterminado sem tentar conexão', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess-ora', 'dbaccess.ini'),
+      '[ORACLE/prod]\r\nuser=scott\r\n\r\n[ORACLE]\r\nenvironments=prod\r\n',
+    );
+    const { service } = makeService({
+      settings: { lastDbaPath: dbaccessIni },
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('Oracle');
   });
 });
 
