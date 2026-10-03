@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { AuditLogService } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
+import { friendlyDbAuthMessage } from './db-error-message';
+
+export { friendlyDbAuthMessage as friendlyAuthMessage };
 
 const execFileAsync = promisify(execFile);
 
@@ -993,23 +996,8 @@ function isFriendlyPgError(err: unknown): boolean {
 /** Mensagem segura: nunca carrega a senha (redação defensiva). */
 function safeMessage(err: unknown, password: string | null): string {
   const raw = err instanceof Error ? err.message || String(err) : String(err ?? 'erro desconhecido');
-  const friendly = friendlyAuthMessage(raw);
+  const friendly = friendlyDbAuthMessage(raw);
   if (friendly) return friendly;
   if (!password) return raw;
   return raw.split(password).join('***');
-}
-
-/**
- * Falha de login (senha errada, usuário inexistente) vira frase curta — o
- * técnico redigido fica no log.
- */
-export function friendlyAuthMessage(text: string): string | null {
-  if (
-    /password authentication failed|28P01|role "[^"]*" does not exist/i.test(
-      text,
-    )
-  ) {
-    return 'Usuário ou senha inválidos para o banco de dados. Confira em Configurações.';
-  }
-  return null;
 }

@@ -84,6 +84,13 @@ const JSON_SECRET_PATTERN = new RegExp(
     `(\\s*:\\s*)("[^"]*"|'[^']*'|[^\\s,}]+)`,
   'gi',
 );
+// Envelope `{key,value}` do POST /api/settings: o segredo está em `value`
+// quando `key` é sensível (ex.: {"key":"pgclone.password","value":"..."}).
+const SETTINGS_ENVELOPE_PATTERN = new RegExp(
+  `("key"\\s*:\\s*"[^"]*?${SENSITIVE_KEY_ALTERNATION}[^"]*")` +
+    `(\\s*,\\s*"value"\\s*:\\s*)("[^"]*"|'[^']*'|[^\\s,}]+)`,
+  'gi',
+);
 // `chave=valor` / `chave: valor` fora de JSON (query, argv, texto livre).
 const KV_SECRET_PATTERN = new RegExp(
   `\\b([A-Za-z0-9_.$-]*?${SENSITIVE_KEY_ALTERNATION}[A-Za-z0-9_.$-]*)` +
@@ -96,6 +103,7 @@ const AUTH_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]+/gi;
 /** Redige segredos embutidos em texto livre (query, argv, stack, comando). */
 export function redactLogText(text: string): string {
   return String(text ?? '')
+    .replace(SETTINGS_ENVELOPE_PATTERN, `$1$2"${REDACTED_LOG_VALUE}"`)
     .replace(JSON_SECRET_PATTERN, `$1$2"${REDACTED_LOG_VALUE}"`)
     .replace(KV_SECRET_PATTERN, `$1$2${REDACTED_LOG_VALUE}`)
     .replace(AUTH_SCHEME_PATTERN, `$1 ${REDACTED_LOG_VALUE}`);
@@ -140,6 +148,15 @@ export function redactLogValue(value: unknown, depth = 0): unknown {
       out[key] = isSensitiveLogKey(key)
         ? REDACTED_LOG_VALUE
         : redactLogValue(item, depth + 1);
+    }
+    // Envelope `{key,value}` do POST /api/settings (ex.: chave
+    // "pgclone.password" com a senha em `value`).
+    if (
+      typeof out.key === 'string' &&
+      isSensitiveLogKey(out.key) &&
+      'value' in out
+    ) {
+      out.value = REDACTED_LOG_VALUE;
     }
     return out;
   }

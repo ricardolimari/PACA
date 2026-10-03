@@ -1,6 +1,8 @@
 # Changelog
 
 ## [não lançado]
+- fix(db): erros de banco curtos e sem caminho de binário na Réplica — helper compartilhado (`db-error-message.ts`): auth PT/EN (`28P01`, `18456`, `ORA-01017`, "autenticação do tipo senha falhou") → "Usuário ou senha inválidos"; refused/timeout/DNS/TNS → "Não foi possível conectar em host:porta"; prefixo `Command failed:` removido (tail útil mantido); aplicado em listar/clonar dos 3 SGBDs
+- fix(security): senha do `POST /api/settings` não vaza mais no `paca.log` — redação cobre o envelope `{key,value}` (objeto e texto); quem salvou antes deve trocar a credencial, o log antigo segue com ela em claro
 - feat(db): acesso ao banco mora em Configurações — seção "Banco de dados" com as 3 logos, conexão (host/porta/usuário/senha write-only + service Oracle), Listar bancos e origem/destino/staging (origem/destino/engine persistem por SGBD); Réplica fica só com resumo + Clonar + log (só execução); controllers com fallback corpo → salvo; checkup e prova viva usam a salva; senha não trafega mais em query string
 - fix(db): falha de login vira "Usuário ou senha inválidos" curto na Réplica (`28P01`, `18456`, `ORA-01017`; técnico redigido só no log) + `PGCLIENTENCODING=UTF8` nos runners pg (fim do mojibake nas mensagens)
 - feat(utils): checkup "DBAccess na máquina do banco" ganha prova viva no formato novo (aliases sem `Server=`) — pergunta ao próprio banco seu endereço (`inet_server_addr` no PG, `local_net_address` no MSSQL, sem credencial: trust/Windows auth) e compara com os IPs locais; IP local = crítico, remoto = ok, qualquer falha/Oracle/ferramenta ausente = "não determinado" (nunca acusa sem prova); formato antigo intacto

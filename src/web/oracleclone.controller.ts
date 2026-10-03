@@ -17,6 +17,7 @@ import {
   type OracleCloneCreds,
 } from '../protheus/oracle-clone.service';
 import { SettingsRepository } from '../persistence';
+import { sanitizeDbErrorMessage } from '../protheus/db-error-message';
 
 /**
  * Réplica Oracle — Data Pump (`expdp` schemas + `impdp` remap_schema, com
@@ -93,7 +94,11 @@ export class OraclecloneController {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeDbErrorMessage(
+          err instanceof Error ? err.message : String(err),
+          creds.host,
+          creds.port,
+        ),
       };
     }
   }
@@ -165,7 +170,11 @@ export class OraclecloneController {
     if (result && !result.ok) {
       return {
         ok: false,
-        error: result.error || 'Falha no clone.',
+        error: sanitizeDbErrorMessage(
+          result.error || 'Falha no clone.',
+          creds.host,
+          creds.port,
+        ),
         log: result.log,
         stamp: result.stamp,
       };

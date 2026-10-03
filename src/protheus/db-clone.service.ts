@@ -4,6 +4,9 @@ import { dirname, extname, join } from 'node:path';
 import { Connection, Request } from 'tedious';
 import { AuditLogService } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
+import { friendlyDbAuthMessage } from './db-error-message';
+
+export { friendlyDbAuthMessage as friendlyAuthMessage };
 
 /** Credenciais SQL Server informadas por chamada (nunca persistidas). */
 export interface DbCloneCreds {
@@ -498,23 +501,12 @@ export function buildMoveList(
 
 function safeMessage(err: unknown): string {
   if (err instanceof Error) {
-    const friendly = friendlyAuthMessage(err.message || String(err));
+    const friendly = friendlyDbAuthMessage(err.message || String(err));
     if (friendly) return friendly;
     return err.message || String(err);
   }
-  const friendly = friendlyAuthMessage(String(err ?? ''));
+  const friendly = friendlyDbAuthMessage(String(err ?? ''));
   return friendly ?? String(err ?? 'erro desconhecido');
-}
-
-/**
- * Falha de login (usuário/senha) vira frase curta — o técnico fica no log.
- * Tedious nunca ecoa senha, então não há redação aqui.
- */
-export function friendlyAuthMessage(text: string): string | null {
-  if (/Login failed for user|18456/i.test(text)) {
-    return 'Usuário ou senha inválidos para o banco de dados. Confira em Configurações.';
-  }
-  return null;
 }
 
 async function closeQuietly(

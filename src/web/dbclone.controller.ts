@@ -15,6 +15,7 @@ import {
   type DbCloneCreds,
 } from '../protheus/db-clone.service';
 import { SettingsRepository } from '../persistence';
+import { sanitizeDbErrorMessage } from '../protheus/db-error-message';
 
 /**
  * Réplica SQL Server — fase backend (sem frontend, sem agendamento).
@@ -79,7 +80,11 @@ export class DbcloneController {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeDbErrorMessage(
+          err instanceof Error ? err.message : String(err),
+          creds.host,
+          creds.port,
+        ),
       };
     }
   }
@@ -142,7 +147,11 @@ export class DbcloneController {
     if (result && !result.ok) {
       return {
         ok: false,
-        error: result.error || 'Falha no clone.',
+        error: sanitizeDbErrorMessage(
+          result.error || 'Falha no clone.',
+          creds.host,
+          creds.port,
+        ),
         log: result.log,
         stamp: result.stamp,
       };

@@ -16,6 +16,7 @@ import {
   type PgCloneCreds,
 } from '../protheus/pg-clone.service';
 import { SettingsRepository } from '../persistence';
+import { sanitizeDbErrorMessage } from '../protheus/db-error-message';
 
 /**
  * Réplica Postgres — pg_dump (-Fc) + pg_restore (DROP + CREATE + RESTORE).
@@ -90,7 +91,11 @@ export class PgcloneController {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeDbErrorMessage(
+          err instanceof Error ? err.message : String(err),
+          creds.host,
+          creds.port,
+        ),
       };
     }
   }
@@ -153,7 +158,12 @@ export class PgcloneController {
     if (result && !result.ok) {
       return {
         ok: false,
-        error: result.error || 'Falha no clone.',
+        error:
+          sanitizeDbErrorMessage(
+            result.error || 'Falha no clone.',
+            creds.host,
+            creds.port,
+          ),
         log: result.log,
         stamp: result.stamp,
       };
