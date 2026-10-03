@@ -7,6 +7,7 @@ import {
   buildPgRestoreArgs,
   buildPsqlExecArgs,
   escapePgIdent,
+  friendlyAuthMessage,
   parsePgServerMajorVersion,
   parsePgToolMajorVersion,
   pgBinEmbeddedPath,
@@ -657,9 +658,10 @@ describe('PgCloneService', () => {
       const error = await service
         .getServerMajorVersion(REQUIRED, 'orig')
         .catch((err) => err);
-      expect(String(error?.message ?? error)).toMatch(/versão do servidor/i);
+      expect(String(error?.message ?? error)).toMatch(
+        /usuário ou senha inválidos/i,
+      );
       expect(String(error?.message ?? error)).not.toContain(SECRET);
-      expect(String(error?.message ?? error)).toContain('***');
     });
 
     it('getServerMajorVersion sem psql vira erro amigável de ferramentas ausentes', async () => {
@@ -668,6 +670,16 @@ describe('PgCloneService', () => {
       await expect(service.getServerMajorVersion(REQUIRED, 'orig')).rejects.toThrow(
         'ferramentas cliente Postgres não encontradas no servidor',
       );
+    });
+
+    it('friendlyAuthMessage: falha de login vira frase curta; resto passa', () => {
+      expect(
+        friendlyAuthMessage('password authentication failed for "x"'),
+      ).toMatch(/usuário ou senha inválidos/i);
+      expect(friendlyAuthMessage('FATAL: role "x" does not exist')).toMatch(
+        /usuário ou senha inválidos/i,
+      );
+      expect(friendlyAuthMessage('connection refused')).toBeNull();
     });
 
     it('usa o embarcado quando os majors são iguais', async () => {

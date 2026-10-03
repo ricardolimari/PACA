@@ -14,10 +14,12 @@ import {
   DbCloneService,
   type DbCloneCreds,
 } from '../protheus/db-clone.service';
+import { SettingsRepository } from '../persistence';
 
 /**
  * Réplica SQL Server — fase backend (sem frontend, sem agendamento).
- * Credenciais por chamada (nunca persistidas, nunca logadas com senha).
+ * Credenciais: explícitas na chamada ou salvas em Configurações
+ * (`dbclone.host/port/user/password`); senha nunca logada.
  *
  * - GET /api/dbclone/databases?host=&user=&password=[&port=]: lista bancos.
  * - POST /api/dbclone/clone: BACKUP + RESTORE com MOVE (fire-and-forget com
@@ -27,21 +29,35 @@ import {
 export class DbcloneController {
   private readonly logger = new Logger(DbcloneController.name);
 
-  constructor(private readonly dbclone: DbCloneService) {}
+  constructor(
+    private readonly dbclone: DbCloneService,
+    private readonly settings: SettingsRepository,
+  ) {}
+
+  private saved(key: string): string {
+    return (this.settings.get(key) ?? '').trim();
+  }
 
   private credsFrom(
     parts: Partial<Record<'host' | 'port' | 'user' | 'password', unknown>>,
   ): DbCloneCreds {
-    const host = String(parts.host ?? '').trim();
-    const user = String(parts.user ?? '').trim();
-    const password = String(parts.password ?? '');
-    if (!host) throw new BadRequestException('Informe "host".');
-    if (!user) throw new BadRequestException('Informe "user".');
-    if (!password) throw new BadRequestException('Informe "password".');
+    const explicit = (v: unknown) => String(v ?? '').trim();
+    const host = explicit(parts.host) || this.saved('dbclone.host');
+    const user = explicit(parts.user) || this.saved('dbclone.user');
+    const password =
+      String(parts.password ?? '') || this.saved('dbclone.password');
+    if (!host || !user || !password) {
+      throw new BadRequestException(
+        'Configure o acesso ao banco SQL Server em Configurações (servidor, usuário e senha).',
+      );
+    }
     const rawPort = parts.port;
+    const savedPort = this.saved('dbclone.port');
     const port =
       rawPort === undefined || rawPort === null || rawPort === ''
-        ? 1433
+        ? savedPort !== ''
+          ? Number(savedPort)
+          : 1433
         : Number(rawPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException('Porta inválida (1-65535).');

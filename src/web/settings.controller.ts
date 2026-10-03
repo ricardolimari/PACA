@@ -84,7 +84,17 @@ export class SettingsController {
     if (!key) {
       throw new BadRequestException('Informe "key".');
     }
-    this.settings.set(key, body.value ?? '');
+    const value = body.value ?? '';
+    // Write-only para segredos (mesmo padrão do tdsPsw do RPO): vazio ou
+    // "***" mantém o valor salvo — nunca apaga credencial sem querer
+    // (ex.: formulário de senha enviado em branco).
+    if (
+      isSensitiveSettingsKey(key) &&
+      (value.trim() === '' || value.trim() === REDACTED_VALUE)
+    ) {
+      return { ok: true, key, kept: true };
+    }
+    this.settings.set(key, value);
     return { ok: true, key };
   }
 }

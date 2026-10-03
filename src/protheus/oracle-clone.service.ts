@@ -768,10 +768,23 @@ function safeMessage(err: unknown, passwords: string[] | null): string {
     err instanceof Error
       ? err.message || String(err)
       : String(err ?? 'erro desconhecido');
+  const friendly = friendlyAuthMessage(raw);
+  if (friendly) return friendly;
   if (!passwords) return raw;
   let out = raw;
   for (const secret of passwords) {
     if (secret) out = out.split(secret).join('***');
   }
   return out;
+}
+
+/**
+ * ORA-01017 (usuário/senha inválidos) vira frase curta — o técnico redigido
+ * fica no log.
+ */
+export function friendlyAuthMessage(text: string): string | null {
+  if (/ORA-01017|invalid username\/password/i.test(text)) {
+    return 'Usuário ou senha inválidos para o banco de dados. Confira em Configurações.';
+  }
+  return null;
 }

@@ -15,11 +15,13 @@ import {
   PG_CLONE_DEFAULT_PORT,
   type PgCloneCreds,
 } from '../protheus/pg-clone.service';
+import { SettingsRepository } from '../persistence';
 
 /**
  * Réplica Postgres — pg_dump (-Fc) + pg_restore (DROP + CREATE + RESTORE).
- * Credenciais por chamada (nunca persistidas; senha só via PGPASSWORD env,
- * nunca logada). A listagem (`psql -tAc`) usa a origem quando informada e,
+ * Credenciais: explícitas na chamada ou salvas em Configurações
+ * (`pgclone.host/port/user/password`); senha só via PGPASSWORD env,
+ * nunca logada. A listagem (`psql -tAc`) usa a origem quando informada e,
  * sem ela, tenta `postgres` e depois `template1`; detecção de versão e
  * DROP/CREATE usam o banco de origem (mesmo servidor) — o clone exige a
  * origem. Sem banco de manutenção separado.
@@ -36,21 +38,35 @@ import {
 export class PgcloneController {
   private readonly logger = new Logger(PgcloneController.name);
 
-  constructor(private readonly pgclone: PgCloneService) {}
+  constructor(
+    private readonly pgclone: PgCloneService,
+    private readonly settings: SettingsRepository,
+  ) {}
+
+  private saved(key: string): string {
+    return (this.settings.get(key) ?? '').trim();
+  }
 
   private credsFrom(
     parts: Partial<Record<'host' | 'port' | 'user' | 'password', unknown>>,
   ): PgCloneCreds {
-    const host = String(parts.host ?? '').trim();
-    const user = String(parts.user ?? '').trim();
-    const password = String(parts.password ?? '');
-    if (!host) throw new BadRequestException('Informe "host".');
-    if (!user) throw new BadRequestException('Informe "user".');
-    if (!password) throw new BadRequestException('Informe "password".');
+    const explicit = (v: unknown) => String(v ?? '').trim();
+    const host = explicit(parts.host) || this.saved('pgclone.host');
+    const user = explicit(parts.user) || this.saved('pgclone.user');
+    const password =
+      String(parts.password ?? '') || this.saved('pgclone.password');
+    if (!host || !user || !password) {
+      throw new BadRequestException(
+        'Configure o acesso ao banco Postgres em Configurações (servidor, usuário e senha).',
+      );
+    }
     const rawPort = parts.port;
+    const savedPort = this.saved('pgclone.port');
     const port =
       rawPort === undefined || rawPort === null || rawPort === ''
-        ? PG_CLONE_DEFAULT_PORT
+        ? savedPort !== ''
+          ? Number(savedPort)
+          : PG_CLONE_DEFAULT_PORT
         : Number(rawPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException('Porta inválida (1-65535).');

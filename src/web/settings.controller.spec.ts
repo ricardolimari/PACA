@@ -2,13 +2,19 @@ import { SettingsController, redactSettings } from './settings.controller';
 import type { SettingsRepository } from '../persistence';
 
 function makeController(all: Record<string, string>) {
-  const settings = { all: () => all } as unknown as SettingsRepository;
-  return new SettingsController(settings);
+  const settings = {
+    all: () => all,
+    set: jest.fn(),
+  } as unknown as SettingsRepository & { set: jest.Mock };
+  return {
+    ctl: new SettingsController(settings),
+    set: settings.set,
+  };
 }
 
 describe('SettingsController.all (redact de segredos)', () => {
   it('chave sensível sai como "***"', () => {
-    const ctl = makeController({
+    const { ctl } = makeController({
       'notify.webhook': 'https://hooks.exemplo/segredo',
       'dbclone.password': 's3nha',
       'smtp.senha': 's3nha',
@@ -32,7 +38,7 @@ describe('SettingsController.all (redact de segredos)', () => {
   });
 
   it('auth.secret nunca sai da resposta', () => {
-    const ctl = makeController({
+    const { ctl } = makeController({
       'auth.secret': 'jwt-segredo',
       lastBinPath: 'C:\\TOTVS\\bin',
     });
@@ -42,7 +48,7 @@ describe('SettingsController.all (redact de segredos)', () => {
   });
 
   it('chave não-sensível passa intacta', () => {
-    const ctl = makeController({
+    const { ctl } = makeController({
       lastBinPath: 'C:\\TOTVS\\bin',
       lastRpoEnv: 'P12_COMPILA',
       'rpo.retention': '10',
@@ -55,7 +61,7 @@ describe('SettingsController.all (redact de segredos)', () => {
   });
 
   it('tdsPsw embutida no JSON de `rpo.<env>` é redigida sem quebrar o resto', () => {
-    const ctl = makeController({
+    const { ctl } = makeController({
       'rpo.P12_COMPILA': JSON.stringify({
         compilaService: 'P12_COMPILA',
         tdsUser: 'admin',
@@ -67,5 +73,40 @@ describe('SettingsController.all (redact de segredos)', () => {
     expect(parsed.tdsPsw).toBe('***');
     expect(parsed.tdsUser).toBe('admin');
     expect(parsed.compilaService).toBe('P12_COMPILA');
+  });
+});
+
+describe('SettingsController.set (write-only de segredos)', () => {
+  it('senha vazia ou "***" mantém a salva (não apaga)', () => {
+    const { ctl, set } = makeController({});
+    expect(ctl.set({ key: 'pgclone.password', value: '' })).toEqual({
+      ok: true,
+      key: 'pgclone.password',
+      kept: true,
+    });
+    expect(ctl.set({ key: 'pgclone.password', value: '***' })).toEqual({
+      ok: true,
+      key: 'pgclone.password',
+      kept: true,
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('senha não-vazia grava; chave comum grava mesmo vazia', () => {
+    const { ctl, set } = makeController({});
+    expect(ctl.set({ key: 'pgclone.password', value: 'nova' })).toEqual({
+      ok: true,
+      key: 'pgclone.password',
+    });
+    expect(set).toHaveBeenCalledWith('pgclone.password', 'nova');
+    expect(
+      ctl.set({ key: 'pgclone.host', value: '' }),
+    ).toEqual({ ok: true, key: 'pgclone.host' });
+    expect(set).toHaveBeenCalledWith('pgclone.host', '');
+  });
+
+  it('sem key rejeita', () => {
+    const { ctl } = makeController({});
+    expect(() => ctl.set({ value: 'x' })).toThrow();
   });
 });

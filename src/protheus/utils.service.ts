@@ -1384,9 +1384,15 @@ export class UtilsService {
     }
     if (!target) return undetermined('SGBD não detectado');
     if (target.type === 'oracle') {
-      return undetermined(
-        'Oracle exige credencial (use o card Banco de dados)',
-      );
+      // Oracle sem Server= só é testável com credencial salva (ver Configurações)
+      const oracleUser = (this.settings.get('oracleclone.user') ?? '').trim();
+      const oraclePsw = this.settings.get('oracleclone.password') ?? '';
+      const oracleSvc = (this.settings.get('oracleclone.service') ?? '').trim();
+      if (!oracleUser || !oraclePsw || !oracleSvc) {
+        return undetermined(
+          'Oracle exige acesso salvo em Configurações (usuário, senha e service)',
+        );
+      }
     }
     const tool = await this.checkDbTool(target.type);
     if (!tool.available) {
@@ -1427,13 +1433,27 @@ export class UtilsService {
   /**
    * Pergunta ao banco seu próprio endereço, tentando `localhost` antes do
    * host detectado (recusa local é instantânea; evita timeout quando não há
-   * banco aqui). Retorna a primeira linha não vazia ou null. Falha rápido
-   * sem credencial (trust/Windows auth ou nada).
+   * banco aqui). Usa a credencial salva em Configurações quando existe
+   * (PG: usuário salvo ou `postgres`; MSSQL: salva ou Windows auth `-E`;
+   * Oracle: salva + service salvo via EZCONNECT); sem nada, tenta auth
+   * local e falha rápido. Retorna a primeira linha não vazia ou null.
    */
   private async probeDbServerAddress(
     target: DbTarget,
     toolName: string | null,
   ): Promise<string | null> {
+    const savedUser =
+      target.type === 'postgres'
+        ? (this.settings.get('pgclone.user') ?? '').trim()
+        : target.type === 'mssql'
+          ? (this.settings.get('dbclone.user') ?? '').trim()
+          : (this.settings.get('oracleclone.user') ?? '').trim();
+    const savedPsw =
+      target.type === 'postgres'
+        ? (this.settings.get('pgclone.password') ?? '')
+        : target.type === 'mssql'
+          ? (this.settings.get('dbclone.password') ?? '')
+          : (this.settings.get('oracleclone.password') ?? '');
     const hosts: string[] = [];
     for (const h of ['localhost', target.host]) {
       const t = String(h ?? '').trim();
@@ -1446,23 +1466,46 @@ export class UtilsService {
     }
     for (const host of hosts) {
       try {
-        const out =
-          target.type === 'postgres'
-            ? await this.psqlExec(
-                toolName ?? 'psql',
-                { ...target, host },
-                target.name ?? 'postgres',
-                ['-w', '-tAc', 'SELECT inet_server_addr()'],
-                { host, port: target.port, user: 'postgres', password: '' },
-                DB_LIVE_PROBE_TIMEOUT_MS,
-              )
-            : await this.sqlcmdExec(
-                { ...target, host },
-                null,
-                "SELECT CONNECTIONPROPERTY('local_net_address')",
-                {},
-                DB_LIVE_PROBE_TIMEOUT_MS,
-              );
+        let out: string;
+        if (target.type === 'postgres') {
+          out = await this.psqlExec(
+            toolName ?? 'psql',
+            { ...target, host },
+            target.name ?? 'postgres',
+            ['-w', '-tAc', 'SELECT inet_server_addr()'],
+            {
+              host,
+              port: target.port,
+              user: savedUser || 'postgres',
+              password: savedPsw,
+            },
+            DB_LIVE_PROBE_TIMEOUT_MS,
+          );
+        } else if (target.type === 'mssql') {
+          const creds: DbCreds = savedUser
+            ? { user: savedUser, password: savedPsw || undefined }
+            : {};
+          out = await this.sqlcmdExec(
+            { ...target, host },
+            null,
+            "SELECT CONNECTIONPROPERTY('local_net_address')",
+            creds,
+            DB_LIVE_PROBE_TIMEOUT_MS,
+          );
+        } else {
+          const svc = (this.settings.get('oracleclone.service') ?? '').trim();
+          if (!svc) return null;
+          out = await this.runSqlplusScript(
+            { ...target, host },
+            "SELECT SYS_CONTEXT('USERENV','SERVER_HOST') FROM DUAL;",
+            {
+              user: savedUser,
+              password: savedPsw,
+              tns: `${host}:${target.port}/${svc}`,
+            },
+            DB_LIVE_PROBE_TIMEOUT_MS,
+          );
+        }
         const line = out
           .split(/\r?\n/)
           .map((l) => l.trim())
@@ -3244,6 +3287,7 @@ export class UtilsService {
     target: DbTarget,
     sqlBody: string,
     connect: { user: string; password: string; tns: string },
+    timeoutMs = DB_ACTION_TIMEOUT_MS,
   ): Promise<string> {
     const dir = join(pacaConfig.dataDir, 'utils-db');
     await mkdir(dir, { recursive: true });
@@ -3257,7 +3301,7 @@ export class UtilsService {
         'sqlplus',
         ['-L', '-S', connectString, `@${scriptPath}`],
         {
-          timeout: DB_ACTION_TIMEOUT_MS,
+          timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: 16 * 1024 * 1024,
         },

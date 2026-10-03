@@ -592,6 +592,35 @@ describe('UtilsService — checkup de performance', () => {
     expect(item?.detail).toContain('separados');
   });
 
+  it('dbaccess-colocation: prova viva usa a credencial salva em Configurações', async () => {
+    const dbaccessIni = writeVendorDbaccessIni();
+    const { service } = makeService({
+      envs: [makeAliasEnv('localhost')],
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'pgclone.user': 'dba',
+        'pgclone.password': 'pw-salva',
+      },
+    });
+    const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
+    let seenArgs: string[] = [];
+    installExec((file, argv) => {
+      const cmd = file.toLowerCase();
+      if (cmd.endsWith('psql') || cmd.endsWith('psql.exe')) {
+        seenArgs = argv;
+        if (argv.join(' ').includes('inet_server_addr')) return ' 127.0.0.1\n';
+        throw new Error('psql indisponível no teste');
+      }
+      return base(file, argv);
+    });
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('critical');
+    expect(seenArgs).toContain('dba');
+  });
+
   it('dbaccess-colocation: Oracle sem Server= é indeterminado sem tentar conexão', async () => {
     const dbaccessIni = writeCp1252Ini(
       join(tmpRoot, 'dbaccess-ora', 'dbaccess.ini'),

@@ -497,8 +497,24 @@ export function buildMoveList(
 }
 
 function safeMessage(err: unknown): string {
-  if (err instanceof Error) return err.message || String(err);
-  return String(err ?? 'erro desconhecido');
+  if (err instanceof Error) {
+    const friendly = friendlyAuthMessage(err.message || String(err));
+    if (friendly) return friendly;
+    return err.message || String(err);
+  }
+  const friendly = friendlyAuthMessage(String(err ?? ''));
+  return friendly ?? String(err ?? 'erro desconhecido');
+}
+
+/**
+ * Falha de login (usuário/senha) vira frase curta — o técnico fica no log.
+ * Tedious nunca ecoa senha, então não há redação aqui.
+ */
+export function friendlyAuthMessage(text: string): string | null {
+  if (/Login failed for user|18456/i.test(text)) {
+    return 'Usuário ou senha inválidos para o banco de dados. Confira em Configurações.';
+  }
+  return null;
 }
 
 async function closeQuietly(

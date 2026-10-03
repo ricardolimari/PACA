@@ -8,6 +8,7 @@ import {
   buildImpdpParfile,
   buildSqlplusScript,
   escapeOraIdent,
+  friendlyAuthMessage,
   ORACLE_CLIENT_TOOLS_MISSING_ERROR,
   ORACLE_CLONE_COMMAND_TIMEOUT_MS,
   OracleCloneService,
@@ -363,6 +364,13 @@ describe('OracleCloneService', () => {
     expect(ORACLE_CLIENT_TOOLS_MISSING_ERROR).toContain(
       'ferramentas cliente Oracle não encontradas no servidor',
     );
+  });
+
+  it('friendlyAuthMessage: ORA-01017 vira frase curta; resto passa', () => {
+    expect(
+      friendlyAuthMessage('ORA-01017: invalid username/password; logon denied'),
+    ).toMatch(/usuário ou senha inválidos/i);
+    expect(friendlyAuthMessage('ORA-12154: TNS:could not resolve')).toBeNull();
   });
 
   it('log em arquivo registra as 6 etapas do clone', async () => {

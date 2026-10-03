@@ -6,6 +6,7 @@ import {
   DbCloneService,
   DB_CLONE_CONNECT_TIMEOUT_MS,
   DB_CLONE_REQUEST_TIMEOUT_MS,
+  friendlyAuthMessage,
   type DbCloneCreds,
   type DbCloneSession,
 } from './db-clone.service';
@@ -86,6 +87,24 @@ describe('DbCloneService', () => {
     expect(names).toEqual(['PROD', 'TESTE']);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatch(/sys\.databases/i);
+  });
+
+  it('listDatabases com login inválido vira frase curta', async () => {
+    const { fake } = makeFake({
+      failOn: /sys\.databases/i,
+      failMessage: "Login failed for user 'sa'.",
+    });
+    service.connectionFactory = jest.fn(async () => fake);
+    await expect(service.listDatabases(CREDS)).rejects.toThrow(
+      /usuário ou senha inválidos/i,
+    );
+  });
+
+  it('friendlyAuthMessage: 18456 vira frase curta; resto passa', () => {
+    expect(friendlyAuthMessage("Login failed for user 'sa'.")).toMatch(
+      /usuário ou senha inválidos/i,
+    );
+    expect(friendlyAuthMessage('timeout expired')).toBeNull();
   });
 
   it('clone monta BACKUP/RESTORE/MOVE com SINGLE_USER antes e MULTI_USER depois', async () => {

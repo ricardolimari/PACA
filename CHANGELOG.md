@@ -1,6 +1,8 @@
 # Changelog
 
 ## [não lançado]
+- feat(db): acesso ao banco mora em Configurações — nova seção por SGBD (host/porta/usuário/senha + service Oracle), senha write-only (vazio/`***` nunca apaga; `POST /api/settings` com regra `kept:true`); Réplica perde os inputs e mostra resumo + link (só funcionalidade); controllers com fallback corpo → salvo (erro orienta para Configurações); checkup e prova viva usam a salva (inclusive Oracle); senha não trafega mais em query string
+- fix(db): falha de login vira "Usuário ou senha inválidos" curto na Réplica (`28P01`, `18456`, `ORA-01017`; técnico redigido só no log) + `PGCLIENTENCODING=UTF8` nos runners pg (fim do mojibake nas mensagens)
 - feat(utils): checkup "DBAccess na máquina do banco" ganha prova viva no formato novo (aliases sem `Server=`) — pergunta ao próprio banco seu endereço (`inet_server_addr` no PG, `local_net_address` no MSSQL, sem credencial: trust/Windows auth) e compara com os IPs locais; IP local = crítico, remoto = ok, qualquer falha/Oracle/ferramenta ausente = "não determinado" (nunca acusa sem prova); formato antigo intacto
 - feat(services): ação em massa (Parar/Iniciar/Reiniciar tudo) grava UM registro de auditoria — novo `POST /api/services/bulk` (executa em paralelo, agrega por serviço, 1 linha `…de todos os serviços` com lista e falhas); frontend usa o endpoint único (confirmação e toast-resumo iguais); individual inalterado
 - fix(ui): `Parado → Parado` vira `Parado` no resumo da Auditoria (verbo igual ao estado mostra uma vez só; vale pros antigos)

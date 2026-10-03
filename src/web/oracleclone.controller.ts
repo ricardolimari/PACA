@@ -16,12 +16,14 @@ import {
   ORACLE_CLONE_DEFAULT_SERVICE,
   type OracleCloneCreds,
 } from '../protheus/oracle-clone.service';
+import { SettingsRepository } from '../persistence';
 
 /**
  * Réplica Oracle — Data Pump (`expdp` schemas + `impdp` remap_schema, com
  * DROP USER CASCADE + CREATE do destino).
- * Credenciais por chamada (nunca persistidas; senha via stdin/parfile, nunca
- * em argv, log ou auditoria).
+ * Credenciais: explícitas na chamada ou salvas em Configurações
+ * (`oracleclone.host/port/service/user/password`); senha via stdin/parfile,
+ * nunca em argv, log ou auditoria.
  *
  * - GET /api/dbclone/oracle/databases?host=&service=&user=&password=[&port=]
  * - POST /api/dbclone/oracle/clone: EXPORT + IMPORT (fire-and-forget com
@@ -34,27 +36,41 @@ import {
 export class OraclecloneController {
   private readonly logger = new Logger(OraclecloneController.name);
 
-  constructor(private readonly oracleclone: OracleCloneService) {}
+  constructor(
+    private readonly oracleclone: OracleCloneService,
+    private readonly settings: SettingsRepository,
+  ) {}
+
+  private saved(key: string): string {
+    return (this.settings.get(key) ?? '').trim();
+  }
 
   private credsFrom(
     parts: Partial<
       Record<'host' | 'port' | 'service' | 'user' | 'password', unknown>
     >,
   ): OracleCloneCreds {
-    const host = String(parts.host ?? '').trim();
-    const user = String(parts.user ?? '').trim();
-    const password = String(parts.password ?? '');
+    const explicit = (v: unknown) => String(v ?? '').trim();
+    const host = explicit(parts.host) || this.saved('oracleclone.host');
+    const user = explicit(parts.user) || this.saved('oracleclone.user');
+    const password =
+      String(parts.password ?? '') || this.saved('oracleclone.password');
     const service =
-      String(parts.service ?? ORACLE_CLONE_DEFAULT_SERVICE).trim() ||
+      explicit(parts.service) ||
+      this.saved('oracleclone.service') ||
       ORACLE_CLONE_DEFAULT_SERVICE;
-    if (!host) throw new BadRequestException('Informe "host".');
-    if (!service) throw new BadRequestException('Informe "service".');
-    if (!user) throw new BadRequestException('Informe "user".');
-    if (!password) throw new BadRequestException('Informe "password".');
+    if (!host || !user || !password) {
+      throw new BadRequestException(
+        'Configure o acesso ao banco Oracle em Configurações (servidor, usuário e senha).',
+      );
+    }
     const rawPort = parts.port;
+    const savedPort = this.saved('oracleclone.port');
     const port =
       rawPort === undefined || rawPort === null || rawPort === ''
-        ? ORACLE_CLONE_DEFAULT_PORT
+        ? savedPort !== ''
+          ? Number(savedPort)
+          : ORACLE_CLONE_DEFAULT_PORT
         : Number(rawPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException('Porta inválida (1-65535).');

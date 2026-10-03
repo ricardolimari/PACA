@@ -937,7 +937,13 @@ export class PgCloneService implements OnModuleInit {
     timeoutMs = PG_CLONE_COMMAND_TIMEOUT_MS,
   ): Promise<PgCloneRunResult> {
     return this.runner(bin, args, {
-      env: { ...process.env, PGPASSWORD: creds.password },
+      // Saída sempre em UTF-8 (psql do Windows fala CP1252 e gerava mojibake
+      // como "autentica��o" nas mensagens de erro).
+      env: {
+        ...process.env,
+        PGPASSWORD: creds.password,
+        PGCLIENTENCODING: 'UTF8',
+      },
       timeoutMs,
     });
   }
@@ -949,7 +955,11 @@ export class PgCloneService implements OnModuleInit {
     args: string[],
   ): Promise<PgCloneRunResult> {
     return this.runner(bin, args, {
-      env: { ...process.env, PGPASSWORD: creds.password },
+      env: {
+        ...process.env,
+        PGPASSWORD: creds.password,
+        PGCLIENTENCODING: 'UTF8',
+      },
       timeoutMs: PG_CLONE_COMMAND_TIMEOUT_MS,
     });
   }
@@ -983,6 +993,23 @@ function isFriendlyPgError(err: unknown): boolean {
 /** Mensagem segura: nunca carrega a senha (redação defensiva). */
 function safeMessage(err: unknown, password: string | null): string {
   const raw = err instanceof Error ? err.message || String(err) : String(err ?? 'erro desconhecido');
+  const friendly = friendlyAuthMessage(raw);
+  if (friendly) return friendly;
   if (!password) return raw;
   return raw.split(password).join('***');
+}
+
+/**
+ * Falha de login (senha errada, usuário inexistente) vira frase curta — o
+ * técnico redigido fica no log.
+ */
+export function friendlyAuthMessage(text: string): string | null {
+  if (
+    /password authentication failed|28P01|role "[^"]*" does not exist/i.test(
+      text,
+    )
+  ) {
+    return 'Usuário ou senha inválidos para o banco de dados. Confira em Configurações.';
+  }
+  return null;
 }
