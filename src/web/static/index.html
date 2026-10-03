@@ -1483,57 +1483,15 @@
         </div>
 
         <div class="config-section">
-          <h3>0. Banco de dados <span class="h3-note">— escolha o SGBD de origem e destino</span></h3>
-          <div class="sgbd-picker" role="group" aria-label="Sistema gerenciador de banco de dados">
-            <button type="button" id="dbclone-eng-mssql" class="sgbd-opt" data-engine="mssql" aria-pressed="true" title="Clonar bancos SQL Server (BACKUP + RESTORE)">
-              <img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" />
-              SQL Server
-            </button>
-            <button type="button" id="dbclone-eng-pg" class="sgbd-opt" data-engine="pg" aria-pressed="false" title="Clonar bancos Postgres (pg_dump + pg_restore)">
-              <img class="sgbd-logo" src="/img/postgres.png" alt="Postgres" />
-              Postgres
-            </button>
-            <button type="button" id="dbclone-eng-oracle" class="sgbd-opt" data-engine="oracle" aria-pressed="false" title="Clonar schemas Oracle (expdp + impdp com remap_schema)">
-              <img class="sgbd-logo" src="/img/oracle.png" alt="Oracle" />
-              Oracle
-            </button>
-          </div>
-        </div>
-
-        <div class="config-section">
-          <h3>1. Conexão <span class="h3-note" id="dbclone-conn-note">— SQL Server de origem e destino</span></h3>
+          <h3>1. Resumo</h3>
           <div id="dbclone-conn-summary" class="empty" aria-live="polite">Carregando acesso salvo…</div>
           <div class="form-row" style="margin-top:8px;">
-            <button id="dbclone-list" class="ghost" data-require="operate">Listar bancos</button>
-            <button class="ghost" data-goto="config">Ajustar acesso em Configurações</button>
-            <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
+            <button class="ghost" data-goto="config">Ajustar em Configurações</button>
           </div>
-          <p class="field-hint">O acesso (servidor, usuário e senha) fica salvo em Configurações — a senha nunca é exibida de volta. Listar bancos preenche as opções de origem e destino abaixo. No Postgres, o banco de origem é opcional na listagem (vazio tenta postgres/template1).</p>
-          <p class="field-hint" id="dbclone-pg-req" hidden>Pré-requisito no servidor do PACA: ferramentas cliente Postgres (<code>pg_dump</code>, <code>pg_restore</code>, <code>psql</code>) instaladas e no PATH do serviço. O PACA não baixa nem instala esses binários — sem elas, listar e clonar falham com aviso.</p>
-          <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
         </div>
 
         <div class="config-section">
-          <h3>2. Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h3>
-          <div class="form-row">
-            <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
-            <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"><option value="">Selecione a origem…</option></select>
-          </div>
-          <div class="form-row">
-            <label class="path-label" for="dbclone-dest" id="dbclone-dest-label">Banco de destino</label>
-            <select id="dbclone-dest" disabled title="Clique em Listar bancos primeiro"></select>
-          </div>
-          <div class="form-row" id="dbclone-dp-row" hidden>
-            <label class="path-label" for="dbclone-dpdir">Diretório DP (DIRECTORY)</label>
-            <input type="text" id="dbclone-dpdir" placeholder="PACA_DP" aria-label="Objeto DIRECTORY do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
-          </div>
-          <div class="form-row">
-            <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta de staging (.bak)</label>
-            <div class="path-group">
-              <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
-              <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
-            </div>
-          </div>
+          <h3>2. Execução</h3>
           <div class="form-row">
             <button id="dbclone-run" class="danger-ghost" data-require="operate">Clonar</button>
           </div>
@@ -1804,57 +1762,67 @@
         </div>
 
         <div class="config-section" id="cfg-banco">
-          <h3>Banco de dados — acesso por SGBD</h3>
-          <p class="field-hint">Servidor, usuário e senha usados pela <strong>Réplica de Base</strong>, pelo card <strong>Banco de dados</strong> e pelo <strong>checkup</strong>. A senha é write-only: nunca é exibida de volta (mostra "senha salva") e campo vazio nunca apaga a salva.</p>
-          <h4 style="margin:12px 0 4px;font-size:12.5px;">SQL Server</h4>
+          <h3>Banco de dados</h3>
+          <p class="field-hint">Tudo que é definição do acesso e da base a clonar. A página <strong>Réplica de Base</strong> só executa (Clonar) e mostra o progresso.</p>
+          <div class="sgbd-picker" role="group" aria-label="Sistema gerenciador de banco de dados">
+            <button type="button" id="dbclone-eng-mssql" class="sgbd-opt" data-engine="mssql" aria-pressed="true" title="Clonar bancos SQL Server (BACKUP + RESTORE)">
+              <img class="sgbd-logo" src="/img/sqlserver.png" alt="SQL Server" />
+              SQL Server
+            </button>
+            <button type="button" id="dbclone-eng-pg" class="sgbd-opt" data-engine="pg" aria-pressed="false" title="Clonar bancos Postgres (pg_dump + pg_restore)">
+              <img class="sgbd-logo" src="/img/postgres.png" alt="Postgres" />
+              Postgres
+            </button>
+            <button type="button" id="dbclone-eng-oracle" class="sgbd-opt" data-engine="oracle" aria-pressed="false" title="Clonar schemas Oracle (expdp + impdp com remap_schema)">
+              <img class="sgbd-logo" src="/img/oracle.png" alt="Oracle" />
+              Oracle
+            </button>
+          </div>
+          <h4 style="margin:12px 0 4px;font-size:12.5px;">Conexão <span class="h3-note" id="dbclone-conn-note">— SQL Server de origem e destino</span></h4>
           <div class="form-row">
-            <label class="path-label" for="cfg-db-mssql-host">Servidor (host)</label>
-            <input type="text" id="cfg-db-mssql-host" placeholder="Ex.: 192.168.0.10…" aria-label="Servidor SQL Server" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;" />
-            <label class="path-label" for="cfg-db-mssql-port" style="width:auto;">Porta</label>
-            <input type="number" id="cfg-db-mssql-port" min="1" max="65535" step="1" placeholder="1433" aria-label="Porta SQL Server" style="flex:0 0 100px;" />
+            <label class="path-label" for="dbclone-host">Servidor (host)</label>
+            <input type="text" id="dbclone-host" placeholder="Ex.: 192.168.0.10…" aria-label="Servidor do banco" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;" />
+            <label class="path-label" for="dbclone-port" style="width:auto;">Porta</label>
+            <input type="number" id="dbclone-port" min="1" max="65535" step="1" placeholder="1433" aria-label="Porta do banco" style="flex:0 0 100px;" />
           </div>
           <div class="form-row">
-            <label class="path-label" for="cfg-db-mssql-user">Usuário</label>
-            <input type="text" id="cfg-db-mssql-user" placeholder="Usuário do SQL Server…" aria-label="Usuário SQL Server" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
-            <label class="path-label" for="cfg-db-mssql-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
-            <input type="password" id="cfg-db-mssql-password" placeholder="Senha…" aria-label="Senha SQL Server" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
-            <span id="cfg-db-mssql-pass-state" class="exec-updated" aria-live="polite"></span>
+            <label class="path-label" for="dbclone-user">Usuário</label>
+            <input type="text" id="dbclone-user" placeholder="Usuário do banco…" aria-label="Usuário do banco" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
+            <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
+            <input type="password" id="dbclone-password" placeholder="Senha…" aria-label="Senha do banco (write-only, nunca exibida)" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
+            <span id="dbclone-pass-state" class="exec-updated" aria-live="polite"></span>
           </div>
-          <h4 style="margin:12px 0 4px;font-size:12.5px;">Postgres</h4>
-          <div class="form-row">
-            <label class="path-label" for="cfg-db-pg-host">Servidor (host)</label>
-            <input type="text" id="cfg-db-pg-host" placeholder="Ex.: 192.168.0.10…" aria-label="Servidor Postgres" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;" />
-            <label class="path-label" for="cfg-db-pg-port" style="width:auto;">Porta</label>
-            <input type="number" id="cfg-db-pg-port" min="1" max="65535" step="1" placeholder="5432" aria-label="Porta Postgres" style="flex:0 0 100px;" />
+          <div class="form-row" id="dbclone-service-row" hidden>
+            <label class="path-label" for="dbclone-service">Serviço (service name)</label>
+            <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div class="form-row">
-            <label class="path-label" for="cfg-db-pg-user">Usuário</label>
-            <input type="text" id="cfg-db-pg-user" placeholder="Usuário do Postgres…" aria-label="Usuário Postgres" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
-            <label class="path-label" for="cfg-db-pg-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
-            <input type="password" id="cfg-db-pg-password" placeholder="Senha…" aria-label="Senha Postgres" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
-            <span id="cfg-db-pg-pass-state" class="exec-updated" aria-live="polite"></span>
+            <button id="dbclone-list" class="ghost" data-require="operate">Listar bancos</button>
+            <button id="dbclone-save" class="ghost" data-require="config.manage" title="Salva acesso, origem, destino e staging nas configurações (só admin; senha write-only)">Salvar</button>
+            <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
-          <h4 style="margin:12px 0 4px;font-size:12.5px;">Oracle</h4>
+          <p class="field-hint">Listar bancos preenche as opções de origem e destino abaixo. No Postgres, o banco de origem é opcional na listagem (vazio tenta postgres/template1). A senha é write-only: nunca é exibida de volta e vazio nunca apaga a salva.</p>
+          <p class="field-hint" id="dbclone-pg-req" hidden>Pré-requisito no servidor do PACA: ferramentas cliente Postgres (<code>pg_dump</code>, <code>pg_restore</code>, <code>psql</code>) instaladas e no PATH do serviço. O PACA não baixa nem instala esses binários — sem elas, listar e clonar falham com aviso.</p>
+          <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
+          <h4 style="margin:12px 0 4px;font-size:12.5px;">Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h4>
           <div class="form-row">
-            <label class="path-label" for="cfg-db-oracle-host">Servidor (host)</label>
-            <input type="text" id="cfg-db-oracle-host" placeholder="Ex.: 192.168.0.10…" aria-label="Servidor Oracle" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;" />
-            <label class="path-label" for="cfg-db-oracle-port" style="width:auto;">Porta</label>
-            <input type="number" id="cfg-db-oracle-port" min="1" max="65535" step="1" placeholder="1521" aria-label="Porta Oracle" style="flex:0 0 100px;" />
-          </div>
-          <div class="form-row">
-            <label class="path-label" for="cfg-db-oracle-user">Usuário</label>
-            <input type="text" id="cfg-db-oracle-user" placeholder="Usuário do Oracle…" aria-label="Usuário Oracle" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
-            <label class="path-label" for="cfg-db-oracle-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
-            <input type="password" id="cfg-db-oracle-password" placeholder="Senha…" aria-label="Senha Oracle" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
-            <span id="cfg-db-oracle-pass-state" class="exec-updated" aria-live="polite"></span>
+            <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
+            <select id="dbclone-source" disabled title="Clique em Listar bancos primeiro"><option value="">Selecione a origem…</option></select>
           </div>
           <div class="form-row">
-            <label class="path-label" for="cfg-db-oracle-service">Serviço (service name)</label>
-            <input type="text" id="cfg-db-oracle-service" placeholder="ORCL" aria-label="Service name do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
+            <label class="path-label" for="dbclone-dest" id="dbclone-dest-label">Banco de destino</label>
+            <select id="dbclone-dest" disabled title="Clique em Listar bancos primeiro"></select>
           </div>
-          <div style="display:flex; gap:8px; margin-top:12px; align-items:center;">
-            <button id="config-db-save" data-require="config.manage">Salvar acesso</button>
-            <span id="config-db-status" class="exec-updated" aria-live="polite"></span>
+          <div class="form-row" id="dbclone-dp-row" hidden>
+            <label class="path-label" for="dbclone-dpdir">Diretório DP (DIRECTORY)</label>
+            <input type="text" id="dbclone-dpdir" placeholder="PACA_DP" aria-label="Objeto DIRECTORY do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta de staging (.bak)</label>
+            <div class="path-group">
+              <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
+              <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
+            </div>
           </div>
         </div>
       </section>
@@ -5307,9 +5275,9 @@
                 if (rawA !== '' && rawA != null) auditRetEl.value = String(rawA).trim();
               }
             } catch {}
-            try { await loadDbAccessConfig(_settings); } catch {}
             try { renderEnvironments(); } catch {}
             try { refreshDash(); } catch {}
+            try { await dbCloneInitEngine(); } catch {}
           } catch { /* servidor indisponível — campos permanecem como estavam */ }
           // (b) extensão /api/rpo/config isolada em try/catch PRÓPRIO, separado do bloco acima
           // falha aqui NUNCA impede o preenchimento acima nem aborta init()
@@ -8055,8 +8023,6 @@
       if (cfgRetencaoSave) cfgRetencaoSave.addEventListener('click', () => void saveRetencao());
       const cfgExclusivoSave = $('config-exclusivo-save');
       if (cfgExclusivoSave) cfgExclusivoSave.addEventListener('click', () => void saveExclusivo());
-      const cfgDbSave = $('config-db-save');
-      if (cfgDbSave) cfgDbSave.addEventListener('click', () => void saveDbAccessConfig());
       // compat: botão geral antigo removido
       const cfgSave = $('config-rpo-save');
       if (cfgSave) cfgSave.addEventListener('click', () => void saveRpoConfig());
@@ -8969,21 +8935,21 @@
       const DBCLONE_ENGINES = {
         mssql: {
           label: 'SQL Server', base: '/api/dbclone', defaultPort: 1433,
-          settings: { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', password: 'dbclone.password', stagingDir: 'dbclone.stagingDir' },
+          settings: { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', password: 'dbclone.password', stagingDir: 'dbclone.stagingDir', sourceDb: 'dbclone.sourceDb', destDb: 'dbclone.destDb' },
           stagingName: 'dbclone-staging', artifactExt: '.bak', artifactLabel: 'Backup',
           desc: 'Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). O acesso fica salvo em Configurações.',
           connNote: '— SQL Server de origem e destino',
         },
         pg: {
           label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432,
-          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', password: 'pgclone.password', stagingDir: 'pgclone.stagingDir' },
+          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', password: 'pgclone.password', stagingDir: 'pgclone.stagingDir', sourceDb: 'pgclone.sourceDb', destDb: 'pgclone.destDb' },
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. O acesso fica salvo em Configurações.',
           connNote: '— Postgres de origem e destino',
         },
         oracle: {
           label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521,
-          settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', password: 'oracleclone.password', stagingDir: 'oracleclone.stagingDir', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory' },
+          settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', password: 'oracleclone.password', stagingDir: 'oracleclone.stagingDir', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory', sourceDb: 'oracleclone.sourceDb', destDb: 'oracleclone.destDb' },
           stagingName: 'oracleclone-staging', artifactExt: '.dmp', artifactLabel: 'Dump',
           desc: 'Clona um schema Oracle sobre outro no mesmo banco via Data Pump (expdp + impdp com remap_schema; o usuário destino é recriado — DROP CASCADE + CREATE — e o conteúdo atual dele é perdido; nomes de schema seguem o padrão Oracle, em maiúsculas). Exige o cliente Oracle (expdp/impdp/sqlplus) no servidor do PACA. O acesso fica salvo em Configurações.',
           connNote: '— Oracle de origem e destino (mesmo banco/serviço)',
@@ -8991,9 +8957,23 @@
       };
       let dbCloneEngine = 'mssql';
       function dbCloneEng() { return DBCLONE_ENGINES[dbCloneEngine] || DBCLONE_ENGINES.mssql; }
+      // Origem/destino salvos (sem opções na lista até o próximo Listar)
+      let dbClonePendingSel = { src: '', dst: '' };
+      async function dbCloneInitEngine() {
+        try {
+          const res = await fetch('/api/settings');
+          if (!res.ok) return;
+          const s = await res.json();
+          const e = s && String(s['dbclone.engine'] || '').trim();
+          if (e && DBCLONE_ENGINES[e] && e !== dbCloneEngine) dbCloneSetEngine(e);
+        } catch {}
+      }
       function dbCloneSetEngine(engine) {
         if (!DBCLONE_ENGINES[engine] || engine === dbCloneEngine) return;
         dbCloneEngine = engine;
+        try {
+          fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'dbclone.engine', value: engine }) }).catch(() => {});
+        } catch {}
         const eng = dbCloneEng();
         for (const key of Object.keys(DBCLONE_ENGINES)) {
           const btn = $('dbclone-eng-' + key);
@@ -9076,94 +9056,6 @@
           };
         } catch { return null; }
       }
-      /* Acesso ao banco (Configurações): preenche host/porta/usuário salvos;
-         senha nunca vem do servidor — só o indicador "senha salva". */
-      async function loadDbAccessConfig(cached) {
-        try {
-          let s = cached || null;
-          if (!s) {
-            const res = await fetch('/api/settings');
-            if (!res.ok) return;
-            s = await res.json();
-          }
-          if (!s) return;
-          const groups = [
-            { p: 'mssql', px: 'dbclone', extra: [] },
-            { p: 'pg', px: 'pgclone', extra: [] },
-            { p: 'oracle', px: 'oracleclone', extra: ['service'] },
-          ];
-          for (const g of groups) {
-            const set = (id, key) => {
-              const el = $(id);
-              if (!el) return;
-              const v = s[key];
-              if (v === undefined || v === null || v === '***') return;
-              el.value = String(v);
-            };
-            set('cfg-db-' + g.p + '-host', g.px + '.host');
-            set('cfg-db-' + g.p + '-port', g.px + '.port');
-            set('cfg-db-' + g.p + '-user', g.px + '.user');
-            for (const x of g.extra) set('cfg-db-oracle-service', g.px + '.' + x);
-            const ps = $('cfg-db-' + g.p + '-pass-state');
-            if (ps) ps.textContent = s[g.px + '.password'] ? 'senha salva' : '';
-          }
-        } catch {}
-      }
-      async function saveDbAccessConfig() {
-        const btn = $('config-db-save');
-        if (btn) btn.disabled = true;
-        const st = $('config-db-status');
-        try {
-          const groups = [
-            { p: 'mssql', px: 'dbclone', extra: [] },
-            { p: 'pg', px: 'pgclone', extra: [] },
-            { p: 'oracle', px: 'oracleclone', extra: ['service'] },
-          ];
-          for (const g of groups) {
-            const val = (id) => {
-              const el = $(id);
-              return el ? el.value.trim() : '';
-            };
-            const portRaw = val('cfg-db-' + g.p + '-port');
-            if (portRaw !== '') {
-              const n = Number(portRaw);
-              if (!Number.isInteger(n) || n < 1 || n > 65535) {
-                throw new Error('Porta inválida em ' + g.p + ' (1-65535).');
-              }
-            }
-            const pairs = [
-              [g.px + '.host', val('cfg-db-' + g.p + '-host')],
-              [g.px + '.port', portRaw],
-              [g.px + '.user', val('cfg-db-' + g.p + '-user')],
-            ];
-            // write-only: vazio nunca apaga a salva (backend confirma com kept:true)
-            const passEl = $('cfg-db-' + g.p + '-password');
-            const pass = passEl ? passEl.value : '';
-            if (pass !== '') pairs.push([g.px + '.password', pass]);
-            for (const x of g.extra) {
-              pairs.push([g.px + '.' + x, val('cfg-db-oracle-service')]);
-            }
-            for (const [key, value] of pairs) {
-              const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: value }) });
-              if (res.status === 401) return;
-              const data = await res.json();
-              if (!res.ok || (data.ok !== undefined && !data.ok)) throw new Error((data && (data.message || data.error)) || 'falha ao salvar ' + key);
-            }
-          }
-          for (const p of ['mssql', 'pg', 'oracle']) {
-            const pe = $('cfg-db-' + p + '-password');
-            if (pe) pe.value = '';
-          }
-          await loadDbAccessConfig(null);
-          await dbCloneConnSummary();
-          if (st) st.textContent = 'Acesso ao banco salvo.';
-          setStatus('Acesso ao banco de dados salvo.', 'ok');
-        } catch (e) {
-          const m = 'Erro ao salvar acesso ao banco: ' + ((e && e.message) || String(e));
-          if (st) st.textContent = m;
-          setStatus(m, 'error');
-        } finally { if (btn) btn.disabled = false; }
-      }
       async function dbCloneConnSummary() {
         const box = $('dbclone-conn-summary');
         if (!box) return;
@@ -9174,13 +9066,24 @@
           box.innerHTML = 'Acesso ao ' + escapeHtml(eng.label) + ' não configurado — ajuste em Configurações para listar e clonar.';
           return;
         }
+        let src = '', dst = '', staging = '';
+        try {
+          const res = await fetch('/api/settings');
+          if (res.ok) {
+            const s = await res.json();
+            const keys = eng.settings;
+            if (s && keys.sourceDb && s[keys.sourceDb]) src = String(s[keys.sourceDb]);
+            if (s && keys.destDb && s[keys.destDb]) dst = String(s[keys.destDb]);
+            if (s && keys.stagingDir && s[keys.stagingDir]) staging = String(s[keys.stagingDir]);
+          }
+        } catch {}
         box.className = '';
         box.innerHTML =
           '<table class="env-table"><tbody><tr>' +
-          '<td data-label="Servidor"><div class="env-name">' + escapeHtml(c.host) + '</div>' +
-          '<div class="env-meta">porta ' + escapeHtml(c.port) + (c.service ? ' · serviço ' + escapeHtml(c.service) : '') + '</div></td>' +
-          '<td data-label="Usuário"><div class="env-name">' + escapeHtml(c.user) + '</div>' +
-          '<div class="env-meta">' + (c.hasPass ? 'senha salva' : 'SEM SENHA SALVA') + '</div></td>' +
+          '<td data-label="Servidor"><div class="env-name">' + escapeHtml(eng.label) + ' · ' + escapeHtml(c.host) + '</div>' +
+          '<div class="env-meta">porta ' + escapeHtml(c.port) + (c.service ? ' · serviço ' + escapeHtml(c.service) : '') + ' · usuário ' + escapeHtml(c.user) + ' · ' + (c.hasPass ? 'senha salva' : 'SEM SENHA SALVA') + '</div></td>' +
+          '<td data-label="Bancos"><div class="env-name">' + (src || dst ? escapeHtml(src || '—') + ' → ' + escapeHtml(dst || '—') : 'origem/destino a definir') + '</div>' +
+          '<div class="env-meta">' + (staging ? 'staging: ' + escapeHtml(staging) : 'staging padrão do servidor') + '</div></td>' +
           '</tr></tbody></table>';
       }
       function dbCloneFillDbSelects(databases) {
@@ -9213,6 +9116,23 @@
             sel.disabled = true;
           }
         }
+        // Aplica origem/destino salvos em Configurações (se ainda listados)
+        try {
+          if (dbClonePendingSel.src) {
+            const src = $('dbclone-source');
+            if (src && list.indexOf(dbClonePendingSel.src) >= 0) {
+              src.value = dbClonePendingSel.src;
+              dbClonePendingSel.src = '';
+            }
+          }
+          if (dbClonePendingSel.dst) {
+            const dst = $('dbclone-dest');
+            if (dst && list.indexOf(dbClonePendingSel.dst) >= 0 && !dst.disabled) {
+              dst.value = dbClonePendingSel.dst;
+              dbClonePendingSel.dst = '';
+            }
+          }
+        } catch {}
       }
       function dbCloneRenderResult(last) {
         const box = $('dbclone-result');
@@ -9280,6 +9200,48 @@
         } finally {
           hideProgress();
           if (btn) { btn.disabled = false; btn.textContent = 'Clonar'; }
+        }
+      }
+      async function dbCloneSave() {
+        const btn = $('dbclone-save');
+        if (btn) btn.disabled = true;
+        const st = $('dbclone-conn-status');
+        try {
+          const keys = dbCloneEng().settings;
+          const val = (id) => {
+            const el = $(id);
+            return el ? el.value.trim() : '';
+          };
+          const pairs = [
+            [keys.host, val('dbclone-host')],
+            [keys.port, val('dbclone-port')],
+            [keys.user, val('dbclone-user')],
+            [keys.stagingDir, val('dbclone-staging')],
+          ];
+          // write-only: vazio nunca apaga a salva (backend confirma kept:true)
+          const pass = val('dbclone-password');
+          if (pass !== '') pairs.push([keys.password, pass]);
+          if (keys.service) pairs.push([keys.service, val('dbclone-service')]);
+          if (keys.dpDirectory) pairs.push([keys.dpDirectory, val('dbclone-dpdir')]);
+          const src = $('dbclone-source');
+          if (src && src.value && keys.sourceDb) pairs.push([keys.sourceDb, src.value]);
+          const dst = $('dbclone-dest');
+          if (dst && dst.value && keys.destDb && !dst.disabled) pairs.push([keys.destDb, dst.value]);
+          for (const [key, value] of pairs) {
+            if (!key) continue;
+            const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: value }) });
+            if (res.status === 401) return;
+            const data = await res.json();
+            if (!res.ok || (data.ok !== undefined && !data.ok)) throw new Error((data && (data.message || data.error)) || 'falha ao salvar ' + key);
+          }
+          const pe = $('dbclone-password');
+          if (pe) pe.value = '';
+          await dbCloneLoadSettings(true);
+          setStatus('Acesso e seleção salvos.', 'ok');
+        } catch (e) {
+          setStatus('Erro ao salvar: ' + ((e && e.message) || String(e)), 'error');
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
       async function dbCloneLoadLast() {
@@ -9460,16 +9422,26 @@
              if (!overwrite && el.value) return;
              el.value = String(s[key]);
            };
+          put('dbclone-host', keys.host);
+          put('dbclone-port', keys.port);
+          put('dbclone-user', keys.user);
           put('dbclone-staging', keys.stagingDir);
+          put('dbclone-service', keys.service);
           put('dbclone-dpdir', keys.dpDirectory);
+          // Origem/destino: sem opções até o Listar — guarda pendente
+          if (keys.sourceDb && s[keys.sourceDb]) dbClonePendingSel.src = String(s[keys.sourceDb]);
+          if (keys.destDb && s[keys.destDb]) dbClonePendingSel.dst = String(s[keys.destDb]);
+          const ps = $('dbclone-pass-state');
+          if (ps) ps.textContent = s[keys.password] ? 'senha salva' : '';
         } catch {}
         await dbCloneConnSummary();
       }
       async function loadDbClonePage() {
+        await dbCloneInitEngine();
         await dbCloneLoadSettings(false);
         try {
           const ro = !canPerm('operate');
-          for (const id of ['dbclone-staging', 'dbclone-dpdir']) {
+          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-service', 'dbclone-dpdir']) {
             const el = $(id);
             if (el) el.readOnly = ro;
           }
@@ -9493,6 +9465,7 @@
       $('dbclone-eng-pg').addEventListener('click', () => dbCloneSetEngine('pg'));
       $('dbclone-eng-oracle').addEventListener('click', () => dbCloneSetEngine('oracle'));
       $('dbclone-list').addEventListener('click', () => void dbCloneList());
+      $('dbclone-save').addEventListener('click', () => void dbCloneSave());
       $('dbclone-run').addEventListener('click', () => void dbCloneRun());
       $('dbclone-browse').addEventListener('click', () => void browseAuto('dbclone-staging', 'folder'));
       $('dbclone-dest').addEventListener('change', () => void dbCloneLoadLast());
