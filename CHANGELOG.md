@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix(ui): linha Service Name/SID do Oracle vira `[Tipo][select][input]` — label "Service Name" removido, campo no final com largura flexível
 - feat(exclusive+banco): 8 itens do retorno — `refreshExclusiveStatus` criada (era chamada sem existir e abortava o refresh: estados atualizam e o botão alterna Ativar/Desativar); modal no texto exato com display name; Oracle com dropdown Service Name/SID (`host:porta:SID`, salvo, probe respeita); engine inicial = salva-completa ou primeira completa; textos removidos; porta placeholder; progresso do deploy reanexado após F5
 - feat(config+banco): 10 ajustes — exclusivo usa só o definido (sem ele, oferece abrir a Config); Config volta ao menu (engrenagem removida); máscara de senha persiste (descasca `mask+texto→texto`, `mask→vazio`; sem foco-limpa nem textos "senha salva"); hints removidos; origem/destino auto-listados + botão Atualizar; troca de SGBD limpa; porta placeholder; patch+dicionário numa linha de auditoria; texto do RPO Principal novo
 - feat(ui): senha salva exibe máscara `********` persistente (Protheus e banco) — descasca `mask+texto→texto`, `mask→vazio` (nunca gravada/testada); `autocomplete=new-password` no Protheus mata o autofill fantasma; `POST /api/settings` trata qualquer só-asteriscos como manter

@@ -1774,13 +1774,12 @@
             <button id="dbclone-refresh" class="ghost" data-require="operate" title="Lista de novo (capta banco criado depois)">Atualizar</button>
           </div>
           <div class="form-row" id="dbclone-service-row" hidden>
-            <label class="path-label" for="dbclone-service">Service Name</label>
-            <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name ou SID do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="dbclone-service-kind" style="width:auto;">Tipo</label>
             <select id="dbclone-service-kind" aria-label="Service Name ou SID" style="flex:0 0 auto;">
               <option value="service">Service Name</option>
               <option value="sid">SID</option>
             </select>
+            <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name ou SID do Oracle" autocomplete="off" spellcheck="false" style="flex:1; min-width:0;" />
           </div>
           <div class="form-row">
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
