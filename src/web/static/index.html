@@ -1772,19 +1772,16 @@
             <input type="password" id="dbclone-password" placeholder="Senha…" aria-label="Senha do banco (write-only, nunca exibida)" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
             <button id="dbclone-connect" data-require="operate" title="Testa a conexão listando os bancos e salva o acesso">Conectar</button>
             <button id="dbclone-refresh" class="ghost" data-require="operate" title="Lista de novo (capta banco criado depois)">Atualizar</button>
+            <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
           <div class="form-row" id="dbclone-service-row" hidden>
-            <label class="path-label" for="dbclone-service-kind" style="width:auto;">Tipo</label>
+            <label class="path-label" for="dbclone-service-kind">Tipo</label>
             <select id="dbclone-service-kind" aria-label="Service Name ou SID" style="flex:0 0 auto;">
               <option value="service">Service Name</option>
               <option value="sid">SID</option>
             </select>
             <input type="text" id="dbclone-service" placeholder="ORCL" aria-label="Service name ou SID do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
-          <div class="form-row">
-            <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
-          </div>
-          <p class="field-hint" id="dbclone-oracle-req" hidden>Pré-requisito no servidor do PACA: cliente Oracle com Data Pump (<code>expdp</code>, <code>impdp</code>) e <code>sqlplus</code> instalados e no PATH do serviço. O usuário Oracle precisa dos privilégios de Data Pump e de CREATE ANY DIRECTORY (ou peça ao DBA para criar o DIRECTORY apontando para a staging). O PACA não baixa nem instala esses binários — sem eles, listar e clonar falham com aviso.</p>
           <h4 style="margin:12px 0 4px;font-size:12.5px;">Origem e destino <span class="h3-note">— o destino é sobrescrito</span></h4>
           <div class="form-row">
             <label class="path-label" for="dbclone-source" id="dbclone-source-label">Banco de origem</label>
