@@ -2423,8 +2423,6 @@
               if (env) { rpoEnv = env; void loadRpoConfig(env, { silent: true }); void loadRpoHistory(); }
             }).catch(()=>{});
           }
-          // F5 no meio do deploy: reanexa log + progresso se ainda estiver rodando
-          void resumeDeployWatch();
         }
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); void loadExecSystem(); void loadRecentActivity('exec-audit'); }
         if (page === 'users') loadUsers();
@@ -2468,6 +2466,10 @@
             }).catch(()=>{});
           } catch {}
         }
+        // Retomada global de deploy: a barra/log são globais, então verifica
+        // em TODA navegação (não só #rpo) — abrir o navegador em outra página
+        // com deploy rodando também engata.
+        try { void resumeDeployWatch(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -6303,6 +6305,14 @@
         if (rpoPage && !rpoPage.classList.contains('hidden')) updateDeployButtonState();
         else if (!rpoEnv) updateDeployButtonState();
       }, 3000);
+      // Retomada global de deploy (todas as páginas): cobre deploy agendado
+      // que começa com você parado em outra tela. Barato (status em memória);
+      // só com sessão (sem AuthSession, sem polling).
+      setInterval(() => {
+        try {
+          if (typeof AuthSession !== 'undefined' && AuthSession) void resumeDeployWatch();
+        } catch {}
+      }, 5000);
 
       // Dedup de erro de deploy (banner x Resultado x Saída do deploy):
       // o mesmo texto de pré-condição/bloqueio aparecia 3x. Regra: o operador
@@ -6489,9 +6499,6 @@
           setStatus('Deploy em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress('Deploy em andamento...', null);
           const tick = async () => {
-            if ((location.hash || '') !== '#rpo') {
-              clearInterval(resumeDeployTimer); resumeDeployTimer = null; return;
-            }
             try {
               const log = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (logEl && log && log.ok && typeof log.lines === 'string' && log.lines) {
