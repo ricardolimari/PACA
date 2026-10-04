@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- fix(rpo): retomada pós-F5 não engatava — guarda do botão confundia o intervalo global com deploy da aba (corrida); trocado por flag própria, validado com simulação ponta a ponta (barra + log + conclusão)
 - fix(ui): Banco de dados — labels das 3 linhas com mesma largura (campos alinhados), status junto aos botões (sem caixa vazia), hint do Oracle removido; campo ORCL com largura fixa
 - fix(ui): linha Service Name/SID do Oracle vira `[Tipo][select][input]`
 - feat(exclusive+banco): 8 itens do retorno — `refreshExclusiveStatus` criada (era chamada sem existir e abortava o refresh: estados atualizam e o botão alterna Ativar/Desativar); modal no texto exato com display name; Oracle com dropdown Service Name/SID (`host:porta:SID`, salvo, probe respeita); engine inicial = salva-completa ou primeira completa; textos removidos; porta placeholder; progresso do deploy reanexado após F5

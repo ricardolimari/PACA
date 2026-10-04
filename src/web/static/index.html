@@ -6469,7 +6469,9 @@
         showProgress('Deploy em andamento (' + done + '/9 etapas)...', Math.round((done / 9) * 100));
       }
       async function resumeDeployWatch() {
-        if (resumeDeployTimer) { clearInterval(resumeDeployTimer); resumeDeployTimer = null; }
+        // Já acompanhando? Não duplica (o intervalo global também marca o
+        // botão como "Aplicando..." — estado do botão NÃO serve de guarda).
+        if (resumeDeployTimer) return;
         try {
           let env = (typeof rpoEnv !== 'undefined' && rpoEnv) ? rpoEnv : '';
           if (!env) {
@@ -6482,7 +6484,6 @@
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
           const btn = $('rpo-deploy');
-          if (btn && btn.disabled && btn.textContent === 'Aplicando...') return; // deploy desta aba
           const logEl = $('rpo-deploy-log');
           if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; }
           setStatus('Deploy em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
