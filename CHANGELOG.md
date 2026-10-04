@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- feat(utils): colocação lê o appserver.ini do Principal — `[DBAccess] Server=` (senão `DBServer` da seção), com DNS (nome → IPs locais) na comparação; ordem: Principal → dbaccess.ini legado → prova viva → indeterminado
 - fix(rpo): retomada global — verifica em toda navegação + intervalo 5s autenticado (abrir o navegador em outra página também engata; não para ao trocar de página); flag própria anti-duplicação
 - fix(rpo): retomada pós-F5 não engatava
 - fix(ui): Banco de dados — labels das 3 linhas com mesma largura (campos alinhados), status junto aos botões (sem caixa vazia), hint do Oracle removido; campo ORCL com largura fixa

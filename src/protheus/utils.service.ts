@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { hostname } from 'node:os';
+import { promises as dnsPromises } from 'node:dns';
 import * as si from 'systeminformation';
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -358,7 +359,13 @@ export function colocationVerdictFromDbAddress(
     .replace(/^\[|\]$/g, '')
     .split('%')[0];
   if (!a) return 'unknown';
-  if (a === 'localhost' || a === '127.0.0.1' || a === '::1') {
+  if (
+    a === 'localhost' ||
+    a === '127.0.0.1' ||
+    a === '::1' ||
+    a === '(local)' ||
+    a === '.'
+  ) {
     return 'colocated';
   }
   const set = new Set(
@@ -1306,11 +1313,25 @@ export class UtilsService {
   /**
    * TDN Sizing: não é recomendado o uso do DBAccess na máquina do banco de
    * dados — deve ficar junto à aplicação.
+   *
+   * Ordem das fontes (primeira que resolver vence):
+   * 1. appserver.ini do Principal (`[DBAccess] Server=`, senão `DBServer`/
+   *    `DBMSSERVER` da seção do ambiente) — fonte oficial;
+   * 2. `Server=` do dbaccess.ini avulso (legado);
+   * 3. prova viva (pergunta ao próprio banco);
+   * 4. indeterminado (nunca acusa sem prova).
    */
   private async checkDbaccessColocation(
     dbaccessIni: IniFile | null,
     envs: ProtheusEnvironment[] = [],
   ): Promise<Partial<CheckupItem>> {
+    const principal = await this.principalDbHost().catch(() => null);
+    if (principal) {
+      return this.colocationResult(
+        principal.host,
+        `appserver.ini do Principal (${principal.source})`,
+      );
+    }
     if (!dbaccessIni) {
       return {
         status: 'ok',
@@ -1323,33 +1344,141 @@ export class UtilsService {
       dbaccessIni.getFromAnySection('Server') ??
       ''
     ).trim();
-    if (!server) {
-      // Formato novo (aliases de vendor, sem Server=): tenta a prova viva —
-      // pergunta ao próprio banco onde ele está, em vez de adivinhar .ini.
-      return this.checkDbaccessColocationLive(dbaccessIni, envs);
+    if (server) {
+      return this.colocationResult(server, 'dbaccess.ini');
     }
-    const local = hostname().toLowerCase();
-        const dbHost = server.toLowerCase();
-        const dbHostShort = dbHost.split('.')[0];
-        const localShort = local.split('.')[0];
-        if (
-          dbHost === local || 
-          dbHost === localShort ||
-          local === dbHostShort ||
-          dbHostShort === localShort ||
-          ['localhost', '127.0.0.1', '(local)', '.'].includes(dbHost)
-        ) {
-          return {
-            status: 'critical',
-            detail:
-              `O DBAccess está na MESMA máquina do banco de dados (${server}) — ` +
-              'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
-            fixAction: null,
-          };
+    // Formato novo (aliases de vendor, sem Server=): tenta a prova viva —
+    // pergunta ao próprio banco onde ele está, em vez de adivinhar .ini.
+    return this.checkDbaccessColocationLive(dbaccessIni, envs);
+  }
+
+  /**
+   * Host do banco na visão do Principal: `[DBAccess] Server=` do
+   * appserver.ini do ambiente Principal (primaryProdIni ou 1º prodIni da
+   * config `rpo.<lastRpoEnv>`), senão `DBServer`/`DBMSSERVER` da seção do
+   * ambiente (explícita `::ENV`, default `App_Environment`, ou primeira com
+   * a chave). Sem Principal configurado ou sem chave, retorna null.
+   */
+  private async principalDbHost(): Promise<{
+    host: string;
+    source: string;
+  } | null> {
+    try {
+      const lastEnv = (this.settings.get('lastRpoEnv') ?? '').trim();
+      if (!lastEnv) return null;
+      const raw = (this.settings.get(`rpo.${lastEnv}`) ?? '').trim();
+      if (!raw) return null;
+      let cfg: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return null;
         }
+        cfg = parsed as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+      const prodInis = Array.isArray(cfg.prodInis)
+        ? cfg.prodInis.map((p) => String(p ?? '').trim()).filter(Boolean)
+        : [];
+      const primary =
+        String(cfg.primaryProdIni ?? '').trim() || prodInis[0] || '';
+      if (!primary) return null;
+      const sep = primary.indexOf('::');
+      const iniPath = (sep >= 0 ? primary.slice(0, sep) : primary).trim();
+      const envName = sep >= 0 ? primary.slice(sep + 2).trim() : '';
+      if (!iniPath) return null;
+      const ini = await IniFile.read(iniPath).catch(() => null);
+      if (!ini) return null;
+      const server = (ini.get('DBAccess', 'Server') ?? '').trim();
+      if (server) return { host: server, source: `${iniPath} [DBAccess]` };
+      const doc = ini.document;
+      const defaultEnv = (ini.get('General', 'App_Environment') ?? '').trim();
+      const ordered = [envName, defaultEnv, ...Object.keys(doc)];
+      const seen = new Set<string>();
+      for (const sec of ordered) {
+        const name = String(sec ?? '').trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const hit = (
+          iniDocGet(doc, name, 'DBServer') ??
+          iniDocGet(doc, name, 'DBMSSERVER') ??
+          ''
+        ).trim();
+        if (hit) return { host: hit, source: `${iniPath} [${name}]` };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Veredito com DNS: além da comparação textual (loopback/hostname),
+   * resolve o nome e compara com os IPs locais. Nome que não resolve nem
+   * casa volta `separate` (remoto provável); vazio volta `unknown`.
+   */
+  private async colocationVerdictFromHost(
+    host: string,
+  ): Promise<'colocated' | 'separate' | 'unknown'> {
+    const h = String(host ?? '').trim();
+    if (!h) return 'unknown';
+    const locals = await this.localMachineNames().catch((): string[] => []);
+    if (colocationVerdictFromDbAddress(h, locals) === 'colocated') {
+      return 'colocated';
+    }
+    try {
+      const looked: string[] = await Promise.race([
+        dnsPromises
+          .lookup(h, { all: true })
+          .then(
+            (list) => list.map((a) => String(a.address ?? '').toLowerCase()),
+            () => [] as string[],
+          ),
+        new Promise<string[]>((resolve) => {
+          const t = setTimeout(() => resolve([]), 4000);
+          (t as unknown as { unref?: () => void }).unref?.();
+        }),
+      ]);
+      const set = new Set(locals);
+      if (looked.some((a) => a && set.has(a))) return 'colocated';
+    } catch {
+      /* nome não resolve: mantém o veredito textual */
+    }
+    return 'separate';
+  }
+
+  /** Item pronto a partir de um host resolvido (qualquer fonte). */
+  private async colocationResult(
+    host: string,
+    where: string,
+  ): Promise<Partial<CheckupItem>> {
+    const verdict = await this.colocationVerdictFromHost(host).catch(
+      (): 'colocated' | 'separate' | 'unknown' => 'unknown',
+    );
+    if (verdict === 'colocated') {
+      return {
+        status: 'critical',
+        detail:
+          `O DBAccess está na MESMA máquina do banco de dados (${host.trim()} — ${where}) — ` +
+          'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
+        fixAction: null,
+      };
+    }
+    if (verdict === 'separate') {
+      return {
+        status: 'ok',
+        detail: `DBAccess em ${hostname()} e banco em ${host.trim()} (${where}) — separados conforme a recomendação TOTVS.`,
+        fixAction: null,
+      };
+    }
     return {
       status: 'ok',
-      detail: `DBAccess em ${hostname()} e banco em ${server} — separados conforme a recomendação TOTVS.`,
+      detail:
+        `Host do banco (${host.trim()}) sem resolução conclusiva (${where}) — ` +
+        'não foi possível determinar a colocação.',
       fixAction: null,
     };
   }
@@ -1408,9 +1537,8 @@ export class UtilsService {
     if (!answer) {
       return undetermined('banco inacessível sem credencial');
     }
-    const verdict = colocationVerdictFromDbAddress(
-      answer,
-      await this.localMachineNames(),
+    const verdict = await this.colocationVerdictFromHost(answer).catch(
+      (): 'colocated' | 'separate' | 'unknown' => 'unknown',
     );
     if (verdict === 'colocated') {
       return {

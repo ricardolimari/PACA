@@ -637,6 +637,110 @@ describe('UtilsService — checkup de performance', () => {
     expect(item?.status).toBe('ok');
     expect(item?.detail).toContain('Oracle');
   });
+
+  function writePrincipalIni(name: string, content: string): string {
+    return writeCp1252Ini(join(tmpRoot, name, 'appserver.ini'), content);
+  }
+
+  function principalSettings(iniPath: string, env = 'ENV1') {
+    return {
+      lastRpoEnv: env,
+      [`rpo.${env}`]: JSON.stringify({
+        primaryProdIni: iniPath,
+        prodInis: [iniPath],
+      }),
+    };
+  }
+
+  it('dbaccess-colocation: Principal com [DBAccess] Server=localhost é crítico', async () => {
+    const ini = writePrincipalIni(
+      'principal-local',
+      '[DBAccess]\r\nServer=localhost\r\n',
+    );
+    const { service } = makeService({
+      settings: principalSettings(ini),
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('critical');
+    expect(item?.detail).toContain('MESMA máquina');
+    expect(item?.detail).toContain('appserver.ini do Principal');
+  });
+
+  it('dbaccess-colocation: Principal com IP remoto é ok', async () => {
+    const ini = writePrincipalIni(
+      'principal-remote',
+      '[DBAccess]\r\nServer=192.0.2.10\r\n',
+    );
+    const { service } = makeService({
+      settings: principalSettings(ini),
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('separados');
+  });
+
+  it('dbaccess-colocation: Principal vence dbaccess.ini legado divergente', async () => {
+    const ini = writePrincipalIni(
+      'principal-wins',
+      '[DBAccess]\r\nServer=localhost\r\n',
+    );
+    const legacy = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess-legacy', 'dbaccess.ini'),
+      '[DBAccess]\r\nServer=outro-host\r\n',
+    );
+    const { service } = makeService({
+      settings: { ...principalSettings(ini), lastDbaPath: legacy },
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('critical');
+    expect(item?.detail).toContain('appserver.ini do Principal');
+  });
+
+  it('dbaccess-colocation: Principal via DBServer da seção do ambiente', async () => {
+    const ini = writePrincipalIni(
+      'principal-env',
+      '[General]\r\nApp_Environment=PROD\r\n[PROD]\r\nDBAlias=x\r\nDBServer=localhost\r\n',
+    );
+    const { service } = makeService({
+      settings: principalSettings(ini),
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('critical');
+    expect(item?.detail).toContain('[PROD]');
+  });
+
+  it('dbaccess-colocation: sem Principal cai no legado', async () => {
+    const legacy = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess-legacy2', 'dbaccess.ini'),
+      '[DBAccess]\r\nServer=outro-host\r\n',
+    );
+    const { service } = makeService({
+      settings: { lastDbaPath: legacy },
+    });
+    installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
+
+    const report = await service.getCheckup();
+    const item = colocationItem(report);
+
+    expect(item?.status).toBe('ok');
+    expect(item?.detail).toContain('dbaccess.ini');
+  });
 });
 
 describe('UtilsService — limpeza da pasta system', () => {
