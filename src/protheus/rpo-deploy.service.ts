@@ -266,6 +266,9 @@ export interface RpoRollbackResult {
   log?: string;
 }
 
+/** Operação que ocupa o lock global do RPO (exposta em deploy/status). */
+export type RpoOperationKind = 'deploy' | 'compile' | 'rollback' | 'restart';
+
 export interface RpoDiscoveredFolder {
   folder: string;
   hash: string;
@@ -440,6 +443,19 @@ export class RpoDeployService {
     string,
     { result: CompileResult; at: string; stamp: string | null }
   >();
+  // Tipo da operação que ocupa o lock (o busy é global, mas o rótulo permite
+  // a UI dizer "Rollback…" em vez de "Deploy…" na retomada).
+  // Último resultado de rollback / restart por ambiente — alimenta
+  // GET /api/rpo/rollback/last-result e /restart/last-result para retomada.
+  private readonly busyKind = new Map<string, RpoOperationKind>();
+  private readonly lastRollbackResult = new Map<
+    string,
+    { result: RpoRollbackResult; at: string; stamp: string | null }
+  >();
+  private readonly lastRestartResult = new Map<
+    string,
+    { result: RpoRestartResult; at: string; stamp: string | null }
+  >();
 
   // Diretório base para uploads temporários
   private get uploadsBaseDir(): string {
@@ -500,16 +516,21 @@ export class RpoDeployService {
     private readonly notify: NotifyService,
   ) {}
 
-  private acquireLock(environmentId: string): boolean {
+  private acquireLock(
+    environmentId: string,
+    kind: RpoOperationKind = 'deploy',
+  ): boolean {
     if (this.busyEnvironments.size > 0) {
       return false;
     }
     this.busyEnvironments.add(environmentId);
+    this.busyKind.set(environmentId, kind);
     return true;
   }
 
   private releaseLock(environmentId: string): void {
     this.busyEnvironments.delete(environmentId);
+    this.busyKind.delete(environmentId);
   }
 
   isBusy(environmentId?: string): boolean {
@@ -534,12 +555,18 @@ export class RpoDeployService {
     busy: boolean;
     anyBusy: boolean;
     busyEnvironments: string[];
+    busyKinds: Record<string, RpoOperationKind>;
   } {
     return {
       busy: this.busyEnvironments.has(environmentId),
       anyBusy: this.busyEnvironments.size > 0,
       busyEnvironments: [...this.busyEnvironments],
+      busyKinds: this.getBusyKinds(),
     };
+  }
+
+  getBusyKinds(): Record<string, RpoOperationKind> {
+    return Object.fromEntries(this.busyKind);
   }
 
   getLastDeployResult(environmentId: string): {
@@ -548,6 +575,74 @@ export class RpoDeployService {
     stamp: string | null;
   } | null {
     return this.lastDeployResult.get(environmentId) ?? null;
+  }
+
+  getLastRollbackResult(environmentId: string): {
+    result: RpoRollbackResult;
+    at: string;
+    stamp: string | null;
+  } | null {
+    return this.lastRollbackResult.get(environmentId) ?? null;
+  }
+
+  getLastRestartResult(environmentId: string): {
+    result: RpoRestartResult;
+    at: string;
+    stamp: string | null;
+  } | null {
+    return this.lastRestartResult.get(environmentId) ?? null;
+  }
+
+  // Grava as linhas de rollback/restart no diretório de logs do ambiente
+  // (GET /log lê o mais recente — a retomada enxerga a operação em curso).
+  // Usa stamp operacional próprio, nunca o stamp do histórico revertido,
+  // para não anexar ao .log da versão antiga.
+  private async appendOpLogLines(
+    environmentId: string,
+    opStamp: string,
+    text: string,
+  ): Promise<void> {
+    const content = String(text ?? '');
+    if (!content.trim()) {
+      return;
+    }
+    for (const line of content.split('\n')) {
+      await this.appendDeployLog(environmentId, opStamp, line);
+    }
+  }
+
+  private async recordRollbackResult(
+    environmentId: string,
+    opStamp: string,
+    result: RpoRollbackResult,
+  ): Promise<void> {
+    await this.appendOpLogLines(
+      environmentId,
+      opStamp,
+      result.log ?? result.error ?? '',
+    );
+    this.lastRollbackResult.set(environmentId, {
+      result,
+      at: new Date().toISOString(),
+      stamp: opStamp,
+    });
+  }
+
+  private async recordRestartResult(
+    environmentId: string,
+    opStamp: string,
+    result: RpoRestartResult,
+  ): Promise<void> {
+    await this.appendOpLogLines(
+      environmentId,
+      opStamp,
+      result.log ?? result.error ?? '',
+    );
+    this.lastRestartResult.set(environmentId, {
+      result,
+      at: new Date().toISOString(),
+      stamp: opStamp,
+    });
   }
 
   async getClonePreview(environmentId: string): Promise<
@@ -1124,7 +1219,7 @@ export class RpoDeployService {
         environmentId: envId,
       };
     }
-    if (!this.acquireLock(envId)) {
+    if (!this.acquireLock(envId, 'compile')) {
       return {
         ok: false,
         error: `Já existe uma operação em andamento para "${envId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -3578,7 +3673,7 @@ export class RpoDeployService {
       : typeof patchPaths === 'string' && patchPaths
         ? [patchPaths]
         : [];
-    if (!this.acquireLock(environmentId)) {
+    if (!this.acquireLock(environmentId, 'deploy')) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -5860,14 +5955,17 @@ export class RpoDeployService {
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRollbackResult> {
-    if (!this.acquireLock(environmentId)) {
+    if (!this.acquireLock(environmentId, 'rollback')) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
+    const opStamp = stampNow();
     try {
-      return await this.rollbackLocked(environmentId, stamp, actor);
+      const result = await this.rollbackLocked(environmentId, stamp, actor);
+      await this.recordRollbackResult(environmentId, opStamp, result);
+      return result;
     } finally {
       this.releaseLock(environmentId);
     }
@@ -6249,12 +6347,13 @@ export class RpoDeployService {
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRestartResult> {
-    if (!this.acquireLock(environmentId)) {
+    if (!this.acquireLock(environmentId, 'restart')) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
       };
     }
+    const opStamp = stampNow();
     try {
       const manifest = await this.loadManifest(environmentId, stamp);
       if (!manifest) {
@@ -6317,7 +6416,14 @@ export class RpoDeployService {
           false,
           `Falha ao concluir reinício: ${error}`,
         );
-        return { ok: false, error, stamp, log: logs.join('\n') };
+        const partial: RpoRestartResult = {
+          ok: false,
+          error,
+          stamp,
+          log: logs.join('\n'),
+        };
+        await this.recordRestartResult(environmentId, opStamp, partial);
+        return partial;
       }
       manifest.restartPending = false;
       manifest.restartedAt = new Date().toISOString();
@@ -6335,7 +6441,13 @@ export class RpoDeployService {
         true,
         `Reinício do deploy ${stamp} concluído (${serviceNames.join(', ')}).`,
       );
-      return { ok: true, log: logs.join('\n'), stamp };
+      const done: RpoRestartResult = {
+        ok: true,
+        log: logs.join('\n'),
+        stamp,
+      };
+      await this.recordRestartResult(environmentId, opStamp, done);
+      return done;
     } catch (error) {
       this.audit.record({
         actor,
@@ -6350,7 +6462,13 @@ export class RpoDeployService {
         false,
         `Falha ao concluir reinício: ${String(error)}`,
       );
-      return { ok: false, error: String(error), stamp };
+      const failed: RpoRestartResult = {
+        ok: false,
+        error: String(error),
+        stamp,
+      };
+      await this.recordRestartResult(environmentId, opStamp, failed);
+      return failed;
     } finally {
       this.releaseLock(environmentId);
     }

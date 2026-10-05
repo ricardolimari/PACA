@@ -212,6 +212,7 @@ export class RpoController {
         busy: this.rpo.isAnyBusy(),
         anyBusy: this.rpo.isAnyBusy(),
         busyEnvironments: this.rpo.getBusyEnvironments(),
+        busyKinds: this.rpo.getBusyKinds(),
       };
     }
     const s = this.rpo.getDeployStatus(environmentId);
@@ -224,6 +225,30 @@ export class RpoController {
       throw new BadRequestException('Informe \"environmentId\".');
     }
     const last = this.rpo.getLastDeployResult(environmentId);
+    if (!last) {
+      return { ok: true, environmentId, last: null };
+    }
+    return { ok: true, environmentId, last };
+  }
+
+  @Get('rollback/last-result')
+  rollbackLastResult(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe \"environmentId\".');
+    }
+    const last = this.rpo.getLastRollbackResult(environmentId);
+    if (!last) {
+      return { ok: true, environmentId, last: null };
+    }
+    return { ok: true, environmentId, last };
+  }
+
+  @Get('restart/last-result')
+  restartLastResult(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe \"environmentId\".');
+    }
+    const last = this.rpo.getLastRestartResult(environmentId);
     if (!last) {
       return { ok: true, environmentId, last: null };
     }

@@ -6629,9 +6629,10 @@
       }
       function clearDeployErrorBanner() { showDeployErrorBanner(''); }
 
-      /* Retomada de deploy após F5: se há deploy em andamento no ambiente
-         atual (manual ou agendado), reanexa log + progresso e conclui
-         sozinho (histórico + botão). Sem deploy, não faz nada. */
+      /* Retomada de operação RPO após F5: se há deploy/rollback/restart em
+         andamento no ambiente atual (manual ou agendado), reanexa log +
+         progresso e conclui sozinho (histórico + botão). Sem operação,
+         não faz nada. O kind vem de busyKinds (deploy/status). */
       let resumeDeployTimer = null;
       function resumeDeployProgress(lines) {
         const text = String(lines || '');
@@ -6666,33 +6667,43 @@
           if (!env) return;
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
+          const opKind = (busyData.busyKinds && busyData.busyKinds[env]) || 'deploy';
+          const opLabel = opKind === 'rollback' ? 'Rollback' : opKind === 'restart' ? 'Reinício' : 'Deploy';
+          const lastResultUrl = opKind === 'rollback' ? '/api/rpo/rollback/last-result'
+            : opKind === 'restart' ? '/api/rpo/restart/last-result' : '/api/rpo/deploy/last-result';
           const btn = $('rpo-deploy');
           const logEl = $('rpo-deploy-log');
-          if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; }
-          setStatus('Deploy em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress('Deploy em andamento...', null);
+          if (btn && opKind === 'deploy') { btn.disabled = true; btn.textContent = 'Aplicando...'; }
+          setStatus(opLabel + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showProgress(opLabel + ' em andamento...', null);
           const tick = async () => {
             try {
               const log = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (logEl && log && log.ok && typeof log.lines === 'string' && log.lines) {
                 logEl.textContent = log.lines;
                 logEl.scrollTop = logEl.scrollHeight;
-                resumeDeployProgress(log.lines);
+                if (opKind === 'deploy') resumeDeployProgress(log.lines);
               }
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (busy && !busy.busy && !busy.anyBusy) {
                 clearInterval(resumeDeployTimer); resumeDeployTimer = null;
                 try {
-                  const lr = await fetch('/api/rpo/deploy/last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
+                  const lr = await fetch(lastResultUrl + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
                   const rok = last && last.result ? last.result.ok : null;
-                  if (rok) {
-                    renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído (retomado após recarregar).', note: 'Verifique o histórico abaixo.' });
-                    setStatus('Deploy concluído.', 'ok');
-                  } else if (rok === false) {
-                    const msg = (last.result && last.result.error) || 'Deploy falhou — ver saída.';
-                    renderResultSummary({ ok: false, error: msg });
-                    setStatus(msg, 'error');
+                  if (opKind === 'deploy') {
+                    if (rok) {
+                      renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído (retomado após recarregar).', note: 'Verifique o histórico abaixo.' });
+                      setStatus('Deploy concluído.', 'ok');
+                    } else if (rok === false) {
+                      const msg = (last.result && last.result.error) || 'Deploy falhou — ver saída.';
+                      renderResultSummary({ ok: false, error: msg });
+                      setStatus(msg, 'error');
+                    }
+                  } else if (rok === true || rok === false) {
+                    const doneMsg = opLabel + (rok ? ' concluído.' : ' falhou — ver saída.');
+                    try { renderResult((last.result && (last.result.log || last.result.error)) || doneMsg); } catch {}
+                    setStatus(rok ? doneMsg : ((last.result && last.result.error) || doneMsg), rok ? 'ok' : 'error');
                   }
                 } catch {}
                 try { await loadRpoHistory(); } catch {}

@@ -864,6 +864,40 @@ describe('RpoDeployService', () => {
     expect(restarted.error).toMatch(/aplicado sem reinício|restartPending/i);
   });
 
+  it('rollback e restart registram last-result com stamp operacional (retomada)', async () => {
+    const deployed = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { restart: false, confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    const restarted = await service.restartNow('ENV1', deployed.stamp!);
+    expect(restarted.ok).toBe(true);
+    const rsLast = service.getLastRestartResult('ENV1');
+    expect(rsLast).not.toBeNull();
+    expect(rsLast!.result.ok).toBe(true);
+    expect(rsLast!.stamp).toBeTruthy();
+
+    const rolled = await service.rollback('ENV1', deployed.stamp!);
+    expect(rolled.ok).toBe(true);
+    const rbLast = service.getLastRollbackResult('ENV1');
+    expect(rbLast).not.toBeNull();
+    expect(rbLast!.result.ok).toBe(true);
+    expect(rbLast!.stamp).toBeTruthy();
+    // log da operação gravado no diretório do ambiente (a retomada lê via GET /log)
+    const firstRbLine = String(rolled.log || '')
+      .split('\n')
+      .find((l) => l.trim());
+    expect(firstRbLine).toBeTruthy();
+    const rbLog = await service.deployLog('ENV1');
+    expect(rbLog.lines).toContain(firstRbLine!);
+    // lock liberado e sem kind pendente
+    expect(service.getBusyKinds()).toEqual({});
+    expect(service.getDeployStatus('ENV1').busy).toBe(false);
+  });
+
   it('discover detecta caminhos distintos e sincronizados', async () => {
     const discovery = await service.discover('ENV1');
     expect(discovery.configured).toBe(true);
