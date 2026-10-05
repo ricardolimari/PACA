@@ -1316,11 +1316,8 @@
             </div>
             <div class="form-row" style="margin-top:8px;">
               <button id="ini-save" data-require="operate">Salvar</button>
-              <button id="ini-discard" class="ghost">Descartar</button>
-              <button id="ini-diff" class="ghost">Comparar</button>
               <button id="ini-close" class="ghost">Fechar</button>
             </div>
-            <div id="ini-diff-result" class="empty" aria-live="polite">Clique em Comparar para ver o editado lado a lado com o salvo.</div>
           </div>
         </div>
 
@@ -8394,6 +8391,10 @@
       function iniBasename(p) {
         return String(p || '').split(/[\\/]/).pop() || String(p || '');
       }
+      function iniSamePath(a, b) {
+        const norm = function (p) { return String(p || '').replace(/\//g, '\\').toLowerCase(); };
+        return norm(a) === norm(b);
+      }
       function iniSyncGutter() {
         const ta = $('ini-text');
         const gut = $('ini-gutter');
@@ -8515,9 +8516,10 @@
             iniFiles.map(function (f) {
               return '<tr><td data-label="Arquivo"><div class="env-name">' + escapeHtml(iniBasename(f)) + '</div>' +
                 '<div class="env-meta">' + escapeHtml(f) + '</div></td>' +
-                '<td data-label="Ações"><button class="small ghost" data-ini-open="' + escapeHtml(f) + '">Abrir</button></td></tr>';
+                '<td data-label="Ações"><button class="small ghost" data-ini-open="' + escapeHtml(f) + '">Abrir</button> <button class="small ghost" data-ini-close="' + escapeHtml(f) + '">Fechar</button></td></tr>';
             }).join('') + '</tbody></table>';
           iniRenderBatchList();
+          iniSyncRowCloseButtons();
         } catch (e) {
           box.innerHTML = '';
           box.className = 'empty';
@@ -8542,19 +8544,11 @@
           $('ini-current').title = iniCurrentPath;
           $('ini-editor-empty').classList.add('hidden');
           $('ini-editor').classList.remove('hidden');
-          $('ini-diff-result').className = 'empty';
-          $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
           iniSyncGutter();
+          iniSyncRowCloseButtons();
         } catch (e) {
           setStatus((e && e.message) || 'Não foi possível abrir o arquivo.', 'error');
         }
-      }
-      function iniDiscard() {
-        if (!iniCurrentPath) return;
-        $('ini-text').value = iniSavedContent;
-        $('ini-diff-result').className = 'empty';
-        $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
-        iniSyncGutter();
       }
       async function iniClose() {
         if (!iniCurrentPath) return;
@@ -8576,9 +8570,19 @@
         if (cur) { cur.textContent = ''; cur.title = ''; }
         $('ini-editor-empty').classList.remove('hidden');
         $('ini-editor').classList.add('hidden');
-        $('ini-diff-result').className = 'empty';
-        $('ini-diff-result').textContent = 'Clique em Comparar para ver o editado lado a lado com o salvo.';
         iniSyncGutter();
+        iniSyncRowCloseButtons();
+      }
+      function iniClosePath(path) {
+        if (!iniCurrentPath) return;
+        if (!iniSamePath(path, iniCurrentPath)) return;
+        void iniClose();
+      }
+      function iniSyncRowCloseButtons() {
+        const buttons = document.querySelectorAll('#ini-list [data-ini-close]');
+        Array.prototype.forEach.call(buttons, function (b) {
+          b.disabled = !iniCurrentPath || !iniSamePath(b.getAttribute('data-ini-close'), iniCurrentPath);
+        });
       }
       async function iniSave() {
         const p = iniCurrentPath;
@@ -8618,52 +8622,6 @@
           setStatus((e && e.message) || 'Não foi possível salvar o arquivo.', 'error');
         } finally {
           btn.disabled = false;
-        }
-      }
-      async function iniDiff() {
-        const box = $('ini-diff-result');
-        if (!iniCurrentPath) {
-          setStatus('Selecione um arquivo .ini na lista para comparar.', 'error');
-          return;
-        }
-        const edited = $('ini-text').value;
-        if (edited === iniSavedContent) {
-          box.className = 'empty';
-          box.textContent = 'Sem diferenças — o editado está igual ao salvo.';
-          return;
-        }
-        box.innerHTML = '<div class="fs-empty">Comparando…</div>';
-        try {
-          const res = await fetch('/api/ini/diff', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ a: iniSavedContent, b: edited }),
-          });
-          if (res.status === 401) return;
-          const data = await iniJson(res);
-          const rows = Array.isArray(data.rows) ? data.rows : (Array.isArray(data) ? data : null);
-          if (!res.ok || !rows) throw new Error(iniErrMsg(data, 'Não foi possível comparar.'));
-          const changed = rows.filter(function (r) { return r && r.type !== 'same'; });
-          if (!changed.length) {
-            box.className = 'empty';
-            box.textContent = 'Sem diferenças — o editado está igual ao salvo.';
-            return;
-          }
-          box.className = '';
-          box.innerHTML = '<div class="patch-summary">' + changed.length + ' linha(s) alterada(s) de ' + rows.length + ' — esquerda: salvo, direita: editado.</div>' +
-            '<table class="env-table"><thead><tr><th>Linha</th><th>Salvo</th><th>Editado</th></tr></thead><tbody>' +
-            changed.map(function (r) {
-              const cls = r.type === 'add' ? 'ini-diff-add' : 'ini-diff-del';
-              const a = r.a != null ? escapeHtml(String(r.a)) : '';
-              const b = r.b != null ? escapeHtml(String(r.b)) : '';
-              return '<tr class="' + cls + '"><td data-label="Linha">' + escapeHtml(String(r.line)) + '</td>' +
-                '<td data-label="Salvo" class="ini-diff-cell">' + (a || '—') + '</td>' +
-                '<td data-label="Editado" class="ini-diff-cell">' + (b || '—') + '</td></tr>';
-            }).join('') + '</tbody></table>';
-        } catch (e) {
-          box.className = 'empty';
-          box.textContent = 'Não foi possível comparar.';
-          setStatus((e && e.message) || 'Não foi possível comparar.', 'error');
         }
       }
       function iniEscapeRe(s) {
@@ -8773,6 +8731,8 @@
       $('ini-list').addEventListener('click', (e) => {
         const b = e.target.closest ? e.target.closest('[data-ini-open]') : null;
         if (b) void iniOpen(b.getAttribute('data-ini-open'));
+        const c = e.target.closest ? e.target.closest('[data-ini-close]') : null;
+        if (c) iniClosePath(c.getAttribute('data-ini-close'));
       });
       const iniBatchListEl = $('ini-batch-list');
       if (iniBatchListEl) iniBatchListEl.addEventListener('change', () => iniUpdateBatchCount());
@@ -8959,8 +8919,6 @@
         }
       }
       $('ini-save').addEventListener('click', () => void iniSave());
-      $('ini-discard').addEventListener('click', () => void iniDiscard());
-      $('ini-diff').addEventListener('click', () => void iniDiff());
       $('ini-close').addEventListener('click', () => void iniClose());
       $('ini-batch-apply').addEventListener('click', () => void iniBatchApply());
       $('ini-guided-env-select')?.addEventListener('change', () => void loadIniGuidedValues());
