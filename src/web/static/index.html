@@ -9496,7 +9496,7 @@
           const hh = (($('dbclone-host') && $('dbclone-host').value) || '').trim();
           const pp = (($('dbclone-port') && $('dbclone-port').value) || '').trim();
           const where = hh ? ' em ' + hh + (pp ? ':' + pp : '') : '';
-          dbCloneConnAlert('Não foi possível alcançar o ' + dbCloneEng().label + where + ': ' + m + ' Inicie o serviço do banco e clique em Listar bancos.');
+          dbCloneConnAlert('Não foi possível conectar ao ' + dbCloneEng().label + where + ': ' + m);
           // Mantém os salvos visíveis nos selects em vez de esvaziar.
           try {
             const sres = await fetch('/api/settings');
