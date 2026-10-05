@@ -1508,7 +1508,7 @@
             <button id="dbclone-run" class="danger-ghost" data-require="operate">Clonar</button>
           </div>
           <div id="dbclone-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
-          <div id="dbclone-result" class="empty" aria-live="polite">Informe a conexão, liste os bancos e escolha origem e destino.</div>
+            <div id="dbclone-result" class="empty hidden" aria-live="polite"></div>
         </div>
 
         <div class="config-section">
@@ -9695,8 +9695,8 @@
         const box = $('dbclone-result');
         if (!box) return;
         if (!last || !last.result) {
-          box.className = 'empty';
-          box.textContent = 'Informe a conexão, liste os bancos e escolha origem e destino.';
+          box.className = 'empty hidden';
+          box.textContent = '';
           return;
         }
         const r = last.result;
