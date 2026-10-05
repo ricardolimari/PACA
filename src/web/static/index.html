@@ -3635,9 +3635,15 @@
       }
 
       /* ---------- Barra de progresso ---------- */
+      /* Piso da barra global: um spinner (pct null) de outro fluxo nunca
+         apaga a % de uma operação longa em curso (ex.: "Listando bancos…"
+         no meio do clone). hideProgress zera; 100% renderizado também. */
+      let progressFloorPct = 0;
       function showProgress(text, pct) {
         const wrap = $('action-progress');
         if (!wrap) return;
+        if (typeof pct === 'number' && pct > progressFloorPct) progressFloorPct = pct;
+        if ((pct === null || pct === undefined) && progressFloorPct > 0 && progressFloorPct < 100) return;
         wrap.classList.remove('hidden');
         $('progress-text').textContent = text || '';
         const fill = $('progress-fill');
@@ -3647,9 +3653,11 @@
         } else {
           fill.classList.remove('indet');
           fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+          if (pct >= 100) progressFloorPct = 0;
         }
       }
       function hideProgress() {
+        progressFloorPct = 0;
         const wrap = $('action-progress');
         if (!wrap) return;
         wrap.classList.add('hidden');
@@ -10017,7 +10025,25 @@
           }
         } catch {}
       }
+      // Trava anti-reentrância: o botão era desabilitado só após os modais,
+      // então um 2º clique abria um 2º fluxo (captcha duplicado, POST duplo).
+      // Agora o botão trava na entrada e o 2º clique é ignorado.
+      let dbCloneFlowActive = false;
       async function dbCloneRun() {
+        if (dbCloneFlowActive) return;
+        const btn0 = $('dbclone-run');
+        if (btn0 && btn0.disabled) return;
+        dbCloneFlowActive = true;
+        if (btn0) { btn0.disabled = true; btn0.textContent = 'Clonando…'; }
+        try {
+          await dbCloneRunCore();
+        } finally {
+          dbCloneFlowActive = false;
+          const b = $('dbclone-run');
+          if (b) { b.disabled = false; b.textContent = 'Clonar'; }
+        }
+      }
+      async function dbCloneRunCore() {
         let sourceDb = ($('dbclone-source') && $('dbclone-source').value) || '';
         let destDb = ($('dbclone-dest') && $('dbclone-dest').value) || '';
         if (!sourceDb || !destDb) {
@@ -10091,7 +10117,6 @@
         }
         dbCloneShowError('');
         const btn = $('dbclone-run');
-        if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
         const logEl = $('dbclone-log');
         if (logEl) logEl.textContent = '';
         showProgress('Iniciando clone…', null);
