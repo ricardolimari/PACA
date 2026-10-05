@@ -9463,6 +9463,9 @@
           } else {
             const st = $('dbclone-conn-status');
             if (st) st.textContent = m;
+            // Listagem automática (quieta) falhou tendo acesso salvo: mostra o
+            // motivo na página Réplica, onde o Clonar vai cobrar os bancos.
+            dbCloneShowError('Listagem automática de bancos falhou: ' + m);
           }
           return { ok: false, error: m };
         } finally {
@@ -9599,10 +9602,25 @@
         } catch {}
       }
       async function dbCloneRun() {
-        const sourceDb = ($('dbclone-source') && $('dbclone-source').value) || '';
-        const destDb = ($('dbclone-dest') && $('dbclone-dest').value) || '';
+        let sourceDb = ($('dbclone-source') && $('dbclone-source').value) || '';
+        let destDb = ($('dbclone-dest') && $('dbclone-dest').value) || '';
         if (!sourceDb || !destDb) {
-          const m = 'Clique em Listar bancos e escolha a origem e o destino.';
+          // Selects vazios (listagem nunca rodou ou falhou em silêncio):
+          // usa o que está salvo em Configurações.
+          try {
+            const res = await fetch('/api/settings');
+            if (res.ok) {
+              const s = await res.json();
+              const keys = dbCloneEng().settings;
+              if (s) {
+                if (!sourceDb && keys.sourceDb && s[keys.sourceDb]) sourceDb = String(s[keys.sourceDb]);
+                if (!destDb && keys.destDb && s[keys.destDb]) destDb = String(s[keys.destDb]);
+              }
+            }
+          } catch {}
+        }
+        if (!sourceDb || !destDb) {
+          const m = 'Origem/destino não definidos — ajuste em Configurações.';
           setStatus(m, 'error');
           dbCloneShowError(m);
           return;
