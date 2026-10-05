@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { AuditLogService } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
 import { friendlyDbAuthMessage } from './db-error-message';
+import { pruneCloneArtifacts } from './clone-artifacts';
 
 export { friendlyDbAuthMessage as friendlyAuthMessage };
 
@@ -42,6 +43,8 @@ export interface OracleCloneOptions {
    * `<PACA_DATA_DIR>/oracleclone-staging`).
    */
   stagingDir?: string;
+  /** Dumps a manter na staging (default: 3; inválido vira 3). */
+  stagingKeep?: number;
   /** Nome do objeto DIRECTORY do Oracle (default: `PACA_DP`). */
   dpDirectory?: string;
   /**
@@ -481,6 +484,25 @@ export class OracleCloneService {
     }
   }
 
+  // Poda da staging após sucesso: mantém os N dumps mais recentes.
+  // Best-effort: nunca falha o clone.
+  private async pruneStagingAfterSuccess(
+    stagingDir: string,
+    keep: unknown,
+    progress: (message: string) => void | Promise<void>,
+  ): Promise<void> {
+    try {
+      const pruned = await pruneCloneArtifacts(stagingDir, keep);
+      if (pruned.removed.length > 0) {
+        await progress(
+          `Descartados ${pruned.removed.length} dump(s) antigo(s) (mantidos os ${pruned.keep} mais recentes).`,
+        );
+      }
+    } catch {
+      /* poda é best-effort, nunca falha o clone */
+    }
+  }
+
   private async cloneLocked(args: {
     sourceSchema: string;
     destSchema: string;
@@ -663,6 +685,11 @@ export class OracleCloneService {
       }
 
       await progress('Etapa 6/6: clone concluído.');
+      await this.pruneStagingAfterSuccess(
+        stagingDir,
+        opts.stagingKeep,
+        progress,
+      );
       return finish({ ok: true, dumpPath, destPassword });
     } catch (err) {
       const message = safeMessage(err, [creds.password, destPassword]);

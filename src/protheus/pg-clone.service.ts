@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { AuditLogService } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
 import { friendlyDbAuthMessage } from './db-error-message';
+import { pruneCloneArtifacts } from './clone-artifacts';
 
 export { friendlyDbAuthMessage as friendlyAuthMessage };
 
@@ -26,6 +27,8 @@ export interface PgCloneOptions {
   creds: PgCloneCreds;
   /** Pasta de staging do .dump (default: `<PACA_DATA_DIR>/pgclone-staging`). */
   stagingDir?: string;
+  /** Dumps a manter na staging (default: 3; inválido vira 3). */
+  stagingKeep?: number;
   /** Responsável registrado na auditoria (default: "web-ui"). */
   actor?: string;
   progress?: PgCloneProgressFn;
@@ -621,6 +624,25 @@ export class PgCloneService implements OnModuleInit {
     }
   }
 
+  // Poda da staging após sucesso: mantém os N dumps mais recentes.
+  // Best-effort: nunca falha o clone.
+  private async pruneStagingAfterSuccess(
+    stagingDir: string,
+    keep: unknown,
+    progress: (message: string) => void | Promise<void>,
+  ): Promise<void> {
+    try {
+      const pruned = await pruneCloneArtifacts(stagingDir, keep);
+      if (pruned.removed.length > 0) {
+        await progress(
+          `Descartados ${pruned.removed.length} dump(s) antigo(s) (mantidos os ${pruned.keep} mais recentes).`,
+        );
+      }
+    } catch {
+      /* poda é best-effort, nunca falha o clone */
+    }
+  }
+
   private async cloneLocked(args: {
     sourceDb: string;
     destDb: string;
@@ -786,6 +808,11 @@ export class PgCloneService implements OnModuleInit {
       }
 
       await progress('Etapa 6/6: clone concluído.');
+      await this.pruneStagingAfterSuccess(
+        stagingDir,
+        opts.stagingKeep,
+        progress,
+      );
       return finish({ ok: true, dumpPath });
     } catch (err) {
       const message = safeMessage(err, creds.password);

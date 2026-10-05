@@ -1809,11 +1809,15 @@
             <input type="text" id="dbclone-dpdir" placeholder="PACA_DP" aria-label="Objeto DIRECTORY do Oracle" autocomplete="off" spellcheck="false" style="flex:0 1 220px;" />
           </div>
           <div class="form-row">
-            <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta de staging (.bak)</label>
+            <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta temporária do clone</label>
             <div class="path-group">
               <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
               <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
             </div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="dbclone-staging-keep" id="dbclone-staging-keep-label">Quantidade de backups a armazenar nessa pasta</label>
+            <input type="number" id="dbclone-staging-keep" min="1" max="99" step="1" placeholder="3" title="Padrão 3 — após cada clone bem-sucedido, os dumps mais antigos além desse número são apagados" aria-label="Quantidade de backups a armazenar na pasta temporária do clone" style="flex:0 0 100px;" />
           </div>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="dbclone-save" data-require="config.manage" title="Salva tudo desta seção nas configurações (só admin; senha write-only)">Salvar</button>
@@ -9535,19 +9539,19 @@
       const DBCLONE_ENGINES = {
         mssql: {
           label: 'SQL Server', base: '/api/dbclone', defaultPort: 1433, logo: '/img/sqlserver.png',
-          settings: { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', password: 'dbclone.password', stagingDir: 'dbclone.stagingDir', sourceDb: 'dbclone.sourceDb', destDb: 'dbclone.destDb' },
+          settings: { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', password: 'dbclone.password', stagingDir: 'dbclone.stagingDir', stagingKeep: 'dbclone.stagingKeep', sourceDb: 'dbclone.sourceDb', destDb: 'dbclone.destDb' },
           stagingName: 'dbclone-staging', artifactExt: '.bak', artifactLabel: 'Backup',
           connNote: '— SQL Server de origem e destino',
         },
         pg: {
           label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432, logo: '/img/postgres.png',
-          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', password: 'pgclone.password', stagingDir: 'pgclone.stagingDir', sourceDb: 'pgclone.sourceDb', destDb: 'pgclone.destDb' },
+          settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', password: 'pgclone.password', stagingDir: 'pgclone.stagingDir', stagingKeep: 'pgclone.stagingKeep', sourceDb: 'pgclone.sourceDb', destDb: 'pgclone.destDb' },
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           connNote: '— Postgres de origem e destino',
         },
         oracle: {
           label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521, logo: '/img/oracle.png',
-          settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', password: 'oracleclone.password', stagingDir: 'oracleclone.stagingDir', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory', sourceDb: 'oracleclone.sourceDb', destDb: 'oracleclone.destDb', serviceKind: 'oracleclone.serviceKind' },
+          settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', password: 'oracleclone.password', stagingDir: 'oracleclone.stagingDir', stagingKeep: 'oracleclone.stagingKeep', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory', sourceDb: 'oracleclone.sourceDb', destDb: 'oracleclone.destDb', serviceKind: 'oracleclone.serviceKind' },
           stagingName: 'oracleclone-staging', artifactExt: '.dmp', artifactLabel: 'Dump',
           connNote: '— Oracle de origem e destino (mesmo banco/serviço)',
         },
@@ -9630,7 +9634,7 @@
         const dstLabel = $('dbclone-dest-label');
         if (dstLabel) dstLabel.textContent = engine === 'oracle' ? 'Schema de destino' : 'Banco de destino';
         const stLabel = $('dbclone-staging-label');
-        if (stLabel) stLabel.textContent = 'Pasta de staging (' + eng.artifactExt + ')';
+        if (stLabel) stLabel.textContent = 'Pasta temporária do clone';
         const staging = $('dbclone-staging');
         if (staging) staging.placeholder = 'Vazio = padrão do servidor (' + eng.stagingName + ' na pasta de dados do PACA)…';
         dbCloneShowError('');
@@ -9970,6 +9974,13 @@
             [keys.user, val('dbclone-user')],
             [keys.stagingDir, val('dbclone-staging')],
           ];
+          // Retenção: inteiro 1-99; inválido/vazio não apaga o salvo
+          if (keys.stagingKeep) {
+            const keepNum = Number.parseInt(val('dbclone-staging-keep'), 10);
+            if (Number.isInteger(keepNum) && keepNum >= 1 && keepNum <= 99) {
+              pairs.push([keys.stagingKeep, String(keepNum)]);
+            }
+          }
           // write-only: vazio ou máscara nunca apaga a salva (backend confirma kept:true)
           const pass = unmaskPass(val('dbclone-password'));
           if (pass !== '') pairs.push([keys.password, pass]);
@@ -10149,6 +10160,9 @@
             destDb: destDb,
           };
           if (stagingDir) payload.stagingDir = stagingDir;
+          const keepRaw = ($('dbclone-staging-keep') && $('dbclone-staging-keep').value.trim()) || '';
+          const keepNum = Number.parseInt(keepRaw, 10);
+          if (Number.isInteger(keepNum) && keepNum >= 1 && keepNum <= 99) payload.stagingKeep = keepNum;
           if (dbCloneEngine === 'oracle') {
             payload.sourceSchema = sourceDb.toUpperCase();
             payload.destSchema = destDb.toUpperCase();
@@ -10231,6 +10245,7 @@
           put('dbclone-port', keys.port);
           put('dbclone-user', keys.user);
           put('dbclone-staging', keys.stagingDir);
+          put('dbclone-staging-keep', keys.stagingKeep);
           put('dbclone-service', keys.service);
           put('dbclone-service-kind', keys.serviceKind);
           put('dbclone-dpdir', keys.dpDirectory);
@@ -10260,7 +10275,7 @@
         await dbCloneLoadSettings(false);
         try {
           const ro = !canPerm('operate');
-          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-service', 'dbclone-service-kind', 'dbclone-dpdir']) {
+          for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-staging-keep', 'dbclone-service', 'dbclone-service-kind', 'dbclone-dpdir']) {
             const el = $(id);
             if (el) el.readOnly = ro;
           }

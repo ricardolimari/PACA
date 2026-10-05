@@ -16,6 +16,7 @@ import {
 } from '../protheus/db-clone.service';
 import { SettingsRepository } from '../persistence';
 import { sanitizeDbErrorMessage } from '../protheus/db-error-message';
+import { resolveStagingKeep } from '../protheus/clone-artifacts';
 
 /**
  * Réplica SQL Server — fase backend (sem frontend, sem agendamento).
@@ -100,6 +101,7 @@ export class DbcloneController {
       user?: string;
       password?: string;
       stagingDir?: string;
+      stagingKeep?: number;
     },
     @Req() req?: Request,
   ) {
@@ -125,6 +127,10 @@ export class DbcloneController {
       destDb,
       creds,
       stagingDir,
+      stagingKeep: resolveStagingKeep(
+        body.stagingKeep,
+        this.settings.get('dbclone.stagingKeep'),
+      ),
       actor: actorFromRequest(req ?? {}),
     });
     clonePromise.catch((e) =>

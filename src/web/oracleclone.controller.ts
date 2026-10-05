@@ -19,6 +19,7 @@ import {
 } from '../protheus/oracle-clone.service';
 import { SettingsRepository } from '../persistence';
 import { sanitizeDbErrorMessage } from '../protheus/db-error-message';
+import { resolveStagingKeep } from '../protheus/clone-artifacts';
 
 /**
  * Réplica Oracle — Data Pump (`expdp` schemas + `impdp` remap_schema, com
@@ -133,6 +134,7 @@ export class OraclecloneController {
       stagingDir?: string;
       dpDirectory?: string;
       destPassword?: string;
+      stagingKeep?: number;
     },
     @Req() req?: Request,
   ) {
@@ -160,6 +162,10 @@ export class OraclecloneController {
       destSchema,
       creds,
       stagingDir,
+      stagingKeep: resolveStagingKeep(
+        body.stagingKeep,
+        this.settings.get('oracleclone.stagingKeep'),
+      ),
       dpDirectory,
       destPassword,
       actor: actorFromRequest(req ?? {}),

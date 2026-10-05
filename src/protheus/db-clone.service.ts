@@ -5,6 +5,7 @@ import { Connection, Request } from 'tedious';
 import { AuditLogService } from '../persistence';
 import { pacaConfig } from '../config/paca.config';
 import { friendlyDbAuthMessage } from './db-error-message';
+import { pruneCloneArtifacts } from './clone-artifacts';
 
 export { friendlyDbAuthMessage as friendlyAuthMessage };
 
@@ -22,6 +23,8 @@ export interface DbCloneOptions {
   creds: DbCloneCreds;
   /** Pasta de staging do .bak (default: `<PACA_DATA_DIR>/dbclone-staging`). */
   stagingDir?: string;
+  /** Backups a manter na staging (default: 3; inválido vira 3). */
+  stagingKeep?: number;
   /** Responsável registrado na auditoria (default: "web-ui"). */
   actor?: string;
   progress?: DbCloneProgressFn;
@@ -312,6 +315,25 @@ export class DbCloneService {
     }
   }
 
+  // Poda da staging após sucesso: mantém os N backups mais recentes.
+  // Best-effort: nunca falha o clone.
+  private async pruneStagingAfterSuccess(
+    stagingDir: string,
+    keep: unknown,
+    progress: (message: string) => void | Promise<void>,
+  ): Promise<void> {
+    try {
+      const pruned = await pruneCloneArtifacts(stagingDir, keep);
+      if (pruned.removed.length > 0) {
+        await progress(
+          `Descartados ${pruned.removed.length} backup(s) antigo(s) (mantidos os ${pruned.keep} mais recentes).`,
+        );
+      }
+    } catch {
+      /* poda é best-effort, nunca falha o clone */
+    }
+  }
+
   private async cloneLocked(args: {
     sourceDb: string;
     destDb: string;
@@ -436,6 +458,11 @@ export class DbCloneService {
       }
 
       await progress('Clone concluído.');
+      await this.pruneStagingAfterSuccess(
+        stagingDir,
+        opts.stagingKeep,
+        progress,
+      );
       return finish({ ok: true, backupPath });
     } catch (err) {
       const message = safeMessage(err);
