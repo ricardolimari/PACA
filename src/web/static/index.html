@@ -9334,7 +9334,7 @@
           '<div class="env-meta">' + sumConn + '</div></td></tr><tr>' +
           '<td data-label="Banco de origem"><div class="dbclone-sum-k">Banco de origem</div><div class="env-name">' + (src ? escapeHtml(src) : sumMissing) + '</div></td></tr><tr>' +
           '<td data-label="Banco de destino"><div class="dbclone-sum-k">Banco de destino</div><div class="env-name">' + (dst ? escapeHtml(dst) : sumMissing) + '</div>' +
-          '<div class="env-meta">' + (staging ? 'staging: ' + escapeHtml(staging) : 'staging padrão do servidor') + '</div></td></tr>' +
+          (staging ? '<div class="env-meta">staging: ' + escapeHtml(staging) + '</div>' : '') + '</td></tr>' +
           '</tbody></table>';
       }
       function dbCloneFillDbSelects(databases) {
