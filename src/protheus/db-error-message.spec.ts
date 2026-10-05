@@ -23,7 +23,7 @@ describe('db-error-message', () => {
     expect(
       friendlyDbConnectionMessage('connect ECONNREFUSED 1.2.3.4:5432', 'h', 5432),
     ).toBe(
-      'Não foi possível conectar ao banco de dados em h:5432 — verifique se o serviço está no ar.',
+      'Não foi possível conectar ao banco de dados em h:5432 — verifique a conexão.',
     );
     expect(
       friendlyDbConnectionMessage('ORA-12541: TNS:no listener', 'h', 1521),

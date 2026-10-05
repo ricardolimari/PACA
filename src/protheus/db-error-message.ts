@@ -33,7 +33,7 @@ export function friendlyDbConnectionMessage(
     host && String(host).trim()
       ? ` em ${String(host).trim()}${port ? `:${port}` : ''}`
       : '';
-  return `Não foi possível conectar ao banco de dados${where} — verifique se o serviço está no ar.`;
+  return `Não foi possível conectar ao banco de dados${where} — verifique a conexão.`;
 }
 
 /**

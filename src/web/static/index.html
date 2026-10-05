@@ -1498,7 +1498,7 @@
           <h3>1. Resumo</h3>
           <div id="dbclone-conn-summary" class="empty" aria-live="polite">Carregando acesso salvo…</div>
           <div class="form-row" style="margin-top:8px;">
-            <button class="ghost" data-goto="config">Ajustar em Configurações</button>
+            <button class="ghost" data-goto="config" data-goto-anchor="cfg-banco">Ajustar em Configurações</button>
           </div>
         </div>
 
@@ -7957,6 +7957,11 @@
         if (g) {
           e.preventDefault();
           goTo(g.dataset.goto);
+          const anchor = g.dataset.gotoAnchor;
+          if (anchor) {
+            const el = document.getElementById(anchor);
+            if (el) { try { el.scrollIntoView({ block: 'start' }); } catch {} }
+          }
         }
       });
       // Teclado: Enter/Espaço no logo da sidebar (role=link) navega para a Página Inicial
@@ -9347,7 +9352,7 @@
         const sumMissing = '<span style="color:var(--faint);">a definir em Configurações</span>';
         box.innerHTML =
           '<table class="env-table"><tbody><tr>' +
-          '<td data-label="SGBD"><div class="dbclone-sum-k">SGBD</div><div class="env-name">' + sumLogo + escapeHtml(eng.label) + (dbCloneLastListOk ? '' : ' <span class="pill warn">banco inacessível — última seleção salva</span>') + '</div>' +
+          '<td data-label="SGBD"><div class="dbclone-sum-k">SGBD</div><div class="env-name">' + sumLogo + escapeHtml(eng.label) + (dbCloneLastListOk ? '' : ' <span class="pill warn">BANCO DE DADOS INACESSÍVEL — VERIFIQUE A CONEXÃO</span>') + '</div>' +
           '<div class="env-meta">' + sumConn + '</div></td></tr><tr>' +
           '<td data-label="Banco de origem"><div class="dbclone-sum-k">Banco de origem</div><div class="env-name">' + (src ? escapeHtml(src) : sumMissing) + '</div></td></tr><tr>' +
           '<td data-label="Banco de destino"><div class="dbclone-sum-k">Banco de destino</div><div class="env-name">' + (dst ? escapeHtml(dst) : sumMissing) + '</div>' +
@@ -9493,10 +9498,8 @@
         } catch (e) {
           const m = (e && e.message) || 'Não foi possível listar os bancos.';
           dbCloneLastListOk = false;
-          const hh = (($('dbclone-host') && $('dbclone-host').value) || '').trim();
-          const pp = (($('dbclone-port') && $('dbclone-port').value) || '').trim();
-          const where = hh ? ' em ' + hh + (pp ? ':' + pp : '') : '';
-          dbCloneConnAlert('Não foi possível conectar ao ' + dbCloneEng().label + where + ': ' + m);
+          // Mensagem do backend verbatim (já é a frase final, sem prefixo).
+          dbCloneConnAlert(m);
           // Mantém os salvos visíveis nos selects em vez de esvaziar.
           try {
             const sres = await fetch('/api/settings');
@@ -9513,7 +9516,7 @@
             if (st) st.textContent = m;
             // Listagem automática (quieta) falhou tendo acesso salvo: mostra o
             // motivo na página Réplica, onde o Clonar vai cobrar os bancos.
-            dbCloneShowError('Listagem automática de bancos falhou: ' + m);
+            dbCloneShowError(m);
           }
           return { ok: false, error: m };
         } finally {
