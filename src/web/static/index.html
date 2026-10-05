@@ -548,6 +548,9 @@
       button.sgbd-opt:disabled { opacity: 0.55; cursor: not-allowed; }
       button.sgbd-opt .ico { width: 22px; height: 22px; flex: 0 0 auto; }
       button.sgbd-opt .sgbd-logo { width: 96px; height: 36px; max-width: 96px; max-height: 36px; object-fit: contain; object-position: center; display: block; flex: 0 0 auto; background: #f1f5f9; padding: 2px 6px; border-radius: 8px; box-sizing: border-box; }
+      /* Resumo da Réplica de Base — rótulo da linha + logo do SGBD */
+      .dbclone-sum-k { color: var(--faint); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; font-family: var(--font-ui); margin-bottom: 2px; }
+      .dbclone-sum-logo { width: 72px; height: 27px; object-fit: contain; background: #f1f5f9; padding: 2px 6px; border-radius: 6px; vertical-align: middle; margin-right: 8px; }
       /* ============================================================
          Barra de progresso — fina, sem animação decorativa
          ============================================================ */
@@ -9153,21 +9156,21 @@
          (dbclone.* vs pgclone.* vs oracleclone.*). */
       const DBCLONE_ENGINES = {
         mssql: {
-          label: 'SQL Server', base: '/api/dbclone', defaultPort: 1433,
+          label: 'SQL Server', base: '/api/dbclone', defaultPort: 1433, logo: '/img/sqlserver.png',
           settings: { host: 'dbclone.host', port: 'dbclone.port', user: 'dbclone.user', password: 'dbclone.password', stagingDir: 'dbclone.stagingDir', sourceDb: 'dbclone.sourceDb', destDb: 'dbclone.destDb' },
           stagingName: 'dbclone-staging', artifactExt: '.bak', artifactLabel: 'Backup',
           desc: 'Clona um banco SQL Server sobre outro no mesmo servidor (BACKUP + RESTORE com MOVE). O acesso fica salvo em Configurações.',
           connNote: '— SQL Server de origem e destino',
         },
         pg: {
-          label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432,
+          label: 'Postgres', base: '/api/dbclone/pg', defaultPort: 5432, logo: '/img/postgres.png',
           settings: { host: 'pgclone.host', port: 'pgclone.port', user: 'pgclone.user', password: 'pgclone.password', stagingDir: 'pgclone.stagingDir', sourceDb: 'pgclone.sourceDb', destDb: 'pgclone.destDb' },
           stagingName: 'pgclone-staging', artifactExt: '.dump', artifactLabel: 'Dump',
           desc: 'Clona um banco Postgres sobre outro no mesmo servidor (pg_dump -Fc + pg_restore com DROP + CREATE). Exige as ferramentas cliente Postgres no servidor do PACA. O acesso fica salvo em Configurações.',
           connNote: '— Postgres de origem e destino',
         },
         oracle: {
-          label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521,
+          label: 'Oracle', base: '/api/dbclone/oracle', defaultPort: 1521, logo: '/img/oracle.png',
           settings: { host: 'oracleclone.host', port: 'oracleclone.port', user: 'oracleclone.user', password: 'oracleclone.password', stagingDir: 'oracleclone.stagingDir', service: 'oracleclone.service', dpDirectory: 'oracleclone.dpDirectory', sourceDb: 'oracleclone.sourceDb', destDb: 'oracleclone.destDb', serviceKind: 'oracleclone.serviceKind' },
           stagingName: 'oracleclone-staging', artifactExt: '.dmp', artifactLabel: 'Dump',
           desc: 'Clona um schema Oracle sobre outro no mesmo banco via Data Pump (expdp + impdp com remap_schema; o usuário destino é recriado — DROP CASCADE + CREATE — e o conteúdo atual dele é perdido; nomes de schema seguem o padrão Oracle, em maiúsculas). Exige o cliente Oracle (expdp/impdp/sqlplus) no servidor do PACA. O acesso fica salvo em Configurações.',
@@ -9320,13 +9323,19 @@
           }
         } catch {}
         box.className = '';
+        const sumLogo = eng.logo ? '<img class="dbclone-sum-logo" src="' + eng.logo + '" alt="" onerror="this.style.display=\'none\'">' : '';
+        const sumConn = escapeHtml(c.host) + ' · porta ' + escapeHtml(c.port) +
+          (c.service ? ' · ' + (c.serviceKind === 'sid' ? 'SID' : 'Service Name') + ' ' + escapeHtml(c.service) : '') +
+          ' · usuário ' + escapeHtml(c.user);
+        const sumMissing = '<span style="color:var(--faint);">a definir em Configurações</span>';
         box.innerHTML =
           '<table class="env-table"><tbody><tr>' +
-          '<td data-label="Servidor"><div class="env-name">' + escapeHtml(eng.label) + ' · ' + escapeHtml(c.host) + '</div>' +
-          '<div class="env-meta">porta ' + escapeHtml(c.port) + (c.service ? ' · ' + (c.serviceKind === 'sid' ? 'SID' : 'Service Name') + ' ' + escapeHtml(c.service) : '') + ' · usuário ' + escapeHtml(c.user) + '</div></td>' +
-          '<td data-label="Bancos"><div class="env-name">' + (src || dst ? escapeHtml(src || '—') + ' → ' + escapeHtml(dst || '—') : 'origem/destino a definir') + '</div>' +
-          '<div class="env-meta">' + (staging ? 'staging: ' + escapeHtml(staging) : 'staging padrão do servidor') + '</div></td>' +
-          '</tr></tbody></table>';
+          '<td data-label="SGBD"><div class="dbclone-sum-k">SGBD</div><div class="env-name">' + sumLogo + escapeHtml(eng.label) + '</div>' +
+          '<div class="env-meta">' + sumConn + '</div></td></tr><tr>' +
+          '<td data-label="Banco de origem"><div class="dbclone-sum-k">Banco de origem</div><div class="env-name">' + (src ? escapeHtml(src) : sumMissing) + '</div></td></tr><tr>' +
+          '<td data-label="Banco de destino"><div class="dbclone-sum-k">Banco de destino</div><div class="env-name">' + (dst ? escapeHtml(dst) : sumMissing) + '</div>' +
+          '<div class="env-meta">' + (staging ? 'staging: ' + escapeHtml(staging) : 'staging padrão do servidor') + '</div></td></tr>' +
+          '</tbody></table>';
       }
       function dbCloneFillDbSelects(databases) {
         const list = Array.isArray(databases) ? databases.slice().sort() : [];
