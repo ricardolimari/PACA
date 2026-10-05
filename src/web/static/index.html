@@ -2482,10 +2482,11 @@
             }).catch(()=>{});
           } catch {}
         }
-        // Retomada global de deploy: a barra/log são globais, então verifica
+        // Retomada global de deploy/clone: a barra/log são globais, então verifica
         // em TODA navegação (não só #rpo) — abrir o navegador em outra página
-        // com deploy rodando também engata.
+        // com operação rodando também engata.
         try { void resumeDeployWatch(); } catch {}
+        try { void resumeCloneWatch(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -6479,7 +6480,10 @@
       // só com sessão (sem AuthSession, sem polling).
       setInterval(() => {
         try {
-          if (typeof AuthSession !== 'undefined' && AuthSession) void resumeDeployWatch();
+          if (typeof AuthSession !== 'undefined' && AuthSession) {
+            void resumeDeployWatch();
+            void resumeCloneWatch();
+          }
         } catch {}
       }, 5000);
 
@@ -6699,6 +6703,81 @@
             } catch { /* polling best-effort */ }
           };
           resumeDeployTimer = setInterval(tick, 2000);
+          await tick();
+        } catch { /* nunca quebra a página */ }
+      }
+      /* Retomada de clone após F5: espelho do deploy — se há clone em andamento
+         (qualquer engine), reanexa log + progresso e conclui sozinho. Resolve
+         engine/destino pelos salvos (funciona sem a página aberta). */
+      let resumeCloneTimer = null;
+      async function resumeCloneWatch() {
+        if (resumeCloneTimer) return;
+        try {
+          let engKey = (typeof dbCloneEngine !== 'undefined' && dbCloneEngine) ? dbCloneEngine : '';
+          let destDb = '';
+          try {
+            const s = await fetch('/api/settings').then(r=>r.json());
+            if (s) {
+              const savedEng = String(s['dbclone.engine'] || '').trim();
+              if (savedEng && DBCLONE_ENGINES[savedEng]) engKey = savedEng;
+              const keys = (DBCLONE_ENGINES[engKey] || {}).settings || {};
+              if (keys.destDb && s[keys.destDb]) destDb = String(s[keys.destDb]);
+            }
+          } catch {}
+          if (!destDb) {
+            const sel = $('dbclone-dest');
+            if (sel && sel.value) destDb = sel.value;
+          }
+          if (!engKey || !destDb) return;
+          const base = (DBCLONE_ENGINES[engKey] || {}).base;
+          if (!base) return;
+          const busyData = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
+          if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
+          const btn = $('dbclone-run');
+          const logEl = $('dbclone-log');
+          if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
+          setStatus('Clone em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showProgress('Clone em andamento...', null);
+          let seenLen = 0;
+          const tick = async () => {
+            try {
+              const data = await fetch(base + '/log?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
+              if (data && data.ok && typeof data.log === 'string') {
+                if (data.log.length < seenLen) seenLen = 0;
+                if (data.log.length > seenLen && logEl) {
+                  const chunk = data.log.slice(seenLen);
+                  logEl.textContent = (logEl.textContent === '' || logEl.textContent === '(nenhum clone iniciado)') ? chunk : logEl.textContent + chunk;
+                  logEl.scrollTop = logEl.scrollHeight;
+                }
+                seenLen = data.log.length;
+                const p = dbCloneProgressFromLog(data.log);
+                if (p) showProgress('Clone em andamento — ' + p.label, p.pct);
+              }
+              const busy = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
+              if (busy && !busy.busy && !busy.anyBusy) {
+                clearInterval(resumeCloneTimer); resumeCloneTimer = null;
+                try {
+                  const lr = await fetch(base + '/last-result?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
+                  const last = lr && lr.last ? lr.last : null;
+                  if (last && last.result && last.result.ok) {
+                    dbCloneRenderResult(last);
+                    setStatus('Clone concluído.', 'ok');
+                    showProgress('Clone concluído.', 100);
+                  } else {
+                    const m = (last && last.result && last.result.error) || 'Falha no clone — ver log.';
+                    if (last) dbCloneRenderResult(last);
+                    else dbCloneRenderResult({ result: { ok: false, error: m } });
+                    dbCloneShowError(m);
+                    setStatus(m, 'error');
+                  }
+                } catch {}
+                const b2 = $('dbclone-run');
+                if (b2) { b2.disabled = false; b2.textContent = 'Clonar'; }
+                hideProgress();
+              }
+            } catch { /* polling best-effort */ }
+          };
+          resumeCloneTimer = setInterval(tick, 2000);
           await tick();
         } catch { /* nunca quebra a página */ }
       }
