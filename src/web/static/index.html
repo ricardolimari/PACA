@@ -679,6 +679,9 @@
       }
       #confirm-modal .modal-box { width: min(440px, 92vw); }
       #confirm-modal #confirm-body { white-space: pre-line; }
+      #captcha-modal .modal-box { width: min(440px, 92vw); }
+      #captcha-modal #captcha-body { white-space: pre-line; }
+      .captcha-code { font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: 0.35em; text-align: center; padding: 10px 0 10px 0.35em; margin: 8px 0; border: 1px dashed var(--border-2); border-radius: 8px; background: var(--panel-2); color: var(--text); user-select: none; }
       .confirm-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
       .confirm-title .severity { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: 0 0 auto; }
       .confirm-body { font-size: 12.5px; color: var(--text); line-height: 1.5; }
@@ -1878,6 +1881,26 @@
       </div>
     </div>
 
+    <div id="captcha-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="captcha-title">
+      <div class="modal-box">
+        <h2 class="confirm-title" id="captcha-title"><span class="severity" aria-hidden="true"></span><span id="captcha-title-text"></span></h2>
+        <div class="confirm-body" id="captcha-body"></div>
+        <div class="captcha-code" id="captcha-code" aria-label="Código de confirmação"></div>
+        <div class="form-row">
+          <span class="path-label">Código</span>
+          <input type="text" id="captcha-input" placeholder="Digite o código acima" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="6" style="flex:1;font-family:var(--font-mono);" aria-label="Digite o código de confirmação" />
+        </div>
+        <div class="form-row" style="margin-top:4px;">
+          <button id="captcha-new" class="ghost small" type="button">Gerar novo código</button>
+        </div>
+        <div class="confirm-detail error hidden" id="captcha-error"></div>
+        <div class="confirm-foot">
+          <button id="captcha-cancel" class="ghost">Cancelar</button>
+          <button id="captcha-ok" class="danger">Confirmar e clonar</button>
+        </div>
+      </div>
+    </div>
+
     <div id="env-create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="env-create-title">
       <div class="modal-box">
         <h2 class="confirm-title" id="env-create-title"><span class="severity" aria-hidden="true"></span><span>Criar ambiente</span></h2>
@@ -2588,7 +2611,86 @@
         });
       }
 
-       /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
+       /* ---------- Confirmação com código (captcha anti-acidente) ----------
+         Segundo passo de fricção para ações destrutivas: exige digitar um
+         código aleatório (colar bloqueado). Não é segurança contra operador
+         mal-intencionado — só trava clique/Enter no automático. */
+      function confirmCaptchaGenCode() {
+        const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        const rnd = new Uint32Array(6);
+        if (window.crypto && window.crypto.getRandomValues) {
+          window.crypto.getRandomValues(rnd);
+        } else {
+          for (let i = 0; i < rnd.length; i++) rnd[i] = Math.floor(Math.random() * 0x100000000);
+        }
+        let out = '';
+        for (let i = 0; i < rnd.length; i++) out += alphabet[rnd[i] % alphabet.length];
+        return out;
+      }
+      function confirmCaptcha({ title, body, okLabel = 'Confirmar e clonar' }) {
+        return new Promise((resolve) => {
+          const modal = $('captcha-modal');
+          $('captcha-title-text').textContent = title;
+          $('captcha-body').textContent = body;
+          const codeEl = $('captcha-code');
+          const inputEl = $('captcha-input');
+          const errEl = $('captcha-error');
+          const okBtn = $('captcha-ok');
+          const cancelBtn = $('captcha-cancel');
+          const newBtn = $('captcha-new');
+          okBtn.textContent = okLabel;
+          let code = '';
+          const showError = (msg) => {
+            if (!msg) {
+              errEl.classList.add('hidden');
+              errEl.style.display = 'none';
+              errEl.textContent = '';
+              return;
+            }
+            errEl.textContent = msg;
+            errEl.classList.remove('hidden');
+            errEl.style.display = 'block';
+          };
+          const newCode = () => {
+            code = confirmCaptchaGenCode();
+            codeEl.textContent = code;
+            inputEl.value = '';
+            showError('');
+            try { inputEl.focus(); } catch {}
+          };
+          const finish = (result) => {
+            modal.classList.add('hidden');
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            newBtn.removeEventListener('click', onNew);
+            inputEl.removeEventListener('paste', onPaste);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+          };
+          const onOk = () => {
+            const typed = (inputEl.value || '').trim().toUpperCase();
+            if (typed === code) { finish(true); return; }
+            showError('Código incorreto — gerado um novo código.');
+            newCode();
+          };
+          const onCancel = () => finish(false);
+          const onNew = (e) => { if (e) e.preventDefault(); newCode(); };
+          const onPaste = (e) => { e.preventDefault(); };
+          const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            else if (e.key === 'Enter' && document.activeElement === inputEl) { e.preventDefault(); onOk(); }
+          };
+          okBtn.addEventListener('click', onOk);
+          cancelBtn.addEventListener('click', onCancel);
+          newBtn.addEventListener('click', onNew);
+          inputEl.addEventListener('paste', onPaste);
+          document.addEventListener('keydown', onKey);
+          modal.classList.remove('hidden');
+          newCode();
+        });
+      }
+
+      /* ---------- Popup informativo: resultado do Salvar (reuso geral) ---------- */
         function showSaveResult({ title, body, detail = '', variant = 'neutral' }) {
           return new Promise((resolve) => {
             const modal = $('pastas-result-modal');
@@ -9977,6 +10079,16 @@
             return;
           }
         } catch {}
+        // Segunda trava anti-acidente: código aleatório (colar bloqueado).
+        const captchaOk = await confirmCaptcha({
+          title: 'Sobrescrever o banco "' + destDb + '"?',
+          body: 'Esta ação não poderá ser revertida. Digite o código abaixo para confirmar.',
+          okLabel: 'Confirmar e clonar',
+        });
+        if (!captchaOk) {
+          setStatus('Clone cancelado.');
+          return;
+        }
         dbCloneShowError('');
         const btn = $('dbclone-run');
         if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
