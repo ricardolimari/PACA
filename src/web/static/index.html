@@ -1789,6 +1789,7 @@
             <button id="dbclone-refresh" class="ghost" data-require="operate" title="Lista de novo (capta banco criado depois)">Atualizar</button>
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
+          <div id="dbclone-conn-alert" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin:8px 0 0; display:none;"></div>
           <div class="form-row" id="dbclone-service-row" hidden>
             <label class="path-label" for="dbclone-service-kind">Tipo</label>
             <select id="dbclone-service-kind" aria-label="Service Name ou SID" style="flex:0 0 auto;">
@@ -9181,6 +9182,8 @@
       function dbCloneEng() { return DBCLONE_ENGINES[dbCloneEngine] || DBCLONE_ENGINES.mssql; }
       // Origem/destino salvos (sem opções na lista até o próximo Listar)
       let dbClonePendingSel = { src: '', dst: '' };
+      // Última listagem funcionou? (falso até o primeiro sucesso; o resumo usa p/ indicar dado desatualizado)
+      let dbCloneLastListOk = false;
       /* Engine inicial: a salva SE tem acesso completo; senão a primeira
          engine com acesso completo salvo; senão mssql. Vale para primeira
          visita e F5 em qualquer página. */
@@ -9280,6 +9283,20 @@
         el.classList.remove('hidden');
         el.style.display = 'block';
       }
+      // Alerta de banco inacessível em Configurações (persiste até o próximo sucesso)
+      function dbCloneConnAlert(msg) {
+        const el = $('dbclone-conn-alert');
+        if (!el) return;
+        if (!msg) {
+          el.classList.add('hidden');
+          el.style.display = 'none';
+          el.textContent = '';
+          return;
+        }
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        el.style.display = 'block';
+      }
       /* Acesso salvo em Configurações (o backend usa quando a chamada não
          traz credencial). Retorna {host,port,user,hasPass} para exibição;
          '' quando nada salvo. */
@@ -9330,12 +9347,28 @@
         const sumMissing = '<span style="color:var(--faint);">a definir em Configurações</span>';
         box.innerHTML =
           '<table class="env-table"><tbody><tr>' +
-          '<td data-label="SGBD"><div class="dbclone-sum-k">SGBD</div><div class="env-name">' + sumLogo + escapeHtml(eng.label) + '</div>' +
+          '<td data-label="SGBD"><div class="dbclone-sum-k">SGBD</div><div class="env-name">' + sumLogo + escapeHtml(eng.label) + (dbCloneLastListOk ? '' : ' <span class="pill warn">banco inacessível — última seleção salva</span>') + '</div>' +
           '<div class="env-meta">' + sumConn + '</div></td></tr><tr>' +
           '<td data-label="Banco de origem"><div class="dbclone-sum-k">Banco de origem</div><div class="env-name">' + (src ? escapeHtml(src) : sumMissing) + '</div></td></tr><tr>' +
           '<td data-label="Banco de destino"><div class="dbclone-sum-k">Banco de destino</div><div class="env-name">' + (dst ? escapeHtml(dst) : sumMissing) + '</div>' +
           (staging ? '<div class="env-meta">staging: ' + escapeHtml(staging) + '</div>' : '') + '</td></tr>' +
           '</tbody></table>';
+      }
+      /* Preenche origem/destino com os valores salvos quando a listagem
+         falha (banco parado/inacessível): o configurado continua visível
+         em vez de "sumir" dos selects. */
+      function dbCloneFillSavedDbSelects(s, keys) {
+        const fill = (id, key) => {
+          const el = $(id);
+          if (!el || !key || !s || s[key] === undefined || s[key] === null) return;
+          const v = String(s[key]);
+          if (!v) return;
+          el.innerHTML = '<option value="' + escapeHtml(v) + '">' + escapeHtml(v) + '</option>';
+          el.value = v;
+          el.disabled = false;
+        };
+        fill('dbclone-source', keys.sourceDb);
+        fill('dbclone-dest', keys.destDb);
       }
       function dbCloneFillDbSelects(databases) {
         const list = Array.isArray(databases) ? databases.slice().sort() : [];
@@ -9425,6 +9458,7 @@
          erro — só o status. Devolve {ok:true,count} ou {ok:false,error}. */
       async function dbCloneFetchDatabases(explicit, quiet) {
         dbCloneShowError('');
+        dbCloneConnAlert('');
         showProgress('Listando bancos…', null);
         try {
           let q = dbCloneEng().base + '/databases';
@@ -9450,6 +9484,7 @@
           const data = await res.json();
           if (!data.ok) throw new Error(data.error || 'Não foi possível listar os bancos.');
           dbCloneFillDbSelects(data.databases);
+          dbCloneLastListOk = true;
           const n = (data.databases || []).length;
           const st = $('dbclone-conn-status');
           if (st) st.textContent = n === 1 ? '1 banco encontrado.' : n + ' bancos encontrados.';
@@ -9457,6 +9492,19 @@
           return { ok: true, count: n };
         } catch (e) {
           const m = (e && e.message) || 'Não foi possível listar os bancos.';
+          dbCloneLastListOk = false;
+          const hh = (($('dbclone-host') && $('dbclone-host').value) || '').trim();
+          const pp = (($('dbclone-port') && $('dbclone-port').value) || '').trim();
+          const where = hh ? ' em ' + hh + (pp ? ':' + pp : '') : '';
+          dbCloneConnAlert('Não foi possível alcançar o ' + dbCloneEng().label + where + ': ' + m + ' Inicie o serviço do banco e clique em Listar bancos.');
+          // Mantém os salvos visíveis nos selects em vez de esvaziar.
+          try {
+            const sres = await fetch('/api/settings');
+            if (sres.ok) {
+              const s = await sres.json();
+              if (s) dbCloneFillSavedDbSelects(s, dbCloneEng().settings);
+            }
+          } catch {}
           if (!quiet) {
             dbCloneShowError(m);
             setStatus(m, 'error');
@@ -9470,6 +9518,7 @@
           return { ok: false, error: m };
         } finally {
           hideProgress();
+          void dbCloneConnSummary();
         }
       }
       /* Conectar = valida os campos + lista (testa) + salva a conexão.
