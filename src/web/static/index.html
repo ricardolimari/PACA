@@ -1164,6 +1164,21 @@
           <select id="patch-backup" title="Backup disponível para rollback"></select>
           <button id="patch-restore" class="danger-ghost" data-require="operate">Restaurar backup (rollback)</button>
         </div>
+
+        <div class="config-section">
+          <h3>Central de atualizações</h3>
+          <p class="field-hint">Compara os binários instalados (AppServer, DBAccess, License, TSS, WebApp, Printer) com um pacote de referência <strong>obtido por você no canal oficial TOTVS</strong> — o PACA nunca baixa binário sozinho. Use pasta local ou sincronizada, legível pelo serviço.</p>
+          <div class="form-row">
+            <label class="path-label" for="binupd-ref">Pasta de referência</label>
+            <div class="path-group">
+              <input type="text" id="binupd-ref" placeholder="Ex.: C:\TOTVS\Pacotes\bin-12.1.2410…" aria-label="Pasta com os binários novos" autocomplete="off" spellcheck="false" />
+              <button id="binupd-browse" class="browse" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de referência no servidor">…</button>
+              <button id="binupd-check" class="ghost">Verificar atualizações</button>
+            </div>
+          </div>
+          <div id="binupd-list" class="empty" aria-live="polite">Informe a pasta de referência e clique em Verificar atualizações.</div>
+          <div id="binupd-result" class="empty" aria-live="polite" style="margin-top:8px;"></div>
+        </div>
       </section>
 
       <!-- ==================== Patchs / Fontes ==================== -->
@@ -2411,7 +2426,7 @@
         }
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
-        if (page === 'patch') loadBackups();
+        if (page === 'patch') { loadBackups(); void binupdAutoCheck(); }
         if (page === 'services') { renderEnvironments(); void refreshExclusiveStatus(); }
         if (page === 'rpo') {
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
@@ -4717,6 +4732,159 @@
         }
       }
 
+      /* ---------- Central de atualizações (binários por papel) ----------
+         Compara instalado x pacote de referência (obtido pelo cliente no
+         canal oficial) e aplica por papel com restart. */
+      let binupdTargets = [];
+      function binupdStatusPill(status) {
+        const map = {
+          atualizado: ['ok', 'atualizado'],
+          desatualizado: ['warn', 'desatualizado'],
+          'sem-referencia': ['neutral', 'sem referência'],
+          'nao-encontrado': ['bad', 'não encontrado'],
+        };
+        const found = map[status] || ['neutral', status];
+        return `<span class="pill ${found[0]}">${escapeHtml(found[1])}</span>`;
+      }
+      function binupdRefDir() {
+        const el = $('binupd-ref');
+        return el ? el.value.trim() : '';
+      }
+      async function binupdAutoCheck() {
+        try {
+          const res = await fetch('/api/settings');
+          if (res.status === 401) return;
+          const s = await res.json().catch(() => null);
+          const saved = s && String(s['binaries.referenceDir'] || '').trim();
+          const el = $('binupd-ref');
+          if (el && saved && !el.value) el.value = saved;
+          if (binupdRefDir()) await binupdCheck(false);
+        } catch {}
+      }
+      async function binupdCheck(saveFirst) {
+        const box = $('binupd-list');
+        const refDir = binupdRefDir();
+        if (!refDir) {
+          if (box) {
+            box.className = 'empty';
+            box.textContent = 'Informe a pasta de referência e clique em Verificar atualizações.';
+          }
+          return;
+        }
+        if (saveFirst !== false) {
+          try {
+            await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'binaries.referenceDir', value: refDir }) });
+          } catch {}
+        }
+        if (box) {
+          box.className = 'empty';
+          box.textContent = 'Comparando binários instalados com a referência…';
+        }
+        try {
+          const res = await fetch('/api/patch/versions?referenceDir=' + encodeURIComponent(refDir));
+          const data = await res.json();
+          if (!data.ok) throw new Error((data && (data.message || data.error)) || 'falha na verificação');
+          binupdTargets = Array.isArray(data.targets) ? data.targets : [];
+          if (!binupdTargets.length) {
+            box.className = 'empty';
+            box.textContent = 'Nenhum binário mapeado — escaneie os ambientes na página Serviços primeiro.';
+            return;
+          }
+          box.className = '';
+          box.innerHTML =
+            '<table class="env-table"><thead><tr><th>Papel</th><th>Serviço(s) / pasta</th><th>Instalado</th><th>Referência</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' +
+            binupdTargets.map(function (t, i) {
+              const svc = (t.services || []).map(function (s) {
+                const env = (typeof envCache !== 'undefined' ? envCache : []).find(function (e) { return e && e.serviceName === s; });
+                return env ? serviceDisplay(env) : s;
+              }).join(', ') || '—';
+              const inst = t.keyFile
+                ? escapeHtml(t.installedVersion || 'versão ilegível') + '<div class="env-meta">' + escapeHtml((t.installedHash || '').slice(0, 12)) + '</div>'
+                : '<span style="color:var(--faint);">—</span>';
+              const ref = t.referencePath
+                ? escapeHtml(t.referenceVersion || 'versão ilegível') + '<div class="env-meta">' + escapeHtml((t.referenceHash || '').slice(0, 12)) + '</div>'
+                : '<span style="color:var(--faint);">—</span>';
+              const warn = t.printerMismatch
+                ? '<div class="env-meta" style="color:var(--warn);">' + escapeHtml(t.printerMismatch) + '</div>'
+                : '';
+              const canApply = t.status === 'desatualizado' && !t.printerMismatch && t.referencePath && t.binDir;
+              return '<tr><td data-label="Papel">' + escapeHtml(t.roleLabel) + warn + '</td>' +
+                '<td data-label="Serviço(s)"><div class="env-name">' + escapeHtml(svc) + '</div>' +
+                '<div class="env-meta">' + escapeHtml(t.binDir) + '</div></td>' +
+                '<td data-label="Instalado">' + inst + '</td>' +
+                '<td data-label="Referência">' + ref + '</td>' +
+                '<td data-label="Estado">' + binupdStatusPill(t.status) + '</td>' +
+                '<td data-label="Ações">' + (canApply ? '<button class="small danger-ghost" data-binupd-apply="' + i + '" data-require="operate">Aplicar</button>' : '<span style="color:var(--faint);">—</span>') + '</td></tr>';
+            }).join('') + '</tbody></table>';
+        } catch (e) {
+          binupdTargets = [];
+          if (box) {
+            box.className = 'empty';
+            box.textContent = 'Erro na verificação: ' + ((e && e.message) || String(e));
+          }
+        }
+      }
+      async function binupdApply(idx) {
+        const t = binupdTargets[Number(idx)];
+        if (!t || !t.referencePath || !t.binDir) return;
+        const resultEl = $('binupd-result');
+        try {
+          const busyCheck = await fetch('/api/rpo/deploy/status');
+          const busyData = await busyCheck.json();
+          if (busyData.busy || busyData.anyBusy) {
+            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar antes de aplicar outra.', 'error');
+            return;
+          }
+        } catch {}
+        const svcNames = t.services || [];
+        const ok = await confirmAction({
+          title: 'Atualizar ' + t.roleLabel + ' (' + (t.referenceVersion || 'nova versão') + ')',
+          body: 'Isso vai substituir os binários em ' + t.binDir + ' (backup automático antes).',
+          detail: (svcNames.length ? 'Serviços afetados: ' + svcNames.join(', ') + '.\n' : '') +
+            'Após aplicar, os serviços serão reiniciados e usuários conectados serão desconectados.',
+          variant: 'warn',
+          okLabel: 'Aplicar e reiniciar',
+        });
+        if (!ok) {
+          setStatus('Atualização cancelada.');
+          return;
+        }
+        if (resultEl) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Aplicando…';
+        }
+        try {
+          const patchDir = t.referencePath;
+          const res = await fetch('/api/patch/apply-role', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ patchDir: patchDir, targetDir: t.binDir }),
+          });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || 'falha ao aplicar');
+          if (resultEl) {
+            resultEl.className = '';
+            resultEl.innerHTML = '<div class="patch-summary">Binários atualizados em ' + escapeHtml(t.binDir) + '.\n' +
+              'Backup: ' + escapeHtml(data.backupPath || '(automático)') + '</div>';
+          }
+          setStatus('Binários atualizados. Reiniciando ' + svcNames.length + ' serviço(s)…', 'ok');
+          for (const svc of svcNames) {
+            try {
+              await executeAction(svc, 'restart');
+            } catch (e) {
+              setStatus('Falha ao reiniciar ' + svc + ': ' + ((e && e.message) || String(e)), 'error');
+            }
+          }
+          await binupdCheck(false);
+          await loadBackups();
+        } catch (e) {
+          if (resultEl) {
+            resultEl.className = 'empty';
+            resultEl.textContent = 'Erro ao aplicar: ' + ((e && e.message) || String(e));
+          }
+          setStatus('Erro ao aplicar atualização.', 'error');
+        }
+      }
       async function restoreBackup() {
         const backupPath = $('patch-backup').value;
         if (!backupPath) return;
@@ -8018,6 +8186,12 @@
       });
       $('patch-inspect').addEventListener('click', () => void inspectPatch());
       $('patch-apply').addEventListener('click', () => void applyPatch());
+      $('binupd-check').addEventListener('click', () => void binupdCheck(true));
+      $('binupd-browse').addEventListener('click', () => void openFsModal('binupd-ref', 'folder'));
+      $('binupd-list').addEventListener('click', (e) => {
+        const b = e.target.closest ? e.target.closest('[data-binupd-apply]') : null;
+        if (b) void binupdApply(b.getAttribute('data-binupd-apply'));
+      });
       $('patch-schedule').addEventListener('click', () => void schedulePatch());
       $('patch-restore').addEventListener('click', () => void restoreBackup());
       $('patch-path').addEventListener('keydown', (e) => {

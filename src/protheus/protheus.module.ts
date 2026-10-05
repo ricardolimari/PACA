@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { ScService } from './sc.service';
 import { PatchService } from './patch.service';
+import { BinaryUpdateService } from './binary-update.service';
 import { NativePickerService } from './native-picker.service';
 import { RpoDeployService } from './rpo-deploy.service';
 import { DictionaryService } from './dictionary.service';
@@ -24,6 +25,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     ScService,
     ProtheusDiscoveryService,
     PatchService,
+    BinaryUpdateService,
     NativePickerService,
     RpoDeployService,
     DictionaryService,
@@ -43,6 +45,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     ScService,
     ProtheusDiscoveryService,
     PatchService,
+    BinaryUpdateService,
     NativePickerService,
     RpoDeployService,
     DictionaryService,

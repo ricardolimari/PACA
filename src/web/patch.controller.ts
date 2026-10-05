@@ -11,6 +11,7 @@ import {
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { PatchService } from '../protheus/patch.service';
+import { BinaryUpdateService } from '../protheus/binary-update.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { AuditLogService } from '../persistence';
 
@@ -20,6 +21,7 @@ export class PatchController {
 
   constructor(
     private readonly patch: PatchService,
+    private readonly binaries: BinaryUpdateService,
     private readonly audit: AuditLogService,
     private readonly rpo: RpoDeployService,
   ) {}
@@ -38,6 +40,52 @@ export class PatchController {
   @Get('backups')
   async backups() {
     return this.patch.listBackups();
+  }
+
+  @Get('versions')
+  async versions(@Query('referenceDir') referenceDir?: string) {
+    return this.binaries.getVersions(referenceDir);
+  }
+
+  @Post('apply-role')
+  async applyRole(
+    @Body() body: { patchDir?: string; targetDir?: string },
+    @Req() req?: Request,
+  ) {
+    const patchDir = body.patchDir?.trim();
+    const targetDir = body.targetDir?.trim();
+    if (!patchDir || !targetDir) {
+      throw new BadRequestException('Informe "patchDir" e "targetDir".');
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
+    }
+
+    this.logger.log(
+      `Aplicando referência "${patchDir}" em "${targetDir}".`,
+    );
+    const result = await this.binaries.applyRole(patchDir, targetDir);
+
+    this.audit.record({
+      actor: actorFromRequest(req ?? {}),
+      action: 'Atualização de binários',
+      target: targetDir,
+      result: result.ok ? 'success' : 'failure',
+      detail: {
+        patchPath: patchDir,
+        backupPath: result.backupPath,
+        copied: result.copied?.length ?? 0,
+        replaced: result.replaced?.length ?? 0,
+        failed: result.failed,
+      },
+    });
+
+    return result;
   }
 
   @Post('restore')
