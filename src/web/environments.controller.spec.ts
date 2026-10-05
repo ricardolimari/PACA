@@ -121,4 +121,28 @@ describe('EnvironmentsController.bulkServiceAction', () => {
     ).rejects.toThrow();
     expect(audit.record).not.toHaveBeenCalled();
   });
+
+  it('bulk registra status/last-result para retomada', async () => {
+    const { ctl } = makeController({
+      stop: () => Promise.resolve({ found: true, state: 'STOPPED' as const }),
+    });
+    expect(ctl.bulkStatus()).toEqual(
+      expect.objectContaining({ ok: true, busy: false }),
+    );
+    expect(ctl.bulkLastResult()).toEqual({ ok: true, last: null });
+
+    const res = await ctl.bulkServiceAction(
+      { action: 'stop', serviceNames: ['A', 'B'] },
+      undefined,
+    );
+    expect(res.ok).toBe(true);
+    expect(ctl.bulkStatus()).toEqual(
+      expect.objectContaining({ ok: true, busy: false }),
+    );
+    const last = ctl.bulkLastResult();
+    expect(last.last).toEqual(
+      expect.objectContaining({ action: 'stop', ok: true }),
+    );
+    expect(last.last!.results).toHaveLength(2);
+  });
 });

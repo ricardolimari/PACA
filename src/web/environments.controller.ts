@@ -35,6 +35,22 @@ const SETTING_FOR_KIND: Record<SpecialKind, string> = {
 @Controller('api/services')
 export class EnvironmentsController {
   private readonly logger = new Logger(EnvironmentsController.name);
+  // Bulk em curso + último resultado — alimenta GET bulk/status|last-result
+  // para retomada após F5 (a matriz por serviço se perderia com o reload).
+  private bulkBusy: { action: string; total: number; done: number } | null =
+    null;
+  private lastBulkResult: {
+    action: string;
+    ok: boolean;
+    results: Array<{
+      service: string;
+      ok: boolean;
+      state: string;
+      found: boolean;
+      reason?: string;
+    }>;
+    at: string;
+  } | null = null;
 
   constructor(
     private readonly discovery: ProtheusDiscoveryService,
@@ -355,44 +371,77 @@ export class EnvironmentsController {
     this.logger.log(
       `Ação em massa "${action}" em ${names.length} serviço(s) solicitada por "${actor}".`,
     );
+    const job = { action, total: names.length, done: 0 };
+    this.bulkBusy = job;
     const settled = await Promise.all(
-      names.map(async (serviceName) => {
-        try {
-          const exec = await this.execServiceAction(serviceName, action);
-          return {
-            service: serviceName,
-            ok: exec.ok,
-            state: exec.state,
-            found: exec.found,
-            reason: exec.reason,
-          };
-        } catch (error) {
-          return {
-            service: serviceName,
-            ok: false,
-            state: 'UNKNOWN',
-            found: false,
-            reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
-          };
-        }
-      }),
-    );
-    const failed = settled.filter((r) => !r.ok);
-    this.audit.record({
-      actor,
-      action: labels[action],
-      target: 'todos os serviços',
-      result: failed.length ? 'failure' : 'success',
-      detail: {
-        services: names,
-        ok: settled.length - failed.length,
-        failed: failed.map((f) => ({
-          service: f.service,
-          reason: f.reason ?? 'falha desconhecida',
-        })),
-      },
-    });
+        names.map(async (serviceName) => {
+          try {
+            const exec = await this.execServiceAction(serviceName, action);
+            return {
+              service: serviceName,
+              ok: exec.ok,
+              state: exec.state,
+              found: exec.found,
+              reason: exec.reason,
+            };
+          } catch (error) {
+            return {
+              service: serviceName,
+              ok: false,
+              state: 'UNKNOWN',
+              found: false,
+              reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
+            };
+          } finally {
+            job.done += 1;
+          }
+        }),
+      );
+      const failed = settled.filter((r) => !r.ok);
+    try {
+      this.audit.record({
+        actor,
+        action: labels[action],
+        target: 'todos os serviços',
+        result: failed.length ? 'failure' : 'success',
+        detail: {
+          services: names,
+          ok: settled.length - failed.length,
+          failed: failed.map((f) => ({
+            service: f.service,
+            reason: f.reason ?? 'falha desconhecida',
+          })),
+        },
+      });
+    } finally {
+      if (this.bulkBusy === job) this.bulkBusy = null;
+    }
+    this.lastBulkResult = {
+      action,
+      ok: failed.length === 0,
+      results: settled,
+      at: new Date().toISOString(),
+    };
     return { ok: failed.length === 0, action, results: settled };
+  }
+
+  @Get('bulk/status')
+  bulkStatus() {
+    return {
+      ok: true,
+      busy: this.bulkBusy !== null,
+      action: this.bulkBusy?.action ?? null,
+      total: this.bulkBusy?.total ?? 0,
+      done: this.bulkBusy?.done ?? 0,
+    };
+  }
+
+  @Get('bulk/last-result')
+  bulkLastResult() {
+    if (!this.lastBulkResult) {
+      return { ok: true, last: null };
+    }
+    return { ok: true, last: this.lastBulkResult };
   }
 
   @Post('scan')

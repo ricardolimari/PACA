@@ -2482,12 +2482,13 @@
             }).catch(()=>{});
           } catch {}
         }
-        // Retomada global de deploy/clone/patch: a barra/log são globais, então verifica
+        // Retomada global de deploy/clone/patch/bulk: a barra/log são globais, então verifica
         // em TODA navegação (não só #rpo) — abrir o navegador em outra página
         // com operação rodando também engata.
         try { void resumeDeployWatch(); } catch {}
         try { void resumeCloneWatch(); } catch {}
         try { void resumePatchWatch(); } catch {}
+        try { void resumeBulkWatch(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -3997,6 +3998,93 @@
       }
 
       /* ---------- Ações em massa (todos os serviços) ---------- */
+      function renderBulkResults(action, list, results) {
+        const label = ACTION_LABEL[action] || action;
+        const total = list.length;
+        const bySvc = new Map(
+          (Array.isArray(results) ? results : []).map((r) => [r && r.service, r]),
+        );
+        const outcomes = list.map((env) => {
+          const svc = encodeURIComponent(env.serviceName);
+          const name = serviceDisplay(env);
+          const r = bySvc.get(env.serviceName);
+          if (r && r.ok) {
+            if (r.state) {
+              env.state = r.state;
+              const pill = $('#state-' + svc);
+              if (pill) pill.innerHTML = pillFor(r.state);
+            }
+            return { status: 'fulfilled', value: { ok: true, name } };
+          }
+          return {
+            status: 'fulfilled',
+            value: {
+              ok: false,
+              name,
+              reason: (r && (r.reason || (r.state ? 'estado final: ' + r.state : ''))) || 'falha desconhecida',
+            },
+          };
+        });
+        const failedDetails = [];
+        for (const o of outcomes) {
+          if (o.status === 'rejected') {
+            failedDetails.push('? (erro de execução)');
+          } else if (!o.value.ok) {
+            failedDetails.push(`${o.value.name}: ${o.value.reason || 'falha desconhecida'}`);
+          }
+        }
+        const failed = failedDetails.length;
+        showProgress(failed ? `${label}: ${failed} de ${total} falharam.` : `${label} concluído.`, 100);
+        const msg = failed
+          ? `${label}: ${failed} de ${total} falharam: ${failedDetails.join('; ')}.`
+          : `${label} concluído: ${total} serviço(s).`;
+        setStatus(msg, failed ? 'error' : 'ok');
+        hideProgress();
+      }
+      /* Retomada de bulk após F5: se há ação em massa em andamento, reanexa
+         progresso (concluídos/total) e renderiza a matriz ao terminar. */
+      let resumeBulkTimer = null;
+      async function resumeBulkWatch() {
+        if (resumeBulkTimer) return;
+        try {
+          const st = await fetch('/api/services/bulk/status').then(r=>r.json()).catch(()=>null);
+          if (!st || !st.busy) return;
+          const action = st.action || 'restart';
+          const label = ACTION_LABEL[action] || action;
+          document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
+          setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showProgress(label + ' em andamento...', null);
+          const tick = async () => {
+            try {
+              const s2 = await fetch('/api/services/bulk/status').then(r=>r.json()).catch(()=>null);
+              if (s2 && s2.busy) {
+                const done = Number(s2.done) || 0;
+                const total = Number(s2.total) || 0;
+                showProgress(total ? `${label} em andamento — ${done}/${total} serviço(s)...` : `${label} em andamento...`, total ? Math.round((done / total) * 100) : null);
+                return;
+              }
+              if (s2 && !s2.busy) {
+                clearInterval(resumeBulkTimer); resumeBulkTimer = null;
+                try {
+                  const lr = await fetch('/api/services/bulk/last-result').then(r=>r.json()).catch(()=>null);
+                  const last = lr && lr.last ? lr.last : null;
+                  if (last && Array.isArray(last.results)) {
+                    const list = mergedEnvironments().filter((e) => e.serviceFound);
+                    renderBulkResults(last.action || action, list, last.results);
+                  } else {
+                    setStatus(label + ' concluído — ver Serviços.', 'ok');
+                  }
+                } catch {}
+                try { await refreshStates(); } catch {}
+                document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
+                hideProgress();
+              }
+            } catch { /* polling best-effort */ }
+          };
+          resumeBulkTimer = setInterval(tick, 2000);
+          await tick();
+        } catch { /* nunca quebra a página */ }
+      }
       async function bulkAction(action) {
         const label = ACTION_LABEL[action] || action;
         const list = mergedEnvironments().filter((e) => e.serviceFound);
@@ -4025,7 +4113,6 @@
         // Um único POST agregado: o backend executa em paralelo e grava UM
         // registro de auditoria (em vez de um por serviço). O resumo final
         // vai em estado de ERRO (toast de erro, ação explícita do usuário).
-        let outcomes;
         try {
           const res = await fetch('/api/services/bulk', {
             method: 'POST',
@@ -4034,52 +4121,11 @@
           });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data) throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
-          const bySvc = new Map(
-            (Array.isArray(data.results) ? data.results : []).map((r) => [r && r.service, r]),
-          );
-          outcomes = list.map((env) => {
-            const svc = encodeURIComponent(env.serviceName);
-            const name = serviceDisplay(env);
-            const r = bySvc.get(env.serviceName);
-            if (r && r.ok) {
-              if (r.state) {
-                env.state = r.state;
-                const pill = $('#state-' + svc);
-                if (pill) pill.innerHTML = pillFor(r.state);
-              }
-              return { status: 'fulfilled', value: { ok: true, name } };
-            }
-            return {
-              status: 'fulfilled',
-              value: {
-                ok: false,
-                name,
-                reason: (r && (r.reason || (r.state ? 'estado final: ' + r.state : ''))) || 'falha desconhecida',
-              },
-            };
-          });
+          renderBulkResults(action, list, data.results);
         } catch (e) {
           const msg = (e && e.message) || String(e);
-          outcomes = list.map((env) => ({
-            status: 'fulfilled',
-            value: { ok: false, name: serviceDisplay(env), reason: msg },
-          }));
+          renderBulkResults(action, list, list.map((env) => ({ service: env.serviceName, ok: false, reason: msg })));
         }
-        const failedDetails = [];
-        for (const o of outcomes) {
-          if (o.status === 'rejected') {
-            failedDetails.push('? (erro de execução)');
-          } else if (!o.value.ok) {
-            failedDetails.push(`${o.value.name}: ${o.value.reason || 'falha desconhecida'}`);
-          }
-        }
-        const failed = failedDetails.length;
-        showProgress(failed ? `${label}: ${failed} de ${total} falharam.` : `${label} concluído.`, 100);
-        const msg = failed
-          ? `${label}: ${failed} de ${total} falharam: ${failedDetails.join('; ')}.`
-          : `${label} concluído: ${total} serviço(s).`;
-        setStatus(msg, failed ? 'error' : 'ok');
-        hideProgress();
         await refreshStates();
         document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
       }
@@ -6485,6 +6531,7 @@
             void resumeDeployWatch();
             void resumeCloneWatch();
             void resumePatchWatch();
+            void resumeBulkWatch();
           }
         } catch {}
       }, 5000);
