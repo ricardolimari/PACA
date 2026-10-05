@@ -47,6 +47,29 @@ export class PatchController {
     return this.binaries.getVersions(referenceDir);
   }
 
+  @Get('status')
+  status() {
+    const s = this.patch.getPatchStatus();
+    return { ok: true, ...s };
+  }
+
+  @Get('log')
+  patchLog() {
+    return this.patch.getPatchLog();
+  }
+
+  @Get('last-result')
+  lastResult(@Query('target') target?: string) {
+    if (!target?.trim()) {
+      throw new BadRequestException('Informe "target".');
+    }
+    const last = this.patch.getLastPatchResult(target.trim());
+    if (!last) {
+      return { ok: true, target: target.trim(), last: null };
+    }
+    return { ok: true, target: target.trim(), last };
+  }
+
   @Post('apply-role')
   async applyRole(
     @Body() body: { patchDir?: string; targetDir?: string },

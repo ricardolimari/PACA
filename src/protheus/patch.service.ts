@@ -77,12 +77,64 @@ export interface RestoreResult {
   failed?: Array<{ relative: string; reason: string }>;
 }
 
+/** Operação de patch em andamento (lock global, como no RPO). */
+export type PatchOperationKind = 'apply' | 'restore' | 'applyRole';
+
+export interface PatchOperationStatus {
+  busy: boolean;
+  kind: PatchOperationKind | null;
+  target: string | null;
+}
+
 const BACKUP_META = 'paca-backup-info.json';
 
 @Injectable()
 export class PatchService {
   private readonly logger = new Logger(PatchService.name);
   backupBaseDir = join(pacaConfig.dataDir, 'backups');
+  // Operação em curso (lock global) + log da operação atual + último
+  // resultado por alvo — alimenta GET /api/patch/status|log|last-result
+  // para retomada após F5. Tudo em memória, como o busy do RPO.
+  private patchBusy: {
+    kind: PatchOperationKind;
+    target: string;
+  } | null = null;
+  private patchLog: string[] = [];
+  private readonly lastPatchResult = new Map<
+    string,
+    {
+      kind: PatchOperationKind;
+      result: PatchApplyResult | RestoreResult;
+      at: string;
+    }
+  >();
+
+  getPatchStatus(): PatchOperationStatus {
+    return {
+      busy: this.patchBusy !== null,
+      kind: this.patchBusy?.kind ?? null,
+      target: this.patchBusy?.target ?? null,
+    };
+  }
+
+  getPatchLog(): { ok: boolean; log: string } {
+    return { ok: true, log: this.patchLog.join('\n') };
+  }
+
+  getLastPatchResult(target: string): {
+    kind: PatchOperationKind;
+    result: PatchApplyResult | RestoreResult;
+    at: string;
+  } | null {
+    return this.lastPatchResult.get(target) ?? null;
+  }
+
+  private pushPatchLog(line: string): void {
+    this.patchLog.push(line);
+    if (this.patchLog.length > 200) {
+      this.patchLog.splice(0, this.patchLog.length - 200);
+    }
+  }
 
   async inspect(
     patchPath: string,
@@ -144,6 +196,39 @@ export class PatchService {
   async apply(
     patchPath: string,
     targetPath: string,
+    kind: PatchOperationKind = 'apply',
+  ): Promise<PatchApplyResult> {
+    if (this.patchBusy) {
+      return {
+        ok: false,
+        error: `Já existe uma operação de patch em andamento (${this.patchBusy.kind} em "${this.patchBusy.target}"). Aguarde a conclusão antes de tentar novamente.`,
+        patchPath,
+        targetPath,
+      };
+    }
+    this.patchBusy = { kind, target: targetPath };
+    this.patchLog = [`Iniciando aplicação em "${targetPath}"…`];
+    try {
+      const result = await this.applyCore(patchPath, targetPath);
+      this.pushPatchLog(
+        result.ok
+          ? `Concluído: ${result.copied?.length ?? 0} arquivo(s) em "${targetPath}".`
+          : `Falhou: ${result.error ?? 'ver log'}`,
+      );
+      this.lastPatchResult.set(targetPath, {
+        kind,
+        result,
+        at: new Date().toISOString(),
+      });
+      return result;
+    } finally {
+      this.patchBusy = null;
+    }
+  }
+
+  private async applyCore(
+    patchPath: string,
+    targetPath: string,
   ): Promise<PatchApplyResult> {
     const inspection = await this.inspect(patchPath, targetPath);
     if (!inspection.ok || !inspection.files) {
@@ -168,6 +253,8 @@ export class PatchService {
     const replaced: string[] = [];
     const copied: string[] = [];
     const failed: Array<{ relative: string; reason: string }> = [];
+    const totalFiles = inspection.files.length;
+    this.pushPatchLog(`Aplicando ${totalFiles} arquivo(s)…`);
 
     for (const item of inspection.files) {
       const dest = join(targetPath, item.relative);
@@ -189,6 +276,10 @@ export class PatchService {
           relative: item.relative,
           reason: String(error),
         });
+      }
+      const done = copied.length + failed.length;
+      if (done % 50 === 0 || done === totalFiles) {
+        this.pushPatchLog(`Aplicados ${done}/${totalFiles} arquivo(s)…`);
       }
     }
 
@@ -273,6 +364,38 @@ export class PatchService {
     backupPath: string,
     targetPath?: string,
   ): Promise<RestoreResult> {
+    if (this.patchBusy) {
+      return {
+        ok: false,
+        error: `Já existe uma operação de patch em andamento (${this.patchBusy.kind} em "${this.patchBusy.target}"). Aguarde a conclusão antes de tentar novamente.`,
+        backupPath,
+      };
+    }
+    const destKey = targetPath?.trim() || backupPath;
+    this.patchBusy = { kind: 'restore', target: destKey };
+    this.patchLog = [`Iniciando restauração de "${backupPath}"…`];
+    try {
+      const result = await this.restoreCore(backupPath, targetPath);
+      this.pushPatchLog(
+        result.ok
+          ? `Concluído: ${result.restored?.length ?? 0} restaurado(s).`
+          : `Falhou: ${result.error ?? 'ver log'}`,
+      );
+      this.lastPatchResult.set(result.targetPath ?? destKey, {
+        kind: 'restore',
+        result,
+        at: new Date().toISOString(),
+      });
+      return result;
+    } finally {
+      this.patchBusy = null;
+    }
+  }
+
+  private async restoreCore(
+    backupPath: string,
+    targetPath?: string,
+  ): Promise<RestoreResult> {
     const relToBase = relative(
       resolve(this.backupBaseDir),
       resolve(backupPath),
@@ -310,6 +433,9 @@ export class PatchService {
         backupPath,
       };
     }
+    this.pushPatchLog(
+      `Restaurando ${info.replaced.length} arquivo(s) em "${dest}"…`,
+    );
 
     const restored: string[] = [];
     const removed: string[] = [];

@@ -2482,11 +2482,12 @@
             }).catch(()=>{});
           } catch {}
         }
-        // Retomada global de deploy/clone: a barra/log são globais, então verifica
+        // Retomada global de deploy/clone/patch: a barra/log são globais, então verifica
         // em TODA navegação (não só #rpo) — abrir o navegador em outra página
         // com operação rodando também engata.
         try { void resumeDeployWatch(); } catch {}
         try { void resumeCloneWatch(); } catch {}
+        try { void resumePatchWatch(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -6483,6 +6484,7 @@
           if (typeof AuthSession !== 'undefined' && AuthSession) {
             void resumeDeployWatch();
             void resumeCloneWatch();
+            void resumePatchWatch();
           }
         } catch {}
       }, 5000);
@@ -6789,6 +6791,120 @@
             } catch { /* polling best-effort */ }
           };
           resumeCloneTimer = setInterval(tick, 2000);
+          await tick();
+        } catch { /* nunca quebra a página */ }
+      }
+      /* Retomada de patch/binários após F5: espelho do deploy — se há
+         aplicação/restauração/atualização em andamento (lock global do
+         PatchService), reanexa log + progresso e conclui sozinho. */
+      let resumePatchTimer = null;
+      function finishPatchResume(kind, data) {
+        if (kind === 'applyRole') {
+          const resultEl = $('binupd-result');
+          if (!data.ok) {
+            if (resultEl) {
+              resultEl.className = 'empty';
+              resultEl.textContent = 'Erro ao aplicar: ' + (data.error || 'falha ao aplicar');
+            }
+            setStatus('Erro ao aplicar atualização.', 'error');
+          } else {
+            if (resultEl) {
+              resultEl.className = '';
+              resultEl.innerHTML = '<div class="patch-summary">Binários atualizados (retomado após recarregar).\n' +
+                'Backup: ' + escapeHtml(data.backupPath || '(automático)') + '</div>';
+            }
+            // A página recarregada perdeu a lista de serviços do restart
+            // automático: não finge que reiniciou — avisa e atualiza a tabela.
+            setStatus('Binários atualizados. Reinícios automáticos não executados (página recarregada) — reinicie os serviços em Serviços.', 'warn');
+          }
+          try { void binupdCheck(false); } catch {}
+          try { void loadBackups(); } catch {}
+          return;
+        }
+        const resultEl = $('patch-result');
+        if (!resultEl) return;
+        if (kind === 'restore') {
+          if (!data.ok) {
+            const fails = (data.failed || []).map((f) => `  - ${f.relative}: ${f.reason}`).join('\n');
+            resultEl.className = '';
+            resultEl.innerHTML = `<div class="patch-summary">Falha ao restaurar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
+            setStatus('Rollback com falhas — veja os detalhes.', 'error');
+          } else {
+            resultEl.className = '';
+            resultEl.innerHTML =
+              `<div class="patch-summary">Rollback concluído em ${escapeHtml(data.targetPath)}.\n` +
+              `${data.restored.length} arquivo(s) restaurado(s) do backup, ${data.removed.length} arquivo(s) novo(s) removido(s).\n` +
+              `Reinicie o(s) serviço(s) do ambiente.</div>`;
+            setStatus('Rollback concluído com sucesso.', 'ok');
+          }
+          try { void loadBackups(); } catch {}
+          return;
+        }
+        if (!data.ok) {
+          const fails = (data.failed || [])
+            .map((f) => `  - ${f.relative}: ${f.reason}`)
+            .join('\n');
+          resultEl.className = '';
+          resultEl.innerHTML = `<div class="patch-summary">Erro ao aplicar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
+          setStatus('Patch aplicado com falhas — veja os detalhes.', 'error');
+          return;
+        }
+        resultEl.className = '';
+        resultEl.innerHTML =
+          `<div class="patch-summary">Patch aplicado com sucesso.\n` +
+          `Backup: ${escapeHtml(data.backupPath)}\n` +
+          `${data.copied.length} arquivo(s) copiado(s), ${data.replaced.length} substituído(s).\n` +
+          `Reinicie o(s) serviço(s) do ambiente após aplicar.</div>` +
+          `<pre class="log">${escapeHtml(
+            (data.replaced || []).map((r) => "substituído: " + r).join('\n') ||
+              '(nenhum arquivo existente foi substituído)',
+          )}</pre>`;
+        setStatus('Patch aplicado com sucesso.', 'ok');
+        try { void loadBackups(); } catch {}
+      }
+      function resumePatchLockButtons(kind, busy) {
+        const ids = ['patch-apply', 'patch-restore'];
+        for (const id of ids) {
+          const b = $(id);
+          if (b) b.disabled = busy;
+        }
+        if (kind === 'applyRole' || !kind) {
+          document.querySelectorAll('[data-binupd-apply]').forEach((b) => { b.disabled = busy; });
+        }
+      }
+      async function resumePatchWatch() {
+        if (resumePatchTimer) return;
+        try {
+          const st = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
+          if (!st || !st.busy) return;
+          const kind = st.kind || 'apply';
+          const target = st.target || '';
+          const label = kind === 'restore' ? 'Restauração' : kind === 'applyRole' ? 'Atualização de binários' : 'Aplicação de patch';
+          resumePatchLockButtons(kind, true);
+          setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showProgress(label + ' em andamento...', null);
+          const tick = async () => {
+            try {
+              const lg = await fetch('/api/patch/log').then(r=>r.json()).catch(()=>null);
+              if (lg && lg.ok && typeof lg.log === 'string' && lg.log.trim()) {
+                const lastLine = lg.log.split('\n').map((l) => l.trim()).filter(Boolean).pop();
+                showProgress(label + ' em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
+              }
+              const s2 = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
+              if (s2 && !s2.busy) {
+                clearInterval(resumePatchTimer); resumePatchTimer = null;
+                try {
+                  const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(target)).then(r=>r.json()).catch(()=>null);
+                  const last = lr && lr.last ? lr.last : null;
+                  if (last && last.result) finishPatchResume(last.kind || kind, last.result);
+                  else setStatus(label + ' concluído — ver resultado.', 'ok');
+                } catch {}
+                resumePatchLockButtons(kind, false);
+                hideProgress();
+              }
+            } catch { /* polling best-effort */ }
+          };
+          resumePatchTimer = setInterval(tick, 2000);
           await tick();
         } catch { /* nunca quebra a página */ }
       }

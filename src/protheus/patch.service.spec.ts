@@ -99,6 +99,35 @@ describe('PatchService', () => {
     expect(readFileSync(backupExe, 'utf8')).toBe('ANTIGO');
   });
 
+  it('apply registra status/log/last-result para retomada', async () => {
+    const patch = join(base, 'patch');
+    const target = join(base, 'target');
+    mkdirSync(join(patch, 'bin'), { recursive: true });
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(patch, 'bin', 'a.exe'), 'NOVO');
+
+    expect(service.getPatchStatus()).toEqual({
+      busy: false,
+      kind: null,
+      target: null,
+    });
+
+    const result = await service.apply(patch, target, 'applyRole');
+    expect(result.ok).toBe(true);
+
+    // lock liberado ao fim
+    expect(service.getPatchStatus().busy).toBe(false);
+    // último resultado guardado por alvo, com o kind informado
+    const last = service.getLastPatchResult(target);
+    expect(last).not.toBeNull();
+    expect(last!.kind).toBe('applyRole');
+    expect(last!.result.ok).toBe(true);
+    // log da operação com início e conclusão
+    const log = service.getPatchLog().log;
+    expect(log).toContain('Iniciando aplicação');
+    expect(log).toContain('Concluído');
+  });
+
   it('não marca como substituído um arquivo cujo novo conteúdo falhou ao copiar', async () => {
     const patch = join(base, 'patch');
     const target = join(base, 'target');

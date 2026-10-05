@@ -537,6 +537,6 @@ export class BinaryUpdateService {
       const mismatch = checkPrinterPair(printerFile, target);
       if (mismatch) throw new BadRequestException(mismatch);
     }
-    return this.patch.apply(patch, target);
+    return this.patch.apply(patch, target, 'applyRole');
   }
 }
