@@ -32,6 +32,12 @@ type MulterFile = Express.Multer.File;
 @Controller('api/compare')
 export class CompareController {
   private readonly logger = new Logger(CompareController.name);
+  // Última comparação por ambiente — alimenta GET last-result para a
+  // retomada exibir o resultado após F5.
+  private lastCompareResult = new Map<
+    string,
+    { result: Record<string, unknown>; at: string }
+  >();
 
   constructor(private readonly rpo: RpoDeployService) {}
 
@@ -81,7 +87,7 @@ export class CompareController {
       environmentId,
       incoming,
     );
-    return {
+    const result = {
       ok: true,
       environmentId,
       stamp: compared.stamp,
@@ -98,5 +104,24 @@ export class CompareController {
       modified: compared.modified,
       unchanged: compared.unchanged,
     };
+    this.lastCompareResult.set(environmentId, {
+      result,
+      at: new Date().toISOString(),
+    });
+    return result;
+  }
+
+  @Get('last-result')
+  // eslint-disable-next-line @typescript-eslint/require-await
+  async lastResult(@Query('environmentId') environmentId?: string) {
+    if (!environmentId?.trim()) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const env = environmentId.trim();
+    const last = this.lastCompareResult.get(env);
+    if (!last) {
+      return { ok: true, environmentId: env, last: null };
+    }
+    return { ok: true, environmentId: env, last };
   }
 }

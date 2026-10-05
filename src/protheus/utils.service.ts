@@ -962,6 +962,11 @@ function truthyIniFlag(value: string | undefined): boolean {
 @Injectable()
 export class UtilsService {
   private readonly logger = new Logger(UtilsService.name);
+  // Limpeza em curso + último resultado — alimenta GET cleanup-status para
+  // retomada após F5. Em memória, como os demais busies.
+  private cleanupBusy: { root: string; total: number } | null = null;
+  private lastCleanupResult: { result: CleanupResult; at: string } | null =
+    null;
 
   constructor(
     private readonly discovery: ProtheusDiscoveryService,
@@ -1832,6 +1837,20 @@ export class UtilsService {
    * Arquivos tocados nos últimos 15 minutos são preservados (sessão em uso);
    * cada falha é registrada individualmente sem abortar as demais.
    */
+  getCleanupStatus(): {
+    busy: boolean;
+    root: string | null;
+    total: number;
+    last: { result: CleanupResult; at: string } | null;
+  } {
+    return {
+      busy: this.cleanupBusy !== null,
+      root: this.cleanupBusy?.root ?? null,
+      total: this.cleanupBusy?.total ?? 0,
+      last: this.lastCleanupResult,
+    };
+  }
+
   async runSystemCleanup(
     rootPath: string,
     actor = 'web-ui',
@@ -1839,6 +1858,8 @@ export class UtilsService {
     const startedAt = Date.now();
     const systemDir = join(rootPath, 'system');
     const files = await this.listCleanupFiles(systemDir);
+    const job = { root: systemDir, total: files.length };
+    this.cleanupBusy = job;
     const now = Date.now();
     const removed: string[] = [];
     const skipped: string[] = [];
@@ -1866,23 +1887,7 @@ export class UtilsService {
       }
     });
     const durationMs = Date.now() - startedAt;
-    this.audit.record({
-      actor,
-      action: 'Limpeza da pasta system',
-      target: systemDir,
-      result: failed.length > 0 ? 'failure' : 'success',
-      detail: {
-        path: systemDir,
-        removed: removed.length,
-        bytes,
-        skipped: skipped.length,
-        failed,
-      },
-    });
-    this.logger.log(
-      `Limpeza da pasta system "${systemDir}" por "${actor}": ${removed.length} removido(s) (${bytes} bytes), ${skipped.length} pulado(s), ${failed.length} falha(s).`,
-    );
-    return {
+    const result: CleanupResult = {
       ok: failed.length === 0,
       path: systemDir,
       removed: removed.length,
@@ -1892,6 +1897,31 @@ export class UtilsService {
       failed,
       durationMs,
     };
+    try {
+      this.audit.record({
+        actor,
+        action: 'Limpeza da pasta system',
+        target: systemDir,
+        result: failed.length > 0 ? 'failure' : 'success',
+        detail: {
+          path: systemDir,
+          removed: removed.length,
+          bytes,
+          skipped: skipped.length,
+          failed,
+        },
+      });
+    } finally {
+      if (this.cleanupBusy === job) this.cleanupBusy = null;
+    }
+    this.lastCleanupResult = {
+      result,
+      at: new Date().toISOString(),
+    };
+    this.logger.log(
+      `Limpeza da pasta system "${systemDir}" por "${actor}": ${removed.length} removido(s) (${bytes} bytes), ${skipped.length} pulado(s), ${failed.length} falha(s).`,
+    );
+    return result;
   }
 
   /** Lista os arquivos limpáveis do TOPO da pasta system (não desce subpastas). */

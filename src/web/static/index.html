@@ -2482,13 +2482,14 @@
             }).catch(()=>{});
           } catch {}
         }
-        // Retomada global de deploy/clone/patch/bulk: a barra/log são globais, então verifica
+        // Retomada global de deploy/clone/patch/bulk/utils: a barra/log são globais, então verifica
         // em TODA navegação (não só #rpo) — abrir o navegador em outra página
         // com operação rodando também engata.
         try { void resumeDeployWatch(); } catch {}
         try { void resumeCloneWatch(); } catch {}
         try { void resumePatchWatch(); } catch {}
         try { void resumeBulkWatch(); } catch {}
+        try { void resumeUtilsWatch(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -6532,6 +6533,7 @@
             void resumeCloneWatch();
             void resumePatchWatch();
             void resumeBulkWatch();
+            void resumeUtilsWatch();
           }
         } catch {}
       }, 5000);
@@ -7893,6 +7895,21 @@
         if (!body) return '';
         return '<table class="sched"><thead><tr><th>Grupo</th><th>Fonte</th><th>Tamanho</th><th>SHA-256</th></tr></thead><tbody>' + body + '</tbody></table>';
       }
+      function renderCompareData(data) {
+        const el = $('cmp-result');
+        if (!el) return;
+        const counts = data.counts || { new: (data.new || []).length, modified: (data.modified || []).length, unchanged: (data.unchanged || []).length };
+        const warn = data.warning
+          ? '<div style="margin-bottom:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">' + escapeHtml(data.warning) + '</div>'
+          : '';
+        const table = cmpTable([
+          { key: 'new', list: data.new },
+          { key: 'modified', list: data.modified },
+          { key: 'unchanged', list: data.unchanged },
+        ]);
+        el.className = '';
+        el.innerHTML = warn + cmpTotalsPills(counts) + (table || '<div class="empty">Sem arquivos no resultado.</div>');
+      }
       async function loadCompareLast(forcedEnv) {
         const el = $('cmp-result');
         const env = await cmpResolveEnv(forcedEnv);
@@ -7901,6 +7918,14 @@
           el.textContent = 'Escanee ambientes e selecione o AppServer de compilação para ver o último resumo.';
           return;
         }
+        // Última comparação feita (sobrevive ao F5) tem precedência sobre a base.
+        try {
+          const lr = await fetch('/api/compare/last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
+          if (lr && lr.last && lr.last.result) {
+            renderCompareData(lr.last.result);
+            return;
+          }
+        } catch {}
         try {
           const res = await fetch('/api/compare/last?environmentId=' + encodeURIComponent(env));
           const data = await res.json();
@@ -7944,17 +7969,7 @@
           const res = await fetch('/api/compare/sources', { method: 'POST', body: form });
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha na comparação');
-          const counts = data.counts || { new: (data.new || []).length, modified: (data.modified || []).length, unchanged: (data.unchanged || []).length };
-          const warn = data.warning
-            ? '<div style="margin-bottom:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">' + escapeHtml(data.warning) + '</div>'
-            : '';
-          const table = cmpTable([
-            { key: 'new', list: data.new },
-            { key: 'modified', list: data.modified },
-            { key: 'unchanged', list: data.unchanged },
-          ]);
-          el.className = '';
-          el.innerHTML = warn + cmpTotalsPills(counts) + (table || '<div class="empty">Sem arquivos no resultado.</div>');
+          renderCompareData(data);
         } catch (e) {
           el.className = 'empty';
           el.textContent = 'Erro ao comparar: ' + (e.message || String(e));
@@ -10923,6 +10938,52 @@
         if (runBtn) runBtn.addEventListener('click', () => void utilsRunCleanup());
       }
 
+      function renderCleanupResult(data) {
+        const resultEl = $('utils-cleanup-result');
+        if (!resultEl) return;
+        const failed = Array.isArray(data.failed) ? data.failed : [];
+        const skippedTxt = data.skipped ? ', ' + data.skipped + ' pulado(s) por estarem em uso (proteção 15 min)' : '';
+        const failedTxt = failed.length ? ', ' + failed.length + ' falha(s)' : '';
+        const line = 'Limpeza concluída: ' + (data.removed ?? 0) + ' arquivo(s) removido(s) (' + fmtBytes(data.bytes || 0) + ')' + skippedTxt + failedTxt + ' em ' + (((data.durationMs || 0) / 1000).toFixed(1)) + 's.';
+        const failedHtml = failed.length
+          ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
+              failed.map(function(f){ return escapeHtml(f.file) + ': ' + escapeHtml(f.error); }).join('<br>') + '</div>'
+          : '';
+        resultEl.className = '';
+        resultEl.innerHTML =
+          '<div class="utils-summary" style="padding-top:0;">' +
+            '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
+            '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
+          '</div>' + failedHtml;
+      }
+      /* Retomada de limpeza após F5: se há exclusão em curso, reanexa a
+         barra e renderiza o resultado ao terminar. */
+      let resumeUtilsTimer = null;
+      async function resumeUtilsWatch() {
+        if (resumeUtilsTimer) return;
+        try {
+          const st = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+          if (!st || !st.busy) return;
+          setStatus('Limpeza em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showProgress('Limpeza em andamento...', null);
+          const tick = async () => {
+            try {
+              const s2 = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+              if (s2 && !s2.busy) {
+                clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
+                try {
+                  const last = s2.last;
+                  if (last && last.result) renderCleanupResult(last.result);
+                  else setStatus('Limpeza concluída — ver Utilitários.', 'ok');
+                } catch {}
+                hideProgress();
+              }
+            } catch { /* polling best-effort */ }
+          };
+          resumeUtilsTimer = setInterval(tick, 2000);
+          await tick();
+        } catch { /* nunca quebra a página */ }
+      }
       async function utilsRunCleanup() {
         const p = utilsCleanupPreview;
         const resultEl = $('utils-cleanup-result');
@@ -10950,22 +11011,7 @@
           if (!res.ok || !data) {
             throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
           }
-          const failed = Array.isArray(data.failed) ? data.failed : [];
-          const skippedTxt = data.skipped ? ', ' + data.skipped + ' pulado(s) por estarem em uso (proteção 15 min)' : '';
-          const failedTxt = failed.length ? ', ' + failed.length + ' falha(s)' : '';
-          const line = 'Limpeza concluída: ' + (data.removed ?? 0) + ' arquivo(s) removido(s) (' + fmtBytes(data.bytes || 0) + ')' + skippedTxt + failedTxt + ' em ' + (((data.durationMs || 0) / 1000).toFixed(1)) + 's.';
-          const failedHtml = failed.length
-            ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
-                failed.map(function(f){ return escapeHtml(f.file) + ': ' + escapeHtml(f.error); }).join('<br>') + '</div>'
-            : '';
-          if (resultEl) {
-            resultEl.className = '';
-            resultEl.innerHTML =
-              '<div class="utils-summary" style="padding-top:0;">' +
-                '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
-                '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
-              '</div>' + failedHtml;
-          }
+          renderCleanupResult(data);
         } catch (e) {
           const msg = (e && e.message) ? e.message : String(e);
           if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }

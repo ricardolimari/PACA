@@ -844,6 +844,29 @@ describe('UtilsService — limpeza da pasta system', () => {
     expect(result.failed).toEqual([]);
   });
 
+  it('runSystemCleanup registra status/last para retomada', async () => {
+    const root = join(tmpRoot, 'root');
+    mkdirSync(join(root, 'system'), { recursive: true });
+    writeFileSync(join(root, 'system', 'sc1.tmp'), 'aaa');
+    const { service } = makeService();
+
+    expect(service.getCleanupStatus()).toEqual(
+      expect.objectContaining({ busy: false, last: null }),
+    );
+
+    const result = await service.runSystemCleanup(root, 'tester');
+    expect(result.ok).toBe(true);
+
+    const status = service.getCleanupStatus();
+    expect(status.busy).toBe(false);
+    expect(status.last).toEqual(
+      expect.objectContaining({
+        result: expect.objectContaining({ ok: true }),
+      }),
+    );
+    expect(status.last!.result.path).toBe(join(root, 'system'));
+  });
+
   it('resolveCleanupRootPath resolve RootPath pelo serviço (case-insensitive) e rejeita desconhecido', async () => {
     const root = join('C:', 'protheus_data');
     const env = makeEnv({

@@ -105,4 +105,38 @@ describe('CompareController', () => {
     expect(res.warning).toMatch(/Nenhum deploy anterior/);
     expect(res.new).toHaveLength(1);
   });
+
+  it('GET last-result exige environmentId e devolve a última comparação (retomada)', async () => {
+    const ctl = makeController({});
+    await expect(ctl.lastResult('')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(await ctl.lastResult('ENV1')).toEqual({
+      ok: true,
+      environmentId: 'ENV1',
+      last: null,
+    });
+
+    const compared = {
+      stamp: '2026-09-10_1010',
+      hasBaseline: true,
+      new: [],
+      modified: [],
+      unchanged: [],
+    };
+    const ctl2 = makeController({
+      compareSourceHashes: () => Promise.resolve(compared),
+    } as unknown as Partial<RpoDeployService>);
+    await ctl2.compare(
+      { files: [memFile('A.prw', 'x')] },
+      { environmentId: 'ENV1' },
+    );
+    const res = await ctl2.lastResult('ENV1');
+    expect(res.ok).toBe(true);
+    expect(res.last).toEqual(
+      expect.objectContaining({
+        result: expect.objectContaining({ ok: true }),
+      }),
+    );
+  });
 });

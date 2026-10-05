@@ -51,6 +51,14 @@ export class UtilsController {
     return this.utils.runSystemCleanup(rootPath, actorFromRequest(req ?? {}));
   }
 
+  /** Andamento/último resultado da limpeza — retomada após F5. */
+  @Get('cleanup-status')
+  // eslint-disable-next-line @typescript-eslint/require-await
+  async cleanupStatus() {
+    const s = this.utils.getCleanupStatus();
+    return { ok: true, ...s };
+  }
+
   /** Aplica o plano de energia Alto Desempenho do servidor. */
   @Post('power-plan')
   @HttpCode(200)
