@@ -6882,6 +6882,9 @@
       let resumeCloneTimer = null;
       async function resumeCloneWatch() {
         if (resumeCloneTimer) return;
+        // Fluxo da página ativo? Ele já escreve na barra — o watcher cede
+        // (vale só pós-F5/navegação). Sem isso os dois disputam o texto.
+        if (dbCloneFlowActive) return;
         try {
           let engKey = (typeof dbCloneEngine !== 'undefined' && dbCloneEngine) ? dbCloneEngine : '';
           let destDb = '';
@@ -6907,7 +6910,7 @@
           const logEl = $('dbclone-log');
           if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
           setStatus('Clone em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress('Clone em andamento...', null);
+          showProgress('Iniciando clone…', null);
           let seenLen = 0;
           const tick = async () => {
             try {
@@ -6921,7 +6924,7 @@
                 }
                 seenLen = data.log.length;
                 const p = dbCloneProgressFromLog(data.log);
-                if (p) showProgress('Clone em andamento — ' + p.label, p.pct);
+                if (p) showProgress(p.label, p.pct);
               }
               const busy = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
               if (busy && !busy.busy && !busy.anyBusy) {
