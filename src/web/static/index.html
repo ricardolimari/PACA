@@ -525,6 +525,14 @@
       .upload-review-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
       .upload-review-item .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
       .upload-review-item .fmeta { color: var(--muted); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; }
+      /* Espera do upload/ZIP no lugar da lista: trilho fino + esqueletos */
+      .upload-loading-bar { height: 4px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; margin: 2px 0 8px; }
+      .upload-loading-bar i { display: block; height: 100%; width: 36%; background: var(--accent); border-radius: 999px; animation: progress-slide 1.15s ease-in-out infinite; will-change: transform; }
+      .upload-loading-row { height: 18px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 2px; animation: upload-shimmer 1.4s ease-in-out infinite; }
+      .upload-loading-row:nth-child(3) { width: 82%; }
+      .upload-loading-row:nth-child(4) { width: 64%; }
+      @keyframes upload-shimmer { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { .upload-loading-bar i, .upload-loading-row { animation: none; } }
       /* ============================================================
          Severidade — pills mono uppercase
          ============================================================ */
@@ -5960,8 +5968,13 @@
           }
           if (els.section) els.section.classList.remove('hidden');
           if (els.title) els.title.textContent = 'Analisando arquivo(s)...';
-          if (els.status) els.status.textContent = 'enviando...';
-          if (els.list) els.list.textContent = '';
+          const hasZip = list.some(function (f) { return f && /\.zip$/i.test(f.name || ''); });
+          if (els.status) els.status.textContent = hasZip ? 'enviando e descompactando ZIP…' : 'enviando…';
+          if (els.list) {
+            els.list.setAttribute('aria-busy', 'true');
+            els.list.innerHTML = '<div class="upload-loading-bar" aria-hidden="true"><i></i></div>' +
+              '<div class="upload-loading-row"></div><div class="upload-loading-row"></div><div class="upload-loading-row"></div>';
+          }
           showUploadReviewError('');
           const formData = new FormData();
           list.forEach(function(f) { formData.append('files', f); });
@@ -6003,6 +6016,7 @@
           showUploadReviewError((e && e.message) || 'Falha no upload');
           // Sem toast: a seção logo abaixo da dropzone já é o feedback visível.
         } finally {
+          if (els.list) els.list.removeAttribute('aria-busy');
           rpoUploadBusy = false;
         }
       }
