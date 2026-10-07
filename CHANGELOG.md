@@ -1,6 +1,7 @@
 # Changelog
 
 ## [não lançado]
+- feat(upddistr): UPDDISTR encadeado ao deploy com dicionário — ao confirmar deploy/agendamento com `dictFiles`, pergunta "Executar UPDDISTR após o deploy?" com defaults auto-descobertos (job = exclusivo da Config, target via RootPath/.ini do job); imediato emenda na mesma requisição, agendado roda no daemon em ordem (sem segundo schedule); pipeline exclusivo → prepare auto → run → libera exclusivo sempre (mesmo em falha; se já ativo, não toca); backup em `dataDir/backups/dictionary/dict_<env>_<stamp>` com retenção dos últimos 10 por ambiente (nunca dentro do systemload); novo `POST /api/rpo/upddistr-preview` (`src/protheus/upddistr-pipeline.service.ts` / `src/web/rpo.controller.ts` / `src/daemon/resident.service.ts` / `src/web/schedules.controller.ts` / `src/web/static/index.html`)
 - feat(utils): colocação lê o appserver.ini do Principal — `[DBAccess] Server=` (senão `DBServer` da seção), com DNS (nome → IPs locais) na comparação; ordem: Principal → dbaccess.ini legado → prova viva → indeterminado
 - fix(rpo): retomada global — verifica em toda navegação + intervalo 5s autenticado (abrir o navegador em outra página também engata; não para ao trocar de página); flag própria anti-duplicação
 - fix(rpo): retomada pós-F5 não engatava

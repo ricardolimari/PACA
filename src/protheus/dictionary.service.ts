@@ -24,9 +24,7 @@ import {
   writeIniAtomic,
 } from './ini-io';
 
-export type DictionaryProgressFn = (
-  message: string,
-) => void | Promise<void>;
+export type DictionaryProgressFn = (message: string) => void | Promise<void>;
 
 /**
  * Pastas do Protheus envolvidas no roteiro oficial TOTVS de atualização do
@@ -259,9 +257,7 @@ export class DictionaryService {
       if (opts.progress) await opts.progress(message);
     };
 
-    const fail = (
-      error: string,
-    ): DictionaryPrepareResult => {
+    const fail = (error: string): DictionaryPrepareResult => {
       void progress(`ERRO: ${error}`);
       this.logger.warn(`Prepare do dicionário falhou: ${error}`);
       this.audit.record({
@@ -282,8 +278,8 @@ export class DictionaryService {
     }
     const hasCleanupDir = Boolean(
       target.systemLoadDir?.trim() ||
-        target.systemDir?.trim() ||
-        target.appserverDir?.trim(),
+      target.systemDir?.trim() ||
+      target.appserverDir?.trim(),
     );
     if (!hasCleanupDir && !target.startPathDir?.trim()) {
       return fail(
@@ -292,11 +288,13 @@ export class DictionaryService {
     }
 
     const stamp = stampNow();
+    // Nome com o ambiente para a retenção por quantidade (últimos 10 por
+    // ambiente) conseguir separar; legado `dict_<stamp>` segue legível.
     const backupDir = join(
       pacaConfig.dataDir,
       'backups',
       'dictionary',
-      `dict_${stamp}`,
+      `dict_${sanitizeId(environmentId)}_${stamp}`,
     );
     const removed: string[] = [];
     const copied: string[] = [];
@@ -524,7 +522,8 @@ export class DictionaryService {
           if (jobs.some((j) => j.toLowerCase() === value.toLowerCase())) {
             return;
           }
-          const prefix = /^(\s*[^=]+=\s*)/.exec(draft[keyIndex])?.[1] ?? `${key}=`;
+          const prefix =
+            /^(\s*[^=]+=\s*)/.exec(draft[keyIndex])?.[1] ?? `${key}=`;
           draft[keyIndex] = `${prefix}${[...jobs, value].join(',')}`;
           return;
         }
@@ -534,7 +533,8 @@ export class DictionaryService {
         if (currentValue.toLowerCase() === value.toLowerCase()) {
           return;
         }
-        const prefix = /^(\s*[^=]+=\s*)/.exec(draft[keyIndex])?.[1] ?? `${key}=`;
+        const prefix =
+          /^(\s*[^=]+=\s*)/.exec(draft[keyIndex])?.[1] ?? `${key}=`;
         draft[keyIndex] = `${prefix}${value}`;
         return;
       }
@@ -605,11 +605,7 @@ export class DictionaryService {
   }
 
   private dictionaryLogDir(environmentId: string): string {
-    return join(
-      pacaConfig.dataDir,
-      DICT_LOG_DIR,
-      sanitizeId(environmentId),
-    );
+    return join(pacaConfig.dataDir, DICT_LOG_DIR, sanitizeId(environmentId));
   }
 
   async dictionaryLog(
@@ -699,11 +695,7 @@ export class DictionaryService {
     const stored = this.lastPrepare.get(environmentId);
     const target: DictionaryTarget = opts.target ?? stored?.target ?? {};
     const backupDir = (opts.backupDir ?? stored?.backupDir ?? '').trim();
-    const jobService = (
-      opts.jobService ??
-      target.jobService ??
-      ''
-    ).trim();
+    const jobService = (opts.jobService ?? target.jobService ?? '').trim();
     const jobIniPath = (opts.jobIniPath ?? target.jobIniPath ?? '').trim();
     const protheusEnv = (opts.environment ?? environmentId).trim();
     const jobLogPath = (
@@ -713,7 +705,9 @@ export class DictionaryService {
         ? join(target.appserverDir.trim(), 'appserver.log')
         : '')
     ).trim();
-    const companies = (opts.companies ?? []).map((c) => String(c)).filter(Boolean);
+    const companies = (opts.companies ?? [])
+      .map((c) => String(c))
+      .filter(Boolean);
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const pollMs = opts.pollIntervalMs ?? DEFAULT_POLL_MS;
     const minFree = opts.minFreeBytes ?? DEFAULT_MIN_FREE_BYTES;

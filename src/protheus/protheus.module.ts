@@ -12,6 +12,7 @@ import { IniEditService } from './ini-edit.service';
 import { GitService } from './git.service';
 import { EnvironmentCreateService } from './environment-create.service';
 import { MaintenanceService } from './maintenance.service';
+import { UpddistrPipelineService } from './upddistr-pipeline.service';
 import { UtilsService } from './utils.service';
 import { SvcLogsService } from './svc-logs.service';
 import { DbCloneService } from './db-clone.service';
@@ -35,6 +36,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     GitService,
     EnvironmentCreateService,
     MaintenanceService,
+    UpddistrPipelineService,
     UtilsService,
     SvcLogsService,
     DbCloneService,
@@ -55,6 +57,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     GitService,
     EnvironmentCreateService,
     MaintenanceService,
+    UpddistrPipelineService,
     UtilsService,
     SvcLogsService,
     DbCloneService,

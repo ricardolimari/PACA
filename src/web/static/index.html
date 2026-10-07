@@ -7211,6 +7211,12 @@
           setStatus('Deploy cancelado.');
           return;
         }
+        // UPDDISTR encadeado ("na hora" = emenda após o deploy, sem agendar):
+        // só oferecido quando o pacote tem dicionário.
+        let upddistrChoice = null;
+        if (dictSel.length > 0) {
+          upddistrChoice = await askUpddistrPhase(rpoEnv, dictSel.length);
+        }
         const confirmCloneCompilaInitial = needsClone;
         let creds;
         // Senha salva no servidor nunca volta (write-only): com hasTdsPsw o
@@ -7417,6 +7423,7 @@
                   environmentId: rpoEnv,
                   patchPaths,
                   ...(dictSel.length > 0 ? { dictPaths: dictSel } : {}),
+                  ...(upddistrChoice ? { upddistr: upddistrChoice } : {}),
                   description: rpoDescription,
                   restart,
                   restartRequested,
@@ -7702,6 +7709,72 @@
         el.innerHTML = `<pre class="log">${escapeHtml(text || '(sem log)')}</pre>`;
       }
 
+      /* ---------- UPDDISTR encadeado ao deploy (fase 2 opcional) ----------
+         Só oferecido quando o pacote tem dicionário. Busca os defaults
+         auto-descobertos (job = exclusivo da Config) e pergunta em linguagem
+         do operador. "Sim" devolve { jobService, companies? } para o backend
+         emendar após o deploy (imediato) ou o daemon executar (agendado).
+         "Não" devolve null e o fluxo segue só com o deploy. */
+      async function askUpddistrPhase(rpoEnvName, dictCount) {
+        let jobDefault = '';
+        let targetLines = '';
+        try {
+          const pvRes = await fetch('/api/rpo/upddistr-preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: rpoEnvName }),
+          });
+          const pv = await pvRes.json();
+          if (pv && pv.ok) {
+            jobDefault = pv.jobService || '';
+            const t = pv.target || {};
+            const row = function(label, val) {
+              return '<div style="font-family:var(--font-mono);font-size:11px;color:var(--muted);">' + escapeHtml(label) + ': ' + escapeHtml(val || '(não resolvido)') + '</div>';
+            };
+            targetLines = row('Job (serviço)', jobDefault || '(não definido — informe abaixo)')
+              + row('Systemload', t.systemLoadDir)
+              + row('StartPath', t.startPathDir)
+              + row('Job .ini', t.jobIniPath);
+          }
+        } catch { /* best-effort: pergunta mesmo sem preview */ }
+        const detailHtml = '<div style="font-size:12px;color:var(--text);line-height:1.5;">'
+          + 'O pacote contém <strong>' + dictCount + ' arquivo(s) de dicionário</strong>. Após o deploy, o PACA pode executar o UPDDISTR nesse ambiente.'
+          + '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.25);border-radius:6px;background:var(--warn-bg);">'
+          + 'Isso vai <strong>ativar o modo exclusivo</strong> (produção parada), rodar o UPDDISTR e <strong>liberar o exclusivo</strong> ao final — mesmo se falhar. O progresso aparece na auditoria.'
+          + '</div>'
+          + '<div style="margin-top:8px;">' + targetLines + '</div>'
+          + '<div class="form-row" style="margin-top:8px;">'
+          + '<span class="path-label">Serviço do job</span>'
+          + '<input type="text" id="upddistrJob" autocomplete="off" spellcheck="false" style="flex:1;" value="' + escapeHtml(jobDefault) + '" />'
+          + '</div>'
+          + '<div class="form-row" style="margin-top:6px;">'
+          + '<span class="path-label">Empresas (vazio = todas)</span>'
+          + '<input type="text" id="upddistrCompanies" autocomplete="off" spellcheck="false" style="flex:1;" placeholder="01,02" />'
+          + '</div>'
+          + '</div>';
+        const go = await confirmAction({
+          title: 'Executar UPDDISTR após o deploy?',
+          body: 'O dicionário do pacote será aplicado no ambiente ' + rpoEnvName + ' logo após a promoção do RPO.',
+          detailHtml: detailHtml,
+          variant: 'warn',
+          okLabel: 'Sim, executar após o deploy',
+          cancelLabel: 'Não, só o deploy',
+        });
+        if (!go) return null;
+        const jobEl = $('upddistrJob');
+        const compEl = $('upddistrCompanies');
+        const jobService = jobEl && jobEl.value ? jobEl.value.trim() : jobDefault;
+        if (!jobService) {
+          setStatus('UPDDISTR ignorado: informe o serviço do job (ou defina o exclusivo em Configurações). Deploy segue sem a fase de dicionário.', 'error');
+          return null;
+        }
+        const rawCompanies = compEl && compEl.value ? compEl.value : '';
+        const companies = String(rawCompanies).split(',').map(function(c) { return c.trim(); }).filter(Boolean);
+        const phase = { jobService: jobService };
+        if (companies.length > 0) phase.companies = companies;
+        return phase;
+      }
+
       async function rpoSchedule() {
         const fileInput = $('rpo-patch-files');
         const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
@@ -7870,6 +7943,15 @@
             dictHtml += '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">⚠️ ' + dictDivergent.length + ' appserver(s) de produção apontam para um RootPath diferente do principal — em ambiente corretamente configurado todos compartilham o mesmo protheus_data<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);">' + dictDivergent.map(function(d){ return '<li>' + escapeHtml(d.iniPath || '') + '</li>'; }).join('') + '</ul></div>';
           }
         }
+        // UPDDISTR encadeado ao agendamento: mesma pergunta do imediato; a fase
+        // roda no daemon logo após o deploy, em ordem, sem agendamento separado.
+        let upddistrChoiceSched = null;
+        if (dictSel.length > 0) {
+          upddistrChoiceSched = await askUpddistrPhase(rpoEnv, dictSel.length);
+          if (upddistrChoiceSched) {
+            dictHtml += '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">UPDDISTR encadeado: após o deploy, ativa o exclusivo no job ' + escapeHtml(upddistrChoiceSched.jobService) + ', executa o dicionário e libera o exclusivo.</div>';
+          }
+        }
         const disclaimer = '<div style="margin-top:8px;padding:6px 8px;border:1px dashed var(--border);border-radius:6px;background:var(--panel-2);color:var(--faint);font-size:11px;">Esta é uma validação <strong style="color:var(--text);">prévia</strong> — reflete as condições no momento de agendar, não uma garantia absoluta de que nada vai mudar até a hora de execução (limite conhecido, não é um bug).</div>';
         const detailHtml = warnsHtml + dictHtml + disclaimer;
         const variant = warns.length > 0 ? 'warn' : 'neutral';
@@ -7898,6 +7980,7 @@
                 { environmentId: rpoEnv, patchPaths, description: rpoSchedDescription, restartScope: scheduleRestartScope },
                 dictSel.length > 0 ? { dictPaths: dictSel } : null,
                 scheduleRestart ? { restart: true } : null,
+                upddistrChoiceSched ? { upddistr: upddistrChoiceSched } : null,
               ),
             }),
           });

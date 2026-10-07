@@ -12,6 +12,7 @@ import { ScService } from '../protheus/sc.service';
 import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
+import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
 
@@ -37,6 +38,7 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly patch: PatchService,
     private readonly rpo: RpoDeployService,
     private readonly dictionary: DictionaryService,
+    private readonly upddistr: UpddistrPipelineService,
     private readonly oplog: OperationLogService,
     private readonly utils: UtilsService,
     private readonly utilSamples: UtilSamplesRepository,
@@ -44,7 +46,10 @@ export class ResidentService implements OnApplicationShutdown {
 
   start(): void {
     this.logger.log('Serviço residente iniciado.');
-    this.oplog.info('daemon', 'residente iniciado (tick 30s, purge auditoria 24h)');
+    this.oplog.info(
+      'daemon',
+      'residente iniciado (tick 30s, purge auditoria 24h)',
+    );
     void this.tick();
     this.timer = setInterval(() => {
       void this.tick();
@@ -100,9 +105,7 @@ export class ResidentService implements OnApplicationShutdown {
     try {
       const raw = this.settings.get(AUDIT_RETENTION_SETTING_KEY);
       const days =
-        raw === null || raw.trim() === ''
-          ? AUDIT_RETENTION_DEFAULT_DAYS
-          : raw;
+        raw === null || raw.trim() === '' ? AUDIT_RETENTION_DEFAULT_DAYS : raw;
       const removed = this.audit.purgeOlderThanDays(days);
       this.logger.log(
         `Purge da auditoria: ${removed} registro(s) removido(s) (retidos ${raw === null || raw.trim() === '' ? AUDIT_RETENTION_DEFAULT_DAYS : raw} dia(s)).`,
@@ -129,8 +132,7 @@ export class ResidentService implements OnApplicationShutdown {
         // Autoria: mostra quem CRIOU o agendamento (cai em
         // 'resident-service' só nos antigos sem created_by).
         const scheduleActor =
-          typeof schedule.created_by === 'string' &&
-          schedule.created_by.trim()
+          typeof schedule.created_by === 'string' && schedule.created_by.trim()
             ? schedule.created_by.trim()
             : 'resident-service';
 
@@ -187,6 +189,20 @@ export class ResidentService implements OnApplicationShutdown {
               description?: string;
               restart?: boolean;
               restartScope?: 'all' | 'separates';
+              upddistr?: {
+                jobService?: string;
+                companies?: string[];
+                environment?: string;
+                target?: {
+                  systemLoadDir?: string;
+                  systemDir?: string;
+                  appserverDir?: string;
+                  startPathDir?: string;
+                  jobIniPath?: string;
+                  jobService?: string;
+                  jobLogPath?: string;
+                };
+              };
             } = {};
             try {
               const raw =
@@ -199,6 +215,20 @@ export class ResidentService implements OnApplicationShutdown {
                 description?: string;
                 restart?: boolean;
                 restartScope?: 'all' | 'separates';
+                upddistr?: {
+                  jobService?: string;
+                  companies?: string[];
+                  environment?: string;
+                  target?: {
+                    systemLoadDir?: string;
+                    systemDir?: string;
+                    appserverDir?: string;
+                    startPathDir?: string;
+                    jobIniPath?: string;
+                    jobService?: string;
+                    jobLogPath?: string;
+                  };
+                };
               };
             } catch {
               /* payload inválido: aplica com vazio, o serviço reporta erro */
@@ -243,6 +273,46 @@ export class ResidentService implements OnApplicationShutdown {
                 error: result.error,
               },
             };
+            // Fase UPDDISTR encadeada: só após deploy OK, na mesma execução
+            // (ordem garantida, sem segundo agendamento que possa correr fora
+            // de ordem). Falha do deploy pula a fase; falha da fase derruba
+            // o agendamento com o motivo no detail.
+            if (result.ok && payload.upddistr) {
+              try {
+                const phase = await this.upddistr.runAfterDeploy(
+                  payload.environmentId ?? serviceName,
+                  dictPaths,
+                  {
+                    jobService: payload.upddistr.jobService,
+                    companies: Array.isArray(payload.upddistr.companies)
+                      ? payload.upddistr.companies.map(String)
+                      : undefined,
+                    environment: payload.upddistr.environment,
+                    target: payload.upddistr.target,
+                  },
+                  'resident-service',
+                );
+                outcome.detail.upddistr = {
+                  ok: phase.ok,
+                  jobService: phase.jobService,
+                  backupDir: phase.backupDir,
+                  stamp: phase.runStamp ?? null,
+                  markers: phase.runMarkers ?? [],
+                  error: phase.error,
+                };
+                if (!phase.ok) {
+                  outcome.ok = false;
+                  outcome.detail.error = phase.error;
+                }
+              } catch (error) {
+                outcome.ok = false;
+                outcome.detail.upddistr = {
+                  ok: false,
+                  error: String(error),
+                };
+                outcome.detail.error = String(error);
+              }
+            }
           } else if (action === 'patch') {
             let payload: { patchPath?: string; targetPath?: string } = {};
             try {

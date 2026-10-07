@@ -3,6 +3,7 @@ import type {
   RpoDeployService,
   RpoConfig,
 } from '../protheus/rpo-deploy.service';
+import type { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import {
   existsSync,
   mkdirSync,
@@ -43,8 +44,13 @@ function makeController(current: RpoConfig | null) {
       saved = cfg;
     }),
   } as unknown as RpoDeployService;
+  const upddistr = {
+    defaultJobService: jest.fn(() => ''),
+    resolveTarget: jest.fn(() => Promise.resolve({})),
+    runAfterDeploy: jest.fn(() => Promise.resolve({ ok: true })),
+  } as unknown as UpddistrPipelineService;
   return {
-    ctl: new RpoController(rpo),
+    ctl: new RpoController(rpo, upddistr),
     saved: () => saved,
   };
 }
@@ -179,9 +185,7 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em
       { country: 'bra', fromZip: true, zipName: 'pacote.zip' },
     ]);
     // path real extraído no disco, preservando a subpasta do país
-    const sxs = res.dictFiles.find(
-      (d) => d.entryName === 'bra/sxsbra.txt',
-    );
+    const sxs = res.dictFiles.find((d) => d.entryName === 'bra/sxsbra.txt');
     expect(sxs?.path).toBe(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt'));
     expect(
       existsSync(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt')),
@@ -206,9 +210,9 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em
     expect(res.paths).toEqual([]);
     expect(res.dictFiles).toHaveLength(1);
     expect(res.dictFiles[0].country).toBe('bra');
-    expect(existsSync(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt'))).toBe(
-      true,
-    );
+    expect(
+      existsSync(join(uploadDir, '_dicionario', 'bra', 'sxsbra.txt')),
+    ).toBe(true);
   });
 
   it('Arquivo solto de dicionário (sxsbra.txt) vai para dictFiles, fora de files/paths', async () => {

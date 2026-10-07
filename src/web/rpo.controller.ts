@@ -29,6 +29,10 @@ import {
   RpoDeployService,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
+import {
+  UpddistrPipelineService,
+  type UpddistrPhaseInput,
+} from '../protheus/upddistr-pipeline.service';
 
 /** Configuração segura para respostas HTTP: sem `tdsPsw`, com `hasTdsPsw`. */
 export type SafeRpoConfig = Omit<RpoConfig, 'tdsPsw'> & {
@@ -62,7 +66,10 @@ function resolveTdsPsw(incoming: unknown, current: string | undefined): string {
 export class RpoController {
   private readonly logger = new Logger(RpoController.name);
 
-  constructor(private readonly rpo: RpoDeployService) {}
+  constructor(
+    private readonly rpo: RpoDeployService,
+    private readonly upddistr: UpddistrPipelineService,
+  ) {}
 
   @Get('config')
   config(@Query('environmentId') environmentId?: string) {
@@ -113,7 +120,9 @@ export class RpoController {
       advplsPath: body.config?.advplsPath?.trim() ?? current?.advplsPath ?? '',
       advplsArgs: body.config?.advplsArgs?.trim() ?? current?.advplsArgs ?? '',
       validateAction:
-        body.config?.validateAction?.trim() ?? current?.validateAction ?? 'compile',
+        body.config?.validateAction?.trim() ??
+        current?.validateAction ??
+        'compile',
       applyAction:
         body.config?.applyAction?.trim() ?? current?.applyAction ?? 'compile',
       tdsUser: body.config?.tdsUser?.trim() ?? current?.tdsUser ?? '',
@@ -271,6 +280,7 @@ export class RpoController {
       tdsPsw?: string;
       saveCredentials?: boolean;
       confirmCloneCompila?: boolean;
+      upddistr?: UpddistrPhaseInput;
     },
     @Req() req?: Request,
   ) {
@@ -296,6 +306,12 @@ export class RpoController {
     if (patchPaths.length === 0) {
       throw new BadRequestException(
         'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
+      );
+    }
+    // Fase UPDDISTR encadeada só faz sentido com dicionário selecionado.
+    if (body.upddistr !== undefined && dictPaths.length === 0) {
+      throw new BadRequestException(
+        'UPDDISTR encadeado exige dicionário selecionado (dictPaths).',
       );
     }
     const description =
@@ -359,6 +375,40 @@ export class RpoController {
     // e estar no `error` da resposta). Se não concluir em 8s, considera que o
     // deploy entrou em fase longa (clone, advpls, restart) e retorna started:true
     // para o frontend acompanhar via polling de log/last-result.
+    // Fase UPDDISTR "na hora" = emenda após o deploy na mesma requisição
+    // (sem segundo agendamento manual). Normaliza o bloco opcional.
+    const actor = actorFromRequest(req ?? {});
+    const wantUpddistr: UpddistrPhaseInput | undefined = body.upddistr
+      ? {
+          jobService: body.upddistr.jobService?.trim() || undefined,
+          companies: Array.isArray(body.upddistr.companies)
+            ? body.upddistr.companies.map(String).filter(Boolean)
+            : undefined,
+          environment: body.upddistr.environment?.trim() || undefined,
+          target: body.upddistr.target,
+          timeoutMs:
+            typeof body.upddistr.timeoutMs === 'number' &&
+            body.upddistr.timeoutMs > 0
+              ? body.upddistr.timeoutMs
+              : undefined,
+        }
+      : undefined;
+    const chainUpddistr = (deployStamp?: string): void => {
+      if (!wantUpddistr) return;
+      this.logger.log(
+        `UPDDISTR encadeado ao deploy de "${environmentId}" (deploy ${deployStamp ?? 'em andamento'}).`,
+      );
+      void this.upddistr
+        .runAfterDeploy(environmentId, dictPaths, wantUpddistr, actor)
+        .then((phase) => {
+          this.logger.log(
+            `UPDDISTR encadeado de "${environmentId}" concluído: ${phase.ok ? 'ok' : `falha: ${phase.error ?? ''}`}`,
+          );
+        })
+        .catch((e) =>
+          this.logger.error(`UPDDISTR encadeado falhou: ${String(e)}`),
+        );
+    };
     const deployPromise = this.rpo.deploy(
       environmentId,
       patchPaths,
@@ -385,12 +435,25 @@ export class RpoController {
     );
     const raced = await Promise.race([deployPromise, timeoutPromise]);
     if (raced && typeof raced === 'object' && 'timeout' in raced) {
-      // Deploy ainda em andamento após timeout → modo background
+      // Deploy ainda em andamento após timeout → modo background. A fase
+      // UPDDISTR emenda sozinha quando o deploy terminar com sucesso.
+      if (wantUpddistr) {
+        void deployPromise.then((result) => {
+          if (result && result.ok && !result.requireConfirmation) {
+            chainUpddistr(result.stamp);
+          } else {
+            this.logger.warn(
+              `UPDDISTR encadeado de "${environmentId}" pulado: deploy não concluiu com sucesso.`,
+            );
+          }
+        });
+      }
       return {
         ok: true,
         started: true,
         environmentId,
         message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
+        ...(wantUpddistr ? { upddistrQueued: true } : {}),
       };
     }
     // Deploy terminou rapidamente (sucesso, falha de pré-condição, auth, etc.)
@@ -417,6 +480,7 @@ export class RpoController {
     }
     // Sucesso rápido (ex.: hot patch pequeno) — devolve ok direto para feedback imediato
     if (result && result.ok) {
+      if (wantUpddistr) chainUpddistr(result.stamp);
       return {
         ok: true,
         environmentId,
@@ -428,6 +492,7 @@ export class RpoController {
         ...(result.dictCopyError
           ? { dictCopyError: result.dictCopyError }
           : {}),
+        ...(wantUpddistr ? { upddistrStarted: true } : {}),
         message: 'Deploy concluído.',
       };
     }
@@ -458,6 +523,33 @@ export class RpoController {
       const message = e instanceof Error ? e.message : String(e);
       this.logger.warn(
         `dict-preview de "${environmentId}" não resolveu o principal: ${message}`,
+      );
+      return { ok: false, environmentId, error: message };
+    }
+  }
+
+  /**
+   * Defaults da fase UPDDISTR para a confirmação do deploy: job padrão
+   * (exclusivo da Config), systemload do principal e target auto-descoberto.
+   * Tudo best-effort — a UI mostra "não resolvido" e deixa confirmar mesmo
+   * assim; o erro real aparece na execução. Nunca 500.
+   */
+  @Post('upddistr-preview')
+  async upddistrPreview(@Body() body: { environmentId?: string }) {
+    const environmentId = body.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    try {
+      const jobService = this.upddistr.defaultJobService();
+      const target = jobService
+        ? await this.upddistr.resolveTarget(environmentId, jobService)
+        : await this.upddistr.resolveTarget(environmentId, '');
+      return { ok: true, environmentId, jobService, target };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.warn(
+        `upddistr-preview de "${environmentId}" falhou: ${message}`,
       );
       return { ok: false, environmentId, error: message };
     }
@@ -512,11 +604,7 @@ export class RpoController {
     this.logger.log(
       `Rollback de RPO solicitado: \"${environmentId}\" para \"${stamp}\".`,
     );
-    return this.rpo.rollback(
-      environmentId,
-      stamp,
-      actorFromRequest(req ?? {}),
-    );
+    return this.rpo.rollback(environmentId, stamp, actorFromRequest(req ?? {}));
   }
 
   @Get('log')
@@ -581,7 +669,7 @@ export class RpoController {
     };
   }
 
-    @Post('upload')
+  @Post('upload')
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'files', maxCount: 50 }], {
       storage: diskStorage({
@@ -604,155 +692,173 @@ export class RpoController {
   )
   // eslint-disable-next-line @typescript-eslint/require-await
   async upload(@UploadedFiles() files: { files?: MulterFile[] }) {
-        try {
-            let uploadedFiles: MulterFile[] = [];
-            if (files && files.files) {
-                if (Array.isArray(files.files)) {
-                    uploadedFiles = files.files;
-                } else {
-                    throw new BadRequestException('Formato de arquivo inválido.');
-                }
-            }
-            if (uploadedFiles.length === 0) {
-                throw new BadRequestException('Nenhum arquivo enviado.');
-            }
-            const result: {
-                entryName: string;
-                size: number;
-                type: string;
-                zipName?: string;
-                fromZip: boolean;
-                path?: string;
-            }[] = [];
-            const paths: string[] = [];
-            // Dicionário de dados (sx*.txt/*.unq) do pacote acumulado: NÃO é
-            // patch nem fonte — vai para o grupo próprio do checklist e é
-            // copiado para o systemload do principal durante o deploy.
-            const dictFiles: Array<{
-                entryName: string;
-                size: number;
-                type: string;
-                zipName?: string;
-                fromZip: boolean;
-                path?: string;
-                country: string;
-            }> = [];
-            
-            for (const file of uploadedFiles) {
-                const lower = file.originalname.toLowerCase();
-                if (lower.endsWith('.zip')) {
-                    try {
-                        const zip = new AdmZip(readFileSync(file.path));
-                        const entries = zip.getEntries();
-                        let extracted = 0;
-                        let dictExtracted = 0;
-                        for (const entry of entries) {
-                            // Dicionário é avaliado ANTES do filtro de
-                            // extensão: todo o conteúdo de sdf/<país>/ do
-                            // pacote acumulado é dicionário — nada dessa
-                            // pasta pode cair em files/paths como
-                            // patch/fonte por extensão colateral.
-                            if (isDictionaryFileName(entry.entryName)) {
-                                // Dicionário preserva a subpasta
-                                // (bra/sxsbra.txt, sdf/bra/sdfbra.txt):
-                                // maintainEntryPath=true para não achatar
-                                // e não colidir entre países.
-                                const dictTarget = join(file.destination, '_dicionario');
-                                const extractPath = join(dictTarget, entry.entryName);
-                                zip.extractEntryTo(entry.entryName, dictTarget, true, true);
-                                const size = entry.header.size;
-                                const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
-                                dictFiles.push({
-                                    entryName: entry.entryName,
-                                    size: size,
-                                    type: type,
-                                    zipName: file.originalname,
-                                    fromZip: true,
-                                    path: extractPath,
-                                    country: dictionaryCountryGroup(entry.entryName),
-                                });
-                                dictExtracted++;
-                            } else {
-                                const ext = entry.entryName.toLowerCase();
-                                if (ext.endsWith('.ptm') || ext.endsWith('.upd') || ext.endsWith('.pak') || ext.endsWith('.prw')) {
-                                    // Extract entry to temporary location
-                                    const extractPath = join(file.destination, entry.entryName);
-                                    zip.extractEntryTo(entry.entryName, file.destination, false, true);
-
-                                    // Get entry size (uncompressed)
-                                    const size = entry.header.size;
-                                    // Get file extension (including dot)
-                                    const type = entry.entryName.substring(entry.entryName.lastIndexOf('.'));
-
-                                    result.push({
-                                        entryName: entry.entryName,
-                                        size: size,
-                                        type: type,
-                                        zipName: file.originalname,
-                                        fromZip: true,
-                                        path: extractPath,
-                                    });
-                                    paths.push(extractPath);
-                                    extracted++;
-                                }
-                            }
-                        }
-                        if (extracted === 0 && dictExtracted === 0) {
-                            throw new BadRequestException(
-                                'ZIP não contém arquivos de patch/fonte (.ptm, .upd, .pak, .prw) nem de dicionário (sx*.txt, *.unq).',
-                            );
-                        }
-                    } catch (e) {
-                        if (e instanceof BadRequestException) throw e;
-                        throw new BadRequestException('Falha ao descompactar ZIP: ' + (e.message || e));
-                    }
-                } else {
-                    // For non-ZIP files, the file is already saved by multer
-                    if (typeof file.originalname !== 'string' || !file.originalname) {
-                        throw new BadRequestException('Nome de arquivo inválido.');
-                    }
-                    if (typeof file.destination !== 'string' || !file.destination) {
-                        throw new BadRequestException('Destino de arquivo inválido.');
-                    }
-                    const type = file.originalname.substring(file.originalname.lastIndexOf('.'));
-                    const destPath = join(file.destination, file.originalname);
-                    
-                    if (isDictionaryFileName(file.originalname)) {
-                        // Arquivo solto de dicionário: vira dicionário no
-                        // checklist, nunca patch/fonte.
-                        dictFiles.push({
-                            entryName: file.originalname,
-                            size: file.size,
-                            type: type,
-                            fromZip: false,
-                            path: destPath,
-                            country: dictionaryCountryGroup(file.originalname),
-                        });
-                        continue;
-                    }
-                    result.push({
-                        entryName: file.originalname,
-                        size: file.size,
-                        type: type,
-                        fromZip: false,
-                        path: destPath,
-                    });
-                    paths.push(destPath);
-                }
-            }
-            
-            return {
-                ok: true,
-                files: result,
-                paths: paths,
-                dictFiles: dictFiles,
-            };
-        } catch (e) {
-            if (e instanceof BadRequestException) throw e;
-            // Log para debug (aparece no console do serviço)
-            this.logger.error('Erro inesperado no upload: ' + (e?.message || e));
-            throw new BadRequestException('Falha no upload: ' + (e?.message || e));
+    try {
+      let uploadedFiles: MulterFile[] = [];
+      if (files && files.files) {
+        if (Array.isArray(files.files)) {
+          uploadedFiles = files.files;
+        } else {
+          throw new BadRequestException('Formato de arquivo inválido.');
         }
+      }
+      if (uploadedFiles.length === 0) {
+        throw new BadRequestException('Nenhum arquivo enviado.');
+      }
+      const result: {
+        entryName: string;
+        size: number;
+        type: string;
+        zipName?: string;
+        fromZip: boolean;
+        path?: string;
+      }[] = [];
+      const paths: string[] = [];
+      // Dicionário de dados (sx*.txt/*.unq) do pacote acumulado: NÃO é
+      // patch nem fonte — vai para o grupo próprio do checklist e é
+      // copiado para o systemload do principal durante o deploy.
+      const dictFiles: Array<{
+        entryName: string;
+        size: number;
+        type: string;
+        zipName?: string;
+        fromZip: boolean;
+        path?: string;
+        country: string;
+      }> = [];
+
+      for (const file of uploadedFiles) {
+        const lower = file.originalname.toLowerCase();
+        if (lower.endsWith('.zip')) {
+          try {
+            const zip = new AdmZip(readFileSync(file.path));
+            const entries = zip.getEntries();
+            let extracted = 0;
+            let dictExtracted = 0;
+            for (const entry of entries) {
+              // Dicionário é avaliado ANTES do filtro de
+              // extensão: todo o conteúdo de sdf/<país>/ do
+              // pacote acumulado é dicionário — nada dessa
+              // pasta pode cair em files/paths como
+              // patch/fonte por extensão colateral.
+              if (isDictionaryFileName(entry.entryName)) {
+                // Dicionário preserva a subpasta
+                // (bra/sxsbra.txt, sdf/bra/sdfbra.txt):
+                // maintainEntryPath=true para não achatar
+                // e não colidir entre países.
+                const dictTarget = join(file.destination, '_dicionario');
+                const extractPath = join(dictTarget, entry.entryName);
+                zip.extractEntryTo(entry.entryName, dictTarget, true, true);
+                const size = entry.header.size;
+                const type = entry.entryName.substring(
+                  entry.entryName.lastIndexOf('.'),
+                );
+                dictFiles.push({
+                  entryName: entry.entryName,
+                  size: size,
+                  type: type,
+                  zipName: file.originalname,
+                  fromZip: true,
+                  path: extractPath,
+                  country: dictionaryCountryGroup(entry.entryName),
+                });
+                dictExtracted++;
+              } else {
+                const ext = entry.entryName.toLowerCase();
+                if (
+                  ext.endsWith('.ptm') ||
+                  ext.endsWith('.upd') ||
+                  ext.endsWith('.pak') ||
+                  ext.endsWith('.prw')
+                ) {
+                  // Extract entry to temporary location
+                  const extractPath = join(file.destination, entry.entryName);
+                  zip.extractEntryTo(
+                    entry.entryName,
+                    file.destination,
+                    false,
+                    true,
+                  );
+
+                  // Get entry size (uncompressed)
+                  const size = entry.header.size;
+                  // Get file extension (including dot)
+                  const type = entry.entryName.substring(
+                    entry.entryName.lastIndexOf('.'),
+                  );
+
+                  result.push({
+                    entryName: entry.entryName,
+                    size: size,
+                    type: type,
+                    zipName: file.originalname,
+                    fromZip: true,
+                    path: extractPath,
+                  });
+                  paths.push(extractPath);
+                  extracted++;
+                }
+              }
+            }
+            if (extracted === 0 && dictExtracted === 0) {
+              throw new BadRequestException(
+                'ZIP não contém arquivos de patch/fonte (.ptm, .upd, .pak, .prw) nem de dicionário (sx*.txt, *.unq).',
+              );
+            }
+          } catch (e) {
+            if (e instanceof BadRequestException) throw e;
+            throw new BadRequestException(
+              'Falha ao descompactar ZIP: ' + (e.message || e),
+            );
+          }
+        } else {
+          // For non-ZIP files, the file is already saved by multer
+          if (typeof file.originalname !== 'string' || !file.originalname) {
+            throw new BadRequestException('Nome de arquivo inválido.');
+          }
+          if (typeof file.destination !== 'string' || !file.destination) {
+            throw new BadRequestException('Destino de arquivo inválido.');
+          }
+          const type = file.originalname.substring(
+            file.originalname.lastIndexOf('.'),
+          );
+          const destPath = join(file.destination, file.originalname);
+
+          if (isDictionaryFileName(file.originalname)) {
+            // Arquivo solto de dicionário: vira dicionário no
+            // checklist, nunca patch/fonte.
+            dictFiles.push({
+              entryName: file.originalname,
+              size: file.size,
+              type: type,
+              fromZip: false,
+              path: destPath,
+              country: dictionaryCountryGroup(file.originalname),
+            });
+            continue;
+          }
+          result.push({
+            entryName: file.originalname,
+            size: file.size,
+            type: type,
+            fromZip: false,
+            path: destPath,
+          });
+          paths.push(destPath);
+        }
+      }
+
+      return {
+        ok: true,
+        files: result,
+        paths: paths,
+        dictFiles: dictFiles,
+      };
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      // Log para debug (aparece no console do serviço)
+      this.logger.error('Erro inesperado no upload: ' + (e?.message || e));
+      throw new BadRequestException('Falha no upload: ' + (e?.message || e));
+    }
   }
 
   @Post('dry-run')
