@@ -7073,8 +7073,8 @@
         showResumeProgress(kind, 'Deploy em andamento (' + done + '/9 etapas)...', Math.round((done / 9) * 100));
       }
       /* % do rollback a partir do log real (mesmo espírito do deploy):
-         1 reapontado (→), 2 compila, 3 restarts (com contador, sem total
-         no log), 4 linha de conclusão. Restart fica em 75% com N subindo. */
+         1 reapontado (→), 2 compila, 3 restarts, 4 linha de conclusão.
+         Rótulo sempre estático; só a barra cresce. */
       function resumeRollbackProgress(kind, lines) {
         const text = String(lines || '');
         if (!text.trim()) { showResumeProgress(kind, 'Rollback de RPO em andamento...'); return; }
@@ -7086,9 +7086,7 @@
         ];
         let done = 0;
         for (const re of checks) if (re.test(text)) done++;
-        const restarted = (text.match(/Reiniciado: /g) || []).length;
-        const extra = restarted > 0 ? ' — ' + restarted + ' serviço(s) reiniciado(s)' : '';
-        showResumeProgress(kind, 'Rollback de RPO em andamento (' + done + '/4 etapas)' + extra + '...', Math.round((done / 4) * 100));
+        showResumeProgress(kind, 'Rollback de RPO em andamento...', Math.round((done / 4) * 100));
       }
       async function resumeDeployWatch() {
         // Já acompanhando? Não duplica (o intervalo global também marca o
@@ -8645,11 +8643,11 @@
           if (pct > 99 && !/Rollback .*concluído/i.test(text)) pct = 99;
           if (pct < 0) pct = 0;
           if (pct > 100) pct = 100;
-          const label = pct >= 100 ? 'Rollback de RPO concluído' : (pct > 0 ? 'Rollback de RPO em andamento — ' + pct + '%' : 'Rollback de RPO em andamento...');
+          const label = pct >= 100 ? 'Rollback de RPO concluído' : 'Rollback de RPO em andamento...';
           if (!text || done === 0) showProgress('Rollback de RPO em andamento...', null);
           else showProgress(label, pct);
         }
-        if (rbProgressTotal) showProgress('Rollback de RPO em andamento — 0%', 0);
+        if (rbProgressTotal) showProgress('Rollback de RPO em andamento...', 0);
         else showProgress('Rollback de RPO em andamento...', null);
         // avanço fake enquanto aguarda resposta (mesmo componente, fallback indeterminado se não calculou)
         let rbFakeDone = 0;
@@ -8659,7 +8657,7 @@
             rbFakeDone++;
             let pct = Math.round((rbFakeDone / rbProgressTotal) * 100);
             if (pct > 90) pct = 90;
-            showProgress('Rollback de RPO em andamento — ' + pct + '%', pct);
+            showProgress('Rollback de RPO em andamento...', pct);
           }
         }, 800);
         try {
