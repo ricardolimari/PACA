@@ -6754,9 +6754,7 @@
       // o mesmo texto de pré-condição/bloqueio aparecia 3x. Regra: o operador
       // lê o essencial 1 vez em destaque (Resultado, com pill FALHA) e acha o
       // detalhe técnico em 1 lugar (Saída do deploy, com timestamp). O banner
-      // vira só um ponteiro curto quando repete o que o Resultado já mostra.
-      const DEPLOY_SHORT_BANNER = 'Deploy falhou — veja o Resultado abaixo.';
-      const DEPLOY_SHORT_BANNER_CANCELLED = 'Deploy cancelado — veja o Resultado abaixo.';
+      // só aparece quando o Resultado NÃO mostra o erro; se repete, esconde.
       // Toast curto: o box Resultado já é o feedback visível (regra de toast do
       // AGENTS.md), então o erro de deploy nunca gera toast com texto integral.
       const DEPLOY_SHORT_TOAST = 'Deploy falhou — veja o Resultado.';
@@ -6866,17 +6864,20 @@
           return;
         }
         // Dedup por comparação: se o Resultado já mostra o mesmo erro, o banner
-        // encurta para um ponteiro (texto completo guardado em title/data-full-error).
-        // Exceção (pedido explícito): pré-condição/bloqueio com opts.full mostra
-        // o ERRO COMPLETO no banner (texto integral, como antes do dedup).
+        // se esconde (era um ponteiro curto redundante). Exceção (pedido
+        // explícito): pré-condição/bloqueio com opts.full mostra o ERRO
+        // COMPLETO no banner (texto integral).
         const resEl = $('rpo-check-result');
         const resText = resEl && resEl.dataset ? (resEl.dataset.fullError || '') : '';
         const forceShort = !!(opts && opts.short);
         const forceFull = !!(opts && opts.full);
         if (!forceFull && (forceShort || (resText && deploySameText(resText, msg)))) {
-          el.textContent = /^deploy cancelado/i.test(String(msg)) ? DEPLOY_SHORT_BANNER_CANCELLED : DEPLOY_SHORT_BANNER;
-          el.dataset.fullError = String(msg);
-          el.title = String(msg);
+          el.textContent = '';
+          el.classList.add('hidden');
+          el.style.display = 'none';
+          el.removeAttribute('data-full-error');
+          el.removeAttribute('title');
+          return;
         } else {
           el.textContent = msg;
           el.removeAttribute('data-full-error');
