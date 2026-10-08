@@ -2461,6 +2461,8 @@
         if (page === 'rpo') {
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
           void loadRpoHistory();
+          // Botão reflete o busy de imediato (sem esperar o tick de 3s pós-F5)
+          try { void updateDeployButtonState(); } catch {}
           if (envCache.length && rpoEnv) void loadRpoConfig(rpoEnv, { silent: true });
           else if (!rpoEnv) {
             fetch('/api/settings').then(r=>r.json()).then(s=>{
@@ -6726,11 +6728,11 @@
           }
         } catch {}
       }
-      // Poll periódico do estado do botão (trava concorrente visível) — inclui quando aba Patchs / Fontes está aberta
+      // Poll periódico do estado do botão (trava concorrente visível).
+      // Incondicional: o #patch-apply de outras páginas apodrecia do mesmo
+      // jeito (1 fetch em memória a cada 3s, custo irrelevante).
       setInterval(() => {
-        const rpoPage = document.getElementById('rpo');
-        if (rpoPage && !rpoPage.classList.contains('hidden')) updateDeployButtonState();
-        else if (!rpoEnv) updateDeployButtonState();
+        try { void updateDeployButtonState(); } catch {}
       }, 3000);
       // Retomada global de deploy (todas as páginas): cobre deploy agendado
       // que começa com você parado em outra tela. Barato (status em memória);
@@ -8531,6 +8533,8 @@
           await rpoRestartCore(...args);
         } finally {
           opUnmark();
+          const b = $('rpo-deploy');
+          if (b) { b.disabled = false; b.textContent = 'Aplicar Agora'; }
         }
       }
       async function rpoRestartCore(stamp) {
@@ -8544,6 +8548,8 @@
           setStatus('Reinício não executado (nenhuma alteração).');
           return;
         }
+        // Trava o Aplicar na largada (ver comentário no rollback).
+        { const bd = $('rpo-deploy'); if (bd) { bd.disabled = true; } }
         try {
           opMark('restart', opRpoEnv());
           const res = await fetch('/api/rpo/restart', {
@@ -8570,6 +8576,8 @@
           await rpoRollbackCore(...args);
         } finally {
           opUnmark();
+          const b = $('rpo-deploy');
+          if (b) { b.disabled = false; b.textContent = 'Aplicar Agora'; }
         }
       }
       async function rpoRollbackCore(stamp) {
@@ -8597,6 +8605,9 @@
           }
         }
         // Reaproveita exatamente o mesmo componente showProgress() já usado no deploy
+        // Trava o Aplicar na largada (o intervalo levaria até 3s; o backend
+        // barraria o clique na janela, mas com mensagem feia).
+        { const bd = $('rpo-deploy'); if (bd) { bd.disabled = true; } }
         let rbProgressTotal = null;
         let rbSecondaryCount = 0;
         try {
