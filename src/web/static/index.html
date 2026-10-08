@@ -6701,8 +6701,24 @@
         const patchBtn = $('patch-apply');
         try {
           const busy = await isDeployBusy();
+          // Kind da operação: rollback/restart mantêm o nome do botão
+          // (só apagadinho) — "Aplicando..." mentiria. Lock global: 1 op.
+          let kind = 'deploy';
+          try {
+            const st = await fetch('/api/rpo/deploy/status').then(r=>r.json()).catch(()=>null);
+            const envs = (st && st.busyEnvironments) || [];
+            if (st && st.busyKinds && envs.length) kind = st.busyKinds[envs[0]] || 'deploy';
+          } catch {}
           if (busy) {
-            if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; btn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+            if (btn) {
+              btn.disabled = true;
+              if (kind === 'rollback' || kind === 'restart') {
+                btn.title = (kind === 'rollback' ? 'Rollback de RPO' : 'Reinício') + ' em andamento — aguarde concluir.';
+              } else {
+                btn.textContent = 'Aplicando...';
+                btn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.';
+              }
+            }
             if (patchBtn) { patchBtn.disabled = true; patchBtn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
           } else {
             if (btn) { btn.disabled = false; btn.textContent = 'Aplicar Agora'; btn.title = ''; }
@@ -6961,7 +6977,7 @@
                 setStatus((last.result && last.result.error) || 'Deploy falhou — ver saída.', 'error');
               }
             } else {
-              const opLabel = kind === 'rollback' ? 'Rollback' : 'Reinício';
+              const opLabel = kind === 'rollback' ? 'Rollback de RPO' : 'Reinício';
               const rok = !!last.result.ok;
               const doneMsg = opLabel + (rok ? ' concluído.' : ' falhou — ver saída.');
               renderResult((last.result && (last.result.log || last.result.error)) || doneMsg);
@@ -7054,6 +7070,24 @@
         for (const re of checks) if (re.test(text)) done++;
         showResumeProgress(kind, 'Deploy em andamento (' + done + '/9 etapas)...', Math.round((done / 9) * 100));
       }
+      /* % do rollback a partir do log real (mesmo espírito do deploy):
+         1 reapontado (→), 2 compila, 3 restarts (com contador, sem total
+         no log), 4 linha de conclusão. Restart fica em 75% com N subindo. */
+      function resumeRollbackProgress(kind, lines) {
+        const text = String(lines || '');
+        if (!text.trim()) { showResumeProgress(kind, 'Rollback de RPO em andamento...'); return; }
+        const checks = [
+          /→/,
+          /compila realinhado|realinhamento pulado|já compartilha a pasta/i,
+          /Reiniciado: /,
+          /Rollback (para|\(físico\) para).*concluído/i,
+        ];
+        let done = 0;
+        for (const re of checks) if (re.test(text)) done++;
+        const restarted = (text.match(/Reiniciado: /g) || []).length;
+        const extra = restarted > 0 ? ' — ' + restarted + ' serviço(s) reiniciado(s)' : '';
+        showResumeProgress(kind, 'Rollback de RPO em andamento (' + done + '/4 etapas)' + extra + '...', Math.round((done / 4) * 100));
+      }
       async function resumeDeployWatch() {
         // Já acompanhando? Não duplica (o intervalo global também marca o
         // botão como "Aplicando..." — estado do botão NÃO serve de guarda).
@@ -7079,7 +7113,7 @@
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
           const opKind = (busyData.busyKinds && busyData.busyKinds[env]) || 'deploy';
-          const opLabel = opKind === 'rollback' ? 'Rollback' : opKind === 'restart' ? 'Reinício' : 'Deploy';
+          const opLabel = opKind === 'rollback' ? 'Rollback de RPO' : opKind === 'restart' ? 'Reinício' : 'Deploy';
           const lastResultUrl = opKind === 'rollback' ? '/api/rpo/rollback/last-result'
             : opKind === 'restart' ? '/api/rpo/restart/last-result' : '/api/rpo/deploy/last-result';
           const btn = $('rpo-deploy');
@@ -7095,6 +7129,7 @@
                 logEl.textContent = log.lines;
                 logEl.scrollTop = logEl.scrollHeight;
                 if (opKind === 'deploy') resumeDeployProgress(opKind, log.lines);
+                else if (opKind === 'rollback') resumeRollbackProgress(opKind, log.lines);
               }
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (!busy) {
@@ -8578,7 +8613,7 @@
         } catch { rbProgressTotal = null; }
         function updateRollbackProgress(logText) {
           const text = logText != null ? logText : '';
-          if (!rbProgressTotal || rbProgressTotal <= 0) { showProgress('Rollback em andamento...'); return; }
+          if (!rbProgressTotal || rbProgressTotal <= 0) { showProgress('Rollback de RPO em andamento...'); return; }
           const checks = [
             /→/,
             /Rollback .*concluído/i,
@@ -8599,12 +8634,12 @@
           if (pct > 99 && !/Rollback .*concluído/i.test(text)) pct = 99;
           if (pct < 0) pct = 0;
           if (pct > 100) pct = 100;
-          const label = pct >= 100 ? 'Rollback concluído' : (pct > 0 ? 'Rollback em andamento — ' + pct + '%' : 'Rollback em andamento...');
-          if (!text || done === 0) showProgress('Rollback em andamento...', null);
+          const label = pct >= 100 ? 'Rollback de RPO concluído' : (pct > 0 ? 'Rollback de RPO em andamento — ' + pct + '%' : 'Rollback de RPO em andamento...');
+          if (!text || done === 0) showProgress('Rollback de RPO em andamento...', null);
           else showProgress(label, pct);
         }
-        if (rbProgressTotal) showProgress('Rollback em andamento — 0%', 0);
-        else showProgress('Rollback em andamento...', null);
+        if (rbProgressTotal) showProgress('Rollback de RPO em andamento — 0%', 0);
+        else showProgress('Rollback de RPO em andamento...', null);
         // avanço fake enquanto aguarda resposta (mesmo componente, fallback indeterminado se não calculou)
         let rbFakeDone = 0;
         const rbFakeTimer = setInterval(function() {
@@ -8613,7 +8648,7 @@
             rbFakeDone++;
             let pct = Math.round((rbFakeDone / rbProgressTotal) * 100);
             if (pct > 90) pct = 90;
-            showProgress('Rollback em andamento — ' + pct + '%', pct);
+            showProgress('Rollback de RPO em andamento — ' + pct + '%', pct);
           }
         }, 800);
         try {
@@ -8628,10 +8663,10 @@
           const logText = (data.log || '') + ' ' + (data.error || '');
           // atualiza com log real (avança conforme etapa aparece no log)
           if (rbProgressTotal) {
-            updateRollbackProgress(logText + ' ' + (data.ok ? 'Rollback concluído' : ''));
-            if (data.ok) showProgress('Rollback concluído — 100%', 100);
+            updateRollbackProgress(logText + ' ' + (data.ok ? 'Rollback de RPO concluído' : ''));
+            if (data.ok) showProgress('Rollback de RPO concluído — 100%', 100);
           } else {
-            showProgress(data.ok ? 'Rollback concluído' : 'Rollback falhou', data.ok ? 100 : null);
+            showProgress(data.ok ? 'Rollback de RPO concluído' : 'Rollback falhou', data.ok ? 100 : null);
           }
           if (!data.ok) {
             setStatus('Rollback falhou: ' + (data.error || 'falha'), 'error');
@@ -8640,7 +8675,7 @@
             return;
           }
           setStatus('Rollback para ' + stamp + ' concluído.', 'ok');
-          renderResult(data.log || 'Rollback concluído.');
+          renderResult(data.log || 'Rollback de RPO concluído.');
           await loadRpoHistory();
           setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
         } catch (e) {
