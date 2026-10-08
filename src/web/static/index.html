@@ -3665,6 +3665,11 @@
         }
       }
       function hideProgress() {
+        // Dono da barra: com retomada ativa (qualquer timer), hide comum é
+        // ignorado — sem isso, um hide tardio de outro fluxo apaga a barra
+        // da operação em curso. Os dones limpam o próprio timer antes de
+        // esconder, então passam normalmente.
+        if (resumeDeployTimer || resumeCloneTimer || resumePatchTimer || resumeBulkTimer || resumeUtilsTimer) return;
         progressFloorPct = 0;
         const wrap = $('action-progress');
         if (!wrap) return;
@@ -4172,10 +4177,23 @@
           document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
           setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress(label + ' em andamento...', null);
+          let fails = 0;
           const tick = async () => {
             try {
               const s2 = await fetch('/api/services/bulk/status').then(r=>r.json()).catch(()=>null);
-              if (s2 && s2.busy) {
+              if (!s2) {
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumeBulkTimer); resumeBulkTimer = null;
+                  opUnmark();
+                  document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (s2.busy) {
                 const done = Number(s2.done) || 0;
                 const total = Number(s2.total) || 0;
                 showProgress(total ? `${label} em andamento — ${done}/${total} serviço(s)...` : `${label} em andamento...`, total ? Math.round((done / total) * 100) : null);
@@ -7030,6 +7048,15 @@
               env = (s && s.lastRpoEnv) || '';
             } catch {}
           }
+          if (!env) {
+            // Sem env resolvido mas com operação global em curso: usa o
+            // ambiente ocupado (o lock é global, só há um). Fecha o buraco
+            // em que o botão acende (global) mas a barra nunca engata.
+            try {
+              const g = await fetch('/api/rpo/deploy/status').then(r=>r.json()).catch(()=>null);
+              if (g && g.busyEnvironments && g.busyEnvironments.length) env = g.busyEnvironments[0];
+            } catch {}
+          }
           if (!env) return;
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
@@ -7042,6 +7069,7 @@
           if (btn && opKind === 'deploy') { btn.disabled = true; btn.textContent = 'Aplicando...'; }
           setStatus(opLabel + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress(opLabel + ' em andamento...', null);
+          let fails = 0;
           const tick = async () => {
             try {
               const log = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
@@ -7051,7 +7079,22 @@
                 if (opKind === 'deploy') resumeDeployProgress(log.lines);
               }
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-              if (busy && !busy.busy && !busy.anyBusy) {
+              if (!busy) {
+                // Sem resposta (sessão caída/rede): após ~10s desiste para
+                // não prender a barra para sempre.
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumeDeployTimer); resumeDeployTimer = null;
+                  opUnmark();
+                  const b2 = $('rpo-deploy');
+                  if (b2) { b2.disabled = false; b2.textContent = 'Aplicar Agora'; }
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (!busy.busy && !busy.anyBusy) {
                 clearInterval(resumeDeployTimer); resumeDeployTimer = null;
                 opUnmark();
                 try {
@@ -7128,6 +7171,7 @@
           setStatus('Clone em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress('Iniciando clone…', null);
           let seenLen = 0;
+          let fails = 0;
           const tick = async () => {
             try {
               const data = await fetch(base + '/log?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
@@ -7143,7 +7187,20 @@
                 if (p) showProgress(p.label, p.pct);
               }
               const busy = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
-              if (busy && !busy.busy && !busy.anyBusy) {
+              if (!busy) {
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumeCloneTimer); resumeCloneTimer = null;
+                  opUnmark();
+                  const b2 = $('dbclone-run');
+                  if (b2) { b2.disabled = false; b2.textContent = 'Clonar'; }
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (!busy.busy && !busy.anyBusy) {
                 clearInterval(resumeCloneTimer); resumeCloneTimer = null;
                 opUnmark();
                 try {
@@ -7260,6 +7317,7 @@
           resumePatchLockButtons(kind, true);
           setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress(label + ' em andamento...', null);
+          let fails = 0;
           const tick = async () => {
             try {
               const lg = await fetch('/api/patch/log').then(r=>r.json()).catch(()=>null);
@@ -7268,7 +7326,19 @@
                 showProgress(label + ' em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
               }
               const s2 = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
-              if (s2 && !s2.busy) {
+              if (!s2) {
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumePatchTimer); resumePatchTimer = null;
+                  opUnmark();
+                  resumePatchLockButtons(kind, false);
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (!s2.busy) {
                 clearInterval(resumePatchTimer); resumePatchTimer = null;
                 opUnmark();
                 try {
@@ -11437,10 +11507,22 @@
           if (!st || !st.busy) return;
           setStatus('Limpeza em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showProgress('Limpeza em andamento...', null);
+          let fails = 0;
           const tick = async () => {
             try {
               const s2 = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
-              if (s2 && !s2.busy) {
+              if (!s2) {
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
+                  opUnmark();
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (!s2.busy) {
                 clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
                 opUnmark();
                 try {
