@@ -2519,6 +2519,7 @@
         try { void resumePatchWatch(); } catch {}
         try { void resumeBulkWatch(); } catch {}
         try { void resumeUtilsWatch(); } catch {}
+        try { void opResumeIdle(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
          "Init navegação" após todos os bindings), pois os ramos do goTo leem
@@ -4182,6 +4183,7 @@
               }
               if (s2 && !s2.busy) {
                 clearInterval(resumeBulkTimer); resumeBulkTimer = null;
+                opUnmark();
                 try {
                   const lr = await fetch('/api/services/bulk/last-result').then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
@@ -4202,7 +4204,14 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
-      async function bulkAction(action) {
+      async function bulkAction(...args) {
+        try {
+          await bulkActionCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function bulkActionCore(action) {
         const label = ACTION_LABEL[action] || action;
         const list = mergedEnvironments().filter((e) => e.serviceFound);
         if (!list.length) {
@@ -4231,6 +4240,7 @@
         // registro de auditoria (em vez de um por serviço). O resumo final
         // vai em estado de ERRO (toast de erro, ação explícita do usuário).
         try {
+          opMark('bulk', null);
           const res = await fetch('/api/services/bulk', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4754,7 +4764,14 @@
         }
       }
 
-      async function applyPatch() {
+      async function applyPatch(...args) {
+        try {
+          await applyPatchCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function applyPatchCore() {
         const patchPath = $('patch-path').value.trim();
         const targetPath = $('patch-env').value;
         const resultEl = $('patch-result');
@@ -4788,6 +4805,7 @@
         resultEl.className = 'empty';
         resultEl.textContent = 'Aplicando…';
         try {
+          opMark('patch', (($('patch-env') && $('patch-env').value) || '').trim());
           const res = await fetch('/api/patch/apply', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4990,7 +5008,14 @@
           }
         }
       }
-      async function binupdApply(idx) {
+      async function binupdApply(...args) {
+        try {
+          await binupdApplyCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function binupdApplyCore(idx) {
         const t = binupdTargets[Number(idx)];
         if (!t || !t.referencePath || !t.binDir) return;
         const resultEl = $('binupd-result');
@@ -5021,6 +5046,7 @@
         }
         try {
           const patchDir = t.referencePath;
+          opMark('patch', t.binDir);
           const res = await fetch('/api/patch/apply-role', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5051,7 +5077,14 @@
           setStatus('Erro ao aplicar atualização.', 'error');
         }
       }
-      async function restoreBackup() {
+      async function restoreBackup(...args) {
+        try {
+          await restoreBackupCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function restoreBackupCore() {
         const backupPath = $('patch-backup').value;
         if (!backupPath) return;
         const ok = await confirmAction({
@@ -5068,12 +5101,14 @@
         resultEl.className = 'empty';
         resultEl.textContent = 'Restaurando…';
         try {
+          opMark('patch', backupPath);
           const res = await fetch('/api/patch/restore', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ backupPath }),
           });
           const data = await res.json();
+          if (data && data.targetPath) opMark('patch', data.targetPath);
           if (!data.ok) {
             const fails = (data.failed || [])
               .map((f) => `  - ${f.relative}: ${f.reason}`)
@@ -6656,6 +6691,7 @@
             void resumePatchWatch();
             void resumeBulkWatch();
             void resumeUtilsWatch();
+            void opResumeIdle();
           }
         } catch {}
       }, 5000);
@@ -6802,6 +6838,163 @@
       }
       function clearDeployErrorBanner() { showDeployErrorBanner(''); }
 
+      /* Marcador de operação pendente (localStorage): gravado ao iniciar cada
+         fluxo e consumido ao exibir o resultado. Sobrevive ao F5 e à reabertura
+         do navegador para que "concluído" apareça mesmo recarregando depois do
+         fim. O resultado só é exibido se last.at > startedAt (terminou depois
+         de começarmos a observar) — sem isso, resultado velho ressuscitaria
+         em toda visita. Multitarefa entre abas: último escritor vence. */
+      function opMark(kind, key) {
+        try {
+          localStorage.setItem('paca:op:pending', JSON.stringify({ kind: kind, key: key == null ? null : key, startedAt: new Date().toISOString() }));
+        } catch {}
+      }
+      function opPeek() {
+        try {
+          const raw = localStorage.getItem('paca:op:pending');
+          if (!raw) return null;
+          const o = JSON.parse(raw);
+          if (!o || typeof o.kind !== 'string') return null;
+          return o;
+        } catch { return null; }
+      }
+      function opUnmark() {
+        try { localStorage.removeItem('paca:op:pending'); } catch {}
+      }
+      function opConsume() {
+        const o = opPeek();
+        opUnmark();
+        return o;
+      }
+      async function opLastRpoEnv() {
+        try {
+          const s = await fetch('/api/settings').then(r=>r.json()).catch(()=>null);
+          return (s && s.lastRpoEnv) || '';
+        } catch { return ''; }
+      }
+      function opRpoEnv() {
+        return ((typeof rpoEnv !== 'undefined' && rpoEnv) ? rpoEnv : '');
+      }
+      async function opBusyKind(kind, key) {
+        try {
+          if (kind === 'deploy' || kind === 'rollback' || kind === 'restart') {
+            const env = key || opRpoEnv() || (await opLastRpoEnv());
+            if (!env) return false;
+            const s = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
+            return !!(s && (s.busy || s.anyBusy));
+          }
+          if (kind === 'clone') {
+            const t = await resolveCloneTarget();
+            if (!t) return false;
+            const s = await fetch(t.base + '/status?destDb=' + encodeURIComponent(t.destDb)).then(r=>r.json()).catch(()=>null);
+            return !!(s && (s.busy || s.anyBusy));
+          }
+          if (kind === 'patch') {
+            const s = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
+            return !!(s && s.busy);
+          }
+          if (kind === 'bulk') {
+            const s = await fetch('/api/services/bulk/status').then(r=>r.json()).catch(()=>null);
+            return !!(s && s.busy);
+          }
+          if (kind === 'utils') {
+            const s = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+            return !!(s && s.busy);
+          }
+        } catch {}
+        return false;
+      }
+      function opFresh(last, startedAt) {
+        return !!(last && last.result && last.at && last.at > (startedAt || ''));
+      }
+      async function opRenderLast(kind, key, startedAt) {
+        try {
+          if (kind === 'deploy' || kind === 'rollback' || kind === 'restart') {
+            const env = key || opRpoEnv() || (await opLastRpoEnv());
+            if (!env) return false;
+            const url = kind === 'rollback' ? '/api/rpo/rollback/last-result' : kind === 'restart' ? '/api/rpo/restart/last-result' : '/api/rpo/deploy/last-result';
+            const lr = await fetch(url + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
+            const last = lr && lr.last ? lr.last : null;
+            if (!opFresh(last, startedAt)) return false;
+            if (kind === 'deploy') {
+              if (last.result.ok) {
+                renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído.', note: 'Verifique o histórico abaixo.' });
+                setStatus('Deploy concluído.', 'ok');
+              } else {
+                renderResultSummary({ ok: false, error: (last.result && last.result.error) || 'Deploy falhou — ver saída.' });
+                setStatus((last.result && last.result.error) || 'Deploy falhou — ver saída.', 'error');
+              }
+            } else {
+              const opLabel = kind === 'rollback' ? 'Rollback' : 'Reinício';
+              const rok = !!last.result.ok;
+              const doneMsg = opLabel + (rok ? ' concluído.' : ' falhou — ver saída.');
+              renderResult((last.result && (last.result.log || last.result.error)) || doneMsg);
+              setStatus(rok ? doneMsg : ((last.result && last.result.error) || doneMsg), rok ? 'ok' : 'error');
+            }
+            try { await loadRpoHistory(); } catch {}
+            if (kind === 'deploy') { const b2 = $('rpo-deploy'); if (b2) { b2.disabled = false; b2.textContent = 'Aplicar Agora'; } }
+            return true;
+          }
+          if (kind === 'clone') {
+            const t = await resolveCloneTarget();
+            if (!t) return false;
+            const lr = await fetch(t.base + '/last-result?destDb=' + encodeURIComponent(t.destDb)).then(r=>r.json()).catch(()=>null);
+            const last = lr && lr.last ? lr.last : null;
+            if (!opFresh(last, startedAt)) return false;
+            if (last.result.ok) {
+              dbCloneRenderResult(last);
+              setStatus('Clone concluído.', 'ok');
+            } else {
+              const m = (last.result && last.result.error) || 'Falha no clone — ver log.';
+              dbCloneRenderResult(last);
+              dbCloneShowError(m);
+              setStatus(m, 'error');
+            }
+            const b2 = $('dbclone-run');
+            if (b2) { b2.disabled = false; b2.textContent = 'Clonar'; }
+            return true;
+          }
+          if (kind === 'patch') {
+            if (!key) return false;
+            const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(key)).then(r=>r.json()).catch(()=>null);
+            const last = lr && lr.last ? lr.last : null;
+            if (!opFresh(last, startedAt)) return false;
+            finishPatchResume(last.kind || 'apply', last.result);
+            resumePatchLockButtons(last.kind || 'apply', false);
+            return true;
+          }
+          if (kind === 'bulk') {
+            const lr = await fetch('/api/services/bulk/last-result').then(r=>r.json()).catch(()=>null);
+            const last = lr && lr.last ? lr.last : null;
+            if (!last || !last.results || !last.at || !(last.at > (startedAt || ''))) return false;
+            const list = mergedEnvironments().filter((e) => e.serviceFound);
+            renderBulkResults(last.action || 'restart', list, last.results);
+            try { await refreshStates(); } catch {}
+            document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
+            return true;
+          }
+          if (kind === 'utils') {
+            const st = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+            const last = st && st.last ? st.last : null;
+            if (!opFresh(last, startedAt)) return false;
+            renderCleanupResult(last.result);
+            return true;
+          }
+        } catch {}
+        return false;
+      }
+      /* Retomada ociosa: com marcador pendente e nada em curso, exibe o
+         último resultado (o F5 veio depois do fim). Se ainda está ocupado,
+         o watcher assume e o marcador fica. */
+      async function opResumeIdle() {
+        const pending = opPeek();
+        if (!pending) return;
+        try {
+          if (await opBusyKind(pending.kind, pending.key)) return;
+          opUnmark();
+          await opRenderLast(pending.kind, pending.key, pending.startedAt);
+        } catch {}
+      }
       /* Retomada de operação RPO após F5: se há deploy/rollback/restart em
          andamento no ambiente atual (manual ou agendado), reanexa log +
          progresso e conclui sozinho (histórico + botão). Sem operação,
@@ -6860,6 +7053,7 @@
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (busy && !busy.busy && !busy.anyBusy) {
                 clearInterval(resumeDeployTimer); resumeDeployTimer = null;
+                opUnmark();
                 try {
                   const lr = await fetch(lastResultUrl + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
@@ -6893,6 +7087,29 @@
       /* Retomada de clone após F5: espelho do deploy — se há clone em andamento
          (qualquer engine), reanexa log + progresso e conclui sozinho. Resolve
          engine/destino pelos salvos (funciona sem a página aberta). */
+      /* Resolve engine+destino do clone pelos salvos (funciona sem a página
+         aberta). Usado pelo watcher e pela retomada ociosa. */
+      async function resolveCloneTarget() {
+        let engKey = (typeof dbCloneEngine !== 'undefined' && dbCloneEngine) ? dbCloneEngine : '';
+        let destDb = '';
+        try {
+          const s = await fetch('/api/settings').then(r=>r.json());
+          if (s) {
+            const savedEng = String(s['dbclone.engine'] || '').trim();
+            if (savedEng && DBCLONE_ENGINES[savedEng]) engKey = savedEng;
+            const keys = (DBCLONE_ENGINES[engKey] || {}).settings || {};
+            if (keys.destDb && s[keys.destDb]) destDb = String(s[keys.destDb]);
+          }
+        } catch {}
+        if (!destDb) {
+          const sel = $('dbclone-dest');
+          if (sel && sel.value) destDb = sel.value;
+        }
+        if (!engKey || !destDb) return null;
+        const base = (DBCLONE_ENGINES[engKey] || {}).base;
+        if (!base) return null;
+        return { engKey: engKey, destDb: destDb, base: base };
+      }
       let resumeCloneTimer = null;
       async function resumeCloneWatch() {
         if (resumeCloneTimer) return;
@@ -6900,24 +7117,9 @@
         // (vale só pós-F5/navegação). Sem isso os dois disputam o texto.
         if (dbCloneFlowActive) return;
         try {
-          let engKey = (typeof dbCloneEngine !== 'undefined' && dbCloneEngine) ? dbCloneEngine : '';
-          let destDb = '';
-          try {
-            const s = await fetch('/api/settings').then(r=>r.json());
-            if (s) {
-              const savedEng = String(s['dbclone.engine'] || '').trim();
-              if (savedEng && DBCLONE_ENGINES[savedEng]) engKey = savedEng;
-              const keys = (DBCLONE_ENGINES[engKey] || {}).settings || {};
-              if (keys.destDb && s[keys.destDb]) destDb = String(s[keys.destDb]);
-            }
-          } catch {}
-          if (!destDb) {
-            const sel = $('dbclone-dest');
-            if (sel && sel.value) destDb = sel.value;
-          }
-          if (!engKey || !destDb) return;
-          const base = (DBCLONE_ENGINES[engKey] || {}).base;
-          if (!base) return;
+          const t = await resolveCloneTarget();
+          if (!t) return;
+          const engKey = t.engKey; const destDb = t.destDb; const base = t.base;
           const busyData = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
           const btn = $('dbclone-run');
@@ -6943,6 +7145,7 @@
               const busy = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
               if (busy && !busy.busy && !busy.anyBusy) {
                 clearInterval(resumeCloneTimer); resumeCloneTimer = null;
+                opUnmark();
                 try {
                   const lr = await fetch(base + '/last-result?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
@@ -7067,6 +7270,7 @@
               const s2 = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
               if (s2 && !s2.busy) {
                 clearInterval(resumePatchTimer); resumePatchTimer = null;
+                opUnmark();
                 try {
                   const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(target)).then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
@@ -7082,7 +7286,14 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
-      async function rpoDeploy() {
+      async function rpoDeploy(...args) {
+        try {
+          await rpoDeployCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function rpoDeployCore() {
         const deployBtn = $('rpo-deploy');
         if (deployBtn && deployBtn.disabled && deployBtn.textContent === 'Aplicando...') {
           const m = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.';
@@ -7416,7 +7627,8 @@
           for (let attempt = 0; attempt < 2; attempt++) {
             let res;
             try {
-              res = await fetch('/api/rpo/deploy', {
+              opMark('deploy', opRpoEnv());
+          res = await fetch('/api/rpo/deploy', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -8185,7 +8397,14 @@
         }
       }
 
-      async function rpoRestart(stamp) {
+      async function rpoRestart(...args) {
+        try {
+          await rpoRestartCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function rpoRestartCore(stamp) {
         const ok = await confirmAction({
           title: 'Reiniciar produção (' + stamp + ')',
           body: 'Isso reinicia os appservers de produção para que passem a rodar o novo RPO já aplicado (hot patch).',
@@ -8197,6 +8416,7 @@
           return;
         }
         try {
+          opMark('restart', opRpoEnv());
           const res = await fetch('/api/rpo/restart', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -8216,7 +8436,14 @@
         }
       }
 
-      async function rpoRollback(stamp) {
+      async function rpoRollback(...args) {
+        try {
+          await rpoRollbackCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function rpoRollbackCore(stamp) {
         const ok = await confirmAction({
           title: 'Reverter para a versão ' + stamp,
           body: 'Isso vai reapontar os appservers de produção para a pasta de RPO da versão escolhida e reiniciá-los.',
@@ -8296,6 +8523,7 @@
           }
         }, 800);
         try {
+          opMark('rollback', opRpoEnv());
           const res = await fetch('/api/rpo/rollback', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -10144,6 +10372,7 @@
         try {
           await dbCloneRunCore();
         } finally {
+          opUnmark();
           dbCloneFlowActive = false;
           const b = $('dbclone-run');
           if (b) { b.disabled = false; b.textContent = 'Clonar'; }
@@ -10269,7 +10498,8 @@
             const dpdir = ($('dbclone-dpdir') && $('dbclone-dpdir').value.trim()) || '';
             if (dpdir) payload.dpDirectory = dpdir;
           }
-          const res = await fetch(dbCloneEng().base + '/clone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          opMark('clone', null);
+        const res = await fetch(dbCloneEng().base + '/clone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           if (res.status === 401) return;
           const data = await res.json();
           if (data && data.ok === false && !data.log) {
@@ -11212,6 +11442,7 @@
               const s2 = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
               if (s2 && !s2.busy) {
                 clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
+                opUnmark();
                 try {
                   const last = s2.last;
                   if (last && last.result) renderCleanupResult(last.result);
@@ -11225,7 +11456,14 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
-      async function utilsRunCleanup() {
+      async function utilsRunCleanup(...args) {
+        try {
+          await utilsRunCleanupCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function utilsRunCleanupCore() {
         const p = utilsCleanupPreview;
         const resultEl = $('utils-cleanup-result');
         if (!p) return;
@@ -11243,6 +11481,7 @@
         if (!okToGo) return;
         if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Excluindo arquivos temporários…'; }
         try {
+          opMark('utils', null);
           const res = await fetch('/api/utils/system-cleanup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
