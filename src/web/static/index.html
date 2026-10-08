@@ -3647,11 +3647,15 @@
          apaga a % de uma operação longa em curso (ex.: "Listando bancos…"
          no meio do clone). hideProgress zera; 100% renderizado também. */
       let progressFloorPct = 0;
-      function showProgress(text, pct) {
+      /* Dono exclusivo da barra global: enquanto uma retomada acompanha uma
+         operação (timer ativo), só ela escreve — recarregadores rápidos
+         (scan/discover) e fluxos de página não roubam texto nem modo.
+         showProgress comum cede quando há dono; hideProgress também. */
+      let progressOwner = null;
+      function renderProgress(text, pct) {
         const wrap = $('action-progress');
         if (!wrap) return;
         if (typeof pct === 'number' && pct > progressFloorPct) progressFloorPct = pct;
-        if ((pct === null || pct === undefined) && progressFloorPct > 0 && progressFloorPct < 100) return;
         wrap.classList.remove('hidden');
         $('progress-text').textContent = text || '';
         const fill = $('progress-fill');
@@ -3664,12 +3668,24 @@
           if (pct >= 100) progressFloorPct = 0;
         }
       }
+      function showProgress(text, pct) {
+        if (progressOwner) return;
+        renderProgress(text, pct);
+      }
+      function showResumeProgress(key, text, pct) {
+        if (progressOwner !== key) progressFloorPct = 0;
+        progressOwner = key;
+        renderProgress(text, pct);
+      }
+      function releaseProgress(key) {
+        if (progressOwner === key) { progressOwner = null; progressFloorPct = 0; }
+      }
       function hideProgress() {
-        // Dono da barra: com retomada ativa (qualquer timer), hide comum é
+        // Dono da barra: com retomada ativa (timer ou dono), hide comum é
         // ignorado — sem isso, um hide tardio de outro fluxo apaga a barra
-        // da operação em curso. Os dones limpam o próprio timer antes de
-        // esconder, então passam normalmente.
-        if (resumeDeployTimer || resumeCloneTimer || resumePatchTimer || resumeBulkTimer || resumeUtilsTimer) return;
+        // da operação em curso. Os dones limpam o próprio timer/dono antes
+        // de esconder, então passam normalmente.
+        if (progressOwner || resumeDeployTimer || resumeCloneTimer || resumePatchTimer || resumeBulkTimer || resumeUtilsTimer) return;
         progressFloorPct = 0;
         const wrap = $('action-progress');
         if (!wrap) return;
@@ -4176,7 +4192,7 @@
           const label = ACTION_LABEL[action] || action;
           document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = true));
           setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress(label + ' em andamento...', null);
+          showResumeProgress('bulk', label + ' em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
@@ -4184,9 +4200,10 @@
               if (!s2) {
                 fails += 1;
                 if (fails >= 5) {
-                  clearInterval(resumeBulkTimer); resumeBulkTimer = null;
-                  opUnmark();
-                  document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
+                clearInterval(resumeBulkTimer); resumeBulkTimer = null;
+                releaseProgress('bulk');
+                opUnmark();
+                document.querySelectorAll('.bulk-svc').forEach((b) => (b.disabled = false));
                   hideProgress();
                   setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
                 }
@@ -4196,11 +4213,12 @@
               if (s2.busy) {
                 const done = Number(s2.done) || 0;
                 const total = Number(s2.total) || 0;
-                showProgress(total ? `${label} em andamento — ${done}/${total} serviço(s)...` : `${label} em andamento...`, total ? Math.round((done / total) * 100) : null);
+                showResumeProgress('bulk', total ? `${label} em andamento — ${done}/${total} serviço(s)...` : `${label} em andamento...`, total ? Math.round((done / total) * 100) : null);
                 return;
               }
               if (s2 && !s2.busy) {
                 clearInterval(resumeBulkTimer); resumeBulkTimer = null;
+                releaseProgress('bulk');
                 opUnmark();
                 try {
                   const lr = await fetch('/api/services/bulk/last-result').then(r=>r.json()).catch(()=>null);
@@ -7018,9 +7036,9 @@
          progresso e conclui sozinho (histórico + botão). Sem operação,
          não faz nada. O kind vem de busyKinds (deploy/status). */
       let resumeDeployTimer = null;
-      function resumeDeployProgress(lines) {
+      function resumeDeployProgress(kind, lines) {
         const text = String(lines || '');
-        if (!text.trim()) { showProgress('Deploy em andamento...'); return; }
+        if (!text.trim()) { showResumeProgress(kind, 'Deploy em andamento...'); return; }
         const checks = [
           /Autenticando no compila/,
           /(Clonando produção|Compila já sincronizado)/,
@@ -7034,7 +7052,7 @@
         ];
         let done = 0;
         for (const re of checks) if (re.test(text)) done++;
-        showProgress('Deploy em andamento (' + done + '/9 etapas)...', Math.round((done / 9) * 100));
+        showResumeProgress(kind, 'Deploy em andamento (' + done + '/9 etapas)...', Math.round((done / 9) * 100));
       }
       async function resumeDeployWatch() {
         // Já acompanhando? Não duplica (o intervalo global também marca o
@@ -7068,7 +7086,7 @@
           const logEl = $('rpo-deploy-log');
           if (btn && opKind === 'deploy') { btn.disabled = true; btn.textContent = 'Aplicando...'; }
           setStatus(opLabel + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress(opLabel + ' em andamento...', null);
+          showResumeProgress(opKind, opLabel + ' em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
@@ -7076,7 +7094,7 @@
               if (logEl && log && log.ok && typeof log.lines === 'string' && log.lines) {
                 logEl.textContent = log.lines;
                 logEl.scrollTop = logEl.scrollHeight;
-                if (opKind === 'deploy') resumeDeployProgress(log.lines);
+                if (opKind === 'deploy') resumeDeployProgress(opKind, log.lines);
               }
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (!busy) {
@@ -7085,6 +7103,7 @@
                 fails += 1;
                 if (fails >= 5) {
                   clearInterval(resumeDeployTimer); resumeDeployTimer = null;
+                  releaseProgress(opKind);
                   opUnmark();
                   const b2 = $('rpo-deploy');
                   if (b2) { b2.disabled = false; b2.textContent = 'Aplicar Agora'; }
@@ -7096,6 +7115,7 @@
               fails = 0;
               if (!busy.busy && !busy.anyBusy) {
                 clearInterval(resumeDeployTimer); resumeDeployTimer = null;
+                releaseProgress(opKind);
                 opUnmark();
                 try {
                   const lr = await fetch(lastResultUrl + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
@@ -7169,7 +7189,7 @@
           const logEl = $('dbclone-log');
           if (btn) { btn.disabled = true; btn.textContent = 'Clonando…'; }
           setStatus('Clone em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress('Iniciando clone…', null);
+          showResumeProgress('clone', 'Iniciando clone…', null);
           let seenLen = 0;
           let fails = 0;
           const tick = async () => {
@@ -7184,13 +7204,14 @@
                 }
                 seenLen = data.log.length;
                 const p = dbCloneProgressFromLog(data.log);
-                if (p) showProgress(p.label, p.pct);
+                if (p) showResumeProgress('clone', p.label, p.pct);
               }
               const busy = await fetch(base + '/status?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
               if (!busy) {
                 fails += 1;
                 if (fails >= 5) {
                   clearInterval(resumeCloneTimer); resumeCloneTimer = null;
+                  releaseProgress('clone');
                   opUnmark();
                   const b2 = $('dbclone-run');
                   if (b2) { b2.disabled = false; b2.textContent = 'Clonar'; }
@@ -7202,6 +7223,7 @@
               fails = 0;
               if (!busy.busy && !busy.anyBusy) {
                 clearInterval(resumeCloneTimer); resumeCloneTimer = null;
+                releaseProgress('clone');
                 opUnmark();
                 try {
                   const lr = await fetch(base + '/last-result?destDb=' + encodeURIComponent(destDb)).then(r=>r.json()).catch(()=>null);
@@ -7316,20 +7338,21 @@
           const label = kind === 'restore' ? 'Restauração' : kind === 'applyRole' ? 'Atualização de binários' : 'Aplicação de patch';
           resumePatchLockButtons(kind, true);
           setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress(label + ' em andamento...', null);
+          showResumeProgress('patch', label + ' em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
               const lg = await fetch('/api/patch/log').then(r=>r.json()).catch(()=>null);
               if (lg && lg.ok && typeof lg.log === 'string' && lg.log.trim()) {
                 const lastLine = lg.log.split('\n').map((l) => l.trim()).filter(Boolean).pop();
-                showProgress(label + ' em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
+                showResumeProgress('patch', label + ' em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
               }
               const s2 = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
               if (!s2) {
                 fails += 1;
                 if (fails >= 5) {
                   clearInterval(resumePatchTimer); resumePatchTimer = null;
+                  releaseProgress('patch');
                   opUnmark();
                   resumePatchLockButtons(kind, false);
                   hideProgress();
@@ -7340,6 +7363,7 @@
               fails = 0;
               if (!s2.busy) {
                 clearInterval(resumePatchTimer); resumePatchTimer = null;
+                releaseProgress('patch');
                 opUnmark();
                 try {
                   const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(target)).then(r=>r.json()).catch(()=>null);
@@ -11506,7 +11530,7 @@
           const st = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
           if (!st || !st.busy) return;
           setStatus('Limpeza em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showProgress('Limpeza em andamento...', null);
+          showResumeProgress('utils', 'Limpeza em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
@@ -11514,9 +11538,10 @@
               if (!s2) {
                 fails += 1;
                 if (fails >= 5) {
-                  clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
-                  opUnmark();
-                  hideProgress();
+                clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
+                releaseProgress('utils');
+                opUnmark();
+                hideProgress();
                   setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
                 }
                 return;
@@ -11524,6 +11549,7 @@
               fails = 0;
               if (!s2.busy) {
                 clearInterval(resumeUtilsTimer); resumeUtilsTimer = null;
+                releaseProgress('utils');
                 opUnmark();
                 try {
                   const last = s2.last;
