@@ -28,6 +28,16 @@ export interface IniGuidedSection {
   createSection?: boolean;
 }
 
+/** Valores válidos para a chave `theme` (sempre gravados em minúsculas). */
+export const INI_THEME_VALUES = ['standard', 'sunset', 'dark'] as const;
+
+export interface IniThemeEntry {
+  ini: string;
+  section: string;
+  theme: string | null;
+  serviceName: string | null;
+}
+
 export { decodeIniBuffer };
 
 export interface IniWriteItem {
@@ -302,6 +312,76 @@ export class IniEditService {
         sidecarBackupPath,
       };
     });
+  }
+
+  /**
+   * Lista a chave `theme` de todas as seções-ambiente (as que têm
+   * `SourcePath`) de todos os `.ini` descobertos. Só leitura.
+   */
+  async listThemes(): Promise<{ ok: true; items: IniThemeEntry[] }> {
+    const binPath = (this.settings?.get('lastBinPath') ?? '').trim();
+    if (!binPath) {
+      throw new BadRequestException(
+        'Nenhuma pasta bin configurada — escaneie os ambientes em Serviços primeiro.',
+      );
+    }
+    if (!this.discovery) {
+      throw new BadRequestException('Descoberta de ambientes indisponível.');
+    }
+    const inis = await this.discovery.listIniFiles(binPath);
+    const items: IniThemeEntry[] = [];
+    for (const iniPath of inis) {
+      let doc: IniFile;
+      try {
+        doc = await IniFile.read(iniPath);
+      } catch {
+        continue;
+      }
+      const serviceName = doc.getServiceName() ?? null;
+      for (const secName of Object.keys(doc.document)) {
+        const sec = doc.section(secName);
+        if (!sec || typeof sec !== 'object') continue;
+        const isEnv = Object.keys(sec).some(
+          (k) => k.toLowerCase() === 'sourcepath',
+        );
+        if (!isEnv) continue;
+        const raw = doc.get(secName, 'theme');
+        const theme = raw && raw.trim() ? raw.trim() : null;
+        items.push({ ini: iniPath, section: secName, theme, serviceName });
+      }
+    }
+    items.sort(
+      (a, b) => a.ini.localeCompare(b.ini) || a.section.localeCompare(b.section),
+    );
+    return { ok: true, items };
+  }
+
+  /**
+   * Define a chave `theme` de uma seção-ambiente (backup + auditoria via
+   * `writeGuidedKeys`, escrita CP1252). Valor validado contra a lista fixa.
+   */
+  async setTheme(
+    ini: string,
+    section: string,
+    theme: string,
+    actor = 'web-ui',
+  ) {
+    const value = String(theme ?? '').trim().toLowerCase();
+    if (!(INI_THEME_VALUES as readonly string[]).includes(value)) {
+      throw new BadRequestException(
+        `Tema inválido — use um de: ${INI_THEME_VALUES.join(', ')}.`,
+      );
+    }
+    const sec = String(section ?? '').trim();
+    if (!sec) {
+      throw new BadRequestException('Informe "section" (seção do ambiente).');
+    }
+    const res = await this.writeGuidedKeys(
+      String(ini ?? ''),
+      [{ section: sec, ops: [{ key: 'theme', value }] }],
+      actor,
+    );
+    return { ...res, theme: value };
   }
 
   /**

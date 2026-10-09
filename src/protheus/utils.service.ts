@@ -154,6 +154,25 @@ export interface TskCleanupResult {
 /** Nomes exatos (minúsculas) dos TSK de atualização apagáveis. */
 export const TSK_FILENAMES = ['mpupd.tsk', 'mpupddistri.tsk'];
 
+export type Sx6Engine = 'mssql' | 'postgres' | 'oracle';
+
+export interface Sx6Row {
+  table: string;
+  filial: string;
+  variable: string;
+  type: string;
+  description: string;
+  content: string;
+}
+
+export interface Sx6Result {
+  ok: true;
+  engine: Sx6Engine;
+  variable: string;
+  tables: string[];
+  rows: Sx6Row[];
+}
+
 interface CleanupFileInternal extends CleanupFile {
   mtimeMs: number;
 }
@@ -2999,6 +3018,258 @@ export class UtilsService {
       detail: { reindex, elapsedMs: durationMs },
       durationMs,
     };
+  }
+
+  /**
+   * Consulta Parâmetros (SX6): lê X6_VAR em todas as tabelas SX6* do banco,
+   * em todas as filiais (linhas não deletadas). Conexão salva de
+   * Configurações (nunca pede senha). Só leitura: sem auditoria, sem retomada.
+   */
+  async querySx6(
+    engine: string,
+    database: string,
+    variable: string,
+  ): Promise<Sx6Result> {
+    const rawEngine = String(engine ?? '').trim().toLowerCase();
+    const eng =
+      rawEngine === 'pg'
+        ? 'postgres'
+        : rawEngine === 'sqlserver'
+          ? 'mssql'
+          : rawEngine === 'ora'
+            ? 'oracle'
+            : rawEngine;
+    if (eng !== 'mssql' && eng !== 'postgres' && eng !== 'oracle') {
+      throw new BadRequestException(
+        'Informe "engine" (mssql, postgres ou oracle).',
+      );
+    }
+    const variableName = String(variable ?? '').trim().toUpperCase();
+    if (!variableName) {
+      throw new BadRequestException(
+        'Informe "variable" (nome do parâmetro, ex.: MV_JURTIP).',
+      );
+    }
+    if (!/^[A-Z0-9_.$#]+$/.test(variableName)) {
+      throw new BadRequestException(
+        `"variable" usa caracteres não suportados (use letras, números, _, . ou $): "${variableName}".`,
+      );
+    }
+    const prefix =
+      eng === 'mssql' ? 'dbclone' : eng === 'postgres' ? 'pgclone' : 'oracleclone';
+    const label = eng === 'mssql' ? 'SQL Server' : eng === 'postgres' ? 'Postgres' : 'Oracle';
+    const host = (this.settings.get(`${prefix}.host`) ?? '').trim();
+    const user = (this.settings.get(`${prefix}.user`) ?? '').trim();
+    const password = this.settings.get(`${prefix}.password`) ?? '';
+    if (!host || !user || !password) {
+      throw new BadRequestException(
+        `Acesso ao ${label} não configurado — ajuste em Configurações (Banco de dados).`,
+      );
+    }
+    const portRaw = (this.settings.get(`${prefix}.port`) ?? '').trim();
+    const portNum = Number.parseInt(portRaw, 10);
+    const target: DbTarget = {
+      type: eng,
+      host,
+      port:
+        Number.isInteger(portNum) && portNum > 0
+          ? portNum
+          : defaultDbPort(eng),
+      name: null,
+      source: 'config',
+    };
+    try {
+      if (eng === 'mssql') {
+        return await this.querySx6Mssql(target, database, variableName, {
+          user,
+          password,
+        });
+      }
+      if (eng === 'postgres') {
+        return await this.querySx6Postgres(target, database, variableName, {
+          user,
+          password,
+        });
+      }
+      return await this.querySx6Oracle(target, variableName, {
+        user,
+        password,
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException(
+        `Falha na consulta SX6: ${dbErrorTail(error, password)}`,
+      );
+    }
+  }
+
+  /** Divide linha `a|b|c` preservando `|` no penúltimo campo (descrição). */
+  private splitSx6Line(line: string): string[] {
+    const parts = line.split('|');
+    if (parts.length <= 5) return parts;
+    const head = parts.slice(0, 3);
+    const content = parts[parts.length - 1];
+    const description = parts.slice(3, parts.length - 1).join('|');
+    return [...head, description, content];
+  }
+
+  private async querySx6Mssql(
+    target: DbTarget,
+    database: string,
+    variable: string,
+    creds: { user: string; password: string },
+  ): Promise<Sx6Result> {
+    const db = validateMssqlIdentifier(database, 'database');
+    const listOut = await this.sqlcmdExec(
+      target,
+      db,
+      `SELECT name FROM sys.tables WHERE name LIKE 'SX6%'`,
+      creds,
+      DB_ACTION_TIMEOUT_MS,
+    );
+    const tables = outputRows(listOut)
+      .map((line) => line.trim())
+      .filter((line) => /^SX6/i.test(line) && !/rows? affected/i.test(line));
+    const rows: Sx6Row[] = [];
+    for (const table of tables) {
+      const out = await this.sqlcmdExec(
+        target,
+        db,
+        `SELECT X6_FILIAL, X6_VAR, X6_TIPO, X6_DESCRIC, X6_CONTEUD FROM ${bracketQuoteIdent(table)} WHERE X6_VAR = '${variable}' AND (D_E_L_E_T_ = ' ' OR D_E_L_E_T_ IS NULL)`,
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      for (const line of outputRows(out)) {
+        if (/rows? affected/i.test(line)) continue;
+        const parts = this.splitSx6Line(line);
+        if (parts.length < 5) continue;
+        rows.push({
+          table,
+          filial: parts[0].trim(),
+          variable: parts[1].trim(),
+          type: parts[2].trim(),
+          description: parts[3].trim(),
+          content: parts[4],
+        });
+      }
+    }
+    rows.sort(
+      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+    );
+    return { ok: true, engine: 'mssql', variable, tables, rows };
+  }
+
+  private async querySx6Postgres(
+    target: DbTarget,
+    database: string,
+    variable: string,
+    creds: { user: string; password: string },
+  ): Promise<Sx6Result> {
+    const db = validatePgDatabaseName(database);
+    const pgCreds: Required<PgCloneCreds> = {
+      host: target.host,
+      port: target.port,
+      user: creds.user,
+      password: creds.password,
+    };
+    const { bin } = await this.resolvePsqlForDb(target, pgCreds, db);
+    const run = (sql: string) =>
+      this.psqlExec(
+        bin,
+        target,
+        db,
+        ['-v', 'ON_ERROR_STOP=1', '-tA', '-F|', '-c', sql],
+        pgCreds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+    const listOut = await run(
+      `SELECT tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tablename LIKE 'SX6%'`,
+    );
+    const tables = outputRows(listOut)
+      .map((line) => line.trim())
+      .filter((line) => /^SX6/i.test(line));
+    const rows: Sx6Row[] = [];
+    for (const table of tables) {
+      const out = await run(
+        `SELECT X6_FILIAL, X6_VAR, X6_TIPO, X6_DESCRIC, X6_CONTEUD FROM ${escapePgIdent(table)} WHERE X6_VAR = '${variable}' AND (D_E_L_E_T_ = ' ' OR D_E_L_E_T_ IS NULL)`,
+      );
+      for (const line of outputRows(out)) {
+        const parts = this.splitSx6Line(line);
+        if (parts.length < 5) continue;
+        rows.push({
+          table,
+          filial: parts[0].trim(),
+          variable: parts[1].trim(),
+          type: parts[2].trim(),
+          description: parts[3].trim(),
+          content: parts[4],
+        });
+      }
+    }
+    rows.sort(
+      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+    );
+    return { ok: true, engine: 'postgres', variable, tables, rows };
+  }
+
+  private async querySx6Oracle(
+    target: DbTarget,
+    variable: string,
+    creds: { user: string; password: string },
+  ): Promise<Sx6Result> {
+    const svc = (this.settings.get('oracleclone.service') ?? '').trim();
+    if (!svc) {
+      throw new BadRequestException(
+        'Service/SID do Oracle não configurado — ajuste em Configurações (Banco de dados).',
+      );
+    }
+    const svcKind = normalizeOracleServiceKind(
+      this.settings.get('oracleclone.serviceKind'),
+    );
+    const connect = {
+      user: creds.user,
+      password: creds.password,
+      tns:
+        svcKind === 'sid'
+          ? `${target.host}:${target.port}:${svc}`
+          : `${target.host}:${target.port}/${svc}`,
+    };
+    const scriptHeader =
+      'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 4000 TRIMSPOOL ON TAB OFF\n' +
+      'WHENEVER SQLERROR EXIT SQL.SQLCODE\n';
+    const listOut = await this.runSqlplusScript(
+      target,
+      `${scriptHeader}SELECT table_name FROM user_tables WHERE table_name LIKE 'SX6%';\nEXIT\n`,
+      connect,
+    );
+    const tables = outputRows(listOut)
+      .map((line) => line.trim())
+      .filter((line) => /^SX6/i.test(line));
+    const rows: Sx6Row[] = [];
+    for (const table of tables) {
+      if (!/^[A-Z0-9_$#]+$/i.test(table)) continue;
+      const out = await this.runSqlplusScript(
+        target,
+        `${scriptHeader}SELECT NVL(X6_FILIAL,' ')||'|'||X6_VAR||'|'||NVL(X6_TIPO,' ')||'|'||NVL(X6_DESCRIC,' ')||'|'||NVL(X6_CONTEUD,' ') FROM "${table.toUpperCase()}" WHERE X6_VAR = '${variable}' AND (D_E_L_E_T_ = ' ' OR D_E_L_E_T_ IS NULL);\nEXIT\n`,
+        connect,
+      );
+      for (const line of outputRows(out)) {
+        const parts = this.splitSx6Line(line);
+        if (parts.length < 5) continue;
+        rows.push({
+          table,
+          filial: parts[0].trim(),
+          variable: parts[1].trim(),
+          type: parts[2].trim(),
+          description: parts[3].trim(),
+          content: parts[4],
+        });
+      }
+    }
+    rows.sort(
+      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+    );
+    return { ok: true, engine: 'oracle', variable, tables, rows };
   }
 
   /**

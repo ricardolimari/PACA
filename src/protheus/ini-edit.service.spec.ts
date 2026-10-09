@@ -147,3 +147,79 @@ describe('IniEditService (FS temporário)', () => {
     ]);
   });
 });
+
+describe('IniEditService — temas (theme por ambiente)', () => {
+  let base: string;
+  let dataDir: string;
+  let oldDataDir: string;
+  let recorded: Array<Record<string, unknown>>;
+  let service: IniEditService;
+
+  const THEME_INI =
+    '[Service]\r\nName=SVC\r\n[General]\r\nTrace=0\r\n' +
+    '[P12_AMB]\r\nSourcePath=C:\\RPO\r\nTheme=Sunset\r\n' +
+    '[P12_OUTRO]\r\nSourcePath=C:\\RPO2\r\n';
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'paca-ini-theme-'));
+    dataDir = mkdtempSync(join(tmpdir(), 'paca-ini-theme-data-'));
+    oldDataDir = pacaConfig.dataDir;
+    pacaConfig.dataDir = dataDir;
+    recorded = [];
+    const audit = {
+      record: (entry: Record<string, unknown>) => {
+        recorded.push(entry);
+      },
+    } as unknown as AuditLogService;
+    const full = join(base, 'appserver.ini');
+    writeFileSync(full, iconv.encode(THEME_INI, 'cp1252'));
+    const discovery = {
+      listIniFiles: () => Promise.resolve([full]),
+    } as unknown as import('./discovery.service').ProtheusDiscoveryService;
+    const settings = {
+      get: (key: string) => (key === 'lastBinPath' ? base : null),
+    } as unknown as import('../persistence').SettingsRepository;
+    service = new IniEditService(audit, discovery, settings);
+  });
+
+  afterEach(() => {
+    pacaConfig.dataDir = oldDataDir;
+    rmSync(base, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('lista theme só das seções-ambiente', async () => {
+    const res = await service.listThemes();
+    expect(res.ok).toBe(true);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({
+      section: 'P12_AMB',
+      theme: 'Sunset',
+      serviceName: 'SVC',
+    });
+    expect(res.items[1]).toMatchObject({ section: 'P12_OUTRO', theme: null });
+  });
+
+  it('grava theme válido em minúsculas com backup e auditoria', async () => {
+    const full = join(base, 'appserver.ini');
+    const res = await service.setTheme(full, 'P12_OUTRO', 'Dark', 'ana');
+    expect(res.ok).toBe(true);
+    expect(res.theme).toBe('dark');
+    const after = await service.listThemes();
+    expect(after.items.find((i) => i.section === 'P12_OUTRO')?.theme).toBe(
+      'dark',
+    );
+    expect(recorded.some((r) => r['actor'] === 'ana')).toBe(true);
+  });
+
+  it('rejeita tema inválido e seção ausente', async () => {
+    const full = join(base, 'appserver.ini');
+    await expect(service.setTheme(full, 'P12_AMB', 'rosa')).rejects.toThrow(
+      /Tema inválido/,
+    );
+    await expect(service.setTheme(full, 'INEXISTENTE', 'dark')).rejects.toThrow(
+      /não encontrada/,
+    );
+    await expect(service.setTheme(full, '', 'dark')).rejects.toThrow();
+  });
+});

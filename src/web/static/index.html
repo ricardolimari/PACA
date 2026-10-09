@@ -1590,6 +1590,32 @@
           <div id="utils-tsk-result" class="empty" aria-live="polite">Clique em "Analisar arquivos TSK" para procurar nas pastas bin.</div>
         </div>
 
+        <div class="config-section" id="utils-theme-card">
+          <h3>Selecionar Tema <span class="h3-note">— cor do Protheus (chave theme)</span></h3>
+          <p class="field-hint">Lê e grava a chave <code style="font-family:var(--font-mono);">theme</code> da seção de cada ambiente nos <code style="font-family:var(--font-mono);">appserver.ini</code> descobertos. Vale após reiniciar o serviço do ambiente.</p>
+          <div id="utils-theme-result" class="empty" aria-live="polite">Carregando temas…</div>
+        </div>
+
+        <div class="config-section" id="utils-sx6-card">
+          <h3>Consulta Parâmetros <span class="h3-note">— SX6</span></h3>
+          <p class="field-hint">Lê <code style="font-family:var(--font-mono);">X6_VAR</code> em todas as tabelas <code style="font-family:var(--font-mono);">SX6*</code> do banco, em todas as filiais. Usa o acesso salvo em Configurações (Banco de dados).</p>
+          <div class="form-row">
+            <label class="path-label" for="utils-sx6-engine">SGBD</label>
+            <select id="utils-sx6-engine" aria-label="SGBD do banco Protheus" style="flex:0 0 auto;">
+              <option value="mssql">SQL Server</option>
+              <option value="postgres">Postgres</option>
+              <option value="oracle">Oracle</option>
+            </select>
+            <label class="path-label" for="utils-sx6-database" id="utils-sx6-database-label" style="width:auto;">Banco</label>
+            <input type="text" id="utils-sx6-database" placeholder="Ex.: PROTHEUS12" aria-label="Nome do banco de dados" autocomplete="off" spellcheck="false" style="flex:0 1 200px;" />
+            <label class="path-label" for="utils-sx6-variable" style="width:auto;">Parâmetro</label>
+            <input type="text" id="utils-sx6-variable" placeholder="Ex.: MV_JURTIP" aria-label="Nome do parâmetro SX6" autocomplete="off" spellcheck="false" style="flex:0 1 200px;" />
+            <button id="utils-sx6-run" data-require="operate">Consultar</button>
+            <span id="utils-sx6-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="utils-sx6-result" class="empty" aria-live="polite">Informe o parâmetro e clique em Consultar.</div>
+        </div>
+
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -11241,6 +11267,8 @@
         }
         utilsFillEnvSelect();
         void loadUtilsMemory();
+        void utilsLoadThemes();
+        void utilsSx6FillDatabase();
       }
       /* ---------- Ajustes guiados do ambiente (dentro de Arquivos .ini) ----------
          Backend: GET/PUT /api/ini/sections e /api/ini/guided-keys (ini-edit.service.ts)
@@ -11819,6 +11847,161 @@
         } catch { /* nunca quebra a página */ }
       }
 
+      let utilsThemeItems = [];
+      const UTILS_THEME_OPTIONS = [
+        { value: '', label: '— não definido —' },
+        { value: 'standard', label: 'Standard (Azul)' },
+        { value: 'sunset', label: 'Sunset (Vermelho)' },
+        { value: 'dark', label: 'Dark (Escuro)' },
+      ];
+      function utilsThemeLabel(v) {
+        const found = UTILS_THEME_OPTIONS.find(function(o){ return o.value === String(v || '').toLowerCase(); });
+        return found ? found.label : (v || '— não definido —');
+      }
+      async function utilsLoadThemes() {
+        const box = $('utils-theme-result');
+        if (!box) return;
+        box.className = 'empty';
+        box.textContent = 'Carregando temas…';
+        try {
+          const res = await fetch('/api/ini/themes');
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.ok) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          const items = Array.isArray(data.items) ? data.items : [];
+          utilsThemeItems = items;
+          if (!items.length) {
+            box.className = 'empty';
+            box.textContent = 'Nenhuma seção-ambiente encontrada nos .ini descobertos.';
+            return;
+          }
+          box.className = '';
+          box.innerHTML = '<table class="utils-table"><thead><tr><th>Ambiente</th><th>Arquivo</th><th>Tema atual</th><th>Novo tema</th><th></th></tr></thead><tbody>' +
+            items.map(function(it, i){
+              const cur = String(it.theme || '');
+              return '<tr>' +
+                '<td data-label="Ambiente" style="font-family:var(--font-mono);">' + escapeHtml(it.section) + '</td>' +
+                '<td class="utils-file" data-label="Arquivo" title="' + escapeHtml(it.ini) + '">' + escapeHtml(String(it.ini).split(/[\\/]/).pop()) + '</td>' +
+                '<td data-label="Tema atual">' + escapeHtml(cur || '— não definido —') + '</td>' +
+                '<td data-label="Novo tema"><select data-theme-sel="' + i + '" aria-label="Novo tema para ' + escapeHtml(it.section) + '">' +
+                  UTILS_THEME_OPTIONS.map(function(o){
+                    return '<option value="' + o.value + '"' + (o.value === cur.toLowerCase() && cur ? ' selected' : '') + '>' + escapeHtml(o.label) + '</option>';
+                  }).join('') +
+                '</select></td>' +
+                '<td data-label=""><button class="small ghost" data-theme-apply="' + i + '" data-require="operate">Aplicar</button>' +
+                (it.serviceName ? ' <button class="small ghost" data-theme-restart="' + escapeHtml(it.serviceName) + '" data-require="operate" title="Reinicia o serviço para o tema valer">Reiniciar</button>' : '') +
+              '</td></tr>';
+            }).join('') + '</tbody></table>' +
+            '<div class="field-hint">O tema vale após reiniciar o serviço do ambiente.</div>';
+          box.querySelectorAll('[data-theme-apply]').forEach(function(b){
+            b.addEventListener('click', function(){ void utilsApplyTheme(b.getAttribute('data-theme-apply')); });
+          });
+          box.querySelectorAll('[data-theme-restart]').forEach(function(b){
+            b.addEventListener('click', function(){ void executeAction(b.getAttribute('data-theme-restart'), 'restart'); });
+          });
+        } catch (e) {
+          box.className = 'empty';
+          box.textContent = 'Erro: ' + ((e && e.message) || String(e));
+        }
+      }
+      async function utilsApplyTheme(idx) {
+        const it = utilsThemeItems[Number(idx)];
+        if (!it) return;
+        const sel = document.querySelector('[data-theme-sel="' + idx + '"]');
+        const value = sel ? sel.value : '';
+        if (!value) { setStatus('Escolha um tema.', 'warn'); return; }
+        try {
+          const res = await fetch('/api/ini/theme', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ini: it.ini, section: it.section, theme: value }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.ok) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          setStatus('Tema de ' + it.section + ' ajustado para ' + utilsThemeLabel(value) + (it.serviceName ? '. Reinicie o serviço para valer.' : '.'), 'ok');
+          await utilsLoadThemes();
+        } catch (e) {
+          setStatus('Falha ao ajustar tema: ' + ((e && e.message) || String(e)), 'error');
+        }
+      }
+
+      /* ---------- Consulta Parâmetros (SX6) ----------
+         Backend: GET /api/utils/sx6 (utils.service.ts) — lê X6_VAR em todas
+         as tabelas SX6* com a conexão salva de Configurações. Só leitura. */
+      async function utilsSx6FillDatabase() {
+        const engEl = $('utils-sx6-engine');
+        const dbEl = $('utils-sx6-database');
+        const dbLabel = $('utils-sx6-database-label');
+        if (!engEl || !dbEl) return;
+        const eng = engEl.value;
+        const showDb = eng !== 'oracle';
+        if (dbLabel) dbLabel.style.display = showDb ? '' : 'none';
+        dbEl.style.display = showDb ? '' : 'none';
+        if (!showDb) return;
+        try {
+          const res = await fetch('/api/settings');
+          if (!res.ok) return;
+          const s = await res.json().catch(() => null);
+          if (!s) return;
+          const key = eng === 'mssql' ? 'dbclone.sourceDb' : 'pgclone.sourceDb';
+          if (s[key] && !dbEl.value) dbEl.value = String(s[key]);
+        } catch {}
+      }
+      async function utilsSx6Run() {
+        const engEl = $('utils-sx6-engine');
+        const dbEl = $('utils-sx6-database');
+        const varEl = $('utils-sx6-variable');
+        const resultEl = $('utils-sx6-result');
+        const statusEl = $('utils-sx6-status');
+        const variable = varEl ? varEl.value.trim() : '';
+        if (!variable) {
+          setStatus('Informe o nome do parâmetro (ex.: MV_JURTIP).', 'error');
+          return;
+        }
+        const eng = engEl ? engEl.value : 'mssql';
+        const database = dbEl ? dbEl.value.trim() : '';
+        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Consultando SX6…'; }
+        if (statusEl) statusEl.textContent = '';
+        try {
+          const q = '/api/utils/sx6?engine=' + encodeURIComponent(eng) +
+            '&database=' + encodeURIComponent(database) +
+            '&variable=' + encodeURIComponent(variable);
+          const res = await fetch(q);
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.ok) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          const rows = Array.isArray(data.rows) ? data.rows : [];
+          if (statusEl) statusEl.textContent = (data.tables || []).length + ' tabela(s) SX6 lida(s)';
+          if (!resultEl) return;
+          if (!rows.length) {
+            resultEl.className = 'empty';
+            resultEl.textContent = 'Parâmetro ' + variable.toUpperCase() + ' não encontrado' +
+              ((data.tables || []).length ? ' em ' + data.tables.length + ' tabela(s) lida(s).' : '.');
+            return;
+          }
+          resultEl.className = '';
+          resultEl.innerHTML = '<table class="utils-table"><thead><tr><th>Tabela</th><th>Filial</th><th>Variável</th><th>Tipo</th><th>Descrição</th><th>Conteúdo</th></tr></thead><tbody>' +
+            rows.map(function(r){
+              return '<tr>' +
+                '<td data-label="Tabela" style="font-family:var(--font-mono);">' + escapeHtml(r.table || '') + '</td>' +
+                '<td data-label="Filial" style="font-family:var(--font-mono);">' + escapeHtml(r.filial || '') + '</td>' +
+                '<td data-label="Variável" style="font-family:var(--font-mono);font-weight:600;">' + escapeHtml(r.variable || '') + '</td>' +
+                '<td data-label="Tipo" style="font-family:var(--font-mono);">' + escapeHtml(r.type || '') + '</td>' +
+                '<td data-label="Descrição">' + escapeHtml(r.description || '') + '</td>' +
+                '<td data-label="Conteúdo" style="font-family:var(--font-mono);word-break:break-all;">' + escapeHtml(r.content || '') + '</td>' +
+              '</tr>';
+            }).join('') + '</tbody></table>';
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+          setStatus('Falha na consulta SX6: ' + msg, 'error');
+        }
+      }
+
       async function utilsDisableIndexing(drive) {
         drive = (typeof drive === 'string' ? drive : '').replace(':', '').trim();
         if (!drive) {
@@ -11889,6 +12072,10 @@
       if (_utilsPreviewBtn) _utilsPreviewBtn.addEventListener('click', function(){ void utilsPreviewCleanup(); });
       const _utilsTskBtn = $('utils-tsk-preview-btn');
       if (_utilsTskBtn) _utilsTskBtn.addEventListener('click', function(){ void utilsPreviewTsk(); });
+      const _utilsSx6Run = $('utils-sx6-run');
+      if (_utilsSx6Run) _utilsSx6Run.addEventListener('click', function(){ void utilsSx6Run(); });
+      const _utilsSx6Eng = $('utils-sx6-engine');
+      if (_utilsSx6Eng) _utilsSx6Eng.addEventListener('change', function(){ void utilsSx6FillDatabase(); });
       const _utilsMemRefresh = $('utils-mem-refresh');
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');

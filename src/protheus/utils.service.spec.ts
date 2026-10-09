@@ -979,6 +979,112 @@ describe('UtilsService — remoção de TSK', () => {
   });
 });
 
+describe('UtilsService — consulta SX6', () => {
+  function mockStdouts(outputs: string[]) {
+    const queue = [...outputs];
+    mockedExecFile.mockImplementation(((...args: unknown[]) => {
+      const callback = args[args.length - 1] as (
+        err: Error | null,
+        result?: { stdout: string; stderr: string },
+      ) => void;
+      callback(null, { stdout: queue.shift() ?? '', stderr: '' });
+      return {} as never;
+    }) as never);
+  }
+
+  beforeEach(() => {
+    mockedExecFile.mockReset();
+  });
+
+  afterEach(() => {
+    mockedExecFile.mockReset();
+  });
+
+  function sx6Settings() {
+    return {
+      'pgclone.host': 'h',
+      'pgclone.port': '5432',
+      'pgclone.user': 'u',
+      'pgclone.password': 'p',
+      'dbclone.host': 'h',
+      'dbclone.port': '1433',
+      'dbclone.user': 'u',
+      'dbclone.password': 'p',
+      'oracleclone.host': 'h',
+      'oracleclone.port': '1521',
+      'oracleclone.user': 'u',
+      'oracleclone.password': 'p',
+      'oracleclone.service': 'ORCL',
+      'oracleclone.serviceKind': 'service',
+    };
+  }
+
+  it('postgres: lista tabelas SX6* e lê o parâmetro em todas', async () => {
+    const { service } = makeService({ settings: sx6Settings() });
+    mockStdouts(['160001\n', 'SX6010\nSX6090\n', '  |MV_X|C|desc x|conteud x\n']);
+
+    const res = await service.querySx6('postgres', 'protheus', 'mv_x');
+
+    expect(res.ok).toBe(true);
+    expect(res.variable).toBe('MV_X');
+    expect(res.tables).toEqual(['SX6010', 'SX6090']);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({
+      table: 'SX6010',
+      variable: 'MV_X',
+      type: 'C',
+      content: 'conteud x',
+    });
+  });
+
+  it('mssql: ignora rodapé de contagem e lê por tabela', async () => {
+    const { service } = makeService({ settings: sx6Settings() });
+    mockStdouts([
+      'SX6010\n\n(1 rows affected)\n',
+      '  |MV_Y|N|qtd|42\n(1 rows affected)\n',
+    ]);
+
+    const res = await service.querySx6('mssql', 'PROTHEUS12', 'MV_Y');
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({
+      table: 'SX6010',
+      filial: '',
+      content: '42',
+    });
+  });
+
+  it('oracle: usa service salvo via EZCONNECT e lê o parâmetro', async () => {
+    const { service } = makeService({ settings: sx6Settings() });
+    mockStdouts(['SX6010\n', '  |MV_Z|L|ativo|.T.\n']);
+
+    const res = await service.querySx6('oracle', '', 'MV_Z');
+
+    expect(res.ok).toBe(true);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({ variable: 'MV_Z', content: '.T.' });
+    const calls = mockedExecFile.mock.calls.map((c) => String(c[1]));
+    expect(calls.some((argv) => argv.includes('u/p@h:1521/ORCL'))).toBe(true);
+  });
+
+  it('rejeita engine/variável inválidos e acesso não configurado', async () => {
+    const { service } = makeService({ settings: sx6Settings() });
+    await expect(service.querySx6('db2', 'db', 'MV_X')).rejects.toThrow(
+      /engine/,
+    );
+    await expect(service.querySx6('pg', 'db', "a'b")).rejects.toThrow(
+      /caracteres não suportados/,
+    );
+    await expect(service.querySx6('pg', 'db', '')).rejects.toThrow(
+      /Informe "variable"/,
+    );
+    const { service: noAccess } = makeService({ settings: {} });
+    await expect(noAccess.querySx6('pg', 'db', 'MV_X')).rejects.toThrow(
+      /não configurado/,
+    );
+  });
+});
+
 describe('UtilsService — ações do servidor Windows', () => {
   beforeEach(() => {
     mockedExecFile.mockReset();

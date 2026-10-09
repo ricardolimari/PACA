@@ -71,6 +71,16 @@ export class UtilsController {
     return this.utils.runTskCleanup(actorFromRequest(req ?? {}));
   }
 
+  /** Consulta Parâmetros (SX6) — leitura. */
+  @Get('sx6')
+  async sx6(
+    @Query('engine') engine?: string,
+    @Query('database') database?: string,
+    @Query('variable') variable?: string,
+  ) {
+    return this.utils.querySx6(engine ?? '', database ?? '', variable ?? '');
+  }
+
   /** Aplica o plano de energia Alto Desempenho do servidor. */
   @Post('power-plan')
   @HttpCode(200)

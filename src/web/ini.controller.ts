@@ -125,6 +125,24 @@ export class IniController {
     return this.iniEdit.listBackups();
   }
 
+  @Get('themes')
+  async themes() {
+    return this.iniEdit.listThemes();
+  }
+
+  @Post('theme')
+  async setTheme(
+    @Body() body: { ini?: string; section?: string; theme?: string },
+    @Req() req?: Request,
+  ) {
+    return this.iniEdit.setTheme(
+      body.ini ?? '',
+      body.section ?? '',
+      body.theme ?? '',
+      actorFromRequest(req ?? {}),
+    );
+  }
+
   @Post('restore')
   async restore(
     @Body() body: { backupPath?: string; targetPath?: string },
