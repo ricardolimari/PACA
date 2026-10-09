@@ -1002,50 +1002,68 @@ describe('UtilsService — consulta SX6', () => {
 
   function sx6Settings() {
     return {
+      'dbclone.engine': 'postgres',
       'pgclone.host': 'h',
       'pgclone.port': '5432',
       'pgclone.user': 'u',
       'pgclone.password': 'p',
+      'pgclone.sourceDb': 'protheus',
       'dbclone.host': 'h',
       'dbclone.port': '1433',
       'dbclone.user': 'u',
       'dbclone.password': 'p',
+      'dbclone.sourceDb': 'PROTHEUS12',
       'oracleclone.host': 'h',
       'oracleclone.port': '1521',
       'oracleclone.user': 'u',
       'oracleclone.password': 'p',
       'oracleclone.service': 'ORCL',
       'oracleclone.serviceKind': 'service',
+      'oracleclone.sourceDb': 'PROTHEUS',
     };
   }
 
-  it('postgres: lista tabelas SX6* e lê o parâmetro em todas', async () => {
-    const { service } = makeService({ settings: sx6Settings() });
-    mockStdouts(['160001\n', 'SX6010\nSX6090\n', '  |MV_X|C|desc x|conteud x\n']);
+  it('postgres: resolve engine/banco sozinho e acha tabela minúscula com schema', async () => {
+    const { service } = makeService({
+      settings: { ...sx6Settings(), 'dbclone.engine': 'postgres' },
+    });
+    mockStdouts([
+      '160001\n',
+      'public|sx6010\n',
+      'x6_fil\nx6_var\nx6_tipo\nx6_descric\nx6_conteud\nd_e_l_e_t_\n',
+      '  |MV_X|C|desc x|conteud x\n',
+    ]);
 
-    const res = await service.querySx6('postgres', 'protheus', 'mv_x');
+    const res = await service.querySx6('mv_x');
 
     expect(res.ok).toBe(true);
+    expect(res.engine).toBe('postgres');
+    expect(res.database).toBe('protheus');
     expect(res.variable).toBe('MV_X');
-    expect(res.tables).toEqual(['SX6010', 'SX6090']);
+    expect(res.tables).toEqual(['sx6010']);
     expect(res.rows).toHaveLength(1);
     expect(res.rows[0]).toMatchObject({
-      table: 'SX6010',
+      table: 'sx6010',
       variable: 'MV_X',
       type: 'C',
       content: 'conteud x',
     });
   });
 
-  it('mssql: ignora rodapé de contagem e lê por tabela', async () => {
-    const { service } = makeService({ settings: sx6Settings() });
+  it('mssql: ignora rodapé de contagem e lê por tabela (case-insensitive)', async () => {
+    const { service } = makeService({
+      settings: { ...sx6Settings(), 'dbclone.engine': 'mssql' },
+    });
     mockStdouts([
       'SX6010\n\n(1 rows affected)\n',
+      'X6_FILIAL\nX6_VAR\nX6_TIPO\nX6_DESCRIC\nX6_CONTEUD\nD_E_L_E_T_\n(6 rows affected)\n',
       '  |MV_Y|N|qtd|42\n(1 rows affected)\n',
     ]);
 
-    const res = await service.querySx6('mssql', 'PROTHEUS12', 'MV_Y');
+    const res = await service.querySx6('MV_Y');
 
+    expect(res.engine).toBe('mssql');
+    expect(res.database).toBe('PROTHEUS12');
     expect(res.rows).toHaveLength(1);
     expect(res.rows[0]).toMatchObject({
       table: 'SX6010',
@@ -1055,32 +1073,46 @@ describe('UtilsService — consulta SX6', () => {
   });
 
   it('oracle: usa service salvo via EZCONNECT e lê o parâmetro', async () => {
-    const { service } = makeService({ settings: sx6Settings() });
-    mockStdouts(['SX6010\n', '  |MV_Z|L|ativo|.T.\n']);
+    const { service } = makeService({
+      settings: { ...sx6Settings(), 'dbclone.engine': 'oracle' },
+    });
+    mockStdouts([
+      'SX6010\n',
+      'X6_FILIAL\nX6_VAR\nX6_TIPO\nX6_DESCRIC\nX6_CONTEUD\nD_E_L_E_T_\n',
+      '  |MV_Z|L|ativo|.T.\n',
+    ]);
 
-    const res = await service.querySx6('oracle', '', 'MV_Z');
+    const res = await service.querySx6('MV_Z');
 
     expect(res.ok).toBe(true);
+    expect(res.engine).toBe('oracle');
     expect(res.rows).toHaveLength(1);
     expect(res.rows[0]).toMatchObject({ variable: 'MV_Z', content: '.T.' });
     const calls = mockedExecFile.mock.calls.map((c) => String(c[1]));
     expect(calls.some((argv) => argv.includes('u/p@h:1521/ORCL'))).toBe(true);
   });
 
-  it('rejeita engine/variável inválidos e acesso não configurado', async () => {
+  it('rejeita variável inválida, sem acesso e sem origem', async () => {
     const { service } = makeService({ settings: sx6Settings() });
-    await expect(service.querySx6('db2', 'db', 'MV_X')).rejects.toThrow(
-      /engine/,
-    );
-    await expect(service.querySx6('pg', 'db', "a'b")).rejects.toThrow(
+    await expect(service.querySx6("a'b")).rejects.toThrow(
       /caracteres não suportados/,
     );
-    await expect(service.querySx6('pg', 'db', '')).rejects.toThrow(
-      /Informe "variable"/,
-    );
+    await expect(service.querySx6('')).rejects.toThrow(/Informe "variable"/);
     const { service: noAccess } = makeService({ settings: {} });
-    await expect(noAccess.querySx6('pg', 'db', 'MV_X')).rejects.toThrow(
-      /não configurado/,
+    await expect(noAccess.querySx6('MV_X')).rejects.toThrow(
+      /Nenhum acesso/,
+    );
+    const { service: noSource } = makeService({
+      settings: {
+        'dbclone.engine': 'postgres',
+        'pgclone.host': 'h',
+        'pgclone.port': '5432',
+        'pgclone.user': 'u',
+        'pgclone.password': 'p',
+      },
+    });
+    await expect(noSource.querySx6('MV_X')).rejects.toThrow(
+      /banco de origem/,
     );
   });
 });

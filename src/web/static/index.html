@@ -1598,16 +1598,8 @@
 
         <div class="config-section" id="utils-sx6-card">
           <h3>Consulta Parâmetros <span class="h3-note">— SX6</span></h3>
-          <p class="field-hint">Lê <code style="font-family:var(--font-mono);">X6_VAR</code> em todas as tabelas <code style="font-family:var(--font-mono);">SX6*</code> do banco, em todas as filiais. Usa o acesso salvo em Configurações (Banco de dados).</p>
+          <p class="field-hint">Lê <code style="font-family:var(--font-mono);">X6_VAR</code> em todas as tabelas <code style="font-family:var(--font-mono);">SX6*</code> do banco de origem de Configurações, em todas as filiais. Usa o acesso salvo em Configurações (Banco de dados).</p>
           <div class="form-row">
-            <label class="path-label" for="utils-sx6-engine">SGBD</label>
-            <select id="utils-sx6-engine" aria-label="SGBD do banco Protheus" style="flex:0 0 auto;">
-              <option value="mssql">SQL Server</option>
-              <option value="postgres">Postgres</option>
-              <option value="oracle">Oracle</option>
-            </select>
-            <label class="path-label" for="utils-sx6-database" id="utils-sx6-database-label" style="width:auto;">Banco</label>
-            <input type="text" id="utils-sx6-database" placeholder="Ex.: PROTHEUS12" aria-label="Nome do banco de dados" autocomplete="off" spellcheck="false" style="flex:0 1 200px;" />
             <label class="path-label" for="utils-sx6-variable" style="width:auto;">Parâmetro</label>
             <input type="text" id="utils-sx6-variable" placeholder="Ex.: MV_JURTIP" aria-label="Nome do parâmetro SX6" autocomplete="off" spellcheck="false" style="flex:0 1 200px;" />
             <button id="utils-sx6-run" data-require="operate">Consultar</button>
@@ -11268,7 +11260,6 @@
         utilsFillEnvSelect();
         void loadUtilsMemory();
         void utilsLoadThemes();
-        void utilsSx6FillDatabase();
       }
       /* ---------- Ajustes guiados do ambiente (dentro de Arquivos .ini) ----------
          Backend: GET/PUT /api/ini/sections e /api/ini/guided-keys (ini-edit.service.ts)
@@ -11931,28 +11922,7 @@
       /* ---------- Consulta Parâmetros (SX6) ----------
          Backend: GET /api/utils/sx6 (utils.service.ts) — lê X6_VAR em todas
          as tabelas SX6* com a conexão salva de Configurações. Só leitura. */
-      async function utilsSx6FillDatabase() {
-        const engEl = $('utils-sx6-engine');
-        const dbEl = $('utils-sx6-database');
-        const dbLabel = $('utils-sx6-database-label');
-        if (!engEl || !dbEl) return;
-        const eng = engEl.value;
-        const showDb = eng !== 'oracle';
-        if (dbLabel) dbLabel.style.display = showDb ? '' : 'none';
-        dbEl.style.display = showDb ? '' : 'none';
-        if (!showDb) return;
-        try {
-          const res = await fetch('/api/settings');
-          if (!res.ok) return;
-          const s = await res.json().catch(() => null);
-          if (!s) return;
-          const key = eng === 'mssql' ? 'dbclone.sourceDb' : 'pgclone.sourceDb';
-          if (s[key] && !dbEl.value) dbEl.value = String(s[key]);
-        } catch {}
-      }
       async function utilsSx6Run() {
-        const engEl = $('utils-sx6-engine');
-        const dbEl = $('utils-sx6-database');
         const varEl = $('utils-sx6-variable');
         const resultEl = $('utils-sx6-result');
         const statusEl = $('utils-sx6-status');
@@ -11961,21 +11931,17 @@
           setStatus('Informe o nome do parâmetro (ex.: MV_JURTIP).', 'error');
           return;
         }
-        const eng = engEl ? engEl.value : 'mssql';
-        const database = dbEl ? dbEl.value.trim() : '';
         if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Consultando SX6…'; }
         if (statusEl) statusEl.textContent = '';
         try {
-          const q = '/api/utils/sx6?engine=' + encodeURIComponent(eng) +
-            '&database=' + encodeURIComponent(database) +
-            '&variable=' + encodeURIComponent(variable);
+          const q = '/api/utils/sx6?variable=' + encodeURIComponent(variable);
           const res = await fetch(q);
           const data = await res.json().catch(() => null);
           if (!res.ok || !data || !data.ok) {
             throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
           }
           const rows = Array.isArray(data.rows) ? data.rows : [];
-          if (statusEl) statusEl.textContent = (data.tables || []).length + ' tabela(s) SX6 lida(s)';
+          if (statusEl) statusEl.textContent = (data.engine || '') + (data.database ? ' · ' + data.database : '') + ' — ' + (data.tables || []).length + ' tabela(s) SX6 lida(s)';
           if (!resultEl) return;
           if (!rows.length) {
             resultEl.className = 'empty';
@@ -12074,8 +12040,6 @@
       if (_utilsTskBtn) _utilsTskBtn.addEventListener('click', function(){ void utilsPreviewTsk(); });
       const _utilsSx6Run = $('utils-sx6-run');
       if (_utilsSx6Run) _utilsSx6Run.addEventListener('click', function(){ void utilsSx6Run(); });
-      const _utilsSx6Eng = $('utils-sx6-engine');
-      if (_utilsSx6Eng) _utilsSx6Eng.addEventListener('change', function(){ void utilsSx6FillDatabase(); });
       const _utilsMemRefresh = $('utils-mem-refresh');
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');
