@@ -6844,13 +6844,6 @@
         const p = (n) => String(n).padStart(2, '0');
         return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
       }
-      function scrollToDeployLog() {
-        const d = $('rpo-details');
-        if (d) d.open = true;
-        const l = $('rpo-deploy-log');
-        if (l) l.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        return false;
-      }
       // Helpers para banner persistente de erro de deploy (requisito: nunca só no console)
       function showDeployErrorBanner(msg, opts) {
         const el = $('rpo-deploy-error');
@@ -8014,7 +8007,7 @@
           const folderHtml = opts.folder ? `<div style="margin-top:6px;font-family:var(--font-mono);font-size:11.5px;color:var(--muted);word-break:break-all;">Pasta: ${escapeHtml(opts.folder)}</div>` : '';
           const lineHtml = opts.summaryLine ? `<div style="margin-top:6px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);">${escapeHtml(opts.summaryLine)}</div>` : '';
           const noteHtml = opts.note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;">${escapeHtml(opts.note)}</div>` : '';
-          el.innerHTML = `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill ok">sucesso</span><span style="font-weight:600;color:var(--ok);">Deploy concluído</span></div>${lineHtml}${folderHtml}${noteHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Veja a “Saída do deploy” acima para o log técnico completo.</div></div>`;
+          el.innerHTML = `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill ok">sucesso</span><span style="font-weight:600;color:var(--ok);">Deploy concluído</span></div>${lineHtml}${folderHtml}${noteHtml}</div>`;
         } else {
           // Dedup: Resultado mostra o essencial curto em 1 linha (1 vez em destaque);
           // o detalhe técnico completo fica na Saída do deploy. Texto integral
@@ -8027,9 +8020,7 @@
           if (note && deploySameText(full, note)) note = '';
           if (note && String(note).length > 220) note = shortDeployEssential(note);
           const extraHtml = note ? `<div style="margin-top:6px;color:var(--muted);font-size:11.5px;white-space:pre-wrap;">${escapeHtml(note)}</div>` : '';
-          el.innerHTML = `<div style="padding:8px 10px;border:1px solid rgba(239,68,68,0.22);border-radius:8px;background:var(--danger-bg);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill bad">falha</span><span style="font-weight:600;color:var(--critical);">${escapeHtml(msg)}</span></div>${extraHtml}<div style="margin-top:8px;color:var(--faint);font-size:11px;">Ver <a href="#" data-deploy-log-link="1" style="color:var(--accent);text-decoration:underline;">Saída do deploy</a> acima para o log técnico completo.</div></div>`;
-          const logLink = el.querySelector('[data-deploy-log-link]');
-          if (logLink) logLink.addEventListener('click', (e) => { e.preventDefault(); scrollToDeployLog(); });
+          el.innerHTML = `<div style="padding:8px 10px;border:1px solid rgba(239,68,68,0.22);border-radius:8px;background:var(--danger-bg);"><div style="display:flex;align-items:center;gap:8px;"><span class="pill bad">falha</span><span style="font-weight:600;color:var(--critical);">${escapeHtml(msg)}</span></div>${extraHtml}</div>`;
         }
       }
       function renderResult(text) {
