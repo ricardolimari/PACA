@@ -888,6 +888,97 @@ describe('UtilsService — limpeza da pasta system', () => {
   });
 });
 
+describe('UtilsService — remoção de TSK', () => {
+  let tmpRoot: string;
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'paca-utils-tsk-'));
+  });
+
+  afterEach(() => {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  function makeBin(name: string, files: Record<string, string>): string {
+    const dir = join(tmpRoot, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'appserver.ini'), '[SERVICE]\n');
+    for (const [file, content] of Object.entries(files)) {
+      writeFileSync(join(dir, file), content);
+    }
+    return dir;
+  }
+
+  function withIniList(...iniPaths: string[]) {
+    const { service, discovery, audit } = makeService({
+      settings: { lastBinPath: tmpRoot },
+    });
+    (discovery as unknown as Record<string, unknown>)['listIniFiles'] =
+      jest.fn().mockResolvedValue(iniPaths);
+    return { service, audit };
+  }
+
+  it('preview lista só mpupd.tsk/mpupddistri.tsk (case-insensitive, sem recursão)', async () => {
+    const bin1 = makeBin('bin1', {
+      'mpupd.tsk': 'a',
+      'MPUPDDISTRI.TSK': 'bb',
+      'outro.tsk': 'x',
+      'mpupd.tsk.bak': 'y',
+    });
+    mkdirSync(join(bin1, 'sub'), { recursive: true });
+    writeFileSync(join(bin1, 'sub', 'mpupd.tsk'), 'z');
+    const bin2 = makeBin('bin2', { 'keep.txt': 'keep' });
+    const { service } = withIniList(
+      join(bin1, 'appserver.ini'),
+      join(bin2, 'appserver.ini'),
+    );
+
+    const preview = await service.previewTskCleanup();
+
+    expect(preview.ok).toBe(true);
+    expect(preview.totalFiles).toBe(2);
+    expect(preview.totalBytes).toBe(3);
+    expect(preview.folders).toEqual([bin1]);
+    expect(preview.files.map((f) => f.name).sort()).toEqual([
+      'MPUPDDISTRI.TSK',
+      'mpupd.tsk',
+    ]);
+  });
+
+  it('run apaga só os alvos, audita e registra last', async () => {
+    const bin1 = makeBin('bin1', { 'mpupd.tsk': 'a', 'outro.tsk': 'x' });
+    const { service, audit } = withIniList(join(bin1, 'appserver.ini'));
+
+    expect(service.getCleanupStatus().lastTsk).toBeNull();
+
+    const result = await service.runTskCleanup('tester');
+
+    expect(result.ok).toBe(true);
+    expect(result.removed).toBe(1);
+    expect(existsSync(join(bin1, 'mpupd.tsk'))).toBe(false);
+    expect(existsSync(join(bin1, 'outro.tsk'))).toBe(true);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'tester',
+        action: 'Remoção de TSK',
+        result: 'success',
+      }),
+    );
+    const status = service.getCleanupStatus();
+    expect(status.busy).toBe(false);
+    expect(status.lastTsk).toEqual(
+      expect.objectContaining({
+        result: expect.objectContaining({ ok: true, removed: 1 }),
+      }),
+    );
+  });
+
+  it('sem pasta bin configurada rejeita com BadRequest', async () => {
+    const { service } = makeService({ settings: { lastBinPath: '' } });
+    await expect(service.previewTskCleanup()).rejects.toThrow();
+  });
+});
+
 describe('UtilsService — ações do servidor Windows', () => {
   beforeEach(() => {
     mockedExecFile.mockReset();

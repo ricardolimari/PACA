@@ -1581,6 +1581,15 @@
           <div id="utils-cleanup-result" class="empty" aria-live="polite">Escolha o ambiente e clique em "Analisar arquivos temporários".</div>
         </div>
 
+        <div class="config-section" id="utils-tsk-card">
+          <h3>Remover TSK <span class="h3-note">— mpupd.tsk e mpupddistri.tsk</span></h3>
+          <p class="field-hint">Apaga os arquivos de controle de atualização antiga (<code style="font-family:var(--font-mono);">mpupd.tsk</code>, <code style="font-family:var(--font-mono);">mpupddistri.tsk</code>) do topo das pastas binário de todos os ambientes descobertos. A prévia mostra o que será apagado antes de confirmar.</p>
+          <div class="form-row">
+            <button id="utils-tsk-preview-btn" class="ghost">Analisar arquivos TSK</button>
+          </div>
+          <div id="utils-tsk-result" class="empty" aria-live="polite">Clique em "Analisar arquivos TSK" para procurar nas pastas bin.</div>
+        </div>
+
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -2521,6 +2530,7 @@
         try { void resumePatchWatch(); } catch {}
         try { void resumeBulkWatch(); } catch {}
         try { void resumeUtilsWatch(); } catch {}
+        try { void resumeTskWatch(); } catch {}
         try { void opResumeIdle(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
@@ -3687,7 +3697,7 @@
         // ignorado — sem isso, um hide tardio de outro fluxo apaga a barra
         // da operação em curso. Os dones limpam o próprio timer/dono antes
         // de esconder, então passam normalmente.
-        if (progressOwner || resumeDeployTimer || resumeCloneTimer || resumePatchTimer || resumeBulkTimer || resumeUtilsTimer) return;
+        if (progressOwner || resumeDeployTimer || resumeCloneTimer || resumePatchTimer || resumeBulkTimer || resumeUtilsTimer || resumeTskTimer) return;
         progressFloorPct = 0;
         const wrap = $('action-progress');
         if (!wrap) return;
@@ -6745,6 +6755,7 @@
             void resumePatchWatch();
             void resumeBulkWatch();
             void resumeUtilsWatch();
+            void resumeTskWatch();
             void opResumeIdle();
           }
         } catch {}
@@ -6949,6 +6960,10 @@
             const s = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
             return !!(s && s.busy);
           }
+          if (kind === 'tsk') {
+            const s = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+            return !!(s && s.tskBusy);
+          }
         } catch {}
         return false;
       }
@@ -7026,6 +7041,13 @@
             const last = st && st.last ? st.last : null;
             if (!opFresh(last, startedAt)) return false;
             renderCleanupResult(last.result);
+            return true;
+          }
+          if (kind === 'tsk') {
+            const st = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+            const last = st && st.lastTsk ? st.lastTsk : null;
+            if (!opFresh(last, startedAt)) return false;
+            renderTskResult(last.result);
             return true;
           }
         } catch {}
@@ -11643,6 +11665,160 @@
         }
       }
 
+      let utilsTskPreview = null;
+      async function utilsPreviewTsk() {
+        const resultEl = $('utils-tsk-result');
+        utilsTskPreview = null;
+        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Procurando mpupd.tsk e mpupddistri.tsk nas pastas bin…'; }
+        try {
+          const res = await fetch('/api/utils/tsk-preview');
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          utilsTskPreview = { data };
+          renderUtilsTskPreview();
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+          setStatus('Falha ao procurar arquivos TSK: ' + msg, 'error');
+        }
+      }
+      function renderUtilsTskPreview() {
+        const resultEl = $('utils-tsk-result');
+        const p = utilsTskPreview;
+        if (!resultEl || !p) return;
+        const d = p.data;
+        const files = Array.isArray(d.files) ? d.files : [];
+        const folders = Array.isArray(d.folders) ? d.folders : [];
+        if (!d.totalFiles) {
+          resultEl.className = 'empty';
+          resultEl.textContent = 'Nenhum mpupd.tsk ou mpupddistri.tsk encontrado nas pastas bin.';
+          return;
+        }
+        const sizeLabel = fmtBytes(d.totalBytes || 0);
+        const rowsHtml = files.map(function(f){
+          return '<tr>' +
+            '<td class="utils-file" data-label="Arquivo">' + escapeHtml(f.name) + '</td>' +
+            '<td class="utils-file" data-label="Pasta">' + escapeHtml(f.folder) + '</td>' +
+            '<td data-label="Tamanho">' + escapeHtml(String(f.size)) + ' bytes</td>' +
+            '<td data-label="Modificado">' + escapeHtml(new Date(f.mtime).toLocaleString('pt-BR')) + '</td>' +
+          '</tr>';
+        }).join('');
+        resultEl.className = '';
+        resultEl.innerHTML =
+          '<div class="utils-summary" style="padding-top:0;">' +
+            '<span class="pill warn">' + d.totalFiles + ' arquivo(s) TSK</span>' +
+            '<span class="pill neutral">' + escapeHtml(sizeLabel) + '</span>' +
+            '<span style="color:var(--faint);font-size:11.5px;font-family:var(--font-mono);word-break:break-all;">' + folders.length + ' pasta(s)</span>' +
+          '</div>' +
+          '<table class="utils-table"><thead><tr><th>Arquivo</th><th>Pasta</th><th>Tamanho</th><th>Modificado</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+          '<div class="form-row" style="margin-top:10px;">' +
+            '<button id="utils-tsk-run" class="danger-ghost" data-require="operate">Excluir ' + d.totalFiles + ' arquivo(s)</button>' +
+          '</div>';
+        const runBtn = $('utils-tsk-run');
+        if (runBtn) runBtn.addEventListener('click', () => void utilsRunTskCleanup());
+      }
+      function renderTskResult(data) {
+        const resultEl = $('utils-tsk-result');
+        if (!resultEl) return;
+        const failed = Array.isArray(data.failed) ? data.failed : [];
+        const folders = Array.isArray(data.folders) ? data.folders : [];
+        const line = 'TSK removidos: ' + (data.removed ?? 0) + ' arquivo(s) (' + fmtBytes(data.bytes || 0) + ') de ' + folders.length + ' pasta(s) em ' + (((data.durationMs || 0) / 1000).toFixed(1)) + 's.';
+        const failedHtml = failed.length
+          ? '<div style="margin-top:6px;color:var(--critical);font-family:var(--font-mono);font-size:11px;word-break:break-all;">' +
+              failed.map(function(f){ return escapeHtml(f.file) + ': ' + escapeHtml(f.error); }).join('<br>') + '</div>'
+          : '';
+        resultEl.className = '';
+        resultEl.innerHTML =
+          '<div class="utils-summary" style="padding-top:0;">' +
+            '<span class="pill ' + (failed.length ? 'warn' : 'ok') + '">resultado</span>' +
+            '<span style="color:var(--text);font-size:12.5px;">' + escapeHtml(line) + '</span>' +
+          '</div>' + failedHtml;
+      }
+      async function utilsRunTskCleanup(...args) {
+        try {
+          await utilsRunTskCleanupCore(...args);
+        } finally {
+          opUnmark();
+        }
+      }
+      async function utilsRunTskCleanupCore() {
+        const p = utilsTskPreview;
+        const resultEl = $('utils-tsk-result');
+        if (!p) return;
+        const d = p.data;
+        const folders = Array.isArray(d.folders) ? d.folders : [];
+        const okToGo = await confirmAction({
+          title: 'Remover arquivos TSK de atualização',
+          body: 'Serão apagados ' + d.totalFiles + ' arquivo(s) (mpupd.tsk, mpupddistri.tsk) de ' + folders.length + ' pasta(s) binário. São arquivos de controle de atualização antiga. Continuar?',
+          detail: 'Pastas:\n' + (folders.join('\n') || '—'),
+          variant: 'error',
+          okLabel: 'Excluir ' + d.totalFiles + ' arquivo(s)',
+        });
+        if (!okToGo) return;
+        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Removendo arquivos TSK…'; }
+        try {
+          opMark('tsk', null);
+          const res = await fetch('/api/utils/tsk-cleanup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) {
+            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+          }
+          renderTskResult(data);
+        } catch (e) {
+          const msg = (e && e.message) ? e.message : String(e);
+          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
+          setStatus('Falha na remoção de TSK: ' + msg, 'error');
+        }
+      }
+      /* Retomada de TSK após F5: espelho da limpeza. */
+      let resumeTskTimer = null;
+      async function resumeTskWatch() {
+        if (resumeTskTimer) return;
+        try {
+          const st = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+          if (!st || !st.tskBusy) return;
+          setStatus('Remoção de TSK em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          showResumeProgress('tsk', 'Remoção de TSK em andamento...', null);
+          let fails = 0;
+          const tick = async () => {
+            try {
+              const s2 = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
+              if (!s2) {
+                fails += 1;
+                if (fails >= 5) {
+                  clearInterval(resumeTskTimer); resumeTskTimer = null;
+                  releaseProgress('tsk');
+                  opUnmark();
+                  hideProgress();
+                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                }
+                return;
+              }
+              fails = 0;
+              if (!s2.tskBusy) {
+                clearInterval(resumeTskTimer); resumeTskTimer = null;
+                releaseProgress('tsk');
+                opUnmark();
+                try {
+                  const last = s2.lastTsk;
+                  if (last && last.result) renderTskResult(last.result);
+                  else setStatus('Remoção de TSK concluída — ver Utilitários.', 'ok');
+                } catch {}
+                hideProgress();
+              }
+            } catch { /* polling best-effort */ }
+          };
+          resumeTskTimer = setInterval(tick, 2000);
+          await tick();
+        } catch { /* nunca quebra a página */ }
+      }
+
       async function utilsDisableIndexing(drive) {
         drive = (typeof drive === 'string' ? drive : '').replace(':', '').trim();
         if (!drive) {
@@ -11711,6 +11887,8 @@
       }
       const _utilsPreviewBtn = $('utils-cleanup-preview-btn');
       if (_utilsPreviewBtn) _utilsPreviewBtn.addEventListener('click', function(){ void utilsPreviewCleanup(); });
+      const _utilsTskBtn = $('utils-tsk-preview-btn');
+      if (_utilsTskBtn) _utilsTskBtn.addEventListener('click', function(){ void utilsPreviewTsk(); });
       const _utilsMemRefresh = $('utils-mem-refresh');
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');

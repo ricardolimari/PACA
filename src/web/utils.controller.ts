@@ -59,6 +59,18 @@ export class UtilsController {
     return { ok: true, ...s };
   }
 
+  /** Prévia seca dos TSK de atualização nas pastas bin (leitura). */
+  @Get('tsk-preview')
+  async tskPreview() {
+    return this.utils.previewTskCleanup();
+  }
+
+  /** Apaga mpupd.tsk/mpupddistri.tsk das pastas bin (ação destrutiva). */
+  @Post('tsk-cleanup')
+  async tskCleanup(@Req() req?: Request) {
+    return this.utils.runTskCleanup(actorFromRequest(req ?? {}));
+  }
+
   /** Aplica o plano de energia Alto Desempenho do servidor. */
   @Post('power-plan')
   @HttpCode(200)

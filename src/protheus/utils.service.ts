@@ -6,7 +6,7 @@ import { hostname } from 'node:os';
 import { promises as dnsPromises } from 'node:dns';
 import * as si from 'systeminformation';
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { IniFile, type IniDocument } from './ini-file';
 import {
@@ -126,6 +126,33 @@ export interface CleanupResult {
   failed: Array<{ file: string; error: string }>;
   durationMs: number;
 }
+
+export interface TskFileEntry {
+  name: string;
+  folder: string;
+  size: number;
+  mtime: string;
+}
+
+export interface TskPreview {
+  ok: true;
+  folders: string[];
+  totalFiles: number;
+  totalBytes: number;
+  files: TskFileEntry[];
+}
+
+export interface TskCleanupResult {
+  ok: boolean;
+  folders: string[];
+  removed: number;
+  bytes: number;
+  failed: Array<{ file: string; error: string }>;
+  durationMs: number;
+}
+
+/** Nomes exatos (minúsculas) dos TSK de atualização apagáveis. */
+export const TSK_FILENAMES = ['mpupd.tsk', 'mpupddistri.tsk'];
 
 interface CleanupFileInternal extends CleanupFile {
   mtimeMs: number;
@@ -965,6 +992,9 @@ export class UtilsService {
   // Limpeza em curso + último resultado — alimenta GET cleanup-status para
   // retomada após F5. Em memória, como os demais busies.
   private cleanupBusy: { root: string; total: number } | null = null;
+  private tskBusy: { total: number } | null = null;
+  private lastTskResult: { result: TskCleanupResult; at: string } | null =
+    null;
   private lastCleanupResult: { result: CleanupResult; at: string } | null =
     null;
 
@@ -1842,12 +1872,18 @@ export class UtilsService {
     root: string | null;
     total: number;
     last: { result: CleanupResult; at: string } | null;
+    tskBusy: boolean;
+    tskTotal: number;
+    lastTsk: { result: TskCleanupResult; at: string } | null;
   } {
     return {
       busy: this.cleanupBusy !== null,
       root: this.cleanupBusy?.root ?? null,
       total: this.cleanupBusy?.total ?? 0,
       last: this.lastCleanupResult,
+      tskBusy: this.tskBusy !== null,
+      tskTotal: this.tskBusy?.total ?? 0,
+      lastTsk: this.lastTskResult,
     };
   }
 
@@ -1920,6 +1956,126 @@ export class UtilsService {
     };
     this.logger.log(
       `Limpeza da pasta system "${systemDir}" por "${actor}": ${removed.length} removido(s) (${bytes} bytes), ${skipped.length} pulado(s), ${failed.length} falha(s).`,
+    );
+    return result;
+  }
+
+  /**
+   * Varre as pastas bin dos ambientes descobertos (só o topo, sem recursão)
+   * procurando os TSK de atualização (nomes exatos). Só leitura.
+   */
+  private async listTskFiles(): Promise<{
+    folders: string[];
+    files: TskFileEntry[];
+  }> {
+    const binPath = (this.settings.get('lastBinPath') ?? '').trim();
+    if (!binPath) {
+      throw new BadRequestException(
+        'Nenhuma pasta bin configurada — escaneie os ambientes em Serviços primeiro.',
+      );
+    }
+    const inis = await this.discovery.listIniFiles(binPath);
+    const folders = [...new Set(inis.map((f) => dirname(f)))].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    const files: TskFileEntry[] = [];
+    for (const folder of folders) {
+      let entries: string[];
+      try {
+        entries = await readdir(folder);
+      } catch {
+        continue;
+      }
+      for (const name of entries) {
+        if (!TSK_FILENAMES.includes(name.toLowerCase())) continue;
+        const full = join(folder, name);
+        try {
+          const info = await stat(full);
+          if (!info.isFile()) continue;
+          files.push({
+            name,
+            folder,
+            size: info.size,
+            mtime: info.mtime.toISOString(),
+          });
+        } catch {
+          /* sumiu ou travado entre readdir e stat: pula */
+        }
+      }
+    }
+    files.sort(
+      (a, b) =>
+        a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name),
+    );
+    return { folders, files };
+  }
+
+  /** Prévia seca: quais TSK seriam apagados (não apaga nada). */
+  async previewTskCleanup(): Promise<TskPreview> {
+    const { files } = await this.listTskFiles();
+    const folders = [...new Set(files.map((f) => f.folder))].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    return {
+      ok: true,
+      folders,
+      totalFiles: files.length,
+      totalBytes: files.reduce((sum, f) => sum + f.size, 0),
+      files: files.slice(0, CLEANUP_FILE_CAP),
+    };
+  }
+
+  /**
+   * Apaga os TSK de atualização das pastas bin. Sem período de graça (são
+   * marcadores órfãos de update, não temporários em uso); cada falha é
+   * registrada sem abortar as demais.
+   */
+  async runTskCleanup(actor = 'web-ui'): Promise<TskCleanupResult> {
+    const startedAt = Date.now();
+    const { folders, files } = await this.listTskFiles();
+    const job = { total: files.length };
+    this.tskBusy = job;
+    const removed: string[] = [];
+    const failed: Array<{ file: string; error: string }> = [];
+    let bytes = 0;
+    try {
+      const outcomes = await Promise.allSettled(
+        files.map(async (file) => {
+          await unlink(join(file.folder, file.name));
+          removed.push(`${file.folder}\\${file.name}`);
+          bytes += file.size;
+        }),
+      );
+      outcomes.forEach((outcome, i) => {
+        if (outcome.status === 'rejected') {
+          failed.push({
+            file: `${files[i].folder}\\${files[i].name}`,
+            error: errorMessage(outcome.reason),
+          });
+        }
+      });
+    } finally {
+      if (this.tskBusy === job) this.tskBusy = null;
+    }
+    const durationMs = Date.now() - startedAt;
+    const result: TskCleanupResult = {
+      ok: failed.length === 0,
+      folders,
+      removed: removed.length,
+      bytes,
+      failed,
+      durationMs,
+    };
+    this.lastTskResult = { result, at: new Date().toISOString() };
+    this.audit.record({
+      actor,
+      action: 'Remoção de TSK',
+      target: 'pastas binário do Protheus',
+      result: failed.length > 0 ? 'failure' : 'success',
+      detail: { folders, removed: removed.length, bytes, failed },
+    });
+    this.logger.log(
+      `Remoção de TSK por "${actor}": ${removed.length} removido(s) (${bytes} bytes), ${failed.length} falha(s).`,
     );
     return result;
   }
