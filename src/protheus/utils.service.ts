@@ -7,6 +7,7 @@ import { promises as dnsPromises } from 'node:dns';
 import * as si from 'systeminformation';
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import * as iconv from 'iconv-lite';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { IniFile, type IniDocument } from './ini-file';
 import {
@@ -184,6 +185,24 @@ export interface Sx6Columns {
   deleted: string;
 }
 
+/** Terceira exceção legítima de UTF-8 explícito (além de binários e INI
+ *  CP1252): bytes do Postgres vêm na codificação do SERVIDOR (Protheus usa
+ *  WIN1252/LATIN1) — decodificar como UTF-8 gera mojibake (�). */
+export function decodeDbText(buf: Buffer, serverEncoding: string): string {
+  const name = String(serverEncoding ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  if (name === 'utf8') return buf.toString('utf8');
+  if (name && iconv.encodingExists(name)) {
+    try {
+      return iconv.decode(buf, name);
+    } catch {
+      /* cai no fallback */
+    }
+  }
+  return iconv.decode(buf, 'latin1');
+}
 /** Casa colunas do catálogo (case-insensitive) com o que a leitura precisa. */
 export function resolveSx6Columns(catalogued: string[]): Sx6Columns | null {
   const lowered = catalogued.map((c) => String(c ?? '').toLowerCase());
@@ -3223,8 +3242,9 @@ export class UtilsService {
       password: creds.password,
     };
     const { bin } = await this.resolvePsqlForDb(target, pgCreds, db);
-    const run = (sql: string) =>
-      this.psqlExec(
+    const serverEnc = await this.pgServerEncoding(bin, target, db, pgCreds);
+    const run = async (sql: string): Promise<string> => {
+      const buf = await this.psqlExecBuf(
         bin,
         target,
         db,
@@ -3232,6 +3252,8 @@ export class UtilsService {
         pgCreds,
         DB_ACTION_TIMEOUT_MS,
       );
+      return decodeDbText(buf, serverEnc);
+    };
     const listOut = await run(
       `SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tablename ILIKE 'sx6%'`,
     );
@@ -3891,6 +3913,63 @@ export class UtilsService {
       maxBuffer: 16 * 1024 * 1024,
     });
     return String(stdout ?? '');
+  }
+
+  /**
+   * Variante do psqlExec que devolve bytes crus: o servidor Protheus fala
+   * WIN1252/LATIN1 e decodificar o stdout como UTF-8 direto gera �.
+   * Quem chama decodifica com decodeDbText() na codificação do servidor.
+   */
+  private async psqlExecBuf(
+    bin: string,
+    target: DbTarget,
+    database: string,
+    args: string[],
+    creds: Required<PgCloneCreds>,
+    timeoutMs: number,
+  ): Promise<Buffer> {
+    const fullArgs = [
+      '-h',
+      target.host,
+      '-p',
+      String(target.port),
+      '-U',
+      creds.user,
+      '-d',
+      database,
+      ...args,
+    ];
+    const { stdout } = await execFileAsync(bin, fullArgs, {
+      env: { ...process.env, PGPASSWORD: creds.password },
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+      encoding: 'buffer',
+    });
+    return Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ''));
+  }
+
+  /** Codificação do servidor Postgres (SHOW server_encoding; ASCII-seguro). */
+  private async pgServerEncoding(
+    bin: string,
+    target: DbTarget,
+    database: string,
+    creds: Required<PgCloneCreds>,
+  ): Promise<string> {
+    try {
+      const out = await this.psqlExec(
+        bin,
+        target,
+        database,
+        ['-v', 'ON_ERROR_STOP=1', '-tA', '-c', 'SHOW server_encoding'],
+        creds,
+        DB_ACTION_TIMEOUT_MS,
+      );
+      const enc = outputRows(out)[0]?.trim() ?? '';
+      return enc || 'UTF8';
+    } catch {
+      return 'UTF8';
+    }
   }
 
   /**

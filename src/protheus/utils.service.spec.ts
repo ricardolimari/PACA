@@ -980,7 +980,7 @@ describe('UtilsService — remoção de TSK', () => {
 });
 
 describe('UtilsService — consulta SX6', () => {
-  function mockStdouts(outputs: string[]) {
+  function mockStdouts(outputs: Array<string | Buffer>) {
     const queue = [...outputs];
     mockedExecFile.mockImplementation(((...args: unknown[]) => {
       const callback = args[args.length - 1] as (
@@ -991,6 +991,8 @@ describe('UtilsService — consulta SX6', () => {
       return {} as never;
     }) as never);
   }
+
+  const win = (s: string) => Buffer.from(s, 'latin1');
 
   beforeEach(() => {
     mockedExecFile.mockReset();
@@ -1029,9 +1031,10 @@ describe('UtilsService — consulta SX6', () => {
     });
     mockStdouts([
       '160001\n',
+      'WIN1252\n',
       'public|sx6010\n',
       'x6_fil\nx6_var\nx6_tipo\nx6_descric\nx6_conteud\nd_e_l_e_t_\n',
-      '  |MV_X|C|desc x|conteud x\n',
+      win('  |MV_X|C|desc x|conteud x\n'),
     ]);
 
     const res = await service.querySx6('mv_x');
@@ -1114,6 +1117,25 @@ describe('UtilsService — consulta SX6', () => {
     await expect(noSource.querySx6('MV_X')).rejects.toThrow(
       /banco de origem/,
     );
+  });
+
+  it('postgres WIN1252: bytes latin decodificados sem mojibake', async () => {
+    const { service } = makeService({
+      settings: { ...sx6Settings(), 'dbclone.engine': 'postgres' },
+    });
+    mockStdouts([
+      '160001\n',
+      'WIN1252\n',
+      'public|sx6010\n',
+      'x6_fil\nx6_var\nx6_tipo\nx6_descric\nx6_conteud\nd_e_l_e_t_\n',
+      win('  |MV_X|C|Contém tipos|UNI=NF;\n'),
+    ]);
+
+    const res = await service.querySx6('MV_X');
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].description).toBe('Contém tipos');
+    expect(res.rows[0].description).not.toContain('�');
   });
 });
 
