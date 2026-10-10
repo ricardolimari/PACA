@@ -3080,7 +3080,7 @@ export class UtilsService {
     const variableName = String(variable ?? '').trim().toUpperCase();
     if (!variableName) {
       throw new BadRequestException(
-        'Informe "variable" (nome do parâmetro, ex.: MV_JURTIP).',
+        'Informe "variable" (nome do parâmetro, ex.: MV_ESPECIE).',
       );
     }
     if (!/^[A-Z0-9_.$#]+$/.test(variableName)) {
