@@ -266,8 +266,23 @@ export interface RpoRollbackResult {
   log?: string;
 }
 
+export interface DefragResult {
+  ok: boolean;
+  error?: string;
+  environmentId?: string;
+  stamp?: string;
+  /** Ação TDS-CLI efetiva (sempre `defragRPO`). */
+  action?: string;
+  log?: string;
+}
+
 /** Operação que ocupa o lock global do RPO (exposta em deploy/status). */
-export type RpoOperationKind = 'deploy' | 'compile' | 'rollback' | 'restart';
+export type RpoOperationKind =
+  | 'deploy'
+  | 'compile'
+  | 'rollback'
+  | 'restart'
+  | 'defrag';
 
 export interface RpoDiscoveredFolder {
   folder: string;
@@ -314,6 +329,7 @@ const SCRIPT_EXT = '.ini';
 const MANIFEST_DIR = 'rpo';
 const DEPLOY_LOG_DIR = 'rpo-logs';
 const COMPILE_LOG_DIR = 'compile-logs';
+const DEFRAG_LOG_DIR = 'defrag-logs';
 const ADVPLS_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Converte código de saída possivelmente lido como DWORD sem sinal para valor com sinal. */
@@ -442,6 +458,12 @@ export class RpoDeployService {
   private readonly lastCompileResult = new Map<
     string,
     { result: CompileResult; at: string; stamp: string | null }
+  >();
+  // Último resultado de desfragmentação de RPO por ambiente — mesmo padrão
+  // fire-and-forget (GET /api/compile/defrag-last-result).
+  private readonly lastDefragResult = new Map<
+    string,
+    { result: DefragResult; at: string; stamp: string | null }
   >();
   // Tipo da operação que ocupa o lock (o busy é global, mas o rótulo permite
   // a UI dizer "Rollback…" em vez de "Deploy…" na retomada).
@@ -1248,6 +1270,189 @@ export class RpoDeployService {
       at: new Date().toISOString(),
       stamp,
     });
+    return result;
+  }
+
+  getLastDefragResult(environmentId: string): {
+    result: DefragResult;
+    at: string;
+    stamp: string | null;
+  } | null {
+    return this.lastDefragResult.get(environmentId) ?? null;
+  }
+
+  private defragLogDir(environmentId: string): string {
+    return join(pacaConfig.dataDir, DEFRAG_LOG_DIR, environmentId);
+  }
+
+  private defragLogPath(environmentId: string, stamp: string): string {
+    return join(this.defragLogDir(environmentId), `${stamp}.log`);
+  }
+
+  private async appendDefragLog(
+    environmentId: string,
+    stamp: string,
+    line: string,
+  ): Promise<void> {
+    try {
+      const path = this.defragLogPath(environmentId, stamp);
+      await mkdir(dirname(path), { recursive: true });
+      const ts = new Date().toLocaleTimeString('pt-BR');
+      await appendFile(path, `[${ts}] ${line}\r\n`, 'utf8');
+    } catch (error) {
+      this.logger.warn(`Falha ao anexar log de defrag: ${String(error)}`);
+    }
+  }
+
+  async defragLog(
+    environmentId: string,
+  ): Promise<{ ok: boolean; stamp: string | null; lines: string }> {
+    const dir = this.defragLogDir(environmentId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    const logs = names
+      .filter((n) => n.endsWith('.log'))
+      .sort((a, b) => b.localeCompare(a));
+    if (logs.length === 0) {
+      return { ok: true, stamp: null, lines: '' };
+    }
+    const stamp = logs[0].slice(0, -'.log'.length);
+    let lines = '';
+    try {
+      lines = await readFile(join(dir, logs[0]), 'utf8');
+    } catch {
+      /* arquivo sumiu */
+    }
+    return { ok: true, stamp, lines };
+  }
+
+  async defragRpo(
+    environmentId: string,
+    actor = 'web-ui',
+  ): Promise<DefragResult> {
+    const envId = String(environmentId ?? '').trim();
+    if (!envId) {
+      return {
+        ok: false,
+        error: 'Informe "environmentId".',
+        environmentId: envId,
+        stamp: '',
+      };
+    }
+    if (!this.acquireLock(envId, 'defrag')) {
+      return {
+        ok: false,
+        error: `Já existe uma operação em andamento para "${envId}". Aguarde a conclusão antes de tentar novamente.`,
+        environmentId: envId,
+        stamp: '',
+      };
+    }
+    const stamp = stampNow();
+    let result: DefragResult;
+    try {
+      result = await this.defragLocked(envId, actor, stamp);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.error(`Desfragmentação do RPO de "${envId}" falhou: ${message}`);
+      result = { ok: false, error: message, environmentId: envId, stamp };
+      try {
+        await this.appendDefragLog(envId, stamp, `ERRO: ${message}`);
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      this.releaseLock(envId);
+    }
+    this.lastDefragResult.set(envId, {
+      result,
+      at: new Date().toISOString(),
+      stamp,
+    });
+    return result;
+  }
+
+  private async defragLocked(
+    environmentId: string,
+    actor: string,
+    stamp: string,
+  ): Promise<DefragResult> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      return {
+        ok: false,
+        error: `Ambiente "${environmentId}" sem configuração de RPO/compila. Configure antes de desfragmentar.`,
+        environmentId,
+        stamp,
+      };
+    }
+    let compila: { folder: string; sectionName: string };
+    let server: string;
+    try {
+      compila = await this.resolveCompila(cfg);
+      server = await this.resolveCompilaServer(cfg);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await this.appendDefragLog(environmentId, stamp, `ERRO: ${message}`);
+      return { ok: false, error: message, environmentId, stamp };
+    }
+    await this.appendDefragLog(
+      environmentId,
+      stamp,
+      `Desfragmentando RPO do compila (ação defragRPO)...`,
+    );
+    const onOutput = (chunk: string): void => {
+      if (!chunk) return;
+      void this.enqueueDeployLog(
+        this.defragLogPath(environmentId, stamp),
+        chunk,
+      ).catch(() => undefined);
+    };
+    const ran = await this.runAdvplsWithCache(
+      cfg,
+      server,
+      compila.sectionName,
+      'defragRPO',
+      [],
+      onOutput,
+    );
+    const output = `${ran.stdout}\n${ran.stderr}`;
+    const ok = ran.exitCode === 0;
+    await this.appendDefragLog(
+      environmentId,
+      stamp,
+      ok
+        ? `Desfragmentação concluída (exit 0).`
+        : `Desfragmentação falhou (exit ${formatExitCode(ran.exitCode)}).`,
+    );
+    const result: DefragResult = {
+      ok,
+      environmentId,
+      stamp,
+      action: 'defragRPO',
+      log: output.trim().slice(-8000),
+      error: ok
+        ? undefined
+        : `Desfragmentação falhou (exit ${formatExitCode(ran.exitCode)}): ${this.firstErrorLine(output) ?? 'verifique o log.'}`,
+    };
+    this.audit.record({
+      actor,
+      action: 'Desfragmentação de RPO',
+      target: environmentId,
+      result: ok ? 'success' : 'failure',
+      detail: { stamp, exitCode: ran.exitCode },
+    });
+    await this.notify.notify(
+      environmentId,
+      'Desfragmentação de RPO',
+      ok,
+      ok
+        ? `Desfragmentação do RPO concluída (${environmentId}, ${stamp}).`
+        : `Desfragmentação do RPO falhou: ${result.error ?? 'verifique o log.'}`,
+    );
     return result;
   }
 
@@ -3189,6 +3394,9 @@ export class RpoDeployService {
         );
       }
       lines.push(...linesForCompile);
+    } else if (action === 'defragRPO') {
+      // Desfragmentação do RPO: sem parâmetros (só autenticação acima).
+      lines.push('[defragRPO]', 'action=defragRPO');
     } else {
       const normalized = this.normalizePatchFiles(patchPaths);
       // Fluxo misto passa só os patches aqui (type 'patch'); o relaxamento

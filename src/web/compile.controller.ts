@@ -72,6 +72,86 @@ export class CompileController {
     return { ok: true, environmentId, last };
   }
 
+  @Get('defrag-log')
+  async defragLog(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return this.rpo.defragLog(environmentId);
+  }
+
+  @Get('defrag-last-result')
+  defragLastResult(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    const last = this.rpo.getLastDefragResult(environmentId);
+    if (!last) {
+      return { ok: true, environmentId, last: null };
+    }
+    return { ok: true, environmentId, last };
+  }
+
+  @Post('defrag')
+  async defrag(
+    @Body() body: { environmentId?: string },
+    @Req() req?: Request,
+  ) {
+    const environmentId = body.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    if (this.rpo.isAnyBusy()) {
+      const busy = this.rpo.getBusyEnvironments();
+      this.logger.warn(
+        `Desfragmentação bloqueada: operação em andamento para "${busy.join(', ')}", solicitada para "${environmentId}".`,
+      );
+      return {
+        ok: false,
+        error:
+          'Já existe uma operação em andamento. Aguarde ela terminar antes de desfragmentar.',
+        busyEnvironments: busy,
+      };
+    }
+    this.logger.log(`Desfragmentação solicitada: "${environmentId}".`);
+    const defragPromise = this.rpo.defragRpo(
+      environmentId,
+      actorFromRequest(req ?? {}),
+    );
+    defragPromise.catch((e) =>
+      this.logger.error(`Desfragmentação em background falhou: ${String(e)}`),
+    );
+    const timeoutPromise = new Promise<{ timeout: true }>((resolve) =>
+      setTimeout(() => resolve({ timeout: true }), 8000),
+    );
+    const raced = await Promise.race([defragPromise, timeoutPromise]);
+    if (raced && typeof raced === 'object' && 'timeout' in raced) {
+      return {
+        ok: true,
+        started: true,
+        environmentId,
+        message:
+          'Desfragmentação iniciada. Acompanhe o progresso pelo log (polling).',
+      };
+    }
+    const result = raced;
+    if (result && !result.ok) {
+      return {
+        ok: false,
+        error: result.error || 'Falha na desfragmentação.',
+        log: result.log,
+        stamp: result.stamp,
+      };
+    }
+    return {
+      ok: true,
+      environmentId,
+      stamp: result?.stamp,
+      log: result?.log,
+      message: 'Desfragmentação concluída.',
+    };
+  }
+
   @Post()
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'files', maxCount: 50 }], {

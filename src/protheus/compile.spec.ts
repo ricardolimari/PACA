@@ -184,3 +184,102 @@ describe('RpoDeployService.compile', () => {
     expect(script).toContain('recompile=T');
   });
 });
+
+describe('RpoDeployService.defragRpo', () => {
+  let base: string;
+  let realBase: string;
+  let service: RpoDeployService;
+  let audit: { record: jest.Mock };
+  let settings: ReturnType<typeof makeSettings>;
+  const scriptsSeen: string[] = [];
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'paca-defrag-test-'));
+    realBase = join(base, 'protheus-test');
+    const absCompilaIni = join(realBase, 'compila', 'BIN', 'appserver.ini');
+    const absCompilaRpo = join(realBase, 'compila', 'rpo');
+    mkdirSync(join(realBase, 'compila', 'BIN'), { recursive: true });
+    mkdirSync(absCompilaRpo, { recursive: true });
+    writeFileSync(absCompilaRpo + '\\dominio.rpo', 'RPO-COMPILA');
+    writeFileSync(
+      absCompilaIni,
+      '[General]\r\nPort=9001\r\n[ENV1]\r\nSourcePath=' +
+        absCompilaRpo +
+        '\r\n',
+    );
+    settings = makeSettings({ 'rpo.ENV1': cfgJson(realBase) });
+    audit = { record: jest.fn() };
+    const notify = { notify: jest.fn().mockResolvedValue([]) };
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+
+    scriptsSeen.length = 0;
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      scriptsSeen.push(readFileSync(scriptPath, 'latin1'));
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: '[INFO] Starting RPO defragmentation.\n[LOG] RPO successfully defragged.\n',
+        stderr: '',
+      });
+    };
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('monta script com ação defragRPO sem patchFile', () => {
+    const cfg = JSON.parse(cfgJson(realBase)) as RpoConfig;
+    const script = service.buildScript(
+      cfg,
+      'defragRPO',
+      'localhost:9001',
+      'ENV1',
+      [],
+    );
+    expect(script).toContain('[defragRPO]');
+    expect(script).toContain('action=defragRPO');
+    expect(script).not.toContain('patchFile=');
+  });
+
+  it('desfragmenta via runner mockado, com lock, log e last-result', async () => {
+    const result = await service.defragRpo('ENV1', 'tester');
+
+    expect(result.ok).toBe(true);
+    expect(result.action).toBe('defragRPO');
+    expect(result.stamp).toBeDefined();
+    expect(scriptsSeen).toHaveLength(1);
+    expect(scriptsSeen[0]).toContain('action=defragRPO');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Desfragmentação de RPO',
+        result: 'success',
+      }),
+    );
+    const log = await service.defragLog('ENV1');
+    expect(log.stamp).toBe(result.stamp);
+    expect(log.lines).toContain('Desfragmentando RPO do compila');
+    expect(service.getLastDefragResult('ENV1')?.result.ok).toBe(true);
+    expect(service.getBusyKinds()).toEqual({});
+  });
+
+  it('falha do advpls vira erro com log e last-result', async () => {
+    service.runner = () =>
+      Promise.resolve({
+        exitCode: 3,
+        stdout: '[ERROR] RPO em uso\n',
+        stderr: '',
+      });
+    const result = await service.defragRpo('ENV1', 'tester');
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('exit');
+    expect(service.getLastDefragResult('ENV1')?.result.ok).toBe(false);
+  });
+});
