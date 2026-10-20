@@ -1210,7 +1210,7 @@
               <input type="file" id="rpo-patch-files" class="sr-file-input" multiple accept=".ptm,.upd,.pak,.prw,.tlpp,.prx,.ch,.apo,.zip,.txt,.unq" title="Selecione patch (.ptm/.upd/.pak), ZIP contendo patch, OU fontes (.prw/.tlpp/.prx/.ch/.apo) — não misture os dois tipos. ZIP de pacote acumulado pode conter dicionário (sx*.txt/*.unq), detectado automaticamente e copiado para o systemload do principal no deploy." />
               <div class="dropzone-content" aria-hidden="true">
                 <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
-                <span class="dropzone-text">Arraste o arquivo aqui ou clique para selecionar</span>
+                <span class="dropzone-text">Arraste, cole (Ctrl+V) ou clique para selecionar</span>
                 <span class="dropzone-hint" style="white-space:nowrap;">.ptm .upd .pak .zip .prw .tlpp .prx .ch .apo .txt .unq</span>
                 <span class="dropzone-hint-sub">um patch, um ZIP com patch, ou vários fontes — ZIP pode conter dicionário (sx*.txt/*.unq), detectado automaticamente e copiado para o systemload do principal no deploy</span>
               </div>
@@ -8918,15 +8918,41 @@
             if (patches >= sources) return n === 1 ? '1 patch selecionado' : n + ' patches selecionados';
             return n === 1 ? '1 fonte selecionado' : n + ' fontes selecionados';
           }
-          function setFiles(list) {
+          // Lista acumulada como fonte da verdade: novas seleções/arrastes/
+          // colagens são somadas às anteriores, nunca substituem.
+          let selectedFiles = [];
+          let syncingInput = false;
+          function fileKey(f) {
+            return f && (f.name + '|' + f.size + '|' + (f.lastModified || 0));
+          }
+          function mergeFiles(extra) {
+            const seen = {};
+            const merged = [];
+            selectedFiles.forEach(function(f) {
+              const k = fileKey(f);
+              if (!seen[k]) { seen[k] = true; merged.push(f); }
+            });
+            (extra || []).forEach(function(f) {
+              const k = fileKey(f);
+              if (!seen[k]) { seen[k] = true; merged.push(f); }
+            });
+            return merged;
+          }
+          function applyFiles(list) {
+            selectedFiles = list;
+            syncingInput = true;
             try {
               const transfer = new DataTransfer();
               list.forEach(function(f) { transfer.items.add(f); });
               fileInput.files = transfer.files;
             } catch {
-              // Sem DataTransfer: mantém a seleção atual, só re-renderiza
+              // Sem DataTransfer: input pode não aceitar a lista — selectedFiles
+              // continua sendo a fonte da verdade para upload e render.
+            } finally {
+              syncingInput = false;
             }
-            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            renderFiles(list);
+            void uploadFilesNow(list);
           }
           function renderFiles(files) {
             if (!nameEl) return;
@@ -8959,9 +8985,9 @@
               rm.setAttribute('aria-label', 'Remover arquivo ' + f.name);
               rm.addEventListener('click', function(e) {
                 e.stopPropagation();
-                const cur = Array.from(fileInput.files || []);
+                const cur = selectedFiles.slice();
                 cur.splice(idx, 1);
-                setFiles(cur);
+                applyFiles(cur);
               });
               li.appendChild(nm);
               li.appendChild(rm);
@@ -8970,13 +8996,18 @@
             nameEl.appendChild(ul);
             if (dz) dz.classList.add('has-files');
           }
-          function refreshName() {
-            if (!fileInput || !nameEl) return;
-            renderFiles(Array.from(fileInput.files || []));
-          }
           if (fileInput) fileInput.addEventListener('change', function() {
-            refreshName();
-            void uploadFilesNow(Array.from(fileInput.files || []));
+            if (syncingInput) return;
+            const incoming = Array.from(fileInput.files || []);
+            if (!incoming.length) {
+              // Limpeza programática (invalidateUploadReviewState) ou reset:
+              // zera o acumulado e limpa os uploads do servidor.
+              selectedFiles = [];
+              renderFiles([]);
+              void uploadFilesNow([]);
+              return;
+            }
+            applyFiles(mergeFiles(incoming));
           });
           if (!dz || !fileInput) return;
           dz.addEventListener('click', function(e) {
@@ -8999,16 +9030,21 @@
             e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
             const dt = e.dataTransfer;
             if (!dt || !dt.files || !dt.files.length) return;
-            try {
-              const transfer = new DataTransfer();
-              for (let i=0;i<dt.files.length;i++) transfer.items.add(dt.files[i]);
-              fileInput.files = transfer.files;
-              fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-            } catch {
-              // Fallback: se DataTransfer não permitido, só mostra nomes e sobe mesmo assim
-              renderFiles(Array.from(dt.files));
-              void uploadFilesNow(Array.from(dt.files));
-            }
+            applyFiles(mergeFiles(Array.from(dt.files)));
+          });
+          // Colar arquivo (Ctrl+V) — soma ao que já está selecionado.
+          // Só ativo com a página Patchs/Fontes visível e sem foco em campo
+          // de texto (colar texto em input/textarea não deve ser interceptado).
+          document.addEventListener('paste', function(e) {
+            const rpoPage = $('rpo');
+            if (!rpoPage || rpoPage.classList.contains('hidden')) return;
+            if ($('rpo-actions') && $('rpo-actions').classList.contains('hidden')) return;
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.isContentEditable))) return;
+            const cd = e.clipboardData;
+            if (!cd || !cd.files || !cd.files.length) return;
+            e.preventDefault();
+            applyFiles(mergeFiles(Array.from(cd.files)));
           });
         })();
         // Botões individuais removidos — ação única "Salvar" abaixo processa todos os campos preenchidos
