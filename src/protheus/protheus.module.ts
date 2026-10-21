@@ -18,6 +18,7 @@ import { SvcLogsService } from './svc-logs.service';
 import { DbCloneService } from './db-clone.service';
 import { PgCloneService } from './pg-clone.service';
 import { OracleCloneService } from './oracle-clone.service';
+import { BinariesService } from './binaries.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -27,6 +28,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     ProtheusDiscoveryService,
     PatchService,
     BinaryUpdateService,
+    BinariesService,
     NativePickerService,
     RpoDeployService,
     DictionaryService,
@@ -63,6 +65,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     DbCloneService,
     PgCloneService,
     OracleCloneService,
+    BinariesService,
   ],
 })
 export class ProtheusModule {}

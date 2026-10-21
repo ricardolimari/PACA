@@ -1146,52 +1146,91 @@
         </div>
         <div id="sched-body" class="empty" data-empty="sched" aria-live="polite">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>
       </section>
-
       <!-- ==================== Binários ==================== -->
       <section id="patch" class="page hidden">
         <div class="page-head">
           <div>
             <h2>Binários</h2>
-            <p class="page-desc">Aplicar atualizações de binários no AppServer de compilação. Backups automáticos antes de cada substituição.</p>
+            <p class="page-desc">Atualize AppServer, DBAccess e LIB (patch estrutural) enviando o pacote oficial TOTVS. Inspecionar compara versão/hash antes de tocar em qualquer coisa. Backup automático antes de cada substituição (3 últimos por destino, com rollback). O <code>appserver.ini</code>/<code>dbaccess.ini</code> e certificados (<code>.pem</code>/<code>.crt</code>) do cliente nunca são alterados.</p>
           </div>
-        </div>
-        <div class="form-row">
-          <span class="path-label" style="width:auto;">AppServer de compilação (Binários)</span>
-          <select id="patch-appserver" disabled title="Escolha o AppServer onde o patch será aplicado"></select>
-        </div>
-        <div class="form-row">
-          <div class="path-group">
-            <input
-              type="text"
-              id="patch-path" aria-label="Caminho do patch"
-              placeholder="Arquivo do patch (ex.: C:\Downloads\appserver.exe) ou pasta de atualização…"
-            />
-          </div>
-          <select id="patch-env" disabled title="Destino do patch (ajustado pelo AppServer de compilação)"></select>
-          <button id="patch-inspect" class="ghost">Inspecionar</button>
-          <button id="patch-apply" class="danger-ghost" data-require="operate">Aplicar patch</button>
-          <input type="datetime-local" id="patch-when" title="Data/hora para aplicação agendada" />
-          <button id="patch-schedule" class="ghost" data-require="operate" title="Aplica o patch automaticamente na data/hora informada">Agendar aplicação</button>
-        </div>
-        <div id="patch-result" class="empty" data-empty="patch" aria-live="polite">Escolha o AppServer, informe o patch e clique em Inspecionar para começar.</div>
-        <div id="patch-rollback" class="form-row hidden">
-          <select id="patch-backup" title="Backup disponível para rollback"></select>
-          <button id="patch-restore" class="danger-ghost" data-require="operate">Restaurar backup (rollback)</button>
         </div>
 
         <div class="config-section">
-          <h3>Central de atualizações</h3>
-          <p class="field-hint">Compara os binários instalados (AppServer, DBAccess, License, TSS, WebApp, Printer) com um pacote de referência <strong>obtido por você no canal oficial TOTVS</strong> — o PACA nunca baixa binário sozinho. Use pasta local ou sincronizada, legível pelo serviço.</p>
-          <div class="form-row">
-            <label class="path-label" for="binupd-ref">Pasta de referência</label>
-            <div class="path-group">
-              <input type="text" id="binupd-ref" placeholder="Ex.: C:\TOTVS\Pacotes\bin-12.1.2410…" aria-label="Pasta com os binários novos" autocomplete="off" spellcheck="false" />
-              <button id="binupd-browse" class="browse" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de referência no servidor">…</button>
-              <button id="binupd-check" class="ghost">Verificar atualizações</button>
+          <h3>AppServer</h3>
+          <p class="field-hint">ZIP do pacote oficial. Atualiza <strong>todos os appservers descobertos</strong>: serviço parado → cópia com backup → reinício automático.</p>
+          <div id="bin-appserver-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Enviar ZIP do AppServer: arraste, cole ou clique para selecionar">
+            <input type="file" id="bin-appserver-file" class="sr-file-input" accept=".zip" title="ZIP do pacote de AppServer (canal oficial TOTVS)" />
+            <div class="dropzone-content" aria-hidden="true">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+              <span class="dropzone-text">Arraste o ZIP, cole (Ctrl+V) ou clique para selecionar</span>
+              <span class="dropzone-hint">.zip — pacote oficial do AppServer</span>
             </div>
           </div>
-          <div id="binupd-list" class="empty" aria-live="polite">Informe a pasta de referência e clique em Verificar atualizações.</div>
-          <div id="binupd-result" class="empty" aria-live="polite" style="margin-top:8px;"></div>
+          <div class="dropzone-selected">
+            <div id="bin-appserver-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          </div>
+          <div class="form-row">
+            <button id="bin-appserver-inspect" class="ghost">Inspecionar</button>
+            <button id="bin-appserver-update" class="danger-ghost" data-require="operate">Atualizar Agora</button>
+            <input type="datetime-local" id="bin-appserver-when" title="Data/hora para atualização agendada" />
+            <button id="bin-appserver-schedule" class="ghost" data-require="operate" title="Atualiza os binários automaticamente na data/hora informada">Agendar atualização</button>
+          </div>
+          <div id="bin-appserver-result" class="empty" aria-live="polite">Envie o ZIP do AppServer e clique em Inspecionar para comparar com os binários instalados.</div>
+        </div>
+
+        <div class="config-section">
+          <h3>DBAccess</h3>
+          <p class="field-hint">ZIP do pacote oficial. Atualiza o DBAccess configurado na página Configurações: serviço parado → cópia com backup → reinício automático.</p>
+          <div id="bin-dbaccess-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Enviar ZIP do DBAccess: arraste, cole ou clique para selecionar">
+            <input type="file" id="bin-dbaccess-file" class="sr-file-input" accept=".zip" title="ZIP do pacote de DBAccess (canal oficial TOTVS)" />
+            <div class="dropzone-content" aria-hidden="true">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+              <span class="dropzone-text">Arraste o ZIP, cole (Ctrl+V) ou clique para selecionar</span>
+              <span class="dropzone-hint">.zip — pacote oficial do DBAccess</span>
+            </div>
+          </div>
+          <div class="dropzone-selected">
+            <div id="bin-dbaccess-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          </div>
+          <div class="form-row">
+            <button id="bin-dbaccess-inspect" class="ghost">Inspecionar</button>
+            <button id="bin-dbaccess-update" class="danger-ghost" data-require="operate">Atualizar Agora</button>
+            <input type="datetime-local" id="bin-dbaccess-when" title="Data/hora para atualização agendada" />
+            <button id="bin-dbaccess-schedule" class="ghost" data-require="operate" title="Atualiza os binários automaticamente na data/hora informada">Agendar atualização</button>
+          </div>
+          <div id="bin-dbaccess-result" class="empty" aria-live="polite">Envie o ZIP do DBAccess e clique em Inspecionar para comparar com o binário instalado.</div>
+        </div>
+
+        <div class="config-section">
+          <h3>LIB <span class="h3-note">— patch estrutural (pacote acumulado grande)</span></h3>
+          <p class="field-hint">ZIP contendo o patch do LIB (.ptm/.upd/.pak). Inspecionar compara com o último LIB aplicado por appserver. Atualizar aplica no RPO de <strong>todos os appservers</strong> pelo mesmo pipeline de deploy (validação + reinício incluídos).</p>
+          <div id="bin-lib-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Enviar ZIP do LIB: arraste, cole ou clique para selecionar">
+            <input type="file" id="bin-lib-file" class="sr-file-input" accept=".zip" title="ZIP do LIB (pacote estrutural com .ptm/.upd/.pak)" />
+            <div class="dropzone-content" aria-hidden="true">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+              <span class="dropzone-text">Arraste o ZIP, cole (Ctrl+V) ou clique para selecionar</span>
+              <span class="dropzone-hint">.zip — LIB com .ptm/.upd/.pak dentro</span>
+            </div>
+          </div>
+          <div class="dropzone-selected">
+            <div id="bin-lib-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
+          </div>
+          <div class="form-row">
+            <button id="bin-lib-inspect" class="ghost">Inspecionar</button>
+            <button id="bin-lib-update" class="danger-ghost" data-require="operate">Atualizar Agora</button>
+            <input type="datetime-local" id="bin-lib-when" title="Data/hora para atualização agendada" />
+            <button id="bin-lib-schedule" class="ghost" data-require="operate" title="Aplica o LIB automaticamente na data/hora informada">Agendar atualização</button>
+          </div>
+          <div id="bin-lib-result" class="empty" aria-live="polite">Envie o ZIP do LIB e clique em Inspecionar para comparar com o último LIB aplicado.</div>
+        </div>
+
+        <div id="bin-rollback" class="config-section">
+          <h3>Rollback</h3>
+          <div class="form-row">
+            <select id="patch-backup" title="Backup disponível para rollback"></select>
+            <button id="patch-restore" class="danger-ghost" data-require="operate">Restaurar backup (rollback)</button>
+          </div>
+          <div id="bin-rollback-result" class="empty" aria-live="polite"></div>
         </div>
       </section>
 
@@ -2080,7 +2119,6 @@
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
-      let patchAppServer = '';
       function serviceDisplay(env) {
         if (env.serviceDisplayName) return env.serviceDisplayName;
         let name = String(env.serviceName || '');
@@ -2491,7 +2529,7 @@
         }
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
-        if (page === 'patch') { loadBackups(); void binupdAutoCheck(); }
+        if (page === 'patch') { loadBackups(); try { void resumePatchWatch(); } catch {} }
         if (page === 'services') { renderEnvironments(); void refreshExclusiveStatus(); }
         if (page === 'rpo') {
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
@@ -4086,7 +4124,6 @@
              envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
              renderEnvironments();
              fillScheduleSelect();
-             fillPatchSelect();
              if (data.ok === false) {
                setStatus(data.error || 'Falha na varredura.', 'error', _s);
              } else if (data.environments.length === 0) {
@@ -4728,65 +4765,6 @@
         } finally { if (btn) btn.disabled = false; }
       }
 
-      function fillPatchSelect() {
-        const sel = $('patch-env');
-        sel.disabled = envCache.length === 0;
-        sel.innerHTML = envCache.length
-          ? '<option value="">— Selecione o destino do patch —</option>' +
-              envCache
-                .map(
-                  (e) =>
-                    `<option value="${escapeHtml(e.binPath)}">${escapeHtml(serviceDisplay(e))}  →  ${escapeHtml(e.binPath)}</option>`,
-                )
-                .join('')
-          : '<option value="">Nenhum ambiente escaneado</option>';
-        fillPatchAppServer();
-      }
-
-      function fillPatchAppServer() {
-        const appservers = envCache.filter((e) => e.type === 'appserver');
-        [ $('patch-appserver') ].forEach((sel) => {
-          if (!sel) return;
-          sel.disabled = appservers.length === 0;
-          sel.innerHTML = appservers.length
-            ? '<option value="">— Selecione o AppServer de compilação —</option>' +
-                appservers
-                  .map(
-                    (e) =>
-                      `<option value="${escapeHtml(e.serviceName)}">${escapeHtml(serviceDisplay(e))} — ${escapeHtml(e.binPath)}</option>`,
-                  )
-                  .join('')
-            : '<option value="">Nenhum AppServer escaneado</option>';
-          if (patchAppServer && appservers.some((e) => e.serviceName === patchAppServer)) {
-            sel.value = patchAppServer;
-          }
-        });
-        applyPatchAppServerToTarget();
-      }
-
-      function applyPatchAppServerToTarget() {
-        const patchEnvEl = $('patch-env');
-        if (!patchEnvEl) return;
-        if (!patchAppServer) {
-          patchEnvEl.value = '';
-          return;
-        }
-        const env = envCache.find((e) => e.serviceName === patchAppServer);
-        if (env) patchEnvEl.value = env.binPath;
-      }
-
-      function setPatchAppServer(serviceName) {
-        patchAppServer = serviceName || '';
-        fillPatchAppServer();
-        try {
-          fetch('/api/settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: 'patchAppServer', value: patchAppServer }),
-          });
-        } catch { /* persistência best-effort */ }
-      }
-
       function fmtBytes(bytes) {
         const mb = bytes / 1048576;
         return mb >= 1
@@ -4794,143 +4772,240 @@
           : (bytes / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + ' KB';
       }
 
-      async function inspectPatch() {
-        const patchPath = $('patch-path').value.trim();
-        const targetPath = $('patch-env').value;
-        const resultEl = $('patch-result');
-        if (!patchPath) {
-          setStatus('Informe a pasta do patch primeiro.', 'error');
-          return;
-        }
-        if (!targetPath) {
-          setStatus('Escanee ambientes e escolha o AppServer de compilação.', 'error');
-          return;
-        }
-        resultEl.className = 'empty';
-        resultEl.textContent = 'Inspecionando…';
-        try {
-          const qs =
-            '?patchPath=' + encodeURIComponent(patchPath) +
-            '&targetPath=' + encodeURIComponent(targetPath);
-          const res = await fetch('/api/patch/inspect' + qs);
-          const data = await res.json();
-          if (!data.ok) {
-            resultEl.className = 'empty';
-            resultEl.textContent = 'Erro: ' + (data.error || 'resposta inválida');
+      /* ---------- Binários: AppServer / DBAccess / LIB ----------
+         Cada bloco: dropzone de ZIP (arrastar/colar/clicar) + Inspecionar
+         (compara hash/versão, não toca em nada) + Atualizar Agora
+         (parar serviço -> copiar com backup -> reiniciar) + agendamento.
+         Arquivos do cliente (appserver.ini/dbaccess.ini, *.pem, *.crt)
+         são pulados pelo backend — nunca substituídos nem apagados. */
+      const BIN_BLOCKS = [
+        { role: 'appserver', label: 'AppServer', file: 'bin-appserver-file', dz: 'bin-appserver-dropzone', name: 'bin-appserver-files-name', inspect: 'bin-appserver-inspect', update: 'bin-appserver-update', when: 'bin-appserver-when', schedule: 'bin-appserver-schedule', result: 'bin-appserver-result' },
+        { role: 'dbaccess', label: 'DBAccess', file: 'bin-dbaccess-file', dz: 'bin-dbaccess-dropzone', name: 'bin-dbaccess-files-name', inspect: 'bin-dbaccess-inspect', update: 'bin-dbaccess-update', when: 'bin-dbaccess-when', schedule: 'bin-dbaccess-schedule', result: 'bin-dbaccess-result' },
+        { role: 'lib', label: 'LIB', file: 'bin-lib-file', dz: 'bin-lib-dropzone', name: 'bin-lib-files-name', inspect: 'bin-lib-inspect', update: 'bin-lib-update', when: 'bin-lib-when', schedule: 'bin-lib-schedule', result: 'bin-lib-result' },
+      ];
+      const binUploadState = {};   // role -> { zipPath, zipName, size }
+      const binLastInspect = {};   // role -> último relatório de inspeção
+      let binLastInteracted = 'appserver'; // destino do Ctrl+V na página Binários
+
+      function binBlock(role) {
+        return BIN_BLOCKS.find(function (b) { return b.role === role; }) || BIN_BLOCKS[0];
+      }
+      function binStatusPill(status) {
+        const map = {
+          atualizado: ['ok', 'atualizado'],
+          desatualizado: ['warn', 'precisa atualizar'],
+          'sem-referencia': ['neutral', 'sem referência'],
+          'nao-encontrado': ['bad', 'não encontrado'],
+        };
+        const found = map[status] || ['neutral', status];
+        return '<span class="pill ' + found[0] + '">' + escapeHtml(found[1]) + '</span>';
+      }
+      function binSetResult(role, html, isEmpty) {
+        const el = $(binBlock(role).result);
+        if (!el) return;
+        el.className = isEmpty ? 'empty' : '';
+        el.innerHTML = html;
+      }
+      function binPaintFile(role) {
+        const b = binBlock(role);
+        const el = $(b.name);
+        const dz = $(b.dz);
+        const st = binUploadState[role];
+        if (el) {
+          el.textContent = '';
+          if (!st) {
+            el.classList.add('is-empty');
+            el.textContent = 'Nenhum arquivo selecionado';
+            if (dz) dz.classList.remove('has-files');
             return;
           }
-          const lines = [
-            `Patch: ${data.patchPath}`,
-            `Alvo:  ${data.targetPath}`,
-            `${data.totalFiles} arquivo(s) — ${fmtBytes(data.totalBytes)} — ${data.replacements} será(ão) substituído(s) (backup automático).`,
-            data.note || '',
-            '',
-            ...data.files.map(
-              (f) =>
-                `${f.willReplace ? "substitu\u00ed" : "novo"}   ${f.relative}   (${fmtBytes(f.size)})`,
-            ),
-          ];
-          resultEl.className = '';
-          resultEl.innerHTML = `<div class="patch-summary">${escapeHtml(lines.slice(0, 5).join('\n'))}</div><pre class="log">${escapeHtml(lines.slice(5).join('\n'))}</pre>`;
-          setStatus('Patch inspecionado. Pode aplicar.', 'ok');
+          el.classList.remove('is-empty');
+          const count = document.createElement('span');
+          count.className = 'dropzone-count';
+          count.textContent = b.label + ' — ' + st.zipName + ' (' + fmtBytes(st.size) + ')';
+          el.appendChild(count);
+        }
+        if (dz) dz.classList.add('has-files');
+      }
+      async function binUploadFile(role, file) {
+        const b = binBlock(role);
+        if (!file) return;
+        if (!/\.zip$/i.test(file.name)) {
+          setStatus('Envie um arquivo .zip — pacote de ' + b.label + '.', 'error');
+          return;
+        }
+        binSetResult(role, 'Enviando ' + file.name + '…', true);
+        try {
+          const formData = new FormData();
+          formData.append('role', role);
+          formData.append('files', file);
+          const res = await fetch('/api/binaries/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha no upload');
+          binUploadState[role] = { zipPath: data.zipPath, zipName: data.zipName, size: data.size };
+          binPaintFile(role);
+          setStatus('ZIP de ' + b.label + ' enviado. Clique em Inspecionar para comparar.', 'ok');
+          void binInspect(role);
         } catch (e) {
-          resultEl.className = 'empty';
-          resultEl.textContent = 'Erro na inspeção: ' + e.message;
+          binSetResult(role, 'Erro no upload: ' + ((e && e.message) || String(e)), true);
+          setStatus('Erro no upload do ZIP de ' + b.label + '.', 'error');
         }
       }
-
-      async function applyPatch(...args) {
+      function binSvcDisplay(svc) {
+        const env = (typeof envCache !== 'undefined' ? envCache : []).find(function (e) { return e && e.serviceName === svc; });
+        return env ? serviceDisplay(env) : svc;
+      }
+      async function binInspect(role) {
+        const b = binBlock(role);
+        const st = binUploadState[role];
+        if (!st) {
+          setStatus('Envie o ZIP de ' + b.label + ' primeiro.', 'error');
+          return;
+        }
+        binSetResult(role, 'Inspecionando ' + st.zipName + '…', true);
         try {
-          await applyPatchCore(...args);
+          const res = await fetch('/api/binaries/inspect?role=' + encodeURIComponent(role) + '&zipPath=' + encodeURIComponent(st.zipPath));
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha na inspeção');
+          binLastInspect[role] = data;
+          const targets = data.targets || [];
+          if (!targets.length) {
+            binSetResult(role, escapeHtml(data.note || 'Nenhum destino descoberto — salve as pastas na Config e escaneie.'), true);
+            return;
+          }
+          let html = '<table class="env-table"><thead><tr>' +
+            (role === 'lib'
+              ? '<th>AppServer</th><th>Último LIB aplicado</th><th>Estado</th>'
+              : '<th>Destino (pasta)</th><th>Instalado</th><th>No pacote</th><th>Estado</th>') +
+            '</tr></thead><tbody>';
+          for (const t of targets) {
+            const svc = (t.services || []).map(binSvcDisplay).join(', ') || '—';
+            if (role === 'lib') {
+              const last = t.lastLib
+                ? escapeHtml(t.lastLib.zipName) + '<div class="env-meta">' + escapeHtml(new Date(t.lastLib.appliedAt).toLocaleString('pt-BR')) + '</div>'
+                : '<span style="color:var(--faint);">nunca aplicado</span>';
+              html += '<tr><td data-label="AppServer"><div class="env-name">' + escapeHtml(t.label) + '</div><div class="env-meta">' + escapeHtml(svc) + '</div></td>' +
+                '<td data-label="Último LIB">' + last + '</td>' +
+                '<td data-label="Estado">' + binStatusPill(t.status) + '</td></tr>';
+            } else {
+              const inst = t.keyFile
+                ? escapeHtml(t.installedVersion || 'versão ilegível') + '<div class="env-meta">' + escapeHtml((t.installedHash || '').slice(0, 12)) + '</div>'
+                : '<span style="color:var(--faint);">binário não encontrado</span>';
+              const ref = t.referenceVersion
+                ? escapeHtml(t.referenceVersion) + '<div class="env-meta">' + escapeHtml((t.referenceHash || '').slice(0, 12)) + '</div>'
+                : '—';
+              html += '<tr><td data-label="Destino"><div class="env-name">' + escapeHtml(svc) + '</div><div class="env-meta">' + escapeHtml(t.binDir || t.label) + '</div></td>' +
+                '<td data-label="Instalado">' + inst + '</td>' +
+                '<td data-label="No pacote">' + ref + '</td>' +
+                '<td data-label="Estado">' + binStatusPill(t.status) + '</td></tr>';
+            }
+          }
+          html += '</tbody></table>';
+          if (data.protectedFiles && data.protectedFiles.length) {
+            html += '<div class="env-meta" style="margin-top:6px;color:var(--warn);">Mantidos sem alteração (proteção do cliente): ' + escapeHtml(data.protectedFiles.join(', ')) + '</div>';
+          } else if (role !== 'lib' && data.totalFiles != null) {
+            html += '<div class="env-meta" style="margin-top:6px;">' + data.totalFiles + ' arquivo(s) no pacote' +
+              (data.replacements != null ? ' — ' + data.replacements + ' substituirão binários atuais' : '') +
+              ' — appserver.ini/dbaccess.ini e certificados (.pem/.crt) do cliente nunca são tocados.</div>';
+          }
+          binSetResult(role, html, false);
+          const outdated = targets.filter(function (t) { return t.status === 'desatualizado'; }).length;
+          setStatus(outdated ? 'Inspecionado: ' + outdated + ' destino(s) precisam de atualização.' : 'Inspecionado: tudo atualizado.', outdated ? 'warn' : 'ok');
+        } catch (e) {
+          binLastInspect[role] = null;
+          binSetResult(role, 'Erro na inspeção: ' + ((e && e.message) || String(e)), true);
+          setStatus('Erro na inspeção de ' + b.label + '.', 'error');
+        }
+      }
+      async function binUpdateNow(role) {
+        const b = binBlock(role);
+        const st = binUploadState[role];
+        if (!st) {
+          setStatus('Envie o ZIP de ' + b.label + ' primeiro.', 'error');
+          return;
+        }
+        try {
+          const busyCheck = await fetch('/api/binaries/status');
+          const busyData = await busyCheck.json();
+          if (busyData && busyData.busy) {
+            setStatus('Já existe uma atualização de binários em andamento. Aguarde.', 'error');
+            return;
+          }
+        } catch {}
+        const report = binLastInspect[role];
+        const targets = (report && report.targets) || [];
+        const outdated = targets.filter(function (t) { return t.status === 'desatualizado'; });
+        const targetLines = (outdated.length ? outdated : targets).map(function (t) {
+          const svc = (t.services || []).map(binSvcDisplay).join(', ');
+          return (svc || t.label) + (t.binDir ? ' (' + t.binDir + ')' : '');
+        }).join('\n');
+        const ok = await confirmAction({
+          title: 'Atualizar ' + b.label + ' agora',
+          body: role === 'lib'
+            ? 'Isso vai aplicar o LIB ' + st.zipName + ' no RPO de TODOS os appservers descobertos (' + targets.length + ').'
+            : 'Isso vai substituir os binários de ' + (outdated.length || targets.length) + ' destino(s) pelo pacote ' + st.zipName + '.',
+          detail: 'Destinos:\n' + (targetLines || 'todos os descobertos') + '\n\n' +
+            (role === 'lib'
+              ? 'Cada appserver passa pelo pipeline de deploy (validação + reinício) — usuários conectados serão desconectados.'
+              : 'Cada serviço será PARADO antes da cópia e REINICIADO depois — usuários conectados serão desconectados.\nBackup automático antes de substituir (3 últimos ficam disponíveis para rollback).\nappserver.ini/dbaccess.ini e certificados (.pem/.crt) não são tocados.'),
+          variant: 'warn',
+          okLabel: 'Atualizar Agora',
+        });
+        if (!ok) {
+          setStatus('Atualização cancelada.');
+          return;
+        }
+        binSetResult(role, 'Atualizando… (serviços parados, cópia com backup, reinício)', true);
+        try {
+          opMark('patch', b.label);
+          const res = await fetch('/api/binaries/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: role, zipPath: st.zipPath }),
+          });
+          const data = await res.json();
+          if (!data.ok && data.error) {
+            binSetResult(role, 'Erro na atualização: ' + escapeHtml(data.error), true);
+            setStatus('Erro na atualização de ' + b.label + '.', 'error');
+            return;
+          }
+          const rows = (data.results || []).map(function (r) {
+            const svc = (r.services || []).map(binSvcDisplay).join(', ');
+            const line = (svc || r.label) + (r.binDir ? ' (' + r.binDir + ')' : '');
+            if (r.ok) return 'OK   ' + line + (r.copied != null ? ' — ' + r.copied + ' copiado(s), ' + r.replaced + ' substituído(s)' : '');
+            return 'FALHA ' + line + ' — ' + (r.error || 'ver detalhes no log');
+          }).join('\n');
+          const allOk = data.ok;
+          binSetResult(role,
+            '<div class="patch-summary">Atualização de ' + b.label + (allOk ? ' concluída.' : ' concluída com falhas em parte dos destinos:') + '</div>' +
+            '<pre class="log">' + escapeHtml(rows || '(nenhum destino)') + '</pre>', false);
+          setStatus(allOk ? b.label + ' atualizado com sucesso.' : b.label + ' atualizado com falhas — veja os detalhes.', allOk ? 'ok' : 'error');
+          await loadBackups();
+          if (role === 'lib') void binInspect(role);
+        } catch (e) {
+          binSetResult(role, 'Erro na atualização: ' + ((e && e.message) || String(e)), true);
+          setStatus('Erro na atualização de ' + b.label + '.', 'error');
         } finally {
           opUnmark();
         }
       }
-      async function applyPatchCore() {
-        const patchPath = $('patch-path').value.trim();
-        const targetPath = $('patch-env').value;
-        const resultEl = $('patch-result');
-        if (!patchPath || !targetPath) {
-          setStatus('Informe a pasta do patch e selecione um ambiente.', 'error');
-          return;
-        }
-        // Trava concorrente: verifica se há deploy em andamento
-        try {
-          const busyCheck = await fetch('/api/rpo/deploy/status');
-          const busyData = await busyCheck.json();
-          if (busyData.busy || busyData.anyBusy) {
-            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.', 'error');
-            resultEl.className = '';
-            resultEl.innerHTML = `<div class="patch-summary">Bloqueado: já existe uma aplicação em andamento (${(busyData.busyEnvironments||[]).join(', ')}). Aguarde ela terminar.</div>`;
-            return;
-          }
-        } catch {}
-        const ok = await confirmAction({
-          title: `Aplicar patch em ${targetPath}`,
-          body: `Isso vai copiar os arquivos do patch para ${targetPath}.`,
-          detail: 'Arquivos existentes serão copiados para backup antes da substituição.\nOs serviços do ambiente não são reiniciados automaticamente.',
-          okLabel: 'Aplicar patch',
-        });
-        if (!ok) {
-          setStatus('Aplicação cancelada.');
-          return;
-        }
-
-        $('patch-apply').disabled = true;
-        resultEl.className = 'empty';
-        resultEl.textContent = 'Aplicando…';
-        try {
-          opMark('patch', (($('patch-env') && $('patch-env').value) || '').trim());
-          const res = await fetch('/api/patch/apply', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ patchPath, targetPath }),
-          });
-          const data = await res.json();
-          if (!data.ok) {
-            const fails = (data.failed || [])
-              .map((f) => `  - ${f.relative}: ${f.reason}`)
-              .join('\n');
-            resultEl.className = '';
-            resultEl.innerHTML = `<div class="patch-summary">Erro ao aplicar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
-            setStatus('Patch aplicado com falhas — veja os detalhes.', 'error');
-            return;
-          }
-          resultEl.className = '';
-          resultEl.innerHTML =
-            `<div class="patch-summary">Patch aplicado com sucesso.\n` +
-            `Backup: ${escapeHtml(data.backupPath)}\n` +
-            `${data.copied.length} arquivo(s) copiado(s), ${data.replaced.length} substituído(s).\n` +
-            `Reinicie o(s) serviço(s) do ambiente após aplicar.</div>` +
-            `<pre class="log">${escapeHtml(
-              (data.replaced || []).map((r) => "substituído: " + r).join('\n') ||
-                '(nenhum arquivo existente foi substituído)',
-            )}</pre>`;
-          setStatus('Patch aplicado com sucesso.', 'ok');
-          await loadBackups();
-        } catch (e) {
-          resultEl.className = 'empty';
-          resultEl.textContent = 'Erro ao aplicar: ' + e.message;
-          setStatus('Erro ao aplicar patch.', 'error');
-        } finally {
-          $('patch-apply').disabled = false;
-        }
-      }
-
-      async function schedulePatch() {
-        const patchPath = $('patch-path').value.trim();
-        const targetPath = $('patch-env').value;
-        const when = $('patch-when').value;
-        const resultEl = $('patch-result');
-        if (!patchPath || !targetPath || !when) {
-          setStatus('Informe a pasta do patch, o ambiente e a data/hora.', 'error');
+      async function binSchedule(role) {
+        const b = binBlock(role);
+        const st = binUploadState[role];
+        const when = $(b.when) ? $(b.when).value : '';
+        if (!st || !when) {
+          setStatus('Envie o ZIP de ' + b.label + ' e informe a data/hora.', 'error');
           return;
         }
         const ok = await confirmAction({
-          title: `Agendar aplicação do patch`,
-          body: `Aplicação agendada para ${new Date(when).toLocaleString('pt-BR')} em ${targetPath}.`,
-          detail: `Pasta: ${patchPath}\nArquivos existentes terão backup automático.`,
-          okLabel: 'Agendar aplicação',
+          title: 'Agendar atualização de ' + b.label,
+          body: 'Atualização agendada para ' + new Date(when).toLocaleString('pt-BR') + '.',
+          detail: 'Pacote: ' + st.zipName + '\n' +
+            (role === 'lib'
+              ? 'O LIB será aplicado no RPO de todos os appservers pelo pipeline de deploy.'
+              : 'Cada serviço será parado antes da cópia e reiniciado depois (backup automático).') +
+            '\nAção aparece na aba Agendamentos; o ZIP fica guardado no servidor até a execução.',
+          okLabel: 'Agendar atualização',
         });
         if (!ok) {
           setStatus('Agendamento cancelado.');
@@ -4941,217 +5016,49 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: 'patch ' + targetPath,
-              environmentId: targetPath,
-              action: 'patch',
+              name: 'binários ' + b.label,
+              environmentId: b.label,
+              action: 'binary',
               scheduledFor: when,
-              payload: { patchPath, targetPath },
+              payload: { role: role, zipPath: st.zipPath },
             }),
           });
           const data = await res.json();
           if (!res.ok || !data.ok) {
-            resultEl.className = 'empty';
-            resultEl.textContent = 'Erro ao agendar: ' + (data.message || data.error || 'falha');
-            setStatus('Erro ao agendar aplicação do patch.', 'error');
+            binSetResult(role, 'Erro ao agendar: ' + escapeHtml((data && (data.message || data.error)) || 'falha'), true);
+            setStatus('Erro ao agendar atualização de ' + b.label + '.', 'error');
             return;
           }
-          resultEl.className = '';
-          resultEl.innerHTML =
-            `<div class="patch-summary">Patch agendado para ${escapeHtml(new Date(when).toLocaleString('pt-BR'))}.\n` +
-            `Pasta: ${escapeHtml(patchPath)}\n` +
-            `Alvo: ${escapeHtml(targetPath)}\n` +
-            `O daemon do PACA aplica automaticamente (verifique na aba Agendamentos).</div>`;
-          setStatus(`Aplicação agendada (id ${data.id}).`, 'ok');
-          $('patch-when').value = '';
+          binSetResult(role, 'Atualização de ' + escapeHtml(b.label) + ' agendada para ' + escapeHtml(new Date(when).toLocaleString('pt-BR')) + '.\nO daemon do PACA executa automaticamente (acompanhe na aba Agendamentos).', false);
+          setStatus('Atualização agendada (id ' + data.id + ').', 'ok');
+          $(b.when).value = '';
         } catch (e) {
-          resultEl.className = 'empty';
-          resultEl.textContent = 'Erro ao agendar: ' + e.message;
+          binSetResult(role, 'Erro ao agendar: ' + ((e && e.message) || String(e)), true);
         }
       }
-
       async function loadBackups() {
-        const wrap = $('patch-rollback');
         const sel = $('patch-backup');
+        if (!sel) return;
         try {
           const res = await fetch('/api/patch/backups');
           const list = await res.json();
           if (!Array.isArray(list) || !list.length) {
-            wrap.classList.add('hidden');
+            sel.innerHTML = '<option value="">Nenhum backup disponível</option>';
             return;
           }
-          sel.innerHTML = list
-            .map(
-              (b) =>
-                `<option value="${escapeHtml(b.path)}">${escapeHtml(b.name)} — ${escapeHtml(b.targetPath)} (${b.replacedCount} substituído(s), ${b.fileCount} arquivo(s))</option>`,
-            )
-            .join('');
-          wrap.classList.remove('hidden');
+          sel.innerHTML =
+            '<option value="">— Selecione o backup para restaurar —</option>' +
+            list
+              .map(
+                (b) =>
+                  `<option value="${escapeHtml(b.path)}">${escapeHtml(b.name)} — ${escapeHtml(b.targetPath)} (${b.replacedCount} substituído(s), ${b.fileCount} arquivo(s))</option>`,
+              )
+              .join('');
         } catch {
-          wrap.classList.add('hidden');
+          sel.innerHTML = '<option value="">Nenhum backup disponível</option>';
         }
       }
 
-      /* ---------- Central de atualizações (binários por papel) ----------
-         Compara instalado x pacote de referência (obtido pelo cliente no
-         canal oficial) e aplica por papel com restart. */
-      let binupdTargets = [];
-      function binupdStatusPill(status) {
-        const map = {
-          atualizado: ['ok', 'atualizado'],
-          desatualizado: ['warn', 'desatualizado'],
-          'sem-referencia': ['neutral', 'sem referência'],
-          'nao-encontrado': ['bad', 'não encontrado'],
-        };
-        const found = map[status] || ['neutral', status];
-        return `<span class="pill ${found[0]}">${escapeHtml(found[1])}</span>`;
-      }
-      function binupdRefDir() {
-        const el = $('binupd-ref');
-        return el ? el.value.trim() : '';
-      }
-      async function binupdAutoCheck() {
-        try {
-          const res = await fetch('/api/settings');
-          if (res.status === 401) return;
-          const s = await res.json().catch(() => null);
-          const saved = s && String(s['binaries.referenceDir'] || '').trim();
-          const el = $('binupd-ref');
-          if (el && saved && !el.value) el.value = saved;
-          if (binupdRefDir()) await binupdCheck(false);
-        } catch {}
-      }
-      async function binupdCheck(saveFirst) {
-        const box = $('binupd-list');
-        const refDir = binupdRefDir();
-        if (!refDir) {
-          if (box) {
-            box.className = 'empty';
-            box.textContent = 'Informe a pasta de referência e clique em Verificar atualizações.';
-          }
-          return;
-        }
-        if (saveFirst !== false) {
-          try {
-            await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'binaries.referenceDir', value: refDir }) });
-          } catch {}
-        }
-        if (box) {
-          box.className = 'empty';
-          box.textContent = 'Comparando binários instalados com a referência…';
-        }
-        try {
-          const res = await fetch('/api/patch/versions?referenceDir=' + encodeURIComponent(refDir));
-          const data = await res.json();
-          if (!data.ok) throw new Error((data && (data.message || data.error)) || 'falha na verificação');
-          binupdTargets = Array.isArray(data.targets) ? data.targets : [];
-          if (!binupdTargets.length) {
-            box.className = 'empty';
-            box.textContent = 'Nenhum binário mapeado — escaneie os ambientes na página Serviços primeiro.';
-            return;
-          }
-          box.className = '';
-          box.innerHTML =
-            '<table class="env-table"><thead><tr><th>Papel</th><th>Serviço(s) / pasta</th><th>Instalado</th><th>Referência</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' +
-            binupdTargets.map(function (t, i) {
-              const svc = (t.services || []).map(function (s) {
-                const env = (typeof envCache !== 'undefined' ? envCache : []).find(function (e) { return e && e.serviceName === s; });
-                return env ? serviceDisplay(env) : s;
-              }).join(', ') || '—';
-              const inst = t.keyFile
-                ? escapeHtml(t.installedVersion || 'versão ilegível') + '<div class="env-meta">' + escapeHtml((t.installedHash || '').slice(0, 12)) + '</div>'
-                : '<span style="color:var(--faint);">—</span>';
-              const ref = t.referencePath
-                ? escapeHtml(t.referenceVersion || 'versão ilegível') + '<div class="env-meta">' + escapeHtml((t.referenceHash || '').slice(0, 12)) + '</div>'
-                : '<span style="color:var(--faint);">—</span>';
-              const warn = t.printerMismatch
-                ? '<div class="env-meta" style="color:var(--warn);">' + escapeHtml(t.printerMismatch) + '</div>'
-                : '';
-              const canApply = t.status === 'desatualizado' && !t.printerMismatch && t.referencePath && t.binDir;
-              return '<tr><td data-label="Papel">' + escapeHtml(t.roleLabel) + warn + '</td>' +
-                '<td data-label="Serviço(s)"><div class="env-name">' + escapeHtml(svc) + '</div>' +
-                '<div class="env-meta">' + escapeHtml(t.binDir) + '</div></td>' +
-                '<td data-label="Instalado">' + inst + '</td>' +
-                '<td data-label="Referência">' + ref + '</td>' +
-                '<td data-label="Estado">' + binupdStatusPill(t.status) + '</td>' +
-                '<td data-label="Ações">' + (canApply ? '<button class="small danger-ghost" data-binupd-apply="' + i + '" data-require="operate">Aplicar</button>' : '<span style="color:var(--faint);">—</span>') + '</td></tr>';
-            }).join('') + '</tbody></table>';
-        } catch (e) {
-          binupdTargets = [];
-          if (box) {
-            box.className = 'empty';
-            box.textContent = 'Erro na verificação: ' + ((e && e.message) || String(e));
-          }
-        }
-      }
-      async function binupdApply(...args) {
-        try {
-          await binupdApplyCore(...args);
-        } finally {
-          opUnmark();
-        }
-      }
-      async function binupdApplyCore(idx) {
-        const t = binupdTargets[Number(idx)];
-        if (!t || !t.referencePath || !t.binDir) return;
-        const resultEl = $('binupd-result');
-        try {
-          const busyCheck = await fetch('/api/rpo/deploy/status');
-          const busyData = await busyCheck.json();
-          if (busyData.busy || busyData.anyBusy) {
-            setStatus('Já existe uma aplicação em andamento. Aguarde ela terminar antes de aplicar outra.', 'error');
-            return;
-          }
-        } catch {}
-        const svcNames = t.services || [];
-        const ok = await confirmAction({
-          title: 'Atualizar ' + t.roleLabel + ' (' + (t.referenceVersion || 'nova versão') + ')',
-          body: 'Isso vai substituir os binários em ' + t.binDir + ' (backup automático antes).',
-          detail: (svcNames.length ? 'Serviços afetados: ' + svcNames.join(', ') + '.\n' : '') +
-            'Após aplicar, os serviços serão reiniciados e usuários conectados serão desconectados.',
-          variant: 'warn',
-          okLabel: 'Aplicar e reiniciar',
-        });
-        if (!ok) {
-          setStatus('Atualização cancelada.');
-          return;
-        }
-        if (resultEl) {
-          resultEl.className = 'empty';
-          resultEl.textContent = 'Aplicando…';
-        }
-        try {
-          const patchDir = t.referencePath;
-          opMark('patch', t.binDir);
-          const res = await fetch('/api/patch/apply-role', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ patchDir: patchDir, targetDir: t.binDir }),
-          });
-          const data = await res.json();
-          if (!data.ok) throw new Error(data.error || 'falha ao aplicar');
-          if (resultEl) {
-            resultEl.className = '';
-            resultEl.innerHTML = '<div class="patch-summary">Binários atualizados em ' + escapeHtml(t.binDir) + '.\n' +
-              'Backup: ' + escapeHtml(data.backupPath || '(automático)') + '</div>';
-          }
-          setStatus('Binários atualizados. Reiniciando ' + svcNames.length + ' serviço(s)…', 'ok');
-          for (const svc of svcNames) {
-            try {
-              await executeAction(svc, 'restart');
-            } catch (e) {
-              setStatus('Falha ao reiniciar ' + svc + ': ' + ((e && e.message) || String(e)), 'error');
-            }
-          }
-          await binupdCheck(false);
-          await loadBackups();
-        } catch (e) {
-          if (resultEl) {
-            resultEl.className = 'empty';
-            resultEl.textContent = 'Erro ao aplicar: ' + ((e && e.message) || String(e));
-          }
-          setStatus('Erro ao aplicar atualização.', 'error');
-        }
-      }
       async function restoreBackup(...args) {
         try {
           await restoreBackupCore(...args);
@@ -5172,7 +5079,7 @@
           setStatus('Rollback cancelado.');
           return;
         }
-        const resultEl = $('patch-result');
+        const resultEl = $('bin-rollback-result');
         resultEl.className = 'empty';
         resultEl.textContent = 'Restaurando…';
         try {
@@ -5428,7 +5335,6 @@
           await Promise.all(tasks);
           try { renderEnvironments(); } catch {}
           try { fillScheduleSelect(); } catch {}
-          try { fillPatchSelect(); } catch {}
           try { refreshDash(); } catch {}
         }
       }
@@ -5544,7 +5450,6 @@
            }));
            renderEnvironments();
            fillScheduleSelect();
-           fillPatchSelect();
            if (!envGroups[kind].length) {
              const expected =
                kind === 'dbaccess'
@@ -5596,8 +5501,7 @@
                envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
                renderEnvironments();
                fillScheduleSelect();
-               fillPatchSelect();
-               if (data.ok === false) {
+                 if (data.ok === false) {
                  details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
                } else {
                  succeeded++;
@@ -5620,7 +5524,7 @@
              const res = await fetch('/api/services/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
              const data = await res.json();
              envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
-             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             renderEnvironments(); fillScheduleSelect();
              if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
              else { succeeded++; }
            } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
@@ -5636,7 +5540,7 @@
              const res = await fetch('/api/services/discover?kind=license&path=' + encodeURIComponent(licPath));
              const data = await res.json();
              envGroups.license = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.license }));
-             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             renderEnvironments(); fillScheduleSelect();
              if (!envGroups.license.length) details.push('License: não encontrado (espera BIN\\appserver.ini)');
              else { succeeded++; }
            } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
@@ -5652,7 +5556,7 @@
              const res = await fetch('/api/services/discover?kind=tss&path=' + encodeURIComponent(tssPath));
              const data = await res.json();
              envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
-             renderEnvironments(); fillScheduleSelect(); fillPatchSelect();
+             renderEnvironments(); fillScheduleSelect();
              if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
              else { succeeded++; }
            } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
@@ -5753,10 +5657,6 @@
             if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
             if (_settings.lastTssPath) $('tss-path').value = _settings.lastTssPath;
             if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
-            if (_settings.patchAppServer) {
-              patchAppServer = _settings.patchAppServer;
-              fillPatchAppServer();
-            }
             if (_settings.lastRpoEnv) {
               rpoEnv = _settings.lastRpoEnv;
             }
@@ -6737,7 +6637,7 @@
       }
       async function updateDeployButtonState() {
         const btn = $('rpo-deploy');
-        const patchBtn = $('patch-apply');
+        const binButtons = ['bin-appserver-update', 'bin-dbaccess-update', 'bin-lib-update'];
         try {
           const busy = await isDeployBusy();
           // Kind da operação: rollback/restart mantêm o nome do botão
@@ -6758,16 +6658,22 @@
                 btn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.';
               }
             }
-            if (patchBtn) { patchBtn.disabled = true; patchBtn.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.'; }
+            for (const id of binButtons) {
+              const b = $(id);
+              if (b) { b.disabled = true; b.title = 'Já existe uma aplicação em andamento. Aguarde ela terminar antes de atualizar binários.'; }
+            }
           } else {
             if (btn) { btn.disabled = false; btn.textContent = 'Aplicar Agora'; btn.title = ''; }
-            if (patchBtn) { patchBtn.disabled = false; patchBtn.title = ''; }
+            for (const id of binButtons) {
+              const b = $(id);
+              if (b) { b.disabled = false; b.title = ''; }
+            }
           }
         } catch {}
       }
       // Poll periódico do estado do botão (trava concorrente visível).
-      // Incondicional: o #patch-apply de outras páginas apodrecia do mesmo
-      // jeito (1 fetch em memória a cada 3s, custo irrelevante).
+      // Incondional: os botões de binários de outras páginas apodrecem do
+      // mesmo jeito (1 fetch em memória a cada 3s, custo irrelevante).
       setInterval(() => {
         try { void updateDeployButtonState(); } catch {}
       }, 3000);
@@ -7348,36 +7254,14 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
-      /* Retomada de patch/binários após F5: espelho do deploy — se há
-         aplicação/restauração/atualização em andamento (lock global do
-         PatchService), reanexa log + progresso e conclui sozinho. */
+      /* Retomada de binários/rollback após F5: espelho do deploy — se há
+         atualização/restauração em andamento (lock do BinariesService ou
+         do PatchService), reanexa log + progresso. */
       let resumePatchTimer = null;
       function finishPatchResume(kind, data) {
-        if (kind === 'applyRole') {
-          const resultEl = $('binupd-result');
-          if (!data.ok) {
-            if (resultEl) {
-              resultEl.className = 'empty';
-              resultEl.textContent = 'Erro ao aplicar: ' + (data.error || 'falha ao aplicar');
-            }
-            setStatus('Erro ao aplicar atualização.', 'error');
-          } else {
-            if (resultEl) {
-              resultEl.className = '';
-              resultEl.innerHTML = '<div class="patch-summary">Binários atualizados (retomado após recarregar).\n' +
-                'Backup: ' + escapeHtml(data.backupPath || '(automático)') + '</div>';
-            }
-            // A página recarregada perdeu a lista de serviços do restart
-            // automático: não finge que reiniciou — avisa e atualiza a tabela.
-            setStatus('Binários atualizados. Reinícios automáticos não executados (página recarregada) — reinicie os serviços em Serviços.', 'warn');
-          }
-          try { void binupdCheck(false); } catch {}
-          try { void loadBackups(); } catch {}
-          return;
-        }
-        const resultEl = $('patch-result');
-        if (!resultEl) return;
         if (kind === 'restore') {
+          const resultEl = $('bin-rollback-result');
+          if (!resultEl) return;
           if (!data.ok) {
             const fails = (data.failed || []).map((f) => `  - ${f.relative}: ${f.reason}`).join('\n');
             resultEl.className = '';
@@ -7387,66 +7271,47 @@
             resultEl.className = '';
             resultEl.innerHTML =
               `<div class="patch-summary">Rollback concluído em ${escapeHtml(data.targetPath)}.\n` +
-              `${data.restored.length} arquivo(s) restaurado(s) do backup, ${data.removed.length} arquivo(s) novo(s) removido(s).\n` +
-              `Reinicie o(s) serviço(s) do ambiente.</div>`;
+              `${data.restored.length} arquivo(s) restaurado(s) do backup, ${data.removed.length} arquivo(s) novo(s) removido(s).</div>`;
             setStatus('Rollback concluído com sucesso.', 'ok');
           }
           try { void loadBackups(); } catch {}
           return;
         }
-        if (!data.ok) {
-          const fails = (data.failed || [])
-            .map((f) => `  - ${f.relative}: ${f.reason}`)
-            .join('\n');
-          resultEl.className = '';
-          resultEl.innerHTML = `<div class="patch-summary">Erro ao aplicar:</div><pre class="log">${escapeHtml(fails || data.error || 'falha')}</pre>`;
-          setStatus('Patch aplicado com falhas — veja os detalhes.', 'error');
-          return;
-        }
-        resultEl.className = '';
-        resultEl.innerHTML =
-          `<div class="patch-summary">Patch aplicado com sucesso.\n` +
-          `Backup: ${escapeHtml(data.backupPath)}\n` +
-          `${data.copied.length} arquivo(s) copiado(s), ${data.replaced.length} substituído(s).\n` +
-          `Reinicie o(s) serviço(s) do ambiente após aplicar.</div>` +
-          `<pre class="log">${escapeHtml(
-            (data.replaced || []).map((r) => "substituído: " + r).join('\n') ||
-              '(nenhum arquivo existente foi substituído)',
-          )}</pre>`;
-        setStatus('Patch aplicado com sucesso.', 'ok');
+        // 'binary': conclusão de atualização de binários iniciada antes do F5.
+        // Sem resultado em memória por destino — o detalhe completo fica na
+        // Auditoria; aqui reabre os backups e avisa o operador.
+        setStatus('Atualização de binários concluída — resultado completo na Auditoria.', 'ok');
         try { void loadBackups(); } catch {}
       }
       function resumePatchLockButtons(kind, busy) {
-        const ids = ['patch-apply', 'patch-restore'];
+        const ids = ['bin-appserver-update', 'bin-dbaccess-update', 'bin-lib-update', 'patch-restore'];
         for (const id of ids) {
           const b = $(id);
           if (b) b.disabled = busy;
-        }
-        if (kind === 'applyRole' || !kind) {
-          document.querySelectorAll('[data-binupd-apply]').forEach((b) => { b.disabled = busy; });
         }
       }
       async function resumePatchWatch() {
         if (resumePatchTimer) return;
         try {
+          const binSt = await fetch('/api/binaries/status').then(r=>r.json()).catch(()=>null);
           const st = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
-          if (!st || !st.busy) return;
-          const kind = st.kind || 'apply';
-          const target = st.target || '';
-          const label = kind === 'restore' ? 'Restauração' : kind === 'applyRole' ? 'Atualização de binários' : 'Aplicação de patch';
+          if ((!binSt || !binSt.busy) && (!st || !st.busy)) return;
+          const kind = st && st.busy && st.kind === 'restore' ? 'restore' : 'binary';
+          const label = kind === 'restore' ? 'Restauração' : 'Atualização de binários';
           resumePatchLockButtons(kind, true);
           setStatus(label + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showResumeProgress('patch', label + ' em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
-              const lg = await fetch('/api/patch/log').then(r=>r.json()).catch(()=>null);
+              const lg = await fetch('/api/binaries/log').then(r=>r.json()).catch(()=>null);
               if (lg && lg.ok && typeof lg.log === 'string' && lg.log.trim()) {
                 const lastLine = lg.log.split('\n').map((l) => l.trim()).filter(Boolean).pop();
                 showResumeProgress('patch', label + ' em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
               }
+              const binS2 = await fetch('/api/binaries/status').then(r=>r.json()).catch(()=>null);
               const s2 = await fetch('/api/patch/status').then(r=>r.json()).catch(()=>null);
-              if (!s2) {
+              if (!s2 || !binS2) {
                 fails += 1;
                 if (fails >= 5) {
                   clearInterval(resumePatchTimer); resumePatchTimer = null;
@@ -7459,16 +7324,22 @@
                 return;
               }
               fails = 0;
-              if (!s2.busy) {
+              const binBusy = !!(binS2 && binS2.busy);
+              const patchBusy = !!(s2 && s2.busy);
+              if (!binBusy && !patchBusy) {
                 clearInterval(resumePatchTimer); resumePatchTimer = null;
                 releaseProgress('patch');
                 opUnmark();
-                try {
-                  const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(target)).then(r=>r.json()).catch(()=>null);
-                  const last = lr && lr.last ? lr.last : null;
-                  if (last && last.result) finishPatchResume(last.kind || kind, last.result);
-                  else setStatus(label + ' concluído — ver resultado.', 'ok');
-                } catch {}
+                if (kind === 'restore') {
+                  try {
+                    const lr = await fetch('/api/patch/last-result?target=' + encodeURIComponent(s2.target || '')).then(r=>r.json()).catch(()=>null);
+                    const last = lr && lr.last ? lr.last : null;
+                    if (last && last.result) finishPatchResume('restore', last.result);
+                    else setStatus(label + ' concluída — ver resultado.', 'ok');
+                  } catch {}
+                } else {
+                  finishPatchResume('binary', { ok: true });
+                }
                 resumePatchLockButtons(kind, false);
                 hideProgress();
               }
@@ -9125,23 +8996,53 @@
         if (btn) void deleteSchedule(btn.dataset.schedDel);
       });
 
-      /* ---------- Patch ---------- */
-      $('patch-appserver').addEventListener('change', () => {
-        setPatchAppServer($('patch-appserver').value);
+      /* ---------- Binários: dropzones + botões dos 3 blocos ---------- */
+      BIN_BLOCKS.forEach(function (b) {
+        const dz = $(b.dz);
+        const fileInput = $(b.file);
+        if (!dz || !fileInput) return;
+        dz.addEventListener('click', function (e) {
+          if (e.target === fileInput) return;
+          binLastInteracted = b.role;
+          fileInput.click();
+        });
+        dz.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); binLastInteracted = b.role; fileInput.click(); }
+        });
+        ['dragenter', 'dragover'].forEach(function (evt) {
+          dz.addEventListener(evt, function (e) { e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
+        });
+        dz.addEventListener('dragleave', function (e) { if (!dz.contains(e.relatedTarget)) dz.classList.remove('dragover'); });
+        dz.addEventListener('drop', function (e) {
+          e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
+          binLastInteracted = b.role;
+          const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+          if (f) void binUploadFile(b.role, f);
+        });
+        fileInput.addEventListener('change', function () {
+          const f = (fileInput.files && fileInput.files[0]) || null;
+          if (f) void binUploadFile(b.role, f);
+        });
+        const inspectBtn = $(b.inspect);
+        if (inspectBtn) inspectBtn.addEventListener('click', function () { void binInspect(b.role); });
+        const updateBtn = $(b.update);
+        if (updateBtn) updateBtn.addEventListener('click', function () { void binUpdateNow(b.role); });
+        const schedBtn = $(b.schedule);
+        if (schedBtn) schedBtn.addEventListener('click', function () { void binSchedule(b.role); });
       });
-      $('patch-inspect').addEventListener('click', () => void inspectPatch());
-      $('patch-apply').addEventListener('click', () => void applyPatch());
-      $('binupd-check').addEventListener('click', () => void binupdCheck(true));
-      $('binupd-browse').addEventListener('click', () => void openFsModal('binupd-ref', 'folder'));
-      $('binupd-list').addEventListener('click', (e) => {
-        const b = e.target.closest ? e.target.closest('[data-binupd-apply]') : null;
-        if (b) void binupdApply(b.getAttribute('data-binupd-apply'));
+      // Colar ZIP (Ctrl+V) na página Binários: vai para o último bloco
+      // interagido (default AppServer); ignora colar em campo de texto.
+      document.addEventListener('paste', function (e) {
+        const patchPage = $('patch');
+        if (!patchPage || patchPage.classList.contains('hidden')) return;
+        const t = e.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        const cd = e.clipboardData;
+        if (!cd || !cd.files || !cd.files.length) return;
+        e.preventDefault();
+        void binUploadFile(binLastInteracted, cd.files[0]);
       });
-      $('patch-schedule').addEventListener('click', () => void schedulePatch());
       $('patch-restore').addEventListener('click', () => void restoreBackup());
-      $('patch-path').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') void inspectPatch();
-      });
 
       /* ---------- Patch ---------- */
       { const el = $('rpo-save-config'); if (el) el.addEventListener('click', () => void saveRpoConfig()); }

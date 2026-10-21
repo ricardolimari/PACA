@@ -9,6 +9,8 @@ export {
 export { ScheduleRepository } from './schedule.repository';
 export type { Schedule } from './schedule.repository';
 export { SettingsRepository } from './settings.repository';
+export { LibUpdateRepository } from './lib-update.repository';
+export type { LibUpdateRow } from './lib-update.repository';
 export {
   UtilSamplesRepository,
   UTIL_SAMPLES_RETENTION_DAYS,

@@ -78,7 +78,18 @@ export interface RestoreResult {
 }
 
 /** Operação de patch em andamento (lock global, como no RPO). */
-export type PatchOperationKind = 'apply' | 'restore' | 'applyRole';
+export type PatchOperationKind = 'apply' | 'restore' | 'applyRole' | 'binary';
+
+export interface PatchApplyOptions {
+  /**
+   * Proteção de arquivos do cliente: retorna true para arquivos que NÃO
+   * devem ser copiados/substituídos (ex.: appserver.ini, *.pem, *.crt).
+   * Recebe o caminho relativo ao destino (separador nativo).
+   */
+  skip?: (relativePath: string) => boolean;
+  /** Após sucesso, mantém apenas os N backups mais recentes do alvo. */
+  keepBackups?: number;
+}
 
 export interface PatchOperationStatus {
   busy: boolean;
@@ -139,6 +150,7 @@ export class PatchService {
   async inspect(
     patchPath: string,
     targetPath?: string,
+    options?: PatchApplyOptions,
   ): Promise<PatchInspection> {
     let patchStat: Stats;
     try {
@@ -168,13 +180,18 @@ export class PatchService {
       };
     }
 
-    const items: PatchFileItem[] = files.map((f) => ({
-      source: f.source,
-      relative: f.relative,
-      size: f.size,
-      willReplace:
-        targetPath !== undefined && existsSync(join(targetPath, f.relative)),
-    }));
+    const items: PatchFileItem[] = files
+      .filter(
+        (f) =>
+          !(options?.skip && options.skip(f.relative.replace(/\//g, '\\'))),
+      )
+      .map((f) => ({
+        source: f.source,
+        relative: f.relative,
+        size: f.size,
+        willReplace:
+          targetPath !== undefined && existsSync(join(targetPath, f.relative)),
+      }));
 
     const totalBytes = items.reduce((sum, i) => sum + i.size, 0);
     const replacements = items.filter((i) => i.willReplace).length;
@@ -197,6 +214,7 @@ export class PatchService {
     patchPath: string,
     targetPath: string,
     kind: PatchOperationKind = 'apply',
+    options?: PatchApplyOptions,
   ): Promise<PatchApplyResult> {
     if (this.patchBusy) {
       return {
@@ -209,7 +227,7 @@ export class PatchService {
     this.patchBusy = { kind, target: targetPath };
     this.patchLog = [`Iniciando aplicação em "${targetPath}"…`];
     try {
-      const result = await this.applyCore(patchPath, targetPath);
+      const result = await this.applyCore(patchPath, targetPath, options);
       this.pushPatchLog(
         result.ok
           ? `Concluído: ${result.copied?.length ?? 0} arquivo(s) em "${targetPath}".`
@@ -220,6 +238,9 @@ export class PatchService {
         result,
         at: new Date().toISOString(),
       });
+      if (result.ok && options?.keepBackups) {
+        this.pruneBackups(targetPath, options.keepBackups);
+      }
       return result;
     } finally {
       this.patchBusy = null;
@@ -229,8 +250,9 @@ export class PatchService {
   private async applyCore(
     patchPath: string,
     targetPath: string,
+    options?: PatchApplyOptions,
   ): Promise<PatchApplyResult> {
-    const inspection = await this.inspect(patchPath, targetPath);
+    const inspection = await this.inspect(patchPath, targetPath, options);
     if (!inspection.ok || !inspection.files) {
       return { ok: false, error: inspection.error, patchPath, targetPath };
     }
@@ -360,9 +382,44 @@ export class PatchService {
     return entries;
   }
 
+  /**
+   * Mantém apenas os `keep` backups mais recentes de um mesmo alvo
+   * (targetPath). Os excedentes mais antigos são removidos com o diretório
+   * inteiro. Falhas de remoção são apenas logadas — retenção nunca derruba
+   * a operação principal.
+   */
+  private pruneBackups(targetPath: string, keep: number): void {
+    void (async () => {
+      try {
+        const all = await this.listBackups();
+        const mine = all.filter(
+          (b) =>
+            b.targetPath.toLowerCase() ===
+            String(targetPath ?? '').toLowerCase(),
+        );
+        const excess = mine.slice(keep);
+        for (const entry of excess) {
+          try {
+            await rm(entry.path, { recursive: true, force: true });
+            this.logger.log(
+              `Backup antigo removido (retenção ${keep}): "${entry.path}".`,
+            );
+          } catch (error) {
+            this.logger.warn(
+              `Falha ao remover backup antigo "${entry.path}": ${String(error)}`,
+            );
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Falha na poda de backups: ${String(error)}`);
+      }
+    })();
+  }
+
   async restore(
     backupPath: string,
     targetPath?: string,
+    options?: PatchApplyOptions,
   ): Promise<RestoreResult> {
     if (this.patchBusy) {
       return {
@@ -375,7 +432,7 @@ export class PatchService {
     this.patchBusy = { kind: 'restore', target: destKey };
     this.patchLog = [`Iniciando restauração de "${backupPath}"…`];
     try {
-      const result = await this.restoreCore(backupPath, targetPath);
+      const result = await this.restoreCore(backupPath, targetPath, options);
       this.pushPatchLog(
         result.ok
           ? `Concluído: ${result.restored?.length ?? 0} restaurado(s).`
@@ -395,6 +452,7 @@ export class PatchService {
   private async restoreCore(
     backupPath: string,
     targetPath?: string,
+    options?: PatchApplyOptions,
   ): Promise<RestoreResult> {
     const relToBase = relative(
       resolve(this.backupBaseDir),
@@ -442,6 +500,9 @@ export class PatchService {
     const failed: Array<{ relative: string; reason: string }> = [];
 
     for (const rel of info.replaced) {
+      if (options?.skip && options.skip(rel.replace(/\//g, '\\'))) {
+        continue;
+      }
       const src = join(backupPath, rel);
       const destFile = join(dest, rel);
       try {
@@ -462,6 +523,9 @@ export class PatchService {
 
     for (const rel of info.copied) {
       if (info.replaced.includes(rel)) {
+        continue;
+      }
+      if (options?.skip && options.skip(rel.replace(/\//g, '\\'))) {
         continue;
       }
       const file = join(dest, rel);

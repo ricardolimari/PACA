@@ -14,6 +14,8 @@ import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
 import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
+import { BinariesService } from '../protheus/binaries.service';
+import type { BinaryPageRole } from '../protheus/binaries.service';
 import { OperationLogService } from '../logging/operation-log.service';
 
 @Injectable()
@@ -41,6 +43,7 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly upddistr: UpddistrPipelineService,
     private readonly oplog: OperationLogService,
     private readonly utils: UtilsService,
+    private readonly binaries: BinariesService,
     private readonly utilSamples: UtilSamplesRepository,
   ) {}
 
@@ -336,6 +339,35 @@ export class ResidentService implements OnApplicationShutdown {
                 copied: result.copied?.length ?? 0,
                 replaced: result.replaced?.length ?? 0,
                 failed: result.failed,
+              },
+            };
+          } else if (action === 'binary') {
+            // Atualização de binários agendada (página Binários): o payload
+            // traz o papel (appserver/dbaccess/lib) e o ZIP já enviado.
+            let payload: { role?: string; zipPath?: string } = {};
+            try {
+              const raw =
+                typeof schedule.payload === 'string' ? schedule.payload : '{}';
+              payload = JSON.parse(raw) as { role?: string; zipPath?: string };
+            } catch {
+              /* payload inválido: aplica com vazio, o serviço reporta erro */
+            }
+            const result = await this.binaries.update(
+              (payload.role as BinaryPageRole) ?? 'appserver',
+              payload.zipPath ?? '',
+              scheduleActor,
+            );
+            outcome = {
+              ok: result.ok,
+              detail: {
+                role: result.role,
+                zipName: result.zipName,
+                targets: result.results.map((r) => ({
+                  id: r.id,
+                  ok: r.ok,
+                  error: r.error,
+                })),
+                error: result.error,
               },
             };
           } else if (action === 'dictionaryRun') {

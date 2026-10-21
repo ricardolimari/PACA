@@ -18,6 +18,7 @@ const ALLOWED_ACTIONS = [
   'restart',
   'patch',
   'rpoDeploy',
+  'binary',
   'dictionaryRun',
 ];
 
@@ -49,6 +50,8 @@ export class SchedulesController {
         description?: string;
         restartScope?: 'all' | 'separates';
         restart?: boolean;
+        role?: string;
+        zipPath?: string;
         companies?: string[];
         jobService?: string;
         upddistr?: {
@@ -118,6 +121,15 @@ export class SchedulesController {
       );
     }
 
+    if (
+      action === 'binary' &&
+      (!body.payload?.role?.trim() || !body.payload?.zipPath?.trim())
+    ) {
+      throw new BadRequestException(
+        'Para a ação "binary" informe payload.role (appserver/dbaccess/lib) e payload.zipPath.',
+      );
+    }
+
     if (action === 'dictionaryRun' && !body.payload?.environmentId?.trim()) {
       throw new BadRequestException(
         'Para a ação "dictionaryRun" informe payload.environmentId (empresas em payload.companies, serviço do job em payload.jobService).',
@@ -154,6 +166,7 @@ export class SchedulesController {
       payload:
         action === 'patch' ||
         action === 'rpoDeploy' ||
+        action === 'binary' ||
         action === 'dictionaryRun'
           ? body.payload
           : undefined,

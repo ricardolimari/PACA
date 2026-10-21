@@ -6,6 +6,7 @@ import { HealthController } from './health.controller';
 import { SettingsController } from './settings.controller';
 import { SystemController } from './system.controller';
 import { PatchController } from './patch.controller';
+import { BinariesController } from './binaries.controller';
 import { BrowseController } from './browse.controller';
 import { FsController } from './fs.controller';
 import { RpoController } from './rpo.controller';
@@ -34,6 +35,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     SettingsController,
     SystemController,
     PatchController,
+    BinariesController,
     BrowseController,
     FsController,
     RpoController,

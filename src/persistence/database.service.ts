@@ -53,9 +53,7 @@ export const AUDIT_ACTION_BACKFILL: Readonly<Record<string, string>> = {
  * nunca são tocadas — rodar N vezes dá o mesmo resultado.
  */
 export function backfillAuditActionLabels(db: Database.Database): void {
-  const stmt = db.prepare(
-    `UPDATE audit_log SET action = ? WHERE action = ?`,
-  );
+  const stmt = db.prepare(`UPDATE audit_log SET action = ? WHERE action = ?`);
   for (const [from, to] of Object.entries(AUDIT_ACTION_BACKFILL)) {
     stmt.run(to, from);
   }
@@ -93,7 +91,8 @@ export class DatabaseService implements OnModuleDestroy {
   }
 
   private migrate(): void {
-    this.db.exec(`
+    this.db.exec(
+      `
       CREATE TABLE IF NOT EXISTS audit_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         timestamp TEXT NOT NULL,
@@ -122,6 +121,14 @@ export class DatabaseService implements OnModuleDestroy {
         value TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS lib_updates (
+        environment_id TEXT PRIMARY KEY,
+        zip_name TEXT NOT NULL,
+        zip_hash TEXT NOT NULL,
+        applied_at TEXT NOT NULL,
+        actor TEXT
+      );
+
       CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL UNIQUE,
@@ -137,13 +144,16 @@ export class DatabaseService implements OnModuleDestroy {
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
-    ` + UTIL_SAMPLES_DDL);
+    ` + UTIL_SAMPLES_DDL,
+    );
     // FASE B: desativar usuário sem excluir (1 = ativo, 0 = desativado).
     const userCols = this.db
       .prepare(`PRAGMA table_info(users)`)
       .all() as Array<{ name: string }>;
     if (!userCols.some((c) => c.name === 'active')) {
-      this.db.exec(`ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`);
+      this.db.exec(
+        `ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`,
+      );
     }
     // Autoria do agendamento: quem criou (para a auditoria mostrar o usuário
     // em vez de 'resident-service' na execução). Nullable: agendamentos

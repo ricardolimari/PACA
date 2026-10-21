@@ -12,6 +12,7 @@ import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { PatchService } from '../protheus/patch.service';
 import { BinaryUpdateService } from '../protheus/binary-update.service';
+import { isProtectedBinaryFile } from '../protheus/binaries.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { AuditLogService } from '../persistence';
 
@@ -89,9 +90,7 @@ export class PatchController {
       };
     }
 
-    this.logger.log(
-      `Aplicando referência "${patchDir}" em "${targetDir}".`,
-    );
+    this.logger.log(`Aplicando referência "${patchDir}" em "${targetDir}".`);
     const result = await this.binaries.applyRole(patchDir, targetDir);
 
     this.audit.record({
@@ -122,7 +121,14 @@ export class PatchController {
     }
 
     this.logger.log(`Restaurando backup "${backupPath}".`);
-    const result = await this.patch.restore(backupPath, body.targetPath);
+    // Proteção do cliente: o rollback de binários NUNCA toca nos .ini de
+    // configuração (appserver.ini/dbaccess.ini) nem em certificados
+    // (.pem/.crt), mesmo que existam no backup.
+    const result = await this.patch.restore(backupPath, body.targetPath, {
+      skip: (rel) =>
+        isProtectedBinaryFile('appserver', rel) ||
+        isProtectedBinaryFile('dbaccess', rel),
+    });
 
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
