@@ -57,6 +57,50 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     expect(rows).toHaveLength(1);
   });
 
+  it('excludeActor exclui o actor interno exato (case-insensitive) sem afetar os demais', () => {
+    const { service, insert } = makeService();
+    insert(
+      '2026-09-10T10:00:00.000Z',
+      'web-ui',
+      'Configuração RPO',
+      'ENV1',
+      'success',
+      null,
+    );
+    insert(
+      '2026-09-10T10:01:00.000Z',
+      'WEB-UI',
+      'Configuração RPO',
+      'ENV2',
+      'success',
+      null,
+    );
+    insert(
+      '2026-09-10T10:02:00.000Z',
+      'lima',
+      'Aplicação de patch',
+      'ENV1',
+      'success',
+      null,
+    );
+    insert(
+      '2026-09-10T10:03:00.000Z',
+      'web-ui-claro',
+      'Ação de outro actor',
+      'ENV3',
+      'success',
+      null,
+    );
+    const page = service.listFiltered({ excludeActor: 'web-ui' });
+    // Só os dois registros do actor interno some; 'web-ui-claro' é outro
+    // actor (exclusão é igualdade exata, não substring).
+    expect(page.total).toBe(2);
+    expect(page.rows.map((r) => r.actor).sort()).toEqual([
+      'lima',
+      'web-ui-claro',
+    ]);
+  });
+
   it('filtros combinados (action + actor + result + q) com COUNT total', () => {
     const { service, insert } = makeService();
     insert(

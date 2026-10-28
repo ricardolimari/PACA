@@ -88,7 +88,8 @@ export class RpoController {
 
   @Post('config')
   saveConfig(
-    @Body() body: { environmentId?: string; config?: Partial<RpoConfig> },
+    @Req() req?: Request,
+    @Body() body: { environmentId?: string; config?: Partial<RpoConfig> } = {},
   ) {
     const environmentId = body.environmentId?.trim();
     if (!environmentId) {
@@ -143,7 +144,7 @@ export class RpoController {
           ? normalizeVersionsBase(body.config.versionsBaseFolder)
           : (current?.versionsBaseFolder ?? undefined),
     };
-    this.rpo.saveConfig(environmentId, merged);
+    this.rpo.saveConfig(environmentId, merged, actorFromRequest(req ?? {}));
     return { ok: true, environmentId, config: toSafeRpoConfig(merged) };
   }
 

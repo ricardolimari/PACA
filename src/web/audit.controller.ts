@@ -24,9 +24,17 @@ import {
  * - GET /api/audit/export?format=csv + mesmos filtros → CSV (`;`,
  *   com cabeçalho, download, máx. 5000 linhas).
  *
+ * Registros com actor interno 'web-ui' (ações automatizadas do próprio
+ * sistema, sem usuário real por trás) NÃO aparecem nesta API — nem na
+ * lista, nem no export: são para suporte/diagnóstico apenas, e o zip de
+ * diagnóstico lê o serviço diretamente, sem este filtro.
+ *
  * Permissão pelo mapa central (src/auth/roles.ts): GET basta autenticação
  * (viewer consulta e exporta — é leitura).
  */
+/** Actor interno escondido da UI de auditoria (fica só no diagnóstico). */
+export const AUDIT_HIDDEN_ACTOR = 'web-ui';
+
 @Controller('api/audit')
 export class AuditController {
   constructor(private readonly audit: AuditLogService) {}
@@ -53,7 +61,10 @@ export class AuditController {
       offset !== undefined;
     // Compat: chamada sem params continua devolvendo o array direto.
     if (!hasParams) {
-      return this.audit.list(100);
+      return this.audit.listFiltered({
+        limit: 100,
+        excludeActor: AUDIT_HIDDEN_ACTOR,
+      }).rows;
     }
     validateAuditBounds(since, until);
     return this.audit.listFiltered({
@@ -65,6 +76,7 @@ export class AuditController {
       q,
       limit: clampAuditLimit(limit),
       offset: clampAuditOffset(offset),
+      excludeActor: AUDIT_HIDDEN_ACTOR,
     });
   }
 
@@ -98,6 +110,7 @@ export class AuditController {
         AUDIT_EXPORT_MAX_LIMIT,
       ),
       offset: clampAuditOffset(offset),
+      excludeActor: AUDIT_HIDDEN_ACTOR,
     });
     const csv = auditRowsToCsv(page.rows);
     res?.setHeader('Content-Type', 'text/csv; charset=utf-8');

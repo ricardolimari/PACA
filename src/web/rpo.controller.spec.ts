@@ -82,7 +82,7 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
 
   it('POST com senha não-vazia sobrescreve e não a devolve na resposta', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'antiga' });
-    const res = ctl.saveConfig({
+    const res = ctl.saveConfig(undefined, {
       environmentId: 'P12_COMPILA',
       config: { tdsPsw: 'nova-senha' },
     });
@@ -93,13 +93,16 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
 
   it('POST com senha vazia mantém a salva (write-only)', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'mantida' });
-    ctl.saveConfig({ environmentId: 'P12_COMPILA', config: { tdsPsw: '' } });
+    ctl.saveConfig(undefined, {
+      environmentId: 'P12_COMPILA',
+      config: { tdsPsw: '' },
+    });
     expect(saved()?.tdsPsw).toBe('mantida');
   });
 
   it('POST sem tdsPsw mantém a salva', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'mantida' });
-    ctl.saveConfig({
+    ctl.saveConfig(undefined, {
       environmentId: 'P12_COMPILA',
       config: { tdsUser: 'outro' },
     });
@@ -109,7 +112,10 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
 
   it('POST com "***" nunca apaga a salva', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'mantida' });
-    ctl.saveConfig({ environmentId: 'P12_COMPILA', config: { tdsPsw: '***' } });
+    ctl.saveConfig(undefined, {
+      environmentId: 'P12_COMPILA',
+      config: { tdsPsw: '***' },
+    });
     expect(saved()?.tdsPsw).toBe('mantida');
   });
 });

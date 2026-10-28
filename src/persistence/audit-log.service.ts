@@ -13,6 +13,9 @@ export interface AuditEntry {
 export interface AuditFilters {
   action?: string;
   actor?: string;
+  /** Exclui UM actor exato (case-insensitive) — usado pela UI para esconder
+   * registros internos do sistema (ex.: 'web-ui') sem afetar o diagnóstico. */
+  excludeActor?: string;
   result?: string;
   since?: string;
   until?: string;
@@ -129,6 +132,12 @@ function buildAuditWhere(filters: AuditFilters): {
   if (actor) {
     conds.push(`LOWER(actor) LIKE ?`);
     params.push(`%${actor.toLowerCase()}%`);
+  }
+  const excludeActor = filters.excludeActor?.trim();
+  if (excludeActor) {
+    // Exclusão exata (não LIKE): só o actor interno indicado some da lista.
+    conds.push(`LOWER(actor) <> ?`);
+    params.push(excludeActor.toLowerCase());
   }
   const result = filters.result?.trim();
   if (result) {

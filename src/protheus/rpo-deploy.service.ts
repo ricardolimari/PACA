@@ -776,7 +776,7 @@ export class RpoDeployService {
     }
   }
 
-  saveConfig(environmentId: string, config: RpoConfig): void {
+  saveConfig(environmentId: string, config: RpoConfig, actor?: string): void {
     // Normaliza compilaEnvironment vazio -> undefined para compatibilidade
     const normalized: RpoConfig = {
       ...config,
@@ -803,7 +803,11 @@ export class RpoDeployService {
     }
     this.settings.set(`rpo.${environmentId}`, JSON.stringify(normalized));
     this.audit.record({
-      actor: 'web-ui',
+      // Usuário real quando a ação veio do painel; 'web-ui' só para
+      // chamadas internas (ex.: salvar credencial durante deploy) — a
+      // auditoria da UI esconde 'web-ui', então a atribuição correta aqui
+      // é o que mantém a ação visível com o nome de quem fez.
+      actor: actor?.trim() || 'web-ui',
       action: 'Configuração RPO',
       target: environmentId,
       result: 'success',
