@@ -115,4 +115,22 @@ export class SettingsController {
     this.settings.setArray('lastDbaPaths', paths);
     return { ok: true, paths };
   }
+
+  /**
+   * Salva a lista de pastas de TSS (algum cliente tem mais de um) de uma
+   * vez. A primeira é a principal; consumidores legados (`lastTssPath`)
+   * continuam funcionando apontando para ela.
+   */
+  @Post('tss-paths')
+  setTssPaths(@Body() body: { paths?: unknown }) {
+    const raw = Array.isArray(body?.paths) ? body.paths : [];
+    const paths = [
+      ...new Set(raw.map((p) => String(p).trim()).filter(Boolean)),
+    ];
+    if (paths.length) {
+      this.settings.set('lastTssPath', paths[0]);
+    }
+    this.settings.setArray('lastTssPaths', paths);
+    return { ok: true, paths };
+  }
 }

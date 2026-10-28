@@ -193,7 +193,9 @@ export class BinaryUpdateService {
         .dbaPaths()
         .map((p) => ['dbaccess', p] as [string, string | null | undefined]),
       ['license', this.settings.get('lastLicensePath')],
-      ['tss', this.settings.get('lastTssPath')],
+      ...this.settings
+        .tssPaths()
+        .map((p) => ['tss', p] as [string, string | null | undefined]),
     ];
     for (const [kind, raw] of specials) {
       const root = String(raw ?? '').trim();

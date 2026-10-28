@@ -142,11 +142,18 @@ export class EnvironmentsController {
       );
     }
 
-    // DBAccess suporta múltiplos paths (master + slaves)
-    if (kind === 'dbaccess') {
-      const paths = path ? [path] : this.settings.getArray('lastDbaPaths');
+    // DBAccess e TSS suportam múltiplos paths (master + slaves; mais de
+    // um TSS por cliente). Lista sem path = a salva (com fallback legado).
+    if (kind === 'dbaccess' || kind === 'tss') {
+      const paths = path
+        ? [path]
+        : kind === 'dbaccess'
+          ? this.settings.dbaPaths()
+          : this.settings.tssPaths();
       if (!paths.length) {
-        throw new BadRequestException('Nenhum path de DBAccess configurado.');
+        throw new BadRequestException(
+          `Nenhum path de ${kind === 'dbaccess' ? 'DBAccess' : 'TSS'} configurado.`,
+        );
       }
       const allEnvs: ProtheusEnvironment[] = [];
       for (const p of paths) {
@@ -156,10 +163,12 @@ export class EnvironmentsController {
       }
       // Salva o array atualizado (inclui o path passado se novo)
       const uniquePaths = [...new Set([...paths, ...(path ? [path] : [])])];
-      this.settings.setArray('lastDbaPaths', uniquePaths);
-      // Mantém o legado `lastDbaPath` no master (primeiro da lista) —
-      // consumidores antigos (checkup, exclusivo, ini-edit) ainda o leem.
-      this.settings.set('lastDbaPath', uniquePaths[0]);
+      const settingKey = kind === 'dbaccess' ? 'lastDbaPaths' : 'lastTssPaths';
+      const legacyKey = kind === 'dbaccess' ? 'lastDbaPath' : 'lastTssPath';
+      this.settings.setArray(settingKey, uniquePaths);
+      // Mantém o legado no primeiro da lista — consumidores antigos
+      // (checkup, exclusivo, ini-edit, binary-update) ainda o leem.
+      this.settings.set(legacyKey, uniquePaths[0]);
       return {
         ok: true,
         kind,
@@ -168,7 +177,7 @@ export class EnvironmentsController {
       };
     }
 
-    // license e tss: comportamento original (single path)
+    // license: comportamento original (single path)
     if (!path) {
       throw new BadRequestException('Informe o parâmetro "path".');
     }

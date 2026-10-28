@@ -46,6 +46,10 @@ function makeService(envs: ReturnType<typeof makeEnv>[]) {
       const legacy = String(store.get('lastDbaPath') ?? '').trim();
       return legacy ? [legacy] : [];
     },
+    tssPaths: () => {
+      const legacy = String(store.get('lastTssPath') ?? '').trim();
+      return legacy ? [legacy] : [];
+    },
   } as unknown as SettingsRepository;
   return new BinaryUpdateService(discovery, settings, new PatchService());
 }

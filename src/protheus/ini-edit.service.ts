@@ -655,7 +655,8 @@ export class IniEditService {
         if (
           key === 'lastBinPath' ||
           key === 'lastLicensePath' ||
-          key === 'lastDbaPath'
+          key === 'lastDbaPath' ||
+          key === 'lastTssPath'
         ) {
           if (this.discovery) {
             try {
@@ -671,9 +672,9 @@ export class IniEditService {
           }
           continue;
         }
-        if (key === 'lastDbaPaths') {
-          // Array JSON de pastas de DBAccess (master + slaves): lista os
-          // .ini de cada pasta; pushIni deduplica contra o legado.
+        if (key === 'lastDbaPaths' || key === 'lastTssPaths') {
+          // Array JSON de pastas de DBAccess/TSS: lista os .ini de cada
+          // pasta; pushIni deduplica contra o legado único.
           if (this.discovery) {
             try {
               const parsed: unknown = JSON.parse(value);

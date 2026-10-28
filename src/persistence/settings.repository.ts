@@ -52,6 +52,19 @@ export class SettingsRepository {
     return legacy ? [legacy] : [];
   }
 
+  /**
+   * Pastas de TSS configuradas (algum cliente tem mais de um TSS): array
+   * novo `lastTssPaths` com fallback ao `lastTssPath` legado (string única).
+   */
+  tssPaths(): string[] {
+    const arr = this.getArray('lastTssPaths')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (arr.length) return arr;
+    const legacy = (this.get('lastTssPath') ?? '').trim();
+    return legacy ? [legacy] : [];
+  }
+
   all(): Record<string, string> {
     const rows = this.db.instance
       .prepare(`SELECT key, value FROM settings`)

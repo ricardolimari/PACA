@@ -1758,10 +1758,14 @@
             </div>
           </div>
           <div class="form-row">
-            <label class="path-label" for="tss-path">Pasta do TSS</label>
-            <div class="path-group">
-              <input type="text" id="tss-path" placeholder="Pasta do TSS (contém BIN\appserver.ini)…" aria-label="Pasta do TSS" autocomplete="off" spellcheck="false" />
-              <button id="browse-tss-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do TSS">…</button>
+            <label class="path-label" for="tss-paths-container">Pasta(s) do TSS</label>
+            <div class="path-group" style="flex-direction:column; gap:6px;">
+              <div id="tss-paths-container">
+                <!-- Itens TSS são inseridos aqui dinamicamente -->
+              </div>
+              <button type="button" id="add-tss-btn" class="ghost small" style="width:fit-content; margin-top:4px;">
+                + Adicionar TSS
+              </button>
             </div>
           </div>
            <div class="form-row">
@@ -2130,7 +2134,7 @@
       const $ = (id) => document.getElementById(id);
       const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch', dictionaryRun: 'Dicionário (UPDDISTR)' };
       const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
-      const SPECIAL_INPUT = { license: 'lic-path', tss: 'tss-path' };
+      const SPECIAL_INPUT = { license: 'lic-path' };
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
@@ -3897,10 +3901,11 @@
           const s = await res.json();
           const list = [];
           if (s.lastBinPath) list.push({ label: 'Pasta bin (Protheus)', path: s.lastBinPath, kind: 'bin' });
-          const dbaPaths = s.lastDbaPaths || (s.lastDbaPath ? [s.lastDbaPath] : []);
+          const dbaPaths = settingsPathArray(s.lastDbaPaths, s.lastDbaPath);
           dbaPaths.forEach((p, i) => list.push({ label: dbaPaths.length > 1 ? 'DBAccess ' + (i + 1) : 'DBAccess', path: p, kind: 'dbaccess' }));
           if (s.lastLicensePath) list.push({ label: 'License Server', path: s.lastLicensePath, kind: 'license' });
-          if (s.lastTssPath) list.push({ label: 'TSS', path: s.lastTssPath, kind: 'tss' });
+          const tssPathsList = settingsPathArray(s.lastTssPaths, s.lastTssPath);
+          tssPathsList.forEach((p, i) => list.push({ label: tssPathsList.length > 1 ? 'TSS ' + (i + 1) : 'TSS', path: p, kind: 'tss' }));
           // includes via rpo config of lastRpoEnv
           if (s.lastRpoEnv) {
             try {
@@ -5391,10 +5396,9 @@
             envGroups.license = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.license}));
           }).catch(()=>{}));
         }
-        const _tssEl = $('tss-path');
-        const tssPath = _tssEl ? _tssEl.value.trim() : '';
-        if (tssPath) {
-          tasks.push(fetch('/api/services/discover?kind=tss&path=' + encodeURIComponent(tssPath)).then(r=>r.json()).then(data=>{
+        const tssPathsSilent = collectTssPaths();
+        if (tssPathsSilent.length) {
+          tasks.push(updateTssPathsSetting().then(() => fetch('/api/services/discover?kind=tss')).then(r=>r.json()).then(data=>{
             envGroups.tss = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.tss}));
           }).catch(()=>{}));
         }
@@ -5497,18 +5501,21 @@
          const _s = _silent ? { silent: true } : undefined;
          const btn = $(SPECIAL_BTN[kind]);
          let paths;
-         if (kind === 'dbaccess') {
-           // Múltiplos DBAccess (master + slaves): linhas dinâmicas.
-           paths = collectDbaPaths();
+         if (kind === 'dbaccess' || kind === 'tss') {
+           // Múltiplos DBAccess (master + slaves) e TSS: linhas dinâmicas.
+           paths = kind === 'dbaccess' ? collectDbaPaths() : collectTssPaths();
            if (!paths.length) {
-             setStatus('Informe a pasta do DBAccess primeiro (botão "+ Adicionar DBAccess").', 'error', _s);
+             // Varredura silenciosa de boot sem nada configurado é o estado
+             // normal na primeira entrada — não tosta erro; ação explícita
+             // do usuário avisa.
+             if (!_silent) setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro (botão "+ Adicionar ' + GROUP_LABEL[kind] + '").', 'error');
              return;
            }
          } else {
            const input = $(SPECIAL_INPUT[kind]);
            const single = input ? input.value.trim() : '';
            if (!single) {
-             setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error', _s);
+             if (!_silent) setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error');
              return;
            }
            paths = [single];
@@ -5519,11 +5526,12 @@
          showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
          try {
            let data;
-           if (kind === 'dbaccess') {
+           if (kind === 'dbaccess' || kind === 'tss') {
              // Persiste as linhas atuais e pede a descoberta de TODOS os
-             // paths salvos (o endpoint itera master + slaves).
-             await updateDbaPathsSetting();
-             const res = await fetch('/api/services/discover?kind=dbaccess');
+             // paths salvos (o endpoint itera a lista inteira).
+             if (kind === 'dbaccess') await updateDbaPathsSetting();
+             else await updateTssPathsSetting();
+             const res = await fetch('/api/services/discover?kind=' + encodeURIComponent(kind));
              data = await res.json();
            } else {
              const res = await fetch(
@@ -5638,18 +5646,22 @@
            } catch (e) { details.push('License: erro — ' + (e.message || String(e))); }
          } else { step++; }
 
-         // 4. TSS
-         const _tssEl = $('tss-path');
-         const tssPath = _tssEl ? _tssEl.value.trim() : '';
-         if (tssPath) {
+         // 4. TSS (múltiplo: linhas dinâmicas, mesmo padrão do DBAccess)
+         const tssPathsSave = collectTssPaths();
+         if (tssPathsSave.length) {
            attempted++;
-           progress('Adicionando TSS: ' + tssPath + '...');
+           progress('Adicionando TSS: ' + tssPathsSave.length + ' pasta(s)...');
            try {
-             const res = await fetch('/api/services/discover?kind=tss&path=' + encodeURIComponent(tssPath));
+             await fetch('/api/settings/tss-paths', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ paths: tssPathsSave }),
+             });
+             const res = await fetch('/api/services/discover?kind=tss');
              const data = await res.json();
              envGroups.tss = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.tss }));
              renderEnvironments(); fillScheduleSelect();
-             if (!envGroups.tss.length) details.push('TSS: não encontrado (espera BIN\\appserver.ini)');
+             if (!envGroups.tss.length) details.push('TSS: não encontrado nas ' + tssPathsSave.length + ' pasta(s) (espera appserver.ini)');
              else { succeeded++; }
            } catch (e) { details.push('TSS: erro — ' + (e.message || String(e))); }
           } else { step++; }
@@ -5729,8 +5741,7 @@
           await scanSpecial('dbaccess', _autoSilent);
           const _licEl2 = $('lic-path');
           if (_licEl2 && _licEl2.value.trim()) await scanSpecial('license', _autoSilent);
-          const _tssEl2 = $('tss-path');
-          if (_tssEl2 && _tssEl2.value.trim()) await scanSpecial('tss', _autoSilent);
+          if (collectTssPaths().length) await scanSpecial('tss', _autoSilent);
           setStatus(`Varredura geral concluída: ${mergedEnvironments().length} ambiente(s).`, 'ok');
         } finally {
           hideProgress();
@@ -5738,22 +5749,33 @@
       }
 
        /* ---------- Configurações ---------- */
+        // Normaliza valor de settings que guarda lista de pastas: o backend
+        // (setArray) grava JSON.stringify, então o GET devolve STRING JSON
+        // ('["C:\\X"]') — tratar como array direto quebrava .forEach e apagava
+        // os próximos campos da tela. Aceita string JSON, array ou legado único.
+        function settingsPathArray(raw, fallback) {
+          let v = raw;
+          if (typeof v === 'string') {
+            const t = v.trim();
+            if (!t) v = [];
+            else { try { v = JSON.parse(t); } catch { v = [t]; } }
+          }
+          if (!Array.isArray(v)) v = (typeof fallback === 'string' && fallback.trim()) ? [fallback] : [];
+          return v.map(function(p) { return String(p == null ? '' : p).trim(); }).filter(Boolean);
+        }
         async function loadSettingsPaths() {
           let _settings = null;
           try {
             const res = await fetch('/api/settings');
             _settings = await res.json();
             try { refreshEnvTagsFromSettings(_settings); } catch {}
-            // (a) preenchimento dos campos SEMPRE primeiro — antes de qualquer coisa que possa falhar
-            if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
-            // DBAccess: suporta array lastDbaPaths
-            const dbaPaths = _settings.lastDbaPaths || (_settings.lastDbaPath ? [_settings.lastDbaPath] : []);
-            renderDbaPaths(dbaPaths);
-            if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
-            if (_settings.lastTssPath) $('tss-path').value = _settings.lastTssPath;
-            if (_settings.lastRpoEnv) {
-              rpoEnv = _settings.lastRpoEnv;
-            }
+            // (a) preenchimento dos campos SEMPRE primeiro — cada campo isolado
+            // em try próprio para que uma falha nunca apague os demais
+            try { if (_settings.lastBinPath) $('path').value = _settings.lastBinPath; } catch {}
+            try { renderDbaPaths(settingsPathArray(_settings.lastDbaPaths, _settings.lastDbaPath)); } catch {}
+            try { if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath; } catch {}
+            try { renderTssPaths(settingsPathArray(_settings.lastTssPaths, _settings.lastTssPath)); } catch {}
+            try { if (_settings.lastRpoEnv) { rpoEnv = _settings.lastRpoEnv; } } catch {}
             // Retenção de backups (Item 4)
             try {
               const retEl = $('config-rpo-retention');
@@ -5779,7 +5801,12 @@
           try {
             let envToLoad = rpoEnv || (_settings && _settings.lastRpoEnv) || '';
             if (!envToLoad && _settings) {
-              const rpoKey = Object.keys(_settings).find(k => k.startsWith('rpo.') && !k.startsWith('rpoPath'));
+              // heuristic: primeira chave rpo.<env> que NÃO seja retenção
+              // ('rpo.retention' / 'rpo.<env>.retention' viravam environmentId
+              // inválido e deixavam a tela de compilação vazia)
+              const rpoKey = Object.keys(_settings).find(k =>
+                k.startsWith('rpo.') && !k.startsWith('rpoPath') &&
+                k !== 'rpo.retention' && !k.endsWith('.retention'));
               if (rpoKey) envToLoad = rpoKey.slice(4);
             }
             if (envToLoad) {
@@ -5840,6 +5867,58 @@
           // Retorna a promise — quem descobre DBAccess espera isso para não
           // correr contra o fetch de descoberta (paths obsoletos).
           return fetch('/api/settings/dba-paths', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: paths })
+          }).catch(() => {});
+        }
+
+        // Renderiza a lista dinâmica de paths do TSS (algum cliente tem
+        // mais de um) — mesmo padrão visual e de persistência do DBAccess.
+        function renderTssPaths(paths) {
+          const container = $('tss-paths-container');
+          if (!container) return;
+          container.innerHTML = '';
+          paths.forEach((p, idx) => {
+            const row = document.createElement('div');
+            row.className = 'path-group';
+            row.style.display = 'flex';
+            row.style.gap = '6px';
+            row.innerHTML = '<input type="text" class="tss-path-input" placeholder="Pasta do TSS (contém appserver.ini)…" aria-label="Pasta do TSS" autocomplete="off" spellcheck="false" />' +
+              '<button type="button" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do TSS">…</button>' +
+              '<button type="button" class="danger-ghost small tss-remove-btn" title="Remover este TSS" style="padding:0 10px;">🗑</button>';
+            const input = row.querySelector('.tss-path-input');
+            input.value = p;
+            input.addEventListener('change', updateTssPathsSetting);
+            const browseBtn = row.querySelector('.browse');
+            browseBtn.addEventListener('click', () => void browseAuto(input.id || 'tss-path-' + idx, 'folder'));
+            const removeBtn = row.querySelector('.tss-remove-btn');
+            removeBtn.addEventListener('click', () => {
+              row.remove();
+              updateTssPathsSetting();
+            });
+            container.appendChild(row);
+          });
+          // Garante IDs únicos para os inputs
+          container.querySelectorAll('.tss-path-input').forEach((el, i) => {
+            if (!el.id) el.id = 'tss-path-' + i;
+          });
+        }
+
+        function collectTssPaths() {
+          const container = $('tss-paths-container');
+          if (!container) return [];
+          return Array.from(container.querySelectorAll('.tss-path-input'))
+            .map(el => el.value.trim())
+            .filter(Boolean);
+        }
+
+        function updateTssPathsSetting() {
+          const paths = collectTssPaths();
+          // Salva a lista completa de TSS no endpoint dedicado. Retorna a
+          // promise — quem descobre TSS espera isso para não correr contra
+          // o fetch de descoberta (paths obsoletos).
+          return fetch('/api/settings/tss-paths', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ paths: paths })
@@ -8872,8 +8951,7 @@
            // license and tss are optional; only scan if user provided path
            const _licElAuto = $('lic-path');
            if (_licElAuto && _licElAuto.value.trim()) await scanSpecial('license', _autoSilent);
-           const _tssElAuto = $('tss-path');
-           if (_tssElAuto && _tssElAuto.value.trim()) await scanSpecial('tss', _autoSilent);
+           if (collectTssPaths().length) await scanSpecial('tss', _autoSilent);
             try {
               const total = mergedEnvironments().length;
               if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok', _autoSilent);
@@ -8977,7 +9055,7 @@
         $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
         // DBAccess: botões "…" são ligados por renderDbaPaths (linhas dinâmicas)
         $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
-        $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
+        // TSS: botões "…" são ligados por renderTssPaths (linhas dinâmicas)
         $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
         $('browse-versions-base-btn')?.addEventListener('click', () => void browseAuto('config-rpo-versions-base', 'folder'));
         $('suggest-versions-base-btn')?.addEventListener('click', async () => {
@@ -9167,6 +9245,10 @@
        const addDbaBtn = $('add-dba-btn');
        if (addDbaBtn) addDbaBtn.addEventListener('click', () => {
          renderDbaPaths([...collectDbaPaths(), '']);
+       });
+       const addTssBtn = $('add-tss-btn');
+       if (addTssBtn) addTssBtn.addEventListener('click', () => {
+         renderTssPaths([...collectTssPaths(), '']);
        });
        const legacyLic = $('scan-lic-btn'); if (legacyLic) legacyLic.addEventListener('click', () => void scanSpecial('license'));
        const legacyTss = $('scan-tss-btn'); if (legacyTss) legacyTss.addEventListener('click', () => void scanSpecial('tss'));
@@ -10282,31 +10364,47 @@
           s[keys.password],
         );
       }
+      /* Motor SGBD inicial: a salva SE tem acesso completo; senão a primeira
+         engine com acesso completo salvo; senão a própria salva (a escolha
+         explícita do operador prevalece); senão mssql. Vale para primeira
+         visita e F5 em qualquer página. */
+      function dbCloneEngineSelection(s) {
+        const saved = String(s['dbclone.engine'] || '').trim();
+        if (saved && DBCLONE_ENGINES[saved] && dbCloneEngineConfigured(s, saved)) {
+          return saved;
+        }
+        const complete = Object.keys(DBCLONE_ENGINES).find((k) =>
+          dbCloneEngineConfigured(s, k),
+        );
+        if (complete) return complete;
+        if (saved && DBCLONE_ENGINES[saved]) return saved;
+        return 'mssql';
+      }
       async function dbCloneInitEngine() {
         try {
           const res = await fetch('/api/settings');
           if (!res.ok) return;
           const s = await res.json();
           if (!s) return;
-          const saved = String(s['dbclone.engine'] || '').trim();
-          let pick = 'mssql';
-          if (saved && DBCLONE_ENGINES[saved] && dbCloneEngineConfigured(s, saved)) {
-            pick = saved;
-          } else {
-            const complete = Object.keys(DBCLONE_ENGINES).find((k) =>
-              dbCloneEngineConfigured(s, k),
-            );
-            if (complete) pick = complete;
-          }
-          if (pick !== dbCloneEngine) dbCloneSetEngine(pick);
+          // Aplica SEMPRE, mesmo quando o motor já é o ativo em memória: o
+          // early-return antigo deixava a tela de Configurações em branco
+          // (sem ícone ativo e sem campos) até o usuário clicar nos ícones
+          // na mão para "acordar" o formulário.
+          dbCloneSetEngine(dbCloneEngineSelection(s), { persist: false });
         } catch {}
       }
-      function dbCloneSetEngine(engine) {
-        if (!DBCLONE_ENGINES[engine] || engine === dbCloneEngine) return;
+      function dbCloneSetEngine(engine, opts) {
+        if (!DBCLONE_ENGINES[engine]) return;
+        // Só persiste em clique real do usuário — no boot a aplicação do
+        // estado salvo não pode regravar dbclone.engine.
+        const persist = !opts || opts.persist !== false;
+        const changed = engine !== dbCloneEngine;
         dbCloneEngine = engine;
-        try {
-          fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'dbclone.engine', value: engine }) }).catch(() => {});
-        } catch {}
+        if (persist) {
+          try {
+            fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'dbclone.engine', value: engine }) }).catch(() => {});
+          } catch {}
+        }
         const eng = dbCloneEng();
         for (const key of Object.keys(DBCLONE_ENGINES)) {
           const btn = $('dbclone-eng-' + key);
@@ -10345,6 +10443,13 @@
         if (stLabel) stLabel.textContent = 'Pasta temporária do clone';
         const staging = $('dbclone-staging');
         if (staging) staging.placeholder = 'Vazio = padrão do servidor (' + eng.stagingName + ' na pasta de dados do PACA)…';
+        if (!changed) {
+          // Mesmo motor já em uso (ex.: boot da página Configurações): só
+          // repinta o estado e recarrega os campos salvos, sem zerar
+          // seleção/log/resultados que o operador já esteja vendo.
+          void dbCloneLoadSettings(false);
+          return;
+        }
         dbCloneShowError('');
         const st = $('dbclone-conn-status');
         if (st) st.textContent = '';
