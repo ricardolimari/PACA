@@ -18,6 +18,15 @@ try { [Console]::InputEncoding  = [System.Text.Encoding]::UTF8 } catch {}
 try { $OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 try { chcp 65001 | Out-Null } catch {}
 
+# --- Log em arquivo: o Agendador de Tarefas NÃO captura stdout — sem transcript,
+#     uma falha do deploy agendado é invisível (já custou horas de diagnóstico).
+#     A transcrição é best-effort: nunca bloqueia o deploy por si só. ---
+try {
+  $logDir = Join-Path $PSScriptRoot "logs"
+  New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+  Start-Transcript -Path (Join-Path $logDir ("deploy-local-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) | Out-Null
+} catch {}
+
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
