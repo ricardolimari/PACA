@@ -6262,18 +6262,51 @@
               .filter((e) => e.serviceName !== compilaForFilter && e.sourceLabel === 'Bin' && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.some(function(re){ return re.sourcePath && String(re.sourcePath).trim() !== ''; }))
               .map(
                 (e) => {
-                  const envNameRaw = e.defaultEnvironment || (Array.isArray(e.rpoEnvironments) && e.rpoEnvironments[0] ? e.rpoEnvironments[0].name : '');
-                  const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
-                  const label = envName ? serviceDisplay(e) + ' - ' + envName : serviceDisplay(e);
-                  const isChecked = prodSet.has(e.iniPath) || [...prodSet].some(function(p){ return p === e.iniPath || p.startsWith(e.iniPath + '::'); });
-                  const isPrimary = primaryVal === e.iniPath || primaryVal === e.iniPath + '::' + (e.rpoEnvironments[0]?.name || '') || [...prodSet].some(function(p){ return p === e.iniPath && primaryVal === e.iniPath; });
-                  const primaryChecked = primaryVal === e.iniPath;
-                  return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);">
-                    <input type="checkbox" data-prod="${escapeHtml(e.iniPath)}" ${isChecked ? 'checked' : ''} />
-                    <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
-                    <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(e.iniPath)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal"/>
-                    <span style="font-size:11px;color:${primaryChecked ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
-                  </label>`;
+                  // Cada ambiente com SourcePath própria é uma linha própria
+                  // (mesmo padrão dos "ambientes irmãos" do compila). Um .ini
+                  // que hospeda mais de um RPO (ex.: P12_PROD + P12_AGRO no
+                  // mesmo appserver) NÃO pode oferecer só um checkbox do
+                  // ini inteiro — isso arrastava o ambiente vizinho para o
+                  // deploy/verificação e gerava falso bloqueio de divergência.
+                  const defRaw = e.defaultEnvironment || '';
+                  const defaultEnvLower = defRaw ? defRaw.split(',')[0].trim().toLowerCase() : '';
+                  const envs = (e.rpoEnvironments || []).filter(function(re){ return (re.sourcePath || '').trim() !== ''; });
+                  const seenPaths = new Set();
+                  const distinctEnvs = [];
+                  for (const re of envs) {
+                    const norm = (re.sourcePath || '').trim().toLowerCase();
+                    if (!norm || seenPaths.has(norm)) continue;
+                    seenPaths.add(norm);
+                    distinctEnvs.push(re);
+                  }
+                  const multi = distinctEnvs.length > 1;
+                  const legacyBare = multi && (prodSet.has(e.iniPath) || primaryVal === e.iniPath);
+                  return distinctEnvs.map(function(re, idx){
+                    const repoKey = multi ? e.iniPath + '::' + re.name : e.iniPath;
+                    const isLegacyDefault = legacyBare && (re.name || '').toLowerCase() === (defaultEnvLower || (distinctEnvs[0] ? distinctEnvs[0].name.toLowerCase() : ''));
+                    const anyEnvSuffixSelected = [...prodSet].some(function(p){ return p.startsWith(e.iniPath + '::'); });
+                    const isChecked = multi
+                      ? (prodSet.has(repoKey) || isLegacyDefault || (!prodSet.has(e.iniPath) && !legacyBare && anyEnvSuffixSelected && (re.name || '').toLowerCase() === (defaultEnvLower || (distinctEnvs[0] ? distinctEnvs[0].name.toLowerCase() : ''))))
+                      : (prodSet.has(e.iniPath) || anyEnvSuffixSelected);
+                    const isPrimary = isLegacyDefault
+                      ? legacyBare
+                      : (primaryVal === repoKey || primaryVal === e.iniPath + '::' + (re.name || ''));
+                    const envNameRaw = multi ? re.name : ((e.defaultEnvironment || (re.name || '')));
+                    const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
+                    const label = serviceDisplay(e) + (multi ? ' — Ambiente: ' + envName : (envName ? ' - ' + envName : ''));
+                    const rowStyle = multi
+                      ? 'display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);border:1px dashed var(--border);padding:6px 8px;border-radius:6px;background:var(--panel-2);'
+                      : 'display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);';
+                    const primaryChecked = isPrimary && isChecked;
+                    const rpoChip = multi ? '<span style="font-size:11px;color:var(--faint);font-family:var(--font-mono);">RPO: ' + escapeHtml(re.sourcePath) + '</span>' : '';
+                    return `<label style="${rowStyle}">
+                      <input type="checkbox" data-prod="${escapeHtml(repoKey)}" ${isChecked ? 'checked' : ''} />
+                      <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
+                      ${rpoChip}
+                      <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(repoKey)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal"/>
+                      <span style="font-size:11px;color:${primaryChecked ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
+                    </label>`;
+                  }).join('');
                 }
               )
               .join('');
@@ -6639,23 +6672,33 @@
             .map(
               (p) =>
                 `<div style="display:flex;gap:6px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--border);">
-                  <span class="pill ${p.folder ? 'ok' : 'bad'}">${escapeHtml(p.inis.length)} ini(s)</span>
-                  <span style="font-family:var(--font-mono);">${escapeHtml(p.folder)}</span>
+                  <span class="pill ${p.fallback ? 'warn' : 'ok'}">${escapeHtml(p.fallback ? 'não comparável' : 'comparável')}</span>
+                  <span style="font-family:var(--font-mono);">${escapeHtml(p.folder)}<span style="color:var(--faint);"> (${escapeHtml(p.inis.length)} ini(s))</span></span>
                 </div>`,
             )
             .join('');
+          const warns = (d.items || [])
+            .filter((i) => i.level === 'warn')
+            .map(
+              (i) =>
+                `<div style="padding:4px 0;font-size:11.5px;color:var(--muted);">⚠️ ${escapeHtml(i.message)}</div>`,
+            )
+            .join('');
           const html = rows +
+            (warns
+              ? `<div style="padding:6px 0;border-bottom:1px solid var(--border);">${warns}</div>`
+              : '') +
             `<div style="padding:6px 0;font-size:12px;color:var(--muted);">
               ${d.divergent
-                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs ativos nestes caminhos NÃO estão sincronizados — o deploy será recusado até corrigir.'
+                ? '<span class="pill bad">DIVERGENTES</span> Os RPOs comparáveis nestes caminhos NÃO estão sincronizados — ao aplicar, o PACA pedirá confirmação para sobrescrever os caminhos divergentes com o RPO do principal (deixando todos iguais).'
                 : `<span class="pill ok">Sincronizados</span> ${d.distinct.length} caminho(s) distinto(s) detectado(s).`}
             </div>`;
           if (el) el.innerHTML = html;
           setStatus(
             d.divergent
-              ? 'RPOs detectados, mas DIVERGENTES — corrija antes de aplicar.'
+              ? 'RPOs detectados, mas DIVERGENTES — o deploy pedirá confirmação de sobrescrita.'
               : 'Descoberta concluída: ' + d.distinct.length + ' caminho(s) distinto(s).',
-            d.divergent ? 'error' : 'ok',
+            d.divergent ? 'warn' : 'ok',
           );
         } catch (e) {
           if (el) el.innerHTML = `<span style="color:var(--bad, #e33);">Erro: ${escapeHtml(e.message)}</span>`;
@@ -7820,8 +7863,9 @@
         let finalError = '';
         try {
           let confirmCloneCompila = confirmCloneCompilaInitial;
+          let confirmDivergentOverwrite = false;
           let deployStarted = false;
-          for (let attempt = 0; attempt < 2; attempt++) {
+          for (let attempt = 0; attempt < 4; attempt++) {
             let res;
             try {
               opMark('deploy', opRpoEnv());
@@ -7838,6 +7882,7 @@
                   restartRequested,
                   restartScope,
                   confirmCloneCompila,
+                  confirmDivergentOverwrite,
                   ...creds,
                 }),
               });
@@ -7874,6 +7919,36 @@
                 return;
               }
               confirmCloneCompila = true;
+              continue;
+            }
+            if (data.requireConfirmation && data.requireConfirmation.type === 'divergentRpo') {
+              const rc = data.requireConfirmation;
+              const folderList = (rc.folders || []).map(function(f){ return '<li style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(f) + '</li>'; }).join('');
+              const yes = await confirmAction({
+                title: 'Sobrescrever RPOs divergentes?',
+                body: 'Os RPOs de produção ativos nos caminhos configurados estão DIVERGENTES entre si (hashes diferentes).',
+                detailHtml:
+                  '<div style="font-size:12px;color:var(--text);margin-bottom:8px;">Se confirmar, o deploy aplica normalmente no compila e sobrepõe os caminhos de produção divergentes com o RPO do principal, deixando todos iguais (cada pasta tem backup para rollback, e os serviços afetados são parados antes das cópias):</div>' +
+                  '<ul style="margin:0 0 10px 16px;padding:0;">' + folderList + '</ul>' +
+                  '<div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Detalhe por arquivo:</div>' +
+                  '<pre style="max-height:220px;overflow:auto;white-space:pre-wrap;font-size:10.5px;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);">' + escapeHtml(rc.detail || 'Detalhe indisponível.') + '</pre>',
+                okLabel: 'Sim, sobrescrever e deixar iguais',
+              });
+              if (!yes) {
+                setStatus('Deploy cancelado: sobrescrita de RPOs divergentes não autorizada.', 'warn');
+                try {
+                  await fetch('/api/rpo/upload/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ patchPaths: patchPaths.concat(dictSel) }),
+                  });
+                } catch {}
+                invalidateUploadReviewState();
+                clearInterval(pollTimer);
+                if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
+                return;
+              }
+              confirmDivergentOverwrite = true;
               continue;
             }
             if (!data.ok && data.error && data.error.includes('Já existe uma aplicação em andamento')) {

@@ -167,6 +167,12 @@ export interface RpoDeployOptions {
    */
   confirmCloneCompila?: boolean;
   /**
+   * true = sobrepor RPOs de produção divergentes entre os caminhos
+   * (confirmado na UI). Sem isso, divergência real entre os caminhos de
+   * produção aborta o deploy (agendado ou chamada direta sem confirmação).
+   */
+  confirmDivergentOverwrite?: boolean;
+  /**
    * Arquivos de dicionário de dados (sx*.txt/*.unq) detectados no upload do
    * pacote acumulado: copiados para o systemload do appserver principal de
    * produção logo após o patch aplicado no compila, antes da promoção. Falha
@@ -207,11 +213,19 @@ export interface RpoDeployResult {
   /** Motivo pelo qual o dicionário (systemload) NÃO foi copiado, quando o patch foi aplicado mesmo assim. */
   dictCopyError?: string;
   /** UI deve perguntar ao usuário antes de reprocessar (ex.: atualizar compila). */
-  requireConfirmation?: {
-    type: 'cloneCompila';
-    productionHash: string;
-    compilaHash: string;
-  };
+  requireConfirmation?:
+    | {
+        type: 'cloneCompila';
+        productionHash: string;
+        compilaHash: string;
+      }
+    | {
+        type: 'divergentRpo';
+        /** Pastas (SourcePath) que serão sobrescritas para ficarem iguais. */
+        folders: string[];
+        /** Detalhe por arquivo da divergência (texto para o modal). */
+        detail: string;
+      };
 }
 
 /** Destino dos arquivos de dicionário: systemload do appserver principal. */
@@ -2640,10 +2654,21 @@ export class RpoDeployService {
         const all = this.sectionsWithFolder(doc);
         let sections: RpoSectionRef[];
         if (env) {
+          // Escopo por ambiente (::ENV) é estrito: seção que não casa vira
+          // warn e é ignorada — nunca "todas as seções do ini" em silêncio
+          // (isso arrastava ambientes vizinhos, ex. RPO próprio, para a
+          // comparação e gerava falso bloqueio de deploy).
           const exact = all.filter(
             (s) => s.name.toLowerCase() === env.toLowerCase(),
           );
-          sections = exact.length ? exact : all;
+          if (exact.length === 0) {
+            items.push({
+              level: 'warn',
+              message: `Entrada de produção "${iniPath}::${env}" não tem seção de ambiente correspondente no .ini — ignorada na verificação de RPOs.`,
+            });
+            continue;
+          }
+          sections = exact;
         } else {
           sections = all;
         }
@@ -2695,17 +2720,68 @@ export class RpoDeployService {
       });
     }
 
-    const divergent =
-      distinct.length > 1 && new Set(distinct.map((d) => d.hash)).size > 1;
+    // Divergência REAL por arquivo compartilhado. Só pastas comparáveis
+    // (arquivos efetivos declarados E existentes) participam: pasta em
+    // fallback ("hash da pasta inteira") mistura restos/backup/RPO com
+    // conjunto próprio (cliente real: ambiente AGRO com .rpo de ~1GB) e
+    // comparar maçã com laranja bloqueava deploy legítimo. Fallback vira
+    // warn — nunca bloqueia sozinho.
+    const comparable = distinct.filter((d) => !d.fallback);
+    const nonComparable = distinct.filter((d) => d.fallback);
+    for (const d of nonComparable) {
+      items.push({
+        level: 'warn',
+        message: `Pasta "${d.folder}" não é comparável: nenhum arquivo de RPO declarado existe nela (hash cobre a pasta inteira, incluindo restos/backup). Tratada como conjunto de RPO próprio e não participa da verificação de sincronia.`,
+      });
+    }
+    const divergentKeys: string[] = [];
+    if (comparable.length > 1) {
+      const keyInfos = new Map<string, Array<{ hash: string; size: number }>>();
+      for (const d of comparable) {
+        const hashes = await this.rpoFileHashes(d.folder, d.files);
+        for (const [key, info] of hashes) {
+          const arr = keyInfos.get(key) ?? [];
+          arr.push({ hash: info.hash, size: info.size });
+          keyInfos.set(key, arr);
+        }
+      }
+      for (const [key, arr] of keyInfos) {
+        if (
+          arr.length > 1 &&
+          new Set(arr.map((i) => `${i.hash}:${i.size}`)).size > 1
+        ) {
+          divergentKeys.push(key);
+        }
+      }
+    }
+    let divergent: boolean;
+    if (distinct.length === 0) {
+      divergent = false;
+    } else if (comparable.length > 1) {
+      divergent = divergentKeys.length > 0;
+    } else if (comparable.length === 1) {
+      // Uma pasta comparável isolada não tem com quem divergir — as demais
+      // (fallback) não podem ser comparadas com segurança.
+      divergent = false;
+    } else {
+      // Nada comparável: mantém o comportamento anterior de comparar o hash
+      // agregado das pastas inteiras (mínimo: segurar divergência óbvia).
+      divergent =
+        distinct.length > 1 && new Set(distinct.map((d) => d.hash)).size > 1;
+    }
     if (distinct.length === 0) {
       items.push({
         level: 'block',
         message: 'Nenhum caminho de RPO detectado nos appservers de produção.',
       });
     } else if (divergent) {
+      const anomaly =
+        comparable.length > 1
+          ? `arquivo(s) compartilhado(s) com conteúdo diferente: ${divergentKeys.join(', ')}`
+          : 'hashes de pasta diferentes (nenhuma pasta com RPO declarado comparável)';
       items.push({
         level: 'block',
-        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (hashes diferentes). Corrija antes de aplicar. ${await this.describeRpoDivergence(distinct)}`,
+        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (${anomaly}). Com confirmação explícita, o deploy sobrescreve os caminhos divergentes com o RPO do principal para deixá-los iguais. ${await this.describeRpoDivergence(distinct)}`,
       });
     } else {
       items.push({
@@ -4409,30 +4485,44 @@ export class RpoDeployService {
         return { ok: false, error: message, check, stamp };
       }
       if (discovery.divergent) {
-        const blockDetail = discovery.items.find(
-          (i) => i.level === 'block',
-        )?.message;
-        const message =
-          blockDetail ??
-          'Divergência detectada: os RPOs ativos nos caminhos distintos NÃO estão sincronizados entre si. Corrija antes de aplicar.';
-        await progress(`ERRO: ${message}`);
-        this.logger.error(
-          `Deploy de "${environmentId}" abortado (divergência): ${message}`,
+        if (options.confirmDivergentOverwrite !== true) {
+          const blockDetail = discovery.items.find(
+            (i) => i.level === 'block',
+          )?.message;
+          const message =
+            blockDetail ??
+            'Divergência detectada: os RPOs ativos nos caminhos distintos NÃO estão sincronizados entre si. Corrija antes de aplicar.';
+          await progress(`ERRO: ${message}`);
+          this.logger.error(
+            `Deploy de "${environmentId}" abortado (divergência sem confirmação): ${message}`,
+          );
+          this.audit.record({
+            actor,
+            action: 'Aplicação de patch',
+            target: environmentId,
+            result: 'failure',
+            detail: { reason: message, rolledBack: false },
+          });
+          await this.notify.notify(
+            environmentId,
+            'Aplicação de patch',
+            false,
+            `Deploy abortado: ${message}`,
+          );
+          return { ok: false, error: message, check, stamp };
+        }
+        // Divergência confirmada na UI: os caminhos divergentes serão
+        // sobrepostos com o RPO do principal (mesmo mecanismo da promoção,
+        // com backup atômico por destino para rollback).
+        const divergentFolders = discovery.distinct
+          .map((d) => d.folder)
+          .join(' | ');
+        await progress(
+          `Sobrescrita dos RPOs divergentes CONFIRMADA: ${divergentFolders} serão sobrepostos com o RPO do principal (com backup para rollback).`,
         );
-        this.audit.record({
-          actor,
-          action: 'Aplicação de patch',
-          target: environmentId,
-          result: 'failure',
-          detail: { reason: message, rolledBack: false },
-        });
-        await this.notify.notify(
-          environmentId,
-          'Aplicação de patch',
-          false,
-          `Deploy abortado: ${message}`,
+        this.logger.warn(
+          `Deploy de "${environmentId}" prossegue com sobrescrita confirmada de RPOs divergentes: ${divergentFolders}.`,
         );
-        return { ok: false, error: message, check, stamp };
       }
 
       // Principal entre os appservers de produção (seleção rádio). Fallback = primeiro da lista.
@@ -5387,7 +5477,10 @@ export class RpoDeployService {
       // Segunda fase: sobrescrita de Secundários separados (com backup para rollback atômico)
       for (const pending of pendingSecondaries) {
         const { entry: pEntry, targets, svc: secondarySvc } = pending;
-        // Checagem de divergência antes de sobrescrever (só arquivos efetivos)
+        // Checagem de divergência antes de sobrescrever (só arquivos efetivos).
+        // Com sobrescrita confirmada na UI (confirmDivergentOverwrite), a
+        // divergência pré-existente é esperada: sobrepõe mesmo assim, com
+        // backup atômico logo abaixo para rollback.
         for (const s of targets) {
           const currentHash = (
             await this.hashEffectiveRpo(
@@ -5396,7 +5489,8 @@ export class RpoDeployService {
               `deploy/secundario-${s.name}`,
             )
           ).hash;
-          if (currentHash !== productionHash) {
+          if (currentHash === productionHash) continue;
+          if (options.confirmDivergentOverwrite !== true) {
             const detail = await this.describeRpoDivergence([
               {
                 folder: prodPrimaryFolder,
@@ -5416,6 +5510,9 @@ export class RpoDeployService {
             const message = `Divergência detectada antes de sobrescrever o secundário "${pEntry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar. ${detail}`;
             return await failAtomic(message);
           }
+          await progress(
+            `Secundário "${s.name}" (${s.folder}) está DIVERGENTE do principal — sobrescrita confirmada, será sobreposto com backup para rollback.`,
+          );
         }
         await this.stopServiceForRpoOverwrite(
           secondarySvc,

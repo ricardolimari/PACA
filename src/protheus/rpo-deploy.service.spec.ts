@@ -862,6 +862,132 @@ describe('RpoDeployService', () => {
     expect(content).not.toMatch(/rpo_\d/);
   });
 
+  it('com confirmDivergentOverwrite, deploy sobrepõe o secundário divergente e conclui', async () => {
+    // Mesmo cenário do teste de aborto acima, agora com sobrescrita
+    // confirmada: o deploy completa e o RPO do secundário fica IGUAL ao do
+    // compila (conteúdo clonado da produção).
+    const realBase = join(base, 'protheus-test');
+    const absProdIni2 = join(realBase, 'prod2', 'BIN', 'appserver.ini');
+    const absProdRpo2 = join(realBase, 'prod2', 'rpo');
+    mkdirSync(join(realBase, 'prod2', 'BIN'), { recursive: true });
+    mkdirSync(absProdRpo2, { recursive: true });
+    writeFileSync(join(absProdRpo2, 'dominio.rpo'), 'RPO-DIVERGENTE');
+    writeFileSync(
+      absProdIni2,
+      '[General]\r\nPort=9004\r\n[ENV1]\r\nSourcePath=' + absProdRpo2 + '\r\n',
+    );
+    const cfgObj = buildConfigObject(realBase);
+    cfgObj.prodInis = [cfgObj.prodInis[0], absProdIni2];
+    cfgObj.prodServices = ['prodsvc', 'prodsvc2'];
+    cfgObj.iniServices = {
+      ...cfgObj.iniServices,
+      [absProdIni2]: 'prodsvc2',
+    };
+    settings.set('rpo.ENV1', JSON.stringify(cfgObj));
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const bytes = readFileSync(scriptPath);
+      scriptsSeen.push(bytes);
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: `[INFO] leu ${bytes.length} bytes\n`,
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true, confirmDivergentOverwrite: true },
+    );
+
+    expect(result.ok).toBe(true);
+    // Secundário separado sobreposto: dominio.rpo vira cópia do compila
+    // (que recebeu a clonagem da produção antes do patch: 'RPO-PROD').
+    expect(readFileSync(join(absProdRpo2, 'dominio.rpo'), 'utf8')).toBe(
+      'RPO-PROD',
+    );
+    // .ini do secundário NÃO é reescrito (sobrescrita direta, sem pasta nova)
+    expect(readFileSync(absProdIni2, 'utf8')).not.toMatch(/rpo_\d/);
+  });
+
+  it('discover: pasta com conjunto de RPO próprio (fallback) entre comparáveis não bloqueia', async () => {
+    // Cenário real (AGRO): duas pastas com RpoCustom comparável sincronizado
+    // + uma pasta cujo conjunto efetivo declarado não existe nela
+    // (fallback pasta inteira, conteúdo totalmente distinto) → a fallback
+    // vira warn e NÃO provoca divergence.
+    const realBase = join(base, 'protheus-test');
+    const folderA = join(base, 'protheus-test-own', 'a', 'rpo');
+    const folderB = join(base, 'protheus-test-own', 'b', 'rpo');
+    const folderOwn = join(base, 'protheus-test-own', 'own', 'rpo');
+    const iniA = join(base, 'protheus-test-own', 'a', 'appserver.ini');
+    const iniB = join(base, 'protheus-test-own', 'b', 'appserver.ini');
+    const iniOwn = join(base, 'protheus-test-own', 'own', 'appserver.ini');
+    for (const f of [folderA, folderB, folderOwn])
+      mkdirSync(f, { recursive: true });
+    mkdirSync(dirname(iniA), { recursive: true });
+    mkdirSync(dirname(iniB), { recursive: true });
+    mkdirSync(dirname(iniOwn), { recursive: true });
+    writeFileSync(join(folderA, 'custom.rpo'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(join(folderB, 'custom.rpo'), 'RPO-EFETIVO-IGUAL');
+    writeFileSync(join(folderOwn, 'agro.rpo'), 'CONJUNTO-PROPRIO-ENORME');
+    const mk = (ini: string, folder: string, custom: boolean) =>
+      writeFileSync(
+        ini,
+        '[General]\r\nPort=9100\r\n[ENV1]\r\nSourcePath=' +
+          folder +
+          (custom ? '\r\nRpoCustom=' + join(folder, 'custom.rpo') : '') +
+          '\r\n',
+      );
+    mk(iniA, folderA, true);
+    mk(iniB, folderB, true);
+    mk(iniOwn, folderOwn, false);
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [iniA, iniB, iniOwn],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    expect(discovery.distinct).toHaveLength(3);
+    expect(discovery.divergent).toBe(false);
+    expect(discovery.ok).toBe(true);
+    const warns = discovery.items.filter((i) => i.level === 'warn');
+    expect(warns.some((w) => w.message.includes(folderOwn))).toBe(true);
+    expect(warns.some((w) => w.message.includes('não é comparável'))).toBe(
+      true,
+    );
+  });
+
+  it('discover: entrada ::ENV sem seção correspondente vira warn e é ignorada', async () => {
+    const realBase = join(base, 'protheus-test');
+    const prodIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    settings.set(
+      'rpo.ENV1',
+      JSON.stringify({
+        ...buildConfigObject(realBase),
+        prodInis: [prodIni, prodIni + '::NOPE'],
+      }),
+    );
+
+    const discovery = await service.discover('ENV1');
+
+    // A entrada ::NOPE não soma seções: só as pastas do ini legível entram.
+    expect(discovery.divergent).toBe(false);
+    const warns = discovery.items.filter((i) => i.level === 'warn');
+    expect(warns.some((w) => w.message.includes('NOPE'))).toBe(true);
+  });
+
   it('deploy aplicado sem reinício grava restartPending e restartNow reinicia', async () => {
     const deployed = await service.deploy(
       'ENV1',

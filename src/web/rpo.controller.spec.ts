@@ -114,6 +114,163 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
   });
 });
 
+describe('RpoController.deploy — confirmação de sobrescrita de RPOs divergentes', () => {
+  function makeDeployController(overrides: {
+    discover?: () => unknown;
+    deploy?: () => unknown;
+  }) {
+    const calls: Array<{ opts: Record<string, unknown> }> = [];
+    const rpo = {
+      getConfig: jest.fn(() => ({ ...BASE })),
+      isAnyBusy: jest.fn(() => false),
+      getClonePreview: jest.fn(() =>
+        Promise.resolve({ needsConfirmation: false }),
+      ),
+      discover:
+        overrides.discover ??
+        jest.fn(() => ({
+          ok: true,
+          configured: true,
+          distinct: [
+            {
+              folder: 'C:\\a\\rpo',
+              hash: 'h1',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+            {
+              folder: 'C:\\b\\rpo',
+              hash: 'h2',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+          ],
+          divergent: false,
+          items: [],
+        })),
+      deploy:
+        overrides.deploy ??
+        jest.fn((_id: string, _p: string[], _a: string, opts: object) => {
+          calls.push({ opts: opts as Record<string, unknown> });
+          return Promise.resolve({ ok: true, folder: 'f', stamp: 's' });
+        }),
+    } as unknown as RpoDeployService;
+    const upddistr = {
+      defaultJobService: jest.fn(() => ''),
+      resolveTarget: jest.fn(() => Promise.resolve({})),
+      runAfterDeploy: jest.fn(() => Promise.resolve({ ok: true })),
+    } as unknown as UpddistrPipelineService;
+    return { ctl: new RpoController(rpo, upddistr), calls };
+  }
+
+  const validBody = {
+    environmentId: 'P12_COMPILA',
+    patchPath: 'C:\\uploads\\patch.ptm',
+    description: 'deploy de teste',
+  };
+
+  it('com RPOs divergentes e sem confirmação: pede confirmação antes de iniciar', async () => {
+    const { ctl, calls } = makeDeployController({
+      discover: () =>
+        Promise.resolve({
+          ok: false,
+          configured: true,
+          distinct: [
+            {
+              folder: 'C:\\a\\rpo',
+              hash: 'h1',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+            {
+              folder: 'C:\\b\\rpo',
+              hash: 'h2',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+          ],
+          divergent: true,
+          items: [
+            {
+              level: 'block',
+              message:
+                'Divergência detectada ... Detalhe por arquivo: custom.rpo: ...',
+            },
+          ],
+        }),
+    });
+
+    const res = (await ctl.deploy({ ...validBody })) as {
+      ok?: boolean;
+      error?: string;
+      requireConfirmation?: {
+        type: string;
+        folders?: string[];
+        detail?: string;
+      };
+    };
+
+    expect(res.ok).toBe(false);
+    expect(res.requireConfirmation).toBeDefined();
+    expect(res.requireConfirmation?.type).toBe('divergentRpo');
+    expect(res.requireConfirmation?.folders).toEqual([
+      'C:\\a\\rpo',
+      'C:\\b\\rpo',
+    ]);
+    expect(res.requireConfirmation?.detail).toContain('Divergência');
+    // nada foi iniciado
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sem divergência: inicia o deploy normalmente (sem requireConfirmation)', async () => {
+    const { ctl, calls } = makeDeployController({});
+    const res = await ctl.deploy({ ...validBody });
+    expect(res.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('com confirmDivergentOverwrite=true a flag chega ao deploy mesmo com divergência', async () => {
+    const { ctl, calls } = makeDeployController({
+      discover: () =>
+        Promise.resolve({
+          ok: false,
+          configured: true,
+          distinct: [
+            {
+              folder: 'C:\\a\\rpo',
+              hash: 'h1',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+            {
+              folder: 'C:\\b\\rpo',
+              hash: 'h2',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+          ],
+          divergent: true,
+          items: [{ level: 'block', message: 'Divergência detectada ...' }],
+        }),
+    });
+
+    const res = (await ctl.deploy({
+      ...validBody,
+      confirmDivergentOverwrite: true,
+    })) as { ok?: boolean };
+
+    expect(res.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].opts['confirmDivergentOverwrite']).toBe(true);
+  });
+});
+
 describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em ZIP de pacote acumulado', () => {
   let base: string;
   let uploadDir: string;

@@ -280,6 +280,7 @@ export class RpoController {
       tdsPsw?: string;
       saveCredentials?: boolean;
       confirmCloneCompila?: boolean;
+      confirmDivergentOverwrite?: boolean;
       upddistr?: UpddistrPhaseInput;
     },
     @Req() req?: Request,
@@ -366,8 +367,40 @@ export class RpoController {
         /* preview unavailable — ignora */
       }
     }
+    // Checagem síncrona de divergência entre RPOs de produção: se os RPOs
+    // ativos nos caminhos configurados divergem e não houve confirmação,
+    // pede confirmação ANTES de iniciar (o deploy vai sobrescrever os
+    // caminhos divergentes com o RPO do principal, deixando todos iguais).
+    // O deploy interno mantém o abort sem confirmação como rede de segurança
+    // (agendado/API sem flag).
+    if (!body.confirmDivergentOverwrite) {
+      try {
+        const disc = await this.rpo.discover(environmentId);
+        if (disc.divergent) {
+          const detail =
+            disc.items.find((i) => i.level === 'block')?.message ?? '';
+          this.logger.log(
+            'Deploy de "' +
+              environmentId +
+              '" requer confirmação de sobrescrita (RPOs divergentes).',
+          );
+          return {
+            ok: false,
+            error:
+              'Os RPOs de produção ativos nos caminhos configurados estão DIVERGENTES entre si. Deseja sobrescrever com o RPO do principal e deixá-los iguais?',
+            requireConfirmation: {
+              type: 'divergentRpo' as const,
+              folders: disc.distinct.map((d) => d.folder),
+              detail,
+            },
+          };
+        }
+      } catch {
+        /* preview unavailable — ignora; o deploy interno re-checa e aborta */
+      }
+    }
     this.logger.log(
-      `Deploy de RPO solicitado: \"${environmentId}\" patch(s) \"${patchPaths.join(', ')}\" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)}.`,
+      `Deploy de RPO solicitado: \"${environmentId}\" patch(s) \"${patchPaths.join(', ')}\" restart=${body.restart !== false} saveCredentials=${Boolean(body.saveCredentials)} confirmCloneCompila=${Boolean(body.confirmCloneCompila)} confirmDivergentOverwrite=${Boolean(body.confirmDivergentOverwrite)}.`,
     );
     // Tenta executar com timeout curto para capturar falhas rápidas (pré-condições,
     // autenticação rápida, etc.) e devolvê-las diretamente na resposta HTTP
@@ -421,6 +454,7 @@ export class RpoController {
         tdsPsw: body.tdsPsw,
         saveCredentials: body.saveCredentials,
         confirmCloneCompila: body.confirmCloneCompila,
+        confirmDivergentOverwrite: body.confirmDivergentOverwrite,
         dictPaths,
         description: description.slice(0, 500),
       },
