@@ -1270,8 +1270,9 @@ describe('RpoDeployService', () => {
     expect(discovery.ok).toBe(false);
     const block = discovery.items.find((i) => i.level === 'block');
     expect(block).toBeDefined();
-    expect(block!.message).toContain('Detalhe por arquivo');
+    expect(block!.message).toContain('RPOs fora de sincronia');
     expect(block!.message).toContain('custom.rpo');
+    expect(block!.message).toContain('≠');
   });
 
   it('discover NAO diverge quando o RpoCustom tem o mesmo conteudo com case diferente (FS Windows case-insensitive)', async () => {
@@ -1363,11 +1364,14 @@ describe('RpoDeployService', () => {
     expect(discovery.distinct[0].hash).not.toBe(discovery.distinct[1].hash);
     const block = discovery.items.find((i) => i.level === 'block');
     expect(block).toBeDefined();
-    expect(block!.message).toContain('Detalhe por arquivo');
-    expect(block!.message).toContain('[DIFERE]');
-    // diagnóstico instantâneo: hash completo + tamanhos, não só 8 chars
-    expect(block!.message).toContain('sha256=');
-    expect(block!.message).toMatch(/15 bytes/);
+    expect(block!.message).toContain('RPOs fora de sincronia');
+    expect(block!.message).toContain('custom.rpo');
+    // mensagem enxuta: só o arquivo que difere, hash curto de 8 chars e
+    // pastas — o hash completo/tamanho ficou para o diagnóstico de suporte
+    expect(block!.message).toContain('≠');
+    expect(block!.message).toMatch(/[0-9a-f]{8}/);
+    expect(block!.message).not.toContain('sha256=');
+    expect(block!.message).not.toContain('bytes');
   });
 
   it('discover DIVERGE quando os tamanhos do RpoCustom diferem', async () => {
@@ -1414,9 +1418,11 @@ describe('RpoDeployService', () => {
     expect(discovery.ok).toBe(false);
     const block = discovery.items.find((i) => i.level === 'block');
     expect(block).toBeDefined();
-    expect(block!.message).toContain('[DIFERE]');
-    expect(block!.message).toContain('9 bytes');
-    expect(block!.message).toContain('30 bytes');
+    // mensagem enxuta: só o arquivo que difere, com hash curto de 8 chars
+    // e as pastas — sem tamanho/sha256 cheio (isso fica no diagnóstico)
+    expect(block!.message).toContain('custom.rpo');
+    expect(block!.message).toContain('≠');
+    expect(block!.message).toMatch(/[0-9a-f]{8}/);
   });
 
   it('discover usa fallback da pasta inteira sem RpoCustom legivel', async () => {

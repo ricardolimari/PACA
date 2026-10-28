@@ -2090,12 +2090,12 @@ export class RpoDeployService {
   }
 
   /**
-   * Detalhe por arquivo da divergência, para o operador ver na hora se é
-   * resto (arquivo morto fora dos efetivos nem aparece aqui) ou RPO real.
-   * Cada célula traz nome resolvido na pasta, tamanho e hash sha256 completo
-   * (não só 8 chars) + flag de fallback, para o próximo diagnóstico ser
-   * instantâneo: se só a grafia do nome difere (custom.rpo vs CUSTOM.RPO)
-   * com hashes/tamanhos iguais, é case — não divergência real.
+   * Detalhe por arquivo da divergência, ENXUTO: lista apenas os arquivos
+   * cujo conteúdo realmente difere entre as pastas (arquivos iguais em
+   * todas as pastas não poluem a mensagem), com hash curto de 8 chars —
+   * o suficiente para o operador identificar o RPO divergente na hora.
+   * Detalhe completo (sha256 cheio, tamanho, AUSENTE) fica para o
+   * diagnóstico de suporte, não para a mensagem do dia a dia.
    */
   private async describeRpoDivergence(
     distinct: RpoDiscoveredFolder[],
@@ -2103,14 +2103,12 @@ export class RpoDeployService {
     try {
       const perFolder: Array<{
         folder: string;
-        files: string[];
         fallback: boolean;
         hashes: Map<string, { name: string; hash: string; size: number }>;
       }> = [];
       for (const d of distinct) {
         perFolder.push({
           folder: d.folder,
-          files: d.files,
           fallback: d.fallback,
           hashes: await this.rpoFileHashes(d.folder, d.files),
         });
@@ -2122,28 +2120,32 @@ export class RpoDeployService {
         }
       }
       if (allKeys.size === 0) {
-        return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash}`).join(' vs ')}.`;
+        return `Pastas: ${distinct
+          .map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}`)
+          .join(' vs ')}.`;
       }
-      const parts: string[] = [];
+      const differing: string[] = [];
       for (const key of [...allKeys].sort()) {
-        const cells = perFolder.map((pf) => {
-          const hit = pf.hashes.get(key);
-          const flag = pf.fallback ? ' [pasta inteira]' : '';
-          const cell = hit
-            ? `sha256=${hit.hash} (${hit.name}, ${hit.size} bytes)`
-            : 'AUSENTE';
-          return `"${pf.folder}"${flag}=${cell}`;
-        });
         const unique = new Set(
           perFolder.map(
             (pf) =>
               `${pf.hashes.get(key)?.hash ?? 'AUSENTE'}:${pf.hashes.get(key)?.size ?? -1}`,
           ),
         );
-        const marker = unique.size > 1 ? ' [DIFERE]' : '';
-        parts.push(`${key}: ${cells.join(' vs ')}${marker}`);
+        if (unique.size <= 1) continue; // igual em todas: não é divergência
+        const cells = perFolder.map((pf) => {
+          const hit = pf.hashes.get(key);
+          const cell = hit ? hit.hash.slice(0, 8) : 'AUSENTE';
+          return `${cell} "${pf.folder}"`;
+        });
+        differing.push(`${key}: ${cells.join(' ≠ ')}`);
       }
-      return `Detalhe por arquivo: ${parts.join('; ')}.`;
+      if (!differing.length) {
+        return `Pastas: ${distinct
+          .map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}`)
+          .join(' vs ')}.`;
+      }
+      return differing.join('; ');
     } catch {
       return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
     }
@@ -2857,11 +2859,11 @@ export class RpoDeployService {
     } else if (divergent) {
       const anomaly =
         comparable.length > 1
-          ? `arquivo(s) compartilhado(s) com conteúdo diferente: ${divergentKeys.join(', ')}`
-          : 'hashes de pasta diferentes (nenhuma pasta com RPO declarado comparável)';
+          ? `${divergentKeys.length} arquivo(s) com conteúdo diferente`
+          : 'hashes de pastas diferentes';
       items.push({
         level: 'block',
-        message: `Divergência detectada: os RPOs ativos nos ${distinct.length} caminhos distintos NÃO estão sincronizados entre si (${anomaly}). Com confirmação explícita, o deploy sobrescreve os caminhos divergentes com o RPO do principal para deixá-los iguais. ${await this.describeRpoDivergence(distinct)}`,
+        message: `RPOs fora de sincronia: ${anomaly} em ${distinct.length} caminho(s). Com confirmação, os divergentes serão sobrescritos com o RPO do principal (backup antes de cada sobrescrita). ${await this.describeRpoDivergence(distinct)}`,
       });
     } else {
       items.push({
@@ -5585,7 +5587,7 @@ export class RpoDeployService {
                 fallback: (s.rpoFiles ?? []).length === 0,
               },
             ]);
-            const message = `Divergência detectada antes de sobrescrever o secundário "${pEntry.ini}" [${s.name}] (${s.folder}): o RPO atual não coincide com o principal (${productionHash.slice(0, 8)}… vs ${currentHash.slice(0, 8)}…). Corrija antes de aplicar. ${detail}`;
+            const message = `Secundário "${s.name}" fora de sincronia com o principal (${productionHash.slice(0, 8)} vs ${currentHash.slice(0, 8)}): ${s.folder}. Corrija antes de aplicar. ${detail}`;
             return await failAtomic(message);
           }
           await progress(
