@@ -2388,33 +2388,24 @@
           showAuthOverlay('login');
         }, INACTIVITY_LIMIT_MS);
       }
-      function forceLogoutAndRedirect() {
-        if (inactivityTimer) clearTimeout(inactivityTimer);
-        try { fetch('/api/auth/logout-public', { method: 'POST', keepalive: true }); } catch (e) {}
-        AuthSession = null;
-        applyRoleToUI();
-        try { goTo('exec'); } catch (e) {}
-        showAuthOverlay('login');
-      }
       // Reset timer on user activity
       ['click', 'keydown', 'mousemove', 'scroll', 'touchstart'].forEach(function(evt) {
         document.addEventListener(evt, resetInactivityTimer, { passive: true });
       });
-      // Logout on window/tab close (sendBeacon)
+      // Fechar a aba/janela: beacon que SÓ MARCA a sessão como fechando no
+      // servidor (logoff adiado ~30s). F5/reabrir desfaz a marca no próximo
+      // request autenticado — atualizar a página NUNCA perde o login; a
+      // sessão só é apagada de verdade se a aba fechada não voltar.
       window.addEventListener('beforeunload', function() {
-        try { navigator.sendBeacon('/api/auth/logout-public', ''); } catch (e) {}
+        try { navigator.sendBeacon('/api/auth/page-close', ''); } catch (e) {}
       });
       // Start timer after successful login (bootAuth will call this via AuthSession check)
       function startInactivityWatch() {
         resetInactivityTimer();
       }
-      // Check existing login timestamp on load
-      (function() {
-        const loginTime = parseInt(localStorage.getItem('paca_login_time') || '0', 10);
-        if (loginTime && Date.now() - loginTime > INACTIVITY_LIMIT_MS) {
-          forceLogoutAndRedirect();
-        }
-      })();
+      // (removido) check de paca_login_time no load: forçava logoff 2h após
+      // o login mesmo com sessão ativa — o servidor é a autoridade na
+      // inatividade (last_activity) e responde 401 quando a sessão morre.
 
       /* ---------- Gestão de usuários (só admin) ---------- */
       const USER_ROLE_LABEL = { admin: 'admin', operator: 'operator', viewer: 'viewer' };

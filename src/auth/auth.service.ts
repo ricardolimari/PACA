@@ -37,6 +37,9 @@ export interface AuthToken {
 const SECRET_SETTING_KEY = 'auth.secret';
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas
 const INACTIVITY_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas de inatividade
+/** Janela em que o fechamento da aba pode ser desfeito pela volta da página
+ * (F5/reabrir) — depois dela a sessão marcada é apagada pelo prune. */
+const PAGE_CLOSE_GRACE_MS = 30 * 1000; // 30 segundos
 const FAILED_LOGIN_DELAY_MS = 600;
 
 function sleep(ms: number): Promise<void> {
@@ -379,14 +382,36 @@ export class AuthService {
         this.deleteSessionsOfUser(row.id);
         return null;
       }
-      // Atualizar last_activity
+      // Atualizar last_activity e desfazer qualquer marca de fechamento —
+      // qualquer request autenticado prova que a página continua viva
+      // (é o que mantém o login ao atualizar a página / reabrir a aba).
       this.db.instance
-        .prepare(`UPDATE sessions SET last_activity = ? WHERE token_hash = ?`)
+        .prepare(
+          `UPDATE sessions SET last_activity = ?, pending_close_at = NULL WHERE token_hash = ?`,
+        )
         .run(new Date().toISOString(), sha256Hex(token));
       this.pruneExpiredSessions();
       return toPublicUser(row);
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Marca a sessão como "fechando" (beacon de fechar a aba). NÃO apaga:
+   * se a página voltar em PAGE_CLOSE_GRACE_MS, verifyToken limpa a marca;
+   * se não voltar, pruneExpiredSessions apaga a sessão.
+   */
+  markClosing(token: string | null | undefined): void {
+    if (!token) return;
+    try {
+      this.db.instance
+        .prepare(
+          `UPDATE sessions SET pending_close_at = ? WHERE token_hash = ?`,
+        )
+        .run(new Date().toISOString(), sha256Hex(token));
+    } catch {
+      /* best-effort */
     }
   }
 
@@ -405,13 +430,23 @@ export class AuthService {
       this.db.instance
         .prepare(`DELETE FROM sessions WHERE expires_at <= ?`)
         .run(new Date().toISOString());
-      // Also prune sessions inactive for more than 2 hours
+      // Also prune sessions inactive for more than 2 horas
       const cutoff = new Date(Date.now() - INACTIVITY_TTL_MS).toISOString();
       this.db.instance
         .prepare(
           `DELETE FROM sessions WHERE last_activity IS NOT NULL AND last_activity <= ?`,
         )
         .run(cutoff);
+      // Sessões marcadas como "fechando" (beacon de fechar a aba) sem
+      // confirmação de volta da página em PAGE_CLOSE_GRACE_MS: logoff
+      // adiado — quem fechou de verdade não volta, quem atualizou a página
+      // teve a marca limpa pelo próprio verifyToken antes daqui.
+      const closeCutoff = new Date(Date.now() - PAGE_CLOSE_GRACE_MS).toISOString();
+      this.db.instance
+        .prepare(
+          `DELETE FROM sessions WHERE pending_close_at IS NOT NULL AND pending_close_at <= ?`,
+        )
+        .run(closeCutoff);
     } catch {
       /* limpeza é best-effort */
     }

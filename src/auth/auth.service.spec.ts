@@ -22,7 +22,8 @@ function makeAuth() {
       token_hash TEXT NOT NULL UNIQUE,
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      last_activity TEXT
+      last_activity TEXT,
+      pending_close_at TEXT
     );
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE audit_log (
@@ -72,6 +73,40 @@ describe('AuthService (setup/login/sessão)', () => {
     expect(service.verifyToken(logged.token)?.username).toBe('admin');
     await service.logout(logged.token);
     expect(service.verifyToken(logged.token)).toBeNull();
+  });
+
+  it('fechar a aba só marca a sessão (logoff adiado) e a volta da página desfaz', async () => {
+    const { service, mem } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const a = await service.login('admin', 'senha-secreta-123');
+    service.markClosing(a.token);
+    // Marca presente, mas a sessão continua viva na janela de graça
+    const marked = mem
+      .prepare(`SELECT pending_close_at FROM sessions ORDER BY id DESC LIMIT 1`)
+      .get() as { pending_close_at: string | null };
+    expect(marked.pending_close_at).toBeTruthy();
+    // Volta da página (F5/reabrir): o próximo request autenticado limpa a
+    // marca e a sessão sobrevive — atualizar não perde o login.
+    expect(service.verifyToken(a.token)?.username).toBe('admin');
+    const cleared = mem
+      .prepare(`SELECT pending_close_at FROM sessions ORDER BY id DESC LIMIT 1`)
+      .get() as { pending_close_at: string | null };
+    expect(cleared.pending_close_at).toBeNull();
+  });
+
+  it('sessão marcada sem volta da página é apagada pelo prune (graça vencida)', async () => {
+    const { service, mem } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const a = await service.login('admin', 'senha-secreta-123');
+    service.markClosing(a.token);
+    // Simula a janela de graça vencida sem volta da página
+    mem
+      .prepare(`UPDATE sessions SET pending_close_at = ?`)
+      .run(new Date(Date.now() - 60_000).toISOString());
+    // Qualquer request autenticado roda o prune — aqui, de outra sessão
+    const b = await service.login('admin', 'senha-secreta-123');
+    expect(service.verifyToken(b.token)?.username).toBe('admin');
+    expect(service.verifyToken(a.token)).toBeNull();
   });
 
   it('login falha com mensagem genérica (usuário inexistente ou senha errada)', async () => {

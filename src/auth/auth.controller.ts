@@ -91,6 +91,19 @@ export class AuthController {
     return { ok: true };
   }
 
+  /**
+   * Beacon de fechar a aba/janela: SÓ MARCA a sessão como fechando
+   * (logoff adiado ~30s). Atualizar a página (F5) ou reabrir logo em
+   * seguida desfaz a marca no próximo request e a sessão sobrevive — o
+   * login só se perde de verdade quando a aba é fechada e não volta.
+   */
+  @Public()
+  @Post('page-close')
+  async pageClose(@Req() req: Request) {
+    this.auth.markClosing(extractToken(req));
+    return { ok: true };
+  }
+
   @Get('me')
   me(@Req() req: RequestWithUser) {
     if (!req.user) {

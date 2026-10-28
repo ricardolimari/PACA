@@ -163,6 +163,13 @@ export class DatabaseService implements OnModuleDestroy {
     if (!sessionCols.some((c) => c.name === 'last_activity')) {
       this.db.exec(`ALTER TABLE sessions ADD COLUMN last_activity TEXT`);
     }
+    // Sessão "fechando": o beacon de fechar a aba SÓ MARCA a sessão; se a
+    // página voltar (F5/reabrir) em até PAGE_CLOSE_GRACE_MS, o próximo
+    // request autenticado limpa a marca e a sessão sobrevive. Sem retorno,
+    // o prune apaga a sessão expirada a marca (logoff adiado, ~30s).
+    if (!sessionCols.some((c) => c.name === 'pending_close_at')) {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN pending_close_at TEXT`);
+    }
     // Autoria do agendamento: quem criou (para a auditoria mostrar o usuário
     // em vez de 'resident-service' na execução). Nullable: agendamentos
     // antigos ficam NULL e seguem com o fallback.
