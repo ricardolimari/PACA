@@ -27,7 +27,10 @@ export class MetricsController {
    * com no máximo ~25s de atraso, irrelevante para o card de métricas, e
    * single-flight evita varreduras duplicadas quando dois polls se
    * sobrepõem. Falha não cacheia. */
-  private servicesCache: { at: number; promise: Promise<MetricsServiceState[]> } | null = null;
+  private servicesCache: {
+    at: number;
+    promise: Promise<MetricsServiceState[]>;
+  } | null = null;
   private static readonly SERVICES_TTL_MS = 15_000;
 
   constructor(

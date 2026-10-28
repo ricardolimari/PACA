@@ -441,7 +441,9 @@ export class AuthService {
       // confirmação de volta da página em PAGE_CLOSE_GRACE_MS: logoff
       // adiado — quem fechou de verdade não volta, quem atualizou a página
       // teve a marca limpa pelo próprio verifyToken antes daqui.
-      const closeCutoff = new Date(Date.now() - PAGE_CLOSE_GRACE_MS).toISOString();
+      const closeCutoff = new Date(
+        Date.now() - PAGE_CLOSE_GRACE_MS,
+      ).toISOString();
       this.db.instance
         .prepare(
           `DELETE FROM sessions WHERE pending_close_at IS NOT NULL AND pending_close_at <= ?`,

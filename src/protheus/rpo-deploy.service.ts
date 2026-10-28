@@ -51,6 +51,14 @@ export interface RpoConfig {
   /** Appserver principal entre os de produção (SourcePath com histórico versionado). Seleção única tipo rádio. */
   primaryProdIni?: string;
   /**
+   * Múltiplos principais entre os appservers de produção: cada um ganha a
+   * própria pasta versionada com histórico/rollback independentes (mesmo
+   * SourcePath entre dois principais = mesma pasta nova, sem cópia extra).
+   * O primeiro da lista é a referência de conteúdo (hash) das comparações.
+   * Vazio = usa `primaryProdIni` (seleção única legada).
+   */
+  primaryProdInis?: string[];
+  /**
    * Pasta base das versões: onde as pastas versionadas (`PREFIXO_AAAA-MM-DD_HHMM`)
    * do Principal nascem. Definida pelo operador, vale no lugar da heurística por
    * nome de pasta quando o SourcePath atual está dentro dela. Vazio = heurística.
@@ -151,6 +159,8 @@ export interface RpoManifest {
   description?: string;
   /** Principal no momento do deploy (para rollback diferenciar cenários). */
   primaryProdIni?: string;
+  /** Múltiplos principais no momento do deploy (fallback: [primaryProdIni]). */
+  primaryProdInis?: string[];
   /** Secundários com SourcePath diferente do principal que foram sobrescritos diretamente (sem pasta versionada). */
   secondaryOverwrites?: Array<{ ini: string; folder: string }>;
   /**
@@ -769,6 +779,11 @@ export class RpoDeployService {
         primaryProdIni: parsed.primaryProdIni
           ? String(parsed.primaryProdIni).trim() || undefined
           : undefined,
+        primaryProdInis: Array.isArray(parsed.primaryProdInis)
+          ? parsed.primaryProdInis
+              .map((p) => String(p ?? '').trim())
+              .filter(Boolean)
+          : undefined,
         versionsBaseFolder: normalizeVersionsBase(parsed.versionsBaseFolder),
       };
     } catch {
@@ -801,6 +816,27 @@ export class RpoDeployService {
     ) {
       delete (normalized as unknown as Record<string, unknown>).primaryProdIni;
     }
+    // Múltiplos principais: trim, dedupe e só os que constam na lista de
+    // produção. O legado `primaryProdIni` continua valendo como o primeiro.
+    {
+      const rawList = Array.isArray(normalized.primaryProdInis)
+        ? normalized.primaryProdInis
+        : [];
+      const list = [
+        ...new Set(rawList.map((p) => (p ?? '').trim()).filter(Boolean)),
+      ].filter((p) =>
+        normalized.prodInis.length > 0 ? normalized.prodInis.includes(p) : true,
+      );
+      if (list.length > 0) {
+        normalized.primaryProdInis = list;
+        if (!normalized.primaryProdIni) {
+          normalized.primaryProdIni = list[0];
+        }
+      } else {
+        delete (normalized as unknown as Record<string, unknown>)
+          .primaryProdInis;
+      }
+    }
     this.settings.set(`rpo.${environmentId}`, JSON.stringify(normalized));
     this.audit.record({
       // Usuário real quando a ação veio do painel; 'web-ui' só para
@@ -818,9 +854,25 @@ export class RpoDeployService {
         prodServices: config.prodServices,
         prodInis: config.prodInis,
         primaryProdIni: normalized.primaryProdIni,
+        primaryProdInis: normalized.primaryProdInis,
         versionsBaseFolder: normalized.versionsBaseFolder,
       },
     });
+  }
+
+  /**
+   * Múltiplos principais validados contra a lista de produção, na ordem
+   * escolhida pelo operador. Fallback compat: usa o singular legado
+   * (`primaryProdIni`) e por fim o primeiro da lista.
+   */
+  getPrimaryProdInis(cfg: RpoConfig): string[] {
+    const fromList = (cfg.primaryProdInis ?? [])
+      .map((p) => (p ?? '').trim())
+      .filter(Boolean)
+      .filter((p) => cfg.prodInis.includes(p));
+    if (fromList.length > 0) return fromList;
+    const single = this.getPrimaryProdIni(cfg);
+    return single ? [single] : [];
   }
 
   /** Retorna o prodIni principal (seleção rádio) ou o primeiro da lista como fallback. */
@@ -836,57 +888,68 @@ export class RpoDeployService {
   }
 
   /**
-   * Pastas atualmente ativas do Principal (SourcePath lido do .ini de produção
-   * principal). Normalizadas para comparação case-insensitive. Usado para
-   * marcar qual versão do histórico está ativa agora.
+   * Pastas atualmente ativas dos Principais (SourcePath lido dos .ini de
+   * produção marcados como principal — união da lista múltipla). Normalizadas
+   * para comparação case-insensitive. Usado para marcar qual versão do
+   * histórico está ativa agora.
    */
   async getPrincipalActiveFolders(environmentId: string): Promise<Set<string>> {
     const out = new Set<string>();
     const cfg = this.getConfig(environmentId);
     if (!cfg || !cfg.prodInis.length) return out;
-    const primaryRaw = this.getPrimaryProdIni(cfg);
-    if (!primaryRaw) return out;
-    const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
-    try {
-      const doc = (await IniFile.read(iniPath)).document;
-      let sections = this.sectionsWithFolder(doc);
-      if (env) {
-        const exact = sections.filter(
-          (s) => s.name.toLowerCase() === env.toLowerCase(),
-        );
-        if (exact.length) sections = exact;
-      } else {
-        // Não filtra por environmentId (serviço não é ambiente)
+    const primaries = this.getPrimaryProdInis(cfg);
+    if (!primaries.length) return out;
+    for (const primaryRaw of primaries) {
+      const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        let sections = this.sectionsWithFolder(doc);
+        if (env) {
+          const exact = sections.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          if (exact.length) sections = exact;
+        } else {
+          // Não filtra por environmentId (serviço não é ambiente)
+        }
+        for (const s of sections) {
+          if (s.folder) out.add(this.normalizeRpoPath(s.folder));
+        }
+      } catch {
+        /* ini ilegível */
       }
-      for (const s of sections) {
-        if (s.folder) out.add(this.normalizeRpoPath(s.folder));
-      }
-    } catch {
-      /* ini ilegível */
     }
     // Fallback: se não conseguiu resolver seções mas há histórico, o caller
     // decide fallback para history[0].distinctPaths; aqui retorna vazio.
     return out;
   }
 
-  /** SourcePath(s) atuais do Principal, com a caixa original do .ini. */
+  /** SourcePath(s) atuais dos Principais, com a caixa original do .ini. */
   private async principalSourceFolders(cfg: RpoConfig): Promise<string[]> {
-    const primaryRaw = this.getPrimaryProdIni(cfg);
-    if (!primaryRaw) return [];
-    const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
-    try {
-      const doc = (await IniFile.read(iniPath)).document;
-      let sections = this.sectionsWithFolder(doc);
-      if (env) {
-        const exact = sections.filter(
-          (s) => s.name.toLowerCase() === env.toLowerCase(),
-        );
-        if (exact.length) sections = exact;
+    const out: string[] = [];
+    for (const primaryRaw of this.getPrimaryProdInis(cfg)) {
+      const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
+      try {
+        const doc = (await IniFile.read(iniPath)).document;
+        let sections = this.sectionsWithFolder(doc);
+        if (env) {
+          const exact = sections.filter(
+            (s) => s.name.toLowerCase() === env.toLowerCase(),
+          );
+          if (exact.length) sections = exact;
+        }
+        for (const s of sections) {
+          if (!s.folder) continue;
+          const norm = this.normalizeRpoPath(s.folder);
+          if (!out.some((f) => this.normalizeRpoPath(f) === norm)) {
+            out.push(s.folder);
+          }
+        }
+      } catch {
+        /* ini ilegível */
       }
-      return sections.map((s) => s.folder).filter(Boolean);
-    } catch {
-      return [];
     }
+    return out;
   }
 
   /**
@@ -2899,15 +2962,17 @@ export class RpoDeployService {
     } catch {
       return [];
     }
-    // Pastas do Principal (mesma regra do deploy: primaryProdIni ou 1ª
-    // entrada, com filtro ::ENV ou selectSections por environmentId).
-    const primaryRaw = this.getPrimaryProdIni(cfg) ?? cfg.prodInis[0];
-    const { ini: primaryIni, env: primaryEnv } = parseProdIniEntry(
-      primaryRaw ?? '',
-    );
+    // Pastas dos Principais (mesma regra do deploy: lista múltipla com
+    // fallback ao ::ENV da seleção legada / 1ª entrada, filtro ::ENV por item).
     const primaryFolders = new Set<string>();
-    const primaryEntry = prod.find((p) => p.ini === primaryIni) ?? prod[0];
-    if (primaryEntry) {
+    for (const primaryRaw of this.getPrimaryProdInis(cfg).length
+      ? this.getPrimaryProdInis(cfg)
+      : [cfg.prodInis[0]].filter(Boolean)) {
+      const { ini: primaryIni, env: primaryEnv } = parseProdIniEntry(
+        primaryRaw ?? '',
+      );
+      const primaryEntry = prod.find((p) => p.ini === primaryIni) ?? prod[0];
+      if (!primaryEntry) continue;
       let pSecs = primaryEntry.sections;
       if (primaryEnv) {
         const exact = pSecs.filter(
@@ -2982,16 +3047,25 @@ export class RpoDeployService {
     const effective: Array<{ ini: string; folder: string }> = [
       ...(manifest.secondaryOverwrites ?? []),
     ];
+    // Principais naquele stamp: lista múltipla com fallback ao legado único.
+    const manifestPrimarySet = new Set(
+      [
+        ...(manifest.primaryProdInis ?? []),
+        ...(manifest.primaryProdIni ? [manifest.primaryProdIni] : []),
+      ]
+        .map((p) => String(p ?? '').trim())
+        .filter(Boolean),
+    );
     if (
       effective.length === 0 &&
-      manifest.primaryProdIni &&
+      manifestPrimarySet.size > 0 &&
       cfg.prodInis.length > 1
     ) {
-      // Deriva secundários separados da config atual que NÃO compartilham SourcePath com o principal naquele stamp
+      // Deriva secundários separados da config atual que NÃO compartilham SourcePath com nenhum principal naquele stamp
       try {
         // Usa distinção atual: verifica quais prodInis atuais têm SourcePath distinto do principal
         for (const rawIni of cfg.prodInis) {
-          if (rawIni === manifest.primaryProdIni) continue;
+          if (manifestPrimarySet.has(rawIni)) continue;
           const { ini: iniPath, env } = parseProdIniEntry(rawIni);
           try {
             const doc = (await IniFile.read(iniPath)).document;
@@ -5334,14 +5408,19 @@ export class RpoDeployService {
         return target;
       };
 
-      // Identifica pastas do principal para classificação de secundários
-      const primaryEntryForFolders = primaryProdIni ?? cfg.prodInis[0];
+      // Identifica pastas dos principais para classificação de secundários.
+      // Múltiplos principais: cada um ganha a própria pasta versionada
+      // (cloneNewFolderFor cria UMA pasta nova por SourcePath distinto);
+      // secundários que compartilha SourcePath com um deles são reapontados
+      // para a pasta nova correspondente.
+      const primaryEntries =
+        this.getPrimaryProdInis(cfg).length > 0
+          ? this.getPrimaryProdInis(cfg)
+          : [primaryProdIni ?? cfg.prodInis[0]].filter(Boolean);
       const primaryFoldersSet = new Set<string>();
       const primarySectionsForFolders: RpoSectionRef[] = [];
-      {
-        const { ini: pIni, env: pEnv } = parseProdIniEntry(
-          primaryEntryForFolders ?? '',
-        );
+      for (const primaryRaw of primaryEntries) {
+        const { ini: pIni, env: pEnv } = parseProdIniEntry(primaryRaw ?? '');
         const pProd = prod.find((p) => p.ini === pIni);
         if (pProd) {
           let pSecs = pProd.sections;
@@ -5356,11 +5435,12 @@ export class RpoDeployService {
             primaryFoldersSet.add(normalizeForCompare(s.folder));
             primarySectionsForFolders.push(s);
           }
-        } else if (primarySectionsForFolders.length === 0 && prod[0]) {
-          for (const s of prod[0].sections) {
-            primaryFoldersSet.add(normalizeForCompare(s.folder));
-            primarySectionsForFolders.push(s);
-          }
+        }
+      }
+      if (primarySectionsForFolders.length === 0 && prod[0]) {
+        for (const s of prod[0].sections) {
+          primaryFoldersSet.add(normalizeForCompare(s.folder));
+          primarySectionsForFolders.push(s);
         }
       }
       // Fallback: se ainda vazio, usa productionHash folder
@@ -5420,11 +5500,9 @@ export class RpoDeployService {
         };
       };
 
-      // Primeiro: cria pastas novas e reaponta o PRINCIPAL (+ compartilhados)
-      // Ordem atômica: todos os reapontamentos fáceis (Principal/shared) antes de qualquer sobrescrita destrutiva de Secundário.
-      const primaryRawSet = new Set<string>(
-        [primaryEntryForFolders].filter(Boolean),
-      );
+      // Primeiro: cria pastas novas e reaponta os PRINCIPAIS (+ compartilhados)
+      // Ordem atômica: todos os reapontamentos fáceis (Principais/shared) antes de qualquer sobrescrita destrutiva de Secundário.
+      const primaryRawSet = new Set<string>(primaryEntries.filter(Boolean));
       const pendingSecondaries: Array<{
         entry: (typeof prod)[number];
         targets: RpoSectionRef[];
@@ -5460,13 +5538,15 @@ export class RpoDeployService {
           return await failAtomic(message);
         }
 
-        // Classifica seções desta entrada: principal vs secundário
-        const isPrimaryIni =
-          primaryRawSet.has(entry.ini) ||
-          (primaryEntryForFolders &&
-            parseProdIniEntry(primaryEntryForFolders).ini === entry.ini);
-        const primaryEnv = primaryEntryForFolders
-          ? parseProdIniEntry(primaryEntryForFolders).env
+        // Classifica seções desta entrada: principal vs secundário.
+        // Múltiplos principais: o ::ENV de CADA item da lista vale só para a
+        // própria entrada; demais seções do mesmo ini seguem secundárias.
+        const primaryForEntry = primaryEntries.find(
+          (p) => parseProdIniEntry(p).ini === entry.ini,
+        );
+        const isPrimaryIni = primaryRawSet.has(entry.ini) || !!primaryForEntry;
+        const primaryEnv = primaryForEntry
+          ? parseProdIniEntry(primaryForEntry).env
           : undefined;
         const rewriteTargets: Array<{ name: string; folder: string }> = [];
         const iniSections: RpoIniRewrite['sections'] = [];
@@ -5680,8 +5760,7 @@ export class RpoDeployService {
           ? 'separates'
           : 'all';
       const principalSvc = (
-        cfg.iniServices[parseProdIniEntry(primaryEntryForFolders ?? '').ini] ??
-        ''
+        cfg.iniServices[parseProdIniEntry(primaryEntries[0] ?? '').ini] ?? ''
       ).trim();
       if (restart) {
         const services = [...allServicesToRestart].filter(Boolean);
@@ -5770,6 +5849,9 @@ export class RpoDeployService {
         restartPending: scope === 'separates' ? true : !restart,
         restartScope: scope,
         primaryProdIni: primaryProdIni,
+        ...(primaryEntries.length > 1
+          ? { primaryProdInis: primaryEntries }
+          : {}),
         secondaryOverwrites: secondaryOverwrites.length
           ? secondaryOverwrites
           : undefined,

@@ -394,7 +394,10 @@ export class ProtheusDiscoveryService {
             const s = await stat(full);
             if (s.isDirectory()) {
               pending.push(full);
-            } else if (s.isFile() && entry.name.toLowerCase().endsWith('.ini')) {
+            } else if (
+              s.isFile() &&
+              entry.name.toLowerCase().endsWith('.ini')
+            ) {
               results.push(full);
             }
           } else if (entry.isDirectory()) {

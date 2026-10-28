@@ -1789,7 +1789,7 @@
           </div>
           <div class="field-hint-row">
             <p class="field-hint">Marque aqui os RPOs de destino que serão atualizados ao compilar e aplicar um patch.</p>
-            <p class="field-hint">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados serão sobrepostos.</p>
+            <p class="field-hint">Marque qual é o RPO <strong style="color:var(--text);font-weight:600;">Principal</strong> onde os usuários se conectam. Ele mantém histórico de versões para permitir rollback quando necessário. Os demais RPOs marcados serão sobrepostos. Pode marcar <strong style="color:var(--text);">mais de um Principal</strong> — cada um ganha a própria pasta versionada com histórico; secundários que apontam para a mesma pasta de um Principal são atualizados juntos.</p>
           </div>
           <div class="form-row" style="align-items:flex-start;">
             <span class="path-label">Produção (appservers)</span>
@@ -5938,6 +5938,7 @@
         includesDir: '',
         applyOldProgram: false,
         primaryProdIni: '',
+        primaryProdInis: [],
         versionsBaseFolder: '',
       };
       // Checklist viva do upload (seção logo abaixo da dropzone): paths já
@@ -6339,7 +6340,14 @@
             const versionsBaseEl = $('config-rpo-versions-base'); if (versionsBaseEl) versionsBaseEl.value = rpoConfig.versionsBaseFolder || '';
             const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
-            const primaryVal = (rpoConfig.primaryProdIni && prodSet.has(rpoConfig.primaryProdIni)) ? rpoConfig.primaryProdIni : (prodSet.size ? [...prodSet][0] : '');
+            // Múltiplos principais: lista nova com fallback ao legado único;
+            // sempre mantém ao menos um (deploy sempre tem um principal).
+            const primaryRawList = (Array.isArray(rpoConfig.primaryProdInis) && rpoConfig.primaryProdInis.length
+              ? rpoConfig.primaryProdInis
+              : (rpoConfig.primaryProdIni ? [rpoConfig.primaryProdIni] : []));
+            const primarySet = new Set(primaryRawList.filter(function(p){ return prodSet.has(p); }));
+            if (!primarySet.size && prodSet.size) primarySet.add([...prodSet][0]);
+            const primaryVal = primarySet.size ? [...primarySet][0] : '';
             const compilaForFilter = rpoConfig.compilaService || rpoEnv;
             let prodHtml = envCache
               .filter((e) => e.serviceName !== compilaForFilter && e.sourceLabel === 'Bin' && Array.isArray(e.rpoEnvironments) && e.rpoEnvironments.some(function(re){ return re.sourcePath && String(re.sourcePath).trim() !== ''; }))
@@ -6373,7 +6381,7 @@
                       : (prodSet.has(e.iniPath) || anyEnvSuffixSelected);
                     const isPrimary = isLegacyDefault
                       ? legacyBare
-                      : (primaryVal === repoKey || primaryVal === e.iniPath + '::' + (re.name || ''));
+                      : (primarySet.has(repoKey) || primarySet.has(e.iniPath + '::' + (re.name || '')));
                     const envNameRaw = multi ? re.name : ((e.defaultEnvironment || (re.name || '')));
                     const envName = envNameRaw ? envNameRaw.split(',').map(function(s){ return s.trim(); }).filter(Boolean).join(', ') : '';
                     const label = serviceDisplay(e) + (multi ? ' — Ambiente: ' + envName : (envName ? ' - ' + envName : ''));
@@ -6386,7 +6394,7 @@
                       <input type="checkbox" data-prod="${escapeHtml(repoKey)}" ${isChecked ? 'checked' : ''} />
                       <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
                       ${rpoChip}
-                      <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(repoKey)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal"/>
+                      <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal (pode marcar mais de um)" data-prod="${escapeHtml(repoKey)}" ${primaryChecked ? 'checked' : ''} ${isChecked ? '' : 'disabled'} title="RPO principal (pode marcar mais de um)"/>
                       <span style="font-size:11px;color:${primaryChecked ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                     </label>`;
                   }).join('');
@@ -6412,13 +6420,13 @@
                 const siblingHtml = siblings.map(function(re){
                   const suffixKey = compilaObj.iniPath + '::' + re.name;
                   const isCheckedSibling = prodSet.has(suffixKey) || prodSet.has(compilaObj.iniPath);
-                  const isPrimarySibling = primaryVal === suffixKey;
+                  const isPrimarySibling = primarySet.has(suffixKey);
                   const label = serviceDisplay(compilaObj) + ' \u2014 Ambiente: ' + re.name + ' (mesmo servi\u00e7o do compila)';
                   return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);border:1px dashed var(--border);padding:6px 8px;border-radius:6px;background:var(--panel-2);">
                     <input type="checkbox" data-prod="${escapeHtml(suffixKey)}" data-sibling-env="${escapeHtml(re.name)}" ${isCheckedSibling ? 'checked' : ''} />
                     <span style="font-weight:600;color:var(--text);font-size:13px;flex:1;">${escapeHtml(label)}</span>
                     <span style="font-size:11px;color:var(--faint);font-family:var(--font-mono);">RPO: ${escapeHtml(re.sourcePath)}</span>
-                    <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal" data-prod="${escapeHtml(suffixKey)}" ${isPrimarySibling ? 'checked' : ''} ${isCheckedSibling ? '' : 'disabled'} title="RPO principal"/>
+                    <input type="checkbox" class="paca-toggle" role="switch" aria-label="RPO principal (pode marcar mais de um)" data-prod="${escapeHtml(suffixKey)}" ${isPrimarySibling ? 'checked' : ''} ${isCheckedSibling ? '' : 'disabled'} title="RPO principal (pode marcar mais de um)"/>
                     <span style="font-size:11px;color:${isPrimarySibling ? 'var(--accent)' : 'var(--faint)'};">Principal</span>
                   </label>`;
                 }).join('');
@@ -6443,15 +6451,12 @@
                   });
                 };
                 const syncPrimary = () => {
-                  const checkedToggle = prodList.querySelector('input.paca-toggle[data-prod]:checked');
-                  if (checkedToggle) rpoConfig.primaryProdIni = checkedToggle.dataset.prod || '';
-                  else {
-                    const firstChecked = prodList.querySelector('input[type=checkbox][data-prod]:not(.paca-toggle):checked');
-                    if (firstChecked) {
-                      const t = prodList.querySelector('input.paca-toggle[data-prod="' + CSS.escape(firstChecked.dataset.prod) + '"]');
-                      if (t) { t.disabled = false; t.checked = true; rpoConfig.primaryProdIni = t.dataset.prod || ''; }
-                    }
-                  }
+                  // Múltiplos principais: TODOS os toggles marcados entram na
+                  // lista (cada um ganha pasta versionada própria); o legado
+                  // singular continua apontando para o primeiro.
+                  const checked = [...prodList.querySelectorAll('input.paca-toggle[data-prod]:checked')];
+                  rpoConfig.primaryProdInis = checked.map(function(t){ return (t.dataset.prod || ''); }).filter(Boolean);
+                  rpoConfig.primaryProdIni = rpoConfig.primaryProdInis[0] || '';
                   refreshPrincipalLabels();
                 };
                 prodList.querySelectorAll('input[type=checkbox][data-prod]:not(.paca-toggle)').forEach(function(cb){
@@ -6476,11 +6481,9 @@
                 });
                 prodList.querySelectorAll('input.paca-toggle[data-prod]').forEach(function(tog){
                   tog.addEventListener('change', function(){
-                    if (tog.checked) {
-                      prodList.querySelectorAll('input.paca-toggle[data-prod]').forEach(function(other){
-                        if (other !== tog) other.checked = false;
-                      });
-                    } else {
+                    // Múltiplos principais: checar NÃO desmarca os outros —
+                    // só impede zero principais (deploy sempre tem um).
+                    if (!tog.checked) {
                       const anyChecked = prodList.querySelector('input.paca-toggle[data-prod]:checked');
                       if (!anyChecked) {
                         tog.checked = true;
@@ -6577,11 +6580,15 @@
             if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName;
           }
         });
-        const primaryToggle = document.querySelector('#config-rpo-prod-list input.paca-toggle[data-prod]:checked');
-        let primaryVal = primaryToggle ? primaryToggle.dataset.prod : '';
-        if (!primaryVal && rpoConfig.prodInis.length) primaryVal = rpoConfig.prodInis[0];
-        if (primaryVal && !rpoConfig.prodInis.includes(primaryVal)) primaryVal = rpoConfig.prodInis[0] || '';
-        rpoConfig.primaryProdIni = primaryVal || '';
+        // Múltiplos principais: todos os toggles marcados; guarda = ao menos
+        // um, e todo item tem de constar na lista de produção.
+        let primaryList = [...document.querySelectorAll('#config-rpo-prod-list input.paca-toggle[data-prod]:checked')]
+          .map(function(t){ return t.dataset.prod || ''; })
+          .filter(Boolean)
+          .filter(function(p){ return rpoConfig.prodInis.includes(p); });
+        if (!primaryList.length && rpoConfig.prodInis.length) primaryList = [rpoConfig.prodInis[0]];
+        rpoConfig.primaryProdInis = primaryList;
+        rpoConfig.primaryProdIni = primaryList[0] || '';
       }
 
       async function saveRpoConfig() {
@@ -6636,11 +6643,15 @@
           const env = envCache.find((e) => e.iniPath === baseIni);
           if (env) { if (!rpoConfig.prodServices.includes(env.serviceName)) rpoConfig.prodServices.push(env.serviceName); if (!rpoConfig.iniServices[baseIni]) rpoConfig.iniServices[baseIni] = env.serviceName; }
         });
-        const primaryToggle2 = document.querySelector('#config-rpo-prod-list input.paca-toggle[data-prod]:checked');
-        let primaryVal2 = primaryToggle2 ? primaryToggle2.dataset.prod : '';
-        if (!primaryVal2 && rpoConfig.prodInis.length) primaryVal2 = rpoConfig.prodInis[0];
-        if (primaryVal2 && !rpoConfig.prodInis.includes(primaryVal2)) primaryVal2 = rpoConfig.prodInis[0] || '';
-        rpoConfig.primaryProdIni = primaryVal2 || '';
+        // Múltiplos principais: todos os toggles marcados (mesma regra do
+        // collectRpoConfig). Legado singular = primeiro da lista.
+        let primaryList2 = [...document.querySelectorAll('#config-rpo-prod-list input.paca-toggle[data-prod]:checked')]
+          .map(function(t){ return t.dataset.prod || ''; })
+          .filter(Boolean)
+          .filter(function(p){ return rpoConfig.prodInis.includes(p); });
+        if (!primaryList2.length && rpoConfig.prodInis.length) primaryList2 = [rpoConfig.prodInis[0]];
+        rpoConfig.primaryProdInis = primaryList2;
+        rpoConfig.primaryProdIni = primaryList2[0] || '';
         const versionsBaseEl3 = $('config-rpo-versions-base');
         rpoConfig.versionsBaseFolder = versionsBaseEl3 ? versionsBaseEl3.value.trim() : '';
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
@@ -7839,11 +7850,12 @@
         let progressSecondaryCount = 0;
         try {
           const prodInis = (rpoConfig.prodInis || []);
-          const primary = rpoConfig.primaryProdIni || (prodInis[0] || '');
+          // Múltiplos principais: cada principal é pasta versionada própria,
+          // não passa por sobrescrita de secundário.
+          const primaryCount = ((Array.isArray(rpoConfig.primaryProdInis) && rpoConfig.primaryProdInis.length ? rpoConfig.primaryProdInis : (rpoConfig.primaryProdIni ? [rpoConfig.primaryProdIni] : []))
+            .filter(function(p){ return prodInis.includes(p); }).length) || 1;
           if (prodInis.length > 0) {
-            progressSecondaryCount = Math.max(0, prodInis.length - 1);
-            // Se primary não está na lista ou lista tem ::ENV suffixes, fallback simples
-            if (primary && prodInis.includes(primary)) progressSecondaryCount = prodInis.length - 1;
+            progressSecondaryCount = Math.max(0, prodInis.length - primaryCount);
           } else {
             progressTotal = null;
           }
@@ -8838,10 +8850,10 @@
         let rbSecondaryCount = 0;
         try {
           const prodInis = (rpoConfig.prodInis || []);
-          const primary = rpoConfig.primaryProdIni || (prodInis[0] || '');
+          const rbPrimaryCount = ((Array.isArray(rpoConfig.primaryProdInis) && rpoConfig.primaryProdInis.length ? rpoConfig.primaryProdInis : (rpoConfig.primaryProdIni ? [rpoConfig.primaryProdIni] : []))
+            .filter(function(p){ return prodInis.includes(p); }).length) || 1;
           if (prodInis.length > 0) {
-            rbSecondaryCount = Math.max(0, prodInis.length - 1);
-            if (primary && prodInis.includes(primary)) rbSecondaryCount = prodInis.length - 1;
+            rbSecondaryCount = Math.max(0, prodInis.length - rbPrimaryCount);
           }
           if (prodInis.length > 0) {
             const FIXED_RB = 2; // reverter principal + conclusão

@@ -139,6 +139,9 @@ export class RpoController {
         typeof body.config?.primaryProdIni === 'string'
           ? body.config.primaryProdIni.trim() || undefined
           : (current?.primaryProdIni ?? undefined),
+      primaryProdInis: Array.isArray(body.config?.primaryProdInis)
+        ? body.config.primaryProdInis.map(String)
+        : (current?.primaryProdInis ?? undefined),
       versionsBaseFolder:
         typeof body.config?.versionsBaseFolder === 'string'
           ? normalizeVersionsBase(body.config.versionsBaseFolder)

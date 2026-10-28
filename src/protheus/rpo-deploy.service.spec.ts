@@ -1119,6 +1119,63 @@ describe('RpoDeployService', () => {
     expect(after?.restartedAt).toBeDefined();
   });
 
+  it('deploy com múltiplos principais: cada principal ganha a própria pasta versionada', async () => {
+    const realBase = join(base, 'protheus-test');
+    const absProdIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+    const absProd2Ini = join(realBase, 'prod2', 'BIN', 'appserver.ini');
+    const absProd2Rpo = join(realBase, 'prod2', 'rpo');
+    mkdirSync(join(realBase, 'prod2', 'BIN'), { recursive: true });
+    mkdirSync(join(absProd2Rpo, 'sub'), { recursive: true });
+    // Mesmo conteúdo do RPO do primeiro principal: sem divergência entre
+    // caminhos de produção (o bloqueio de divergência não deve disparar).
+    writeFileSync(absProd2Rpo + '\\dominio.rpo', 'RPO-PROD');
+    writeFileSync(join(absProd2Rpo, 'sub', 'lib.dll'), 'LIB-PROD');
+    writeFileSync(
+      absProd2Ini,
+      '; segundo principal\r\n[General]\r\nPort=9004\r\n[ENV1]\r\nSourcePath=' +
+        absProd2Rpo +
+        '\r\n',
+    );
+    service.saveConfig('ENV1', {
+      ...buildConfigObject(realBase),
+      prodInis: [absProdIni, absProd2Ini],
+      iniServices: { [absProdIni]: 'prodsvc', [absProd2Ini]: 'prodsvc' },
+      primaryProdInis: [absProdIni, absProd2Ini],
+    });
+
+    const deployed = await service.deploy(
+      'ENV1',
+      join(realBase, 'patch'),
+      'web-ui',
+      { restart: false, confirmCloneCompila: true },
+    );
+    expect(deployed.ok).toBe(true);
+
+    // Uma pasta versionada POR principal (SourcePath distintos → clones separados)
+    const newA = readdirSync(join(realBase, 'prod', 'rpo')).filter((n) =>
+      n.startsWith('rpo_'),
+    );
+    const newB = readdirSync(absProd2Rpo).filter((n) => n.startsWith('rpo_'));
+    expect(newA).toHaveLength(1);
+    expect(newB).toHaveLength(1);
+    // Manifest registra a lista múltipla (legado singular = o primeiro)
+    const manifest = await service.loadManifest('ENV1', deployed.stamp!);
+    expect(manifest?.primaryProdInis).toEqual([absProdIni, absProd2Ini]);
+    expect(manifest?.primaryProdIni).toBe(absProdIni);
+    // Ambos os .ini dos principais foram reapontados
+    expect(manifest?.inis.map((i) => i.ini).sort()).toEqual(
+      [absProdIni, absProd2Ini].sort(),
+    );
+  });
+
+  it('getPrimaryProdInis: fallback ao legado singular quando a lista não foi configurada', () => {
+    const realBase = join(base, 'protheus-test');
+    const cfg = {
+      ...buildConfigObject(realBase),
+    };
+    expect(service.getPrimaryProdInis(cfg as never)).toEqual([cfg.prodInis[0]]);
+  });
+
   it('restartNow recusa um manifest sem reinício adiado', async () => {
     const deployed = await service.deploy(
       'ENV1',

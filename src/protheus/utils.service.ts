@@ -1526,8 +1526,16 @@ export class UtilsService {
       const prodInis = Array.isArray(cfg.prodInis)
         ? cfg.prodInis.map((p) => String(p ?? '').trim()).filter(Boolean)
         : [];
+      // Múltiplos principais: usa o primeiro da lista como referência
+      // (todos devem manter o mesmo RPO; a visão de banco do primeiro vale)
+      const primaryList = Array.isArray(cfg.primaryProdInis)
+        ? cfg.primaryProdInis.map((p) => String(p ?? '').trim()).filter(Boolean)
+        : [];
       const primary =
-        String(cfg.primaryProdIni ?? '').trim() || prodInis[0] || '';
+        primaryList[0] ||
+        String(cfg.primaryProdIni ?? '').trim() ||
+        prodInis[0] ||
+        '';
       if (!primary) return null;
       const sep = primary.indexOf('::');
       const iniPath = (sep >= 0 ? primary.slice(0, sep) : primary).trim();

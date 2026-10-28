@@ -37,9 +37,10 @@ export class ScService {
    * chamadas concorrentes compartilham a MESMA promise (uma única invocação
    * de powershell). TTL curto (60s) — só serve para enxurrada de um mesmo
    * fluxo; serviço instalado/renomeado aparece no próximo minuto. */
-  private servicesByPathCache:
-    | { at: number; promise: Promise<Array<{ Name?: string; PathName?: string }>> }
-    | null = null;
+  private servicesByPathCache: {
+    at: number;
+    promise: Promise<Array<{ Name?: string; PathName?: string }>>;
+  } | null = null;
   private static readonly SERVICES_CACHE_TTL_MS = 60_000;
 
   private listServicesForPathMatch(): Promise<
