@@ -7,13 +7,16 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import * as iconv from 'iconv-lite';
 import {
   RpoDeployService,
+  normalizeVersionsBase,
+  rpoAnchorFolder,
   rpoFolderNameFor,
+  rpoVersionPrefix,
   stampNow,
   type RpoConfig,
 } from './rpo-deploy.service';
@@ -816,6 +819,112 @@ describe('RpoDeployService', () => {
     );
   });
 
+  it('pasta antiga com carimbo AAAAMMDD-HHMMSS (outro processo): pasta nova nasce AO LADO, sem aninhar', async () => {
+    // Caso real de cliente: SourcePath=...\APO_PROD\20261020-121522 e RpoCustom
+    // com caminho completo. A versão nova deve ir para ...\APO_PROD, não para
+    // dentro de 20261020-121522, e o RpoCustom acompanha o SourcePath.
+    const realBase5 = join(base, 'protheus-test5');
+    const apoProd = join(realBase5, 'APO', 'APO_PROD');
+    const oldFolder = join(apoProd, '20261020-121522');
+    const absProdIni5 = join(realBase5, 'APO', 'BIN', 'appserver.ini');
+    mkdirSync(join(realBase5, 'APO', 'BIN'), { recursive: true });
+    mkdirSync(oldFolder, { recursive: true });
+    writeFileSync(join(oldFolder, 'prod.rpo'), 'RPO-PROD');
+    writeFileSync(
+      absProdIni5,
+      '[General]\r\nPort=9007\r\n[ENV1]\r\nSourcePath=' +
+        oldFolder +
+        '\r\nRPOCustom=' +
+        join(oldFolder, 'prod.rpo') +
+        '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [absProdIni5];
+    cfgObj.prodServices = ['prodsvc'];
+    cfgObj.iniServices = { [absProdIni5]: 'prodsvc' };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+    expect(dirname(result.folder!)).toBe(apoProd);
+    expect(basename(result.folder!)).toMatch(/^APO_\d{4}-\d{2}-\d{2}_\d{4}$/);
+    expect(existsSync(result.folder!)).toBe(true);
+
+    const content = readFileSync(absProdIni5, 'utf8');
+    expect(content).toContain(`SourcePath=${result.folder}`);
+    expect(content).toContain(`RPOCustom=${join(result.folder!, 'prod.rpo')}`);
+    // nada foi criado dentro da pasta antiga
+    expect(existsSync(join(oldFolder, basename(result.folder!)))).toBe(false);
+  });
+
+  it('Pasta base das versões definida pelo operador vale mesmo com layout sem padrão de nome', async () => {
+    const realBase6 = join(base, 'protheus-test6');
+    const versionsBase = join(realBase6, 'RPOS');
+    const oldFolder = join(versionsBase, 'ativo', 'v1');
+    const absProdIni6 = join(realBase6, 'BIN', 'appserver.ini');
+    mkdirSync(join(realBase6, 'BIN'), { recursive: true });
+    mkdirSync(oldFolder, { recursive: true });
+    writeFileSync(join(oldFolder, 'dominio.rpo'), 'RPO-PROD');
+    writeFileSync(
+      absProdIni6,
+      '[General]\r\nPort=9008\r\n[ENV1]\r\nSourcePath=' + oldFolder + '\r\n',
+    );
+
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.prodInis = [absProdIni6];
+    cfgObj.prodServices = ['prodsvc'];
+    cfgObj.iniServices = { [absProdIni6]: 'prodsvc' };
+    Object.assign(cfgObj, { versionsBaseFolder: versionsBase + '\\' });
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = () =>
+      Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+
+    // a config salva é normalizada (sem barra final) e sugerida a partir do Principal
+    expect(service.getConfig('ENV1')?.versionsBaseFolder).toBe(versionsBase);
+    const suggestion = await service.suggestVersionsBase('ENV1');
+    expect(suggestion.configured).toBe(versionsBase);
+    expect(suggestion.principalFolder).toBe(oldFolder);
+
+    const check = await service.check('ENV1');
+    expect(
+      check.items.some((i) => i.message.includes('Pasta base das versões')),
+    ).toBe(true);
+
+    const result = await service.deploy(
+      'ENV1',
+      join(base, 'protheus-test', 'patch'),
+      'web-ui',
+      { confirmCloneCompila: true },
+    );
+    expect(result.ok).toBe(true);
+    expect(dirname(result.folder!)).toBe(versionsBase);
+    expect(readFileSync(absProdIni6, 'utf8')).toContain(
+      `SourcePath=${result.folder}`,
+    );
+  });
+
   it('aborta quando os RPOs dos caminhos distintos já estão divergentes', async () => {
     const realBase = join(base, 'protheus-test');
     const absProdIni2 = join(realBase, 'prod2', 'BIN', 'appserver.ini');
@@ -1449,6 +1558,68 @@ describe('RpoDeployService', () => {
     expect(rpoFolderNameFor('C:\\rpo', '2026-08-19_0506')).toBe(
       'rpo_2026-08-19_0506',
     );
+  });
+
+  it('rpoAnchorFolder reconhece carimbo AAAAMMDD-HHMMSS (pasta de outro processo) como pasta de versão', () => {
+    // Caso real do cliente: pasta antiga "20261020-121522" e a versão do PACA
+    // aninhada dentro dela. A âncora é sempre a pasta-pai do agrupamento.
+    const apoProd = 'C:\\Totvs12\\PROTHEUS2210\\PRODUCAO\\APO\\APO_PROD';
+    expect(rpoAnchorFolder(`${apoProd}\\20261020-121522`)).toBe(apoProd);
+    expect(
+      rpoAnchorFolder(
+        `${apoProd}\\20261020-121522\\20261020-121522_2026-10-28_0020`,
+      ),
+    ).toBe(apoProd);
+    // sufixo de carimbo também vale, e o padrão antigo continua valendo
+    expect(rpoAnchorFolder(`${apoProd}\\apo_20261020-121522`)).toBe(apoProd);
+    expect(rpoAnchorFolder(`${apoProd}\\apo_2026-08-19_1710`)).toBe(apoProd);
+    // pasta comum (sem carimbo) é a própria âncora
+    expect(rpoAnchorFolder(apoProd)).toBe(apoProd);
+    // número de versão curto não é carimbo
+    expect(rpoAnchorFolder('C:\\TOTVS\\apo\\2210')).toBe(
+      'C:\\TOTVS\\apo\\2210',
+    );
+  });
+
+  it('rpoAnchorFolder: a Pasta base das versões vence a heurística quando contém o RPO atual', () => {
+    const base = 'C:\\Clientes\\X\\RPO';
+    expect(rpoAnchorFolder(`${base}\\layout_estranho\\v1`, base)).toBe(base);
+    expect(rpoAnchorFolder(base, base)).toBe(base);
+    // case-insensitive, aceita barra final e barras mistas
+    expect(
+      rpoAnchorFolder('c:/clientes/x/rpo/v1', 'C:\\Clientes\\X\\RPO\\'),
+    ).toBe('C:\\Clientes\\X\\RPO');
+    // fora da base: ignora e usa a heurística
+    expect(rpoAnchorFolder('C:\\Outro\\apo_2026-08-19_1710', base)).toBe(
+      'C:\\Outro',
+    );
+    // prefixo de nome parecido não conta como "dentro" (RPO vs RPO2)
+    expect(rpoAnchorFolder('C:\\Clientes\\X\\RPO2\\v1', base)).toBe(
+      'C:\\Clientes\\X\\RPO2\\v1',
+    );
+  });
+
+  it('rpoVersionPrefix/rpoFolderNameFor: carimbo puro herda o prefixo da âncora', () => {
+    const anchor = 'C:\\TOTVS\\apo\\APO_PROD';
+    expect(rpoVersionPrefix(`${anchor}\\20261020-121522`, anchor)).toBe('APO');
+    expect(
+      rpoFolderNameFor(`${anchor}\\20261020-121522`, '2026-10-28_0020', anchor),
+    ).toBe('APO_2026-10-28_0020');
+    // sem âncora informada, mantém o comportamento antigo
+    expect(
+      rpoFolderNameFor('C:\\rpo\\20261020-121522', '2026-10-28_0020'),
+    ).toBe('20261020-121522_2026-10-28_0020');
+    // prefixo normal não muda
+    expect(rpoVersionPrefix(`${anchor}\\apo_2026-08-19_1710`, anchor)).toBe(
+      'apo',
+    );
+  });
+
+  it('normalizeVersionsBase tira espaços e barra final; vazio vira undefined', () => {
+    expect(normalizeVersionsBase('  C:\\a\\b\\  ')).toBe('C:\\a\\b');
+    expect(normalizeVersionsBase('   ')).toBeUndefined();
+    expect(normalizeVersionsBase(undefined)).toBeUndefined();
+    expect(normalizeVersionsBase(42)).toBeUndefined();
   });
 
   it('preserva bytes CP1252 não-ASCII ao reescrever o ini de produção', async () => {

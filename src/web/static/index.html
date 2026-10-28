@@ -1791,6 +1791,15 @@
             <span class="path-label">Produção (appservers)</span>
             <div id="config-rpo-prod-list" style="display:grid;gap:6px;font-size:12px;color:var(--muted);"></div>
           </div>
+          <div class="form-row">
+            <label class="path-label" for="config-rpo-versions-base">Pasta base das versões</label>
+            <div class="path-group">
+              <input type="text" id="config-rpo-versions-base" placeholder="onde as versões novas do RPO Principal são criadas (vazio = automático)…" aria-label="Pasta base das versões do RPO Principal" autocomplete="off" spellcheck="false" />
+              <button id="browse-versions-base-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta base das versões">…</button>
+              <button id="suggest-versions-base-btn" class="ghost small" type="button" title="Preenche com a pasta que o PACA escolheria a partir do RPO atual do Principal">Sugerir</button>
+            </div>
+          </div>
+          <p class="field-hint">Cada patch cria uma pasta nova (<span style="font-family:var(--font-mono);">PREFIXO_AAAA-MM-DD_HHMM</span>) dentro desta pasta, ao lado das versões anteriores. Vazio: o PACA deduz pelo nome da pasta atual do RPO. Informe quando o cliente já organiza as pastas de outro jeito — a pasta atual do Principal precisa estar dentro dela.</p>
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="config-pipeline-save" data-require="config.manage">Salvar</button>
           </div>
@@ -5859,6 +5868,7 @@
         includesDir: '',
         applyOldProgram: false,
         primaryProdIni: '',
+        versionsBaseFolder: '',
       };
       // Checklist viva do upload (seção logo abaixo da dropzone): paths já
       // subidos via POST /api/rpo/upload no momento do pick/drop, antes de
@@ -6256,6 +6266,7 @@
             const tdsPswEl = $('config-rpo-tds-psw'); if (tdsPswEl) tdsPswEl.value = '';
             paintTdsPswSaved();
             const includesEl = $('config-rpo-includes'); if (includesEl) includesEl.value = rpoConfig.includesDir || '';
+            const versionsBaseEl = $('config-rpo-versions-base'); if (versionsBaseEl) versionsBaseEl.value = rpoConfig.versionsBaseFolder || '';
             const applyOldActionEl = $('rpo-apply-old-action'); if (applyOldActionEl) applyOldActionEl.checked = rpoConfig.applyOldProgram === true;
           const prodSet = new Set(rpoConfig.prodInis || []);
             const primaryVal = (rpoConfig.primaryProdIni && prodSet.has(rpoConfig.primaryProdIni)) ? rpoConfig.primaryProdIni : (prodSet.size ? [...prodSet][0] : '');
@@ -6474,6 +6485,8 @@
         else delete rpoConfig.tdsPsw;
         const includesEl = $('config-rpo-includes');
         rpoConfig.includesDir = includesEl ? includesEl.value.trim() : '';
+        const versionsBaseEl2 = $('config-rpo-versions-base');
+        if (versionsBaseEl2) rpoConfig.versionsBaseFolder = versionsBaseEl2.value.trim();
         const applyOldEl = $('config-rpo-apply-old') || $('rpo-apply-old-action');
         rpoConfig.applyOldProgram = applyOldEl ? applyOldEl.checked : false;
         rpoConfig.prodServices = [];
@@ -6558,6 +6571,8 @@
         if (!primaryVal2 && rpoConfig.prodInis.length) primaryVal2 = rpoConfig.prodInis[0];
         if (primaryVal2 && !rpoConfig.prodInis.includes(primaryVal2)) primaryVal2 = rpoConfig.prodInis[0] || '';
         rpoConfig.primaryProdIni = primaryVal2 || '';
+        const versionsBaseEl3 = $('config-rpo-versions-base');
+        rpoConfig.versionsBaseFolder = versionsBaseEl3 ? versionsBaseEl3.value.trim() : '';
           const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: rpoEnv, config: rpoConfig }) });
           const data = await res.json();
           if (!data.ok) {
@@ -8964,6 +8979,20 @@
         $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
         $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
         $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
+        $('browse-versions-base-btn')?.addEventListener('click', () => void browseAuto('config-rpo-versions-base', 'folder'));
+        $('suggest-versions-base-btn')?.addEventListener('click', async () => {
+          const input = $('config-rpo-versions-base');
+          if (!input) return;
+          if (!rpoEnv) { setStatus('Selecione o AppServer de compilação primeiro.', 'error'); return; }
+          try {
+            const res = await fetch('/api/rpo/versions-base?environmentId=' + encodeURIComponent(rpoEnv));
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.message || ('HTTP ' + res.status));
+            if (!data.suggested) { setStatus('Não foi possível ler o RPO atual do Principal para sugerir uma pasta. Salve a seleção do Principal e tente de novo.', 'error'); return; }
+            input.value = data.suggested;
+            setStatus('Sugestão: ' + data.suggested + ' (a partir de ' + data.principalFolder + '). Clique em Salvar para aplicar.', 'ok');
+          } catch (e) { setStatus('Erro ao sugerir a pasta base: ' + (e.message || String(e)), 'error'); }
+        });
         // Dropzone de arquivo — arrastar ou clicar (Item 1). Mantém multipart/form-data, só muda gatilho visual.
         (() => {
           const dz = $('rpo-dropzone');

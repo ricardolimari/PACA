@@ -50,6 +50,12 @@ export interface RpoConfig {
   applyOldProgram?: boolean;
   /** Appserver principal entre os de produção (SourcePath com histórico versionado). Seleção única tipo rádio. */
   primaryProdIni?: string;
+  /**
+   * Pasta base das versões: onde as pastas versionadas (`PREFIXO_AAAA-MM-DD_HHMM`)
+   * do Principal nascem. Definida pelo operador, vale no lugar da heurística por
+   * nome de pasta quando o SourcePath atual está dentro dela. Vazio = heurística.
+   */
+  versionsBaseFolder?: string;
 }
 
 export interface RpoCheckItem {
@@ -763,6 +769,7 @@ export class RpoDeployService {
         primaryProdIni: parsed.primaryProdIni
           ? String(parsed.primaryProdIni).trim() || undefined
           : undefined,
+        versionsBaseFolder: normalizeVersionsBase(parsed.versionsBaseFolder),
       };
     } catch {
       return null;
@@ -776,7 +783,11 @@ export class RpoDeployService {
       compilaEnvironment: config.compilaEnvironment?.trim() || undefined,
       advplsArgs: config.advplsArgs?.trim() || DEFAULT_ADVPLS_ARGS,
       primaryProdIni: config.primaryProdIni?.trim() || undefined,
+      versionsBaseFolder: normalizeVersionsBase(config.versionsBaseFolder),
     };
+    if (!normalized.versionsBaseFolder)
+      delete (normalized as unknown as Record<string, unknown>)
+        .versionsBaseFolder;
     if (!normalized.compilaEnvironment)
       delete (normalized as unknown as Record<string, unknown>)
         .compilaEnvironment;
@@ -803,6 +814,7 @@ export class RpoDeployService {
         prodServices: config.prodServices,
         prodInis: config.prodInis,
         primaryProdIni: normalized.primaryProdIni,
+        versionsBaseFolder: normalized.versionsBaseFolder,
       },
     });
   }
@@ -851,6 +863,46 @@ export class RpoDeployService {
     // Fallback: se não conseguiu resolver seções mas há histórico, o caller
     // decide fallback para history[0].distinctPaths; aqui retorna vazio.
     return out;
+  }
+
+  /** SourcePath(s) atuais do Principal, com a caixa original do .ini. */
+  private async principalSourceFolders(cfg: RpoConfig): Promise<string[]> {
+    const primaryRaw = this.getPrimaryProdIni(cfg);
+    if (!primaryRaw) return [];
+    const { ini: iniPath, env } = parseProdIniEntry(primaryRaw);
+    try {
+      const doc = (await IniFile.read(iniPath)).document;
+      let sections = this.sectionsWithFolder(doc);
+      if (env) {
+        const exact = sections.filter(
+          (s) => s.name.toLowerCase() === env.toLowerCase(),
+        );
+        if (exact.length) sections = exact;
+      }
+      return sections.map((s) => s.folder).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Sugestão para o campo "Pasta base das versões": a âncora que a heurística
+   * calcularia para o SourcePath atual do Principal (ignora a base salva).
+   */
+  async suggestVersionsBase(environmentId: string): Promise<{
+    configured?: string;
+    principalFolder?: string;
+    suggested?: string;
+  }> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) return {};
+    const folders = await this.principalSourceFolders(cfg);
+    const principalFolder = folders[0];
+    return {
+      configured: cfg.versionsBaseFolder,
+      principalFolder,
+      suggested: principalFolder ? rpoAnchorFolder(principalFolder) : undefined,
+    };
   }
 
   async detectAdvpls(): Promise<string[]> {
@@ -1679,7 +1731,7 @@ export class RpoDeployService {
         }
         const use = selected.length ? selected : sections;
         for (const s of use) {
-          anchors.add(rpoAnchorFolder(s.folder));
+          anchors.add(rpoAnchorFolder(s.folder, cfg.versionsBaseFolder));
         }
       } catch {
         /* ini ilegível — ignora */
@@ -1688,7 +1740,8 @@ export class RpoDeployService {
     // Fallback: se anchors vazio, tenta usar rpoPath genérico das settings
     if (anchors.size === 0) {
       const rawRpoPath = this.settings.get('rpoPath');
-      if (rawRpoPath) anchors.add(rpoAnchorFolder(rawRpoPath.trim()));
+      if (rawRpoPath)
+        anchors.add(rpoAnchorFolder(rawRpoPath.trim(), cfg.versionsBaseFolder));
     }
     for (const anchor of anchors) {
       let entries: Dirent[];
@@ -1731,6 +1784,7 @@ export class RpoDeployService {
     const byStamp = new Map<string, { stamp: string; manifest: RpoManifest }>();
     for (const e of manifests) byStamp.set(e.stamp, e);
     const physical = await this.collectPhysicalVersions(environmentId);
+    const versionsBase = this.getConfig(environmentId)?.versionsBaseFolder;
     for (const [stamp, info] of physical) {
       if (byStamp.has(stamp)) continue;
       // Sintético — sem manifest, só dados físicos. Usa primeiro folder como rpoFolder.
@@ -1749,7 +1803,7 @@ export class RpoDeployService {
         rpoFolder: info.folders[0] || '',
         distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
         newFolders: info.folders.map((f) => ({
-          oldFolder: rpoAnchorFolder(f),
+          oldFolder: rpoAnchorFolder(f, versionsBase),
           newFolder: f,
         })),
         inis: [],
@@ -2592,6 +2646,28 @@ export class RpoDeployService {
         level: 'block',
         message: `Falha ao inspecionar RPOs: ${String(error)}`,
       });
+    }
+
+    if (cfg.versionsBaseFolder) {
+      const folders = await this.principalSourceFolders(cfg);
+      if (
+        folders.length > 0 &&
+        !folders.some(
+          (f) =>
+            rpoAnchorFolder(f, cfg.versionsBaseFolder) ===
+            cfg.versionsBaseFolder,
+        )
+      ) {
+        items.push({
+          level: 'warn',
+          message: `A "Pasta base das versões" (${cfg.versionsBaseFolder}) não contém o RPO atual do Principal (${folders[0]}) — será ignorada e valerá a regra automática por nome de pasta.`,
+        });
+      } else if (folders.length > 0) {
+        items.push({
+          level: 'ok',
+          message: `Versões novas nascem em "${cfg.versionsBaseFolder}" (Pasta base das versões).`,
+        });
+      }
     }
 
     return {
@@ -5236,10 +5312,8 @@ export class RpoDeployService {
       const cloneNewFolderFor = async (oldFolder: string): Promise<string> => {
         let target = newFolderByOldFolder.get(normalizeForCompare(oldFolder));
         if (!target) {
-          target = join(
-            rpoAnchorFolder(oldFolder),
-            rpoFolderNameFor(oldFolder, stamp),
-          );
+          const anchor = rpoAnchorFolder(oldFolder, cfg.versionsBaseFolder);
+          target = join(anchor, rpoFolderNameFor(oldFolder, stamp, anchor));
           await mkdir(target, { recursive: true });
           await this.copyRpoFiles(
             compilaSection.folder,
@@ -5580,8 +5654,12 @@ export class RpoDeployService {
       const newFolder =
         primaryNewFolder ??
         join(
-          rpoAnchorFolder(prodPrimaryFolder),
-          rpoFolderNameFor(prodPrimaryFolder, stamp),
+          rpoAnchorFolder(prodPrimaryFolder, cfg.versionsBaseFolder),
+          rpoFolderNameFor(
+            prodPrimaryFolder,
+            stamp,
+            rpoAnchorFolder(prodPrimaryFolder, cfg.versionsBaseFolder),
+          ),
         );
 
       // Reinício opcional: manual pode aplicar sem reiniciar (hot patch suportado pela TOTVS).
@@ -6350,13 +6428,11 @@ export class RpoDeployService {
             );
           const rewriteTargets: RpoSectionRef[] = [];
           for (const sec of use) {
-            const anchor = rpoAnchorFolder(sec.folder);
-            const prefix = basename(sec.folder).includes('_')
-              ? basename(sec.folder).slice(0, basename(sec.folder).indexOf('_'))
-              : basename(sec.folder);
+            const anchor = rpoAnchorFolder(sec.folder, cfg.versionsBaseFolder);
+            const prefix = rpoVersionPrefix(sec.folder, anchor);
             const candidate = info.folders.find(
               (f) =>
-                rpoAnchorFolder(f) === anchor &&
+                rpoAnchorFolder(f, cfg.versionsBaseFolder) === anchor &&
                 basename(f) === `${prefix}_${stamp}`,
             );
             const fallback = candidate || join(anchor, `${prefix}_${stamp}`);
@@ -6443,7 +6519,7 @@ export class RpoDeployService {
           rpoFolder: info.folders[0],
           distinctPaths: info.folders.map((f) => ({ folder: f, hash: '' })),
           newFolders: info.folders.map((f) => ({
-            oldFolder: rpoAnchorFolder(f),
+            oldFolder: rpoAnchorFolder(f, cfg.versionsBaseFolder),
             newFolder: f,
           })),
           inis: [],
@@ -6886,13 +6962,53 @@ export function stampNow(): string {
 // Nome da pasta nova de RPO: herda o nome da pasta antiga (parte antes do
 // primeiro "_") antes do timestamp. Ex.: "...\apo\apo_exclusivo" vira
 // "apo_2026-08-19_0506"; "...\apo" vira "apo_2026-08-19_0506".
-export function rpoFolderNameFor(oldFolder: string, stamp: string): string {
-  const base = basename(oldFolder);
-  const prefix = base.includes('_') ? base.slice(0, base.indexOf('_')) : base;
-  return `${prefix}_${stamp}`;
+/**
+ * Prefixo do nome de uma pasta versionada: o trecho do nome da pasta antiga
+ * antes do primeiro "_". Quando esse trecho é só um carimbo de data (ex.:
+ * "20261020-121522", pasta criada por outro processo), ele não serve de nome
+ * de família: usa o prefixo da própria âncora (ex.: "APO_PROD" -> "APO").
+ */
+export function rpoVersionPrefix(oldFolder: string, anchor?: string): string {
+  const prefixOf = (name: string): string =>
+    name.includes('_') ? name.slice(0, name.indexOf('_')) : name;
+  const prefix = prefixOf(basename(oldFolder));
+  if (anchor && STAMP_ONLY_RE.test(prefix)) {
+    const fromAnchor = prefixOf(basename(anchor));
+    if (fromAnchor && !STAMP_ONLY_RE.test(fromAnchor)) return fromAnchor;
+    return 'rpo';
+  }
+  return prefix || 'rpo';
 }
 
-const DEPLOY_FOLDER_RE = /_\d{4}-\d{2}-\d{2}_\d{4}$/;
+export function rpoFolderNameFor(
+  oldFolder: string,
+  stamp: string,
+  anchor?: string,
+): string {
+  return `${rpoVersionPrefix(oldFolder, anchor)}_${stamp}`;
+}
+
+// Pasta de versão do PACA (`..._AAAA-MM-DD_HHMM`) ou de outro processo com
+// carimbo `AAAAMMDD-HHMM[SS]` (inteiro ou como sufixo; ex.: "20261020-121522").
+const DEPLOY_FOLDER_RE =
+  /(?:_\d{4}-\d{2}-\d{2}_\d{4}|(?:^|[_-])\d{8}[-_]\d{4,6})$/;
+// Nome feito só de dígitos e separadores, com pelo menos 8 dígitos (um carimbo).
+const STAMP_ONLY_RE = /^(?=(?:\D*\d){8})[\d\-_.]+$/;
+
+function trimTrailingSeparators(p: string): string {
+  return p.replace(/[\\/]+$/, '');
+}
+
+function comparablePath(p: string): string {
+  return trimTrailingSeparators(p.trim().replace(/\/+/g, '\\')).toLowerCase();
+}
+
+/** Normaliza a "Pasta base das versões" salva: sem espaços nem barra final; vazio vira undefined. */
+export function normalizeVersionsBase(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = trimTrailingSeparators(raw.trim());
+  return v || undefined;
+}
 
 // Parse de prodIni com sufixo opcional "::ENV" para ambiente irmão no mesmo .ini.
 // Ex.: "P:\\TOTVS\\apo\\appserver.ini::P12_PROD_EXCLUSIVO" → {ini:"P:\\...\\appserver.ini", env:"P12_PROD_EXCLUSIVO"}
@@ -6915,7 +7031,20 @@ export function parseProdIniEntry(entry: string): {
 // aninhada dentro de outra pasta de deploy.
 // Ex.: "...\apo\apo_exclusivo\apo_2026-08-19_1710\apo_2026-08-19_1810" →
 //      "...\apo\apo_exclusivo"; "...\apo\apo_exclusivo" → "...\apo\apo_exclusivo".
-export function rpoAnchorFolder(oldFolder: string): string {
+//
+// `versionsBase` (Pasta base das versões, definida pelo operador) tem
+// precedência sobre a heurística por nome: se a pasta antiga é a própria base
+// ou está dentro dela, a base é a âncora.
+export function rpoAnchorFolder(
+  oldFolder: string,
+  versionsBase?: string,
+): string {
+  const base = normalizeVersionsBase(versionsBase);
+  if (base) {
+    const cmpBase = comparablePath(base);
+    const cmpOld = comparablePath(oldFolder);
+    if (cmpOld === cmpBase || cmpOld.startsWith(`${cmpBase}\\`)) return base;
+  }
   let anchor = oldFolder;
   while (DEPLOY_FOLDER_RE.test(basename(anchor))) {
     const parent = dirname(anchor);

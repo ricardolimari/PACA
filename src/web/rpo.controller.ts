@@ -27,6 +27,7 @@ import {
 type MulterFile = Express.Multer.File;
 import {
   RpoDeployService,
+  normalizeVersionsBase,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
 import {
@@ -137,9 +138,26 @@ export class RpoController {
         typeof body.config?.primaryProdIni === 'string'
           ? body.config.primaryProdIni.trim() || undefined
           : (current?.primaryProdIni ?? undefined),
+      versionsBaseFolder:
+        typeof body.config?.versionsBaseFolder === 'string'
+          ? normalizeVersionsBase(body.config.versionsBaseFolder)
+          : (current?.versionsBaseFolder ?? undefined),
     };
     this.rpo.saveConfig(environmentId, merged);
     return { ok: true, environmentId, config: toSafeRpoConfig(merged) };
+  }
+
+  /** Sugestão de "Pasta base das versões" a partir do SourcePath atual do Principal. */
+  @Get('versions-base')
+  async versionsBase(@Query('environmentId') environmentId?: string) {
+    if (!environmentId?.trim()) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return {
+      ok: true,
+      environmentId,
+      ...(await this.rpo.suggestVersionsBase(environmentId.trim())),
+    };
   }
 
   @Get('detect')
