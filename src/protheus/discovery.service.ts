@@ -1,4 +1,5 @@
 import { readdir, stat } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import { IniFile, type EnvType } from './ini-file';
@@ -102,19 +103,27 @@ export class ProtheusDiscoveryService {
 
   constructor(private readonly sc: ScService) {}
 
-  async discoverFolder(binPath: string): Promise<ProtheusEnvironment[]> {
+  async discoverFolder(
+    binPath: string,
+    preWalkedIniFiles?: string[],
+  ): Promise<ProtheusEnvironment[]> {
     this.logger.log(`Escaneando pasta bin: "${binPath}"`);
 
     // Varre todos os níveis de profundidade à procura de arquivos .ini
+    // (ou reaproveita a lista de quem já varreu — evita walk duplo da árvore)
     let iniFiles: string[];
-    try {
-      iniFiles = await this.walkForIniFiles(binPath);
-    } catch (error) {
-      this.logger.warn(
-        `Falha ao ler a pasta "${binPath}": ${String(error)}. ` +
-          `Verifique se o caminho existe e se o serviço tem acesso a ele.`,
-      );
-      return [];
+    if (preWalkedIniFiles) {
+      iniFiles = preWalkedIniFiles;
+    } else {
+      try {
+        iniFiles = await this.walkForIniFiles(binPath);
+      } catch (error) {
+        this.logger.warn(
+          `Falha ao ler a pasta "${binPath}": ${String(error)}. ` +
+            `Verifique se o caminho existe e se o serviço tem acesso a ele.`,
+        );
+        return [];
+      }
     }
 
     this.logger.log(
@@ -298,30 +307,53 @@ export class ProtheusDiscoveryService {
    * Procura o primeiro arquivo .ini com o nome informado em todos os níveis
    * de profundidade da árvore (ex.: achar "appserver.ini" mesmo quando está em
    * BIN\APPSERVER\appserver.ini).
+   *
+   * Fast-path: testa o próprio `<dir>\<target>` antes de varrer a árvore —
+   * no caso comum (appserver.ini na raiz da pasta) evita o walk inteiro.
+   * Usa readdir({withFileTypes:true}) em vez de stat() por entrada: em
+   * servidores reais (ex.: TSS em disco lento) o stat-entry-a-entry custava
+   * 20-50s por pasta; com dirents o walk é uma ordem de grandeza mais rápido.
    */
   private async findIniRecursive(
     dir: string,
     targetName: string,
   ): Promise<string | undefined> {
     const target = targetName.toLowerCase();
+    try {
+      const direct = await stat(join(dir, targetName));
+      if (direct.isFile()) {
+        return join(dir, targetName);
+      }
+    } catch {
+      /* não está na raiz: segue a varredura recursiva */
+    }
     const pending = [dir];
 
     while (pending.length > 0) {
       const current = pending.shift()!;
-      let entries: string[];
+      let entries: Dirent[];
       try {
-        entries = await readdir(current);
+        entries = await readdir(current, { withFileTypes: true });
       } catch {
         continue;
       }
 
       for (const entry of entries) {
-        const full = join(current, entry);
+        const full = join(current, entry.name);
         try {
-          const entryStat = await stat(full);
-          if (entryStat.isDirectory()) {
+          // withFileTypes não segue symlink/junction (o stat antigo seguia):
+          // para símbolos (raros) confere o destino — pastas ligadas por
+          // junction continuam varridas; o caso comum não paga stat algum.
+          if (entry.isSymbolicLink()) {
+            const s = await stat(full);
+            if (s.isDirectory()) {
+              pending.push(full);
+            } else if (s.isFile() && entry.name.toLowerCase() === target) {
+              return full;
+            }
+          } else if (entry.isDirectory()) {
             pending.push(full);
-          } else if (entry.toLowerCase() === target) {
+          } else if (entry.name.toLowerCase() === target) {
             return full;
           }
         } catch {
@@ -335,7 +367,10 @@ export class ProtheusDiscoveryService {
 
   /**
    * Percorre a pasta em todos os níveis de profundidade e retorna os caminhos
-   * completos de todos os arquivos .ini encontrados.
+   * completos de todos os arquivos .ini encontrados. Usa
+   * readdir({withFileTypes:true}) para não stat() cada entrada (ver
+   * findIniRecursive — diferença de segundos para dezenas de segundos em
+   * discos lentos de cliente).
    */
   private async walkForIniFiles(dir: string): Promise<string[]> {
     const results: string[] = [];
@@ -343,21 +378,28 @@ export class ProtheusDiscoveryService {
 
     while (pending.length > 0) {
       const current = pending.pop()!;
-      let entries: string[];
+      let entries: Dirent[];
       try {
-        entries = await readdir(current);
+        entries = await readdir(current, { withFileTypes: true });
       } catch {
         // sem permissão ou não acessível: pula
         continue;
       }
 
       for (const entry of entries) {
-        const full = join(current, entry);
+        const full = join(current, entry.name);
         try {
-          const entryStat = await stat(full);
-          if (entryStat.isDirectory()) {
+          // Symlink/junction: withFileTypes não segue (ver findIniRecursive)
+          if (entry.isSymbolicLink()) {
+            const s = await stat(full);
+            if (s.isDirectory()) {
+              pending.push(full);
+            } else if (s.isFile() && entry.name.toLowerCase().endsWith('.ini')) {
+              results.push(full);
+            }
+          } else if (entry.isDirectory()) {
             pending.push(full);
-          } else if (entry.toLowerCase().endsWith('.ini')) {
+          } else if (entry.name.toLowerCase().endsWith('.ini')) {
             results.push(full);
           }
         } catch {

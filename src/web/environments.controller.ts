@@ -97,10 +97,12 @@ export class EnvironmentsController {
     }
 
     // 2) Verifica se é um diretório e conta .ini em todos os níveis
+    let iniFiles: string[] = [];
     try {
       const entries = await readdir(path);
       diagnostics.entries = entries.length;
-      diagnostics.iniFiles = await this.discovery.countIniFiles(path);
+      iniFiles = await this.discovery.listIniFiles(path);
+      diagnostics.iniFiles = iniFiles.length;
     } catch (error) {
       const msg = `Não foi possível listar "${path}": ${String(error)}`;
       this.logger.warn(msg);
@@ -112,8 +114,9 @@ export class EnvironmentsController {
       };
     }
 
-    // 3) Varredura de verdade
-    environments = await this.discovery.discoverFolder(path);
+    // 3) Varredura de verdade (reaproveita a lista já varrida — sem segundo
+    // walk da árvore inteira, que dobrava o custo de toda varredura)
+    environments = await this.discovery.discoverFolder(path, iniFiles);
     this.logger.log(
       `Varredura de "${path}": ${environments.length} ambiente(s).`,
     );

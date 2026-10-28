@@ -31,6 +31,50 @@ export interface ScQueryResult {
 export class ScService {
   private readonly logger = new Logger(ScService.name);
 
+  /** Cache da lista Win32_Service (Name/PathName) para resolveServiceByPath:
+   * PowerShell+CIM custa segundos por chamada e o discover de TSS/DBAccess
+   * resolve vários pastas em sequência — a lista é a mesma. Single-flight:
+   * chamadas concorrentes compartilham a MESMA promise (uma única invocação
+   * de powershell). TTL curto (60s) — só serve para enxurrada de um mesmo
+   * fluxo; serviço instalado/renomeado aparece no próximo minuto. */
+  private servicesByPathCache:
+    | { at: number; promise: Promise<Array<{ Name?: string; PathName?: string }>> }
+    | null = null;
+  private static readonly SERVICES_CACHE_TTL_MS = 60_000;
+
+  private listServicesForPathMatch(): Promise<
+    Array<{ Name?: string; PathName?: string }>
+  > {
+    const now = Date.now();
+    if (
+      this.servicesByPathCache &&
+      now - this.servicesByPathCache.at < ScService.SERVICES_CACHE_TTL_MS
+    ) {
+      return this.servicesByPathCache.promise;
+    }
+    const promise = execFileAsync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_Service | Select-Object Name,PathName | ConvertTo-Json -Compress',
+    ])
+      .then(({ stdout }) => {
+        const parsed = JSON.parse(stdout) as unknown;
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        return arr as Array<{ Name?: string; PathName?: string }>;
+      })
+      .catch((error: unknown) => {
+        // Falha não cacheia: a próxima chamada tenta de novo.
+        this.servicesByPathCache = null;
+        this.logger.debug(
+          `Falha ao enumerar serviços por caminho: ${String(error)}`,
+        );
+        return [] as Array<{ Name?: string; PathName?: string }>;
+      });
+    this.servicesByPathCache = { at: now, promise };
+    return promise;
+  }
+
   async query(serviceName: string): Promise<ScQueryResult> {
     const normalized = String(serviceName ?? '').trim();
     if (!normalized) {
@@ -123,15 +167,8 @@ export class ScService {
     }
     const folderWithSep = folder + '\\';
     try {
-      const { stdout } = await execFileAsync('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-CimInstance Win32_Service | Select-Object Name,PathName | ConvertTo-Json -Compress',
-      ]);
-      const parsed = JSON.parse(stdout) as unknown;
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      for (const item of arr as Array<{ Name?: string; PathName?: string }>) {
+      const arr = await this.listServicesForPathMatch();
+      for (const item of arr) {
         if (!item || !item.Name || !item.PathName) {
           continue;
         }

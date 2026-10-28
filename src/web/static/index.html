@@ -8934,15 +8934,32 @@
           /* servidor indisponível */
         }
          await loadSettingsPaths();
+         // Navega para a página ANTES das varreduras de boot: a tela fica
+         // utilizável na hora (deep-link preservado); os resultados chegam
+         // quando cada varredura termina e o render acontece sozinho.
+         try {
+           const raw = location.hash ? location.hash.slice(1) : '';
+           if (raw && VALID_PAGES.has(raw)) {
+             goTo(raw);
+           } else {
+             if (location.hash !== '#exec') {
+               try { history.replaceState(null, '', '#exec'); } catch {}
+             }
+             goTo('exec');
+           }
+         } catch {}
          const _autoSilent = { silent: true };
          if ($('path').value.trim()) {
            setStatus('Pasta lembrada: ' + $('path').value + '. Varredura automática...', '', _autoSilent);
-           await scan(_autoSilent);
-           await scanSpecial('dbaccess', _autoSilent);
-           // license and tss are optional; only scan if user provided path
+           // Varreduras em paralelo: bin, DBAccess, License e TSS escrevem
+           // em envGroups distintos (sem conflito entre si) — antes eram
+           // sequenciais e a soma dos tempos (TSS podia levar 20-50s sozinho)
+           // segurava a tela em branco.
+           const bootScans = [scan(_autoSilent), scanSpecial('dbaccess', _autoSilent)];
            const _licElAuto = $('lic-path');
-           if (_licElAuto && _licElAuto.value.trim()) await scanSpecial('license', _autoSilent);
-           if (collectTssPaths().length) await scanSpecial('tss', _autoSilent);
+           if (_licElAuto && _licElAuto.value.trim()) bootScans.push(scanSpecial('license', _autoSilent));
+           if (collectTssPaths().length) bootScans.push(scanSpecial('tss', _autoSilent));
+           await Promise.all(bootScans);
             try {
               const total = mergedEnvironments().length;
               if (total) setStatus(`Ambientes carregados: ${total} encontrado(s)`, 'ok', _autoSilent);
@@ -8972,18 +8989,8 @@
             try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
           }
         } catch {}
-        // deep-link via hash; hash vazio/ausente/inválido → Página Inicial (sem loop: replaceState não dispara hashchange)
-        try {
-          const raw = location.hash ? location.hash.slice(1) : '';
-          if (raw && VALID_PAGES.has(raw)) {
-            goTo(raw);
-          } else {
-            if (location.hash !== '#exec') {
-              try { history.replaceState(null, '', '#exec'); } catch {}
-            }
-            goTo('exec');
-          }
-        } catch {}
+        // (deep-link via hash já aplicado no início do init — mover para
+        // antes das varreduras de boot para a tela ficar utilizável na hora)
       }
 
       initTheme();

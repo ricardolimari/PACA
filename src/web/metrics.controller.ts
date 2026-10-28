@@ -21,6 +21,15 @@ export interface MetricsServiceState {
 export class MetricsController {
   private readonly logger = new Logger(MetricsController.name);
 
+  /** Cache do descobrimento de serviços para o poll de métricas (a cada
+   * 10s): varrer a árvore .ini + ler cada arquivo a cada poll era o maior
+   * custo do dashboard. TTL de 15s (≈1,5 poll) — estado de serviço aparece
+   * com no máximo ~25s de atraso, irrelevante para o card de métricas, e
+   * single-flight evita varreduras duplicadas quando dois polls se
+   * sobrepõem. Falha não cacheia. */
+  private servicesCache: { at: number; promise: Promise<MetricsServiceState[]> } | null = null;
+  private static readonly SERVICES_TTL_MS = 15_000;
+
   constructor(
     private readonly metrics: MetricsService,
     private readonly discovery: ProtheusDiscoveryService,
@@ -43,7 +52,20 @@ export class MetricsController {
     };
   }
 
-  private async safeServices(): Promise<MetricsServiceState[]> {
+  private safeServices(): Promise<MetricsServiceState[]> {
+    const now = Date.now();
+    if (
+      this.servicesCache &&
+      now - this.servicesCache.at < MetricsController.SERVICES_TTL_MS
+    ) {
+      return this.servicesCache.promise;
+    }
+    const promise = this.discoverServices();
+    this.servicesCache = { at: now, promise };
+    return promise;
+  }
+
+  private async discoverServices(): Promise<MetricsServiceState[]> {
     try {
       const binPath = this.settings.get('lastBinPath')?.trim();
       if (!binPath) return [];
@@ -57,6 +79,8 @@ export class MetricsController {
       this.logger.debug(
         `Falha ao listar serviços Protheus nas métricas: ${String(error)}`,
       );
+      // Falha não cacheia: o próximo poll tenta de novo.
+      this.servicesCache = null;
       return [];
     }
   }
