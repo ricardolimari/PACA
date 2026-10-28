@@ -616,7 +616,7 @@ export class IniEditService {
   }
 
   /** `.ini` conhecidos: configurações salvas + pastas descobertas. */
-  private async listKnownInis(): Promise<string[]> {
+  async listKnownInis(): Promise<string[]> {
     const found = new Map<string, string>();
     const pushIni = (raw: string): void => {
       const trimmed = raw.trim();

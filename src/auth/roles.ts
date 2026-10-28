@@ -57,6 +57,7 @@
  * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff, /api/ini/restore
  *
  * Administração (só admin, permissão "config.manage"):
+ * - GET /api/support/bundle (pacote de diagnóstico)
  * - POST /api/settings
  * - POST /api/services/rpo
  * - POST /api/rpo/config
@@ -106,6 +107,9 @@ export function requiredPermFor(
 ): Permission | null {
   const verb = method.toUpperCase();
   const path = rawPath.split('?')[0].replace(/\/+$/, '') || '/';
+
+  // Pacote de diagnóstico (revela caminhos/servidores/INIs): só admin, mesmo no GET.
+  if (path === '/api/support/bundle') return PERM_CONFIG_MANAGE;
 
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return null;
 

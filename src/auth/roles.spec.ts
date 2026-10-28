@@ -75,3 +75,13 @@ describe('matriz de permissão (roles)', () => {
     expect(permissionsFor('viewer')).toEqual([]);
   });
 });
+
+describe('pacote de diagnóstico (roles)', () => {
+  it('GET /api/support/bundle exige config.manage (só admin), apesar de ser GET', () => {
+    expect(requiredPermFor('GET', '/api/support/bundle')).toBe(
+      PERM_CONFIG_MANAGE,
+    );
+    expect(hasPerm('operator', PERM_CONFIG_MANAGE)).toBe(false);
+    expect(hasPerm('viewer', PERM_CONFIG_MANAGE)).toBe(false);
+  });
+});

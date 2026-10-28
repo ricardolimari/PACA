@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { pacaConfig } from './config/paca.config';
+import { OperationLogService } from './logging/operation-log.service';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -37,4 +38,19 @@ async function bootstrap() {
   console.log(`PACA ouvindo em http://${pacaConfig.host}:${pacaConfig.port}`);
 }
 
-void bootstrap();
+// Falha de boot (porta em uso, banco inacessível...) precisa ficar no paca.log,
+// não só no stderr do NSSM.
+bootstrap().catch((error: unknown) => {
+  const err = error instanceof Error ? error : undefined;
+  try {
+    new OperationLogService().error(
+      'system',
+      `Falha no boot :: ${err?.message ?? String(error)}`,
+      { stack: err?.stack },
+    );
+  } catch {
+    /* best-effort */
+  }
+  console.error(error);
+  process.exit(1);
+});

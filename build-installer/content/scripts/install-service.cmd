@@ -34,6 +34,10 @@ if errorlevel 1 goto failed
 "%NSSM%" set %SVC% AppDirectory "%INSTDIR%\app" >nul
 "%NSSM%" set %SVC% AppStdout "%INSTDIR%\logs\paca.out.log" >nul
 "%NSSM%" set %SVC% AppStderr "%INSTDIR%\logs\paca.err.log" >nul
+rem Rotacao dos logs stdout/stderr (sem isso crescem sem limite): 10 MB, rotaciona com o servico rodando.
+"%NSSM%" set %SVC% AppRotateFiles 1 >nul
+"%NSSM%" set %SVC% AppRotateOnline 1 >nul
+"%NSSM%" set %SVC% AppRotateBytes 10485760 >nul
 "%NSSM%" set %SVC% DisplayName "PACA - Protheus Administration & Control Agent" >nul
 "%NSSM%" set %SVC% Description "Administracao e controle de ambientes Protheus. Monitora, agenda e audita operacoes no servidor local." >nul
 "%NSSM%" set %SVC% Start SERVICE_AUTO_START >nul

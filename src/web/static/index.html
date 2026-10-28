@@ -240,6 +240,7 @@
       /* RBAC: esconde por papel (viewer não vê mutação; operator não vê usuários nem config sensível) */
       body[data-role="viewer"] [data-require] { display: none !important; }
       body[data-role="operator"] [data-require="users.manage"],
+      body[data-role="operator"] [data-require="config.manage"],
       body[data-role="operator"] [data-config-sensitive] { display: none !important; }
       /* Menu do usuário logado */
       .user-chip { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1666,6 +1667,7 @@
           </div>
           <div class="actions">
             <button id="audit-export" class="ghost small" title="Baixar CSV com os filtros atuais (até 5000 linhas)">Exportar CSV</button>
+            <button id="support-bundle" class="ghost small" data-require="config.manage" title="Baixa um .zip com logs, auditoria, ambiente e .ini (senhas mascaradas) para enviar ao suporte">Diagnóstico para suporte</button>
           </div>
         </div>
         <div class="audit-filters" role="search" aria-label="Filtros da auditoria">
@@ -11006,6 +11008,7 @@
       });
       $('audit-limit')?.addEventListener('change', () => { auditReadFilters(); auditState.offset = 0; void loadAudit(); });
       $('audit-export')?.addEventListener('click', () => { auditReadFilters(); auditExport(); });
+      $('support-bundle')?.addEventListener('click', () => { window.open('/api/support/bundle', '_blank', 'noopener'); });
 
       /* ---------- Utilitários (checkup TOTVS + limpeza system + servidor) ----------
          Endpoints (src/web/utils.controller.ts):

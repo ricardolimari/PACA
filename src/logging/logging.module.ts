@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { BootLogService } from './boot-log.service';
+import { IncidentExceptionFilter } from './incident.filter';
 import { OperationLogInterceptor } from './operation-log.interceptor';
 import { OperationLogService } from './operation-log.service';
 
@@ -16,6 +17,7 @@ import { OperationLogService } from './operation-log.service';
     OperationLogService,
     BootLogService,
     { provide: APP_INTERCEPTOR, useClass: OperationLogInterceptor },
+    { provide: APP_FILTER, useClass: IncidentExceptionFilter },
   ],
   exports: [OperationLogService],
 })

@@ -8,6 +8,12 @@ import {
 import type { Request, Response } from 'express';
 import { Observable, tap } from 'rxjs';
 import type { RequestWithUser } from '../auth/current-user';
+import {
+  describeExecError,
+  newIncidentId,
+  shouldTagIncident,
+} from './incident';
+import type { RequestWithIncident } from './incident.filter';
 import { OperationLogService, redactLogValue } from './operation-log.service';
 
 function actorOf(req: Request): string {
@@ -97,7 +103,14 @@ export class OperationLogInterceptor implements NestInterceptor {
             error instanceof Error ? error.message : String(error);
           const stack =
             error instanceof Error && error.stack ? error.stack : String(error);
+          // Mesmo ID devolvido ao operador pelo IncidentExceptionFilter.
+          let incident: string | undefined;
+          if (shouldTagIncident(status)) {
+            incident = newIncidentId();
+            (req as RequestWithIncident).incidentId = incident;
+          }
           const detail = [
+            incident ? `incident=${incident}` : '',
             `${method} ${path}`,
             String(status),
             `${(ms / 1000).toFixed(3)}s`,
@@ -109,7 +122,10 @@ export class OperationLogInterceptor implements NestInterceptor {
             .filter(Boolean)
             .join(' ');
           // Stack vai como `extra` (redigida + truncada pelo serviço).
-          this.oplog.error('api', detail, { stack });
+          this.oplog.error('api', detail, {
+            stack,
+            exec: describeExecError(error),
+          });
         },
       }),
     );
