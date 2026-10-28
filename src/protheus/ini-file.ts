@@ -80,7 +80,7 @@ export class IniFile {
     for (const k of Object.keys(this.document)) {
       if (k.toLowerCase() === lower) {
         const value = this.document[k];
-        if (value && typeof value === 'object') return value as IniSection;
+        if (value && typeof value === 'object') return value;
       }
     }
     return {};
@@ -101,7 +101,7 @@ export class IniFile {
     for (const secName of Object.keys(this.document)) {
       const sec = this.document[secName];
       if (!sec || typeof sec !== 'object') continue;
-      for (const k of Object.keys(sec as Record<string, unknown>)) {
+      for (const k of Object.keys(sec)) {
         if (k.toLowerCase() === lowerKey) {
           const v = (sec as Record<string, unknown>)[k];
           if (v !== undefined && v !== null) return String(v);

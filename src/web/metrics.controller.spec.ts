@@ -4,7 +4,11 @@ import type { ProtheusDiscoveryService } from '../protheus/discovery.service';
 import type { SettingsRepository } from '../persistence';
 import { ProtheusEnvironment } from '../protheus/protheus-environment';
 
-function makeEnv(serviceName: string, state: 'RUNNING' | 'STOPPED', found: boolean) {
+function makeEnv(
+  serviceName: string,
+  state: 'RUNNING' | 'STOPPED',
+  found: boolean,
+) {
   const env = new ProtheusEnvironment({
     iniPath: `C:\\bin\\${serviceName}.ini`,
     serviceName,

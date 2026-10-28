@@ -22,7 +22,11 @@ const CREDS: DbCloneCreds = {
 };
 
 const FILELIST_ROWS = [
-  { LogicalName: 'PROD_DADOS', PhysicalName: 'D:\\SQL\\PROD_DADOS.mdf', Type: 'D' },
+  {
+    LogicalName: 'PROD_DADOS',
+    PhysicalName: 'D:\\SQL\\PROD_DADOS.mdf',
+    Type: 'D',
+  },
   { LogicalName: 'PROD_LOG', PhysicalName: 'D:\\SQL\\PROD_LOG.ldf', Type: 'L' },
 ];
 
@@ -252,11 +256,7 @@ describe('DbCloneService', () => {
     expect(result.ok).toBe(true);
     const restore = seen.find((s) => /RESTORE DATABASE/i.test(s)) ?? '';
     expect(restore).toContain('[X]]; DROP TABLE users; --]');
-    const logPath = join(
-      dataDir,
-      'dbclone-logs',
-      'X___DROP_TABLE_users__--',
-    );
+    const logPath = join(dataDir, 'dbclone-logs', 'X___DROP_TABLE_users__--');
     const log = await service.cloneLog(evil);
     expect(log.log).toMatch(/RESTORE/i);
     expect(readFileSync(join(logPath, `${log.stamp}.log`), 'utf-8')).toContain(

@@ -141,10 +141,37 @@ export class EnvironmentsController {
         'Informe "kind" válido: dbaccess, license ou tss.',
       );
     }
+
+    // DBAccess suporta múltiplos paths (master + slaves)
+    if (kind === 'dbaccess') {
+      const paths = path ? [path] : this.settings.getArray('lastDbaPaths');
+      if (!paths.length) {
+        throw new BadRequestException('Nenhum path de DBAccess configurado.');
+      }
+      const allEnvs: ProtheusEnvironment[] = [];
+      for (const p of paths) {
+        this.logger.log(`Descobrindo ${SPECIAL_LABEL[kind]} em "${p}".`);
+        const env = await this.discovery.discoverSpecial(kind, p);
+        if (env) allEnvs.push(env);
+      }
+      // Salva o array atualizado (inclui o path passado se novo)
+      const uniquePaths = [...new Set([...paths, ...(path ? [path] : [])])];
+      this.settings.setArray('lastDbaPaths', uniquePaths);
+      // Mantém o legado `lastDbaPath` no master (primeiro da lista) —
+      // consumidores antigos (checkup, exclusivo, ini-edit) ainda o leem.
+      this.settings.set('lastDbaPath', uniquePaths[0]);
+      return {
+        ok: true,
+        kind,
+        path: uniquePaths.join('; '),
+        environments: allEnvs.map((e) => e.toJSON()),
+      };
+    }
+
+    // license e tss: comportamento original (single path)
     if (!path) {
       throw new BadRequestException('Informe o parâmetro "path".');
     }
-
     this.logger.log(`Descobrindo ${SPECIAL_LABEL[kind]} em "${path}".`);
     const env = await this.discovery.discoverSpecial(kind, path);
     this.settings.set(SETTING_FOR_KIND[kind], path);
@@ -374,30 +401,30 @@ export class EnvironmentsController {
     const job = { action, total: names.length, done: 0 };
     this.bulkBusy = job;
     const settled = await Promise.all(
-        names.map(async (serviceName) => {
-          try {
-            const exec = await this.execServiceAction(serviceName, action);
-            return {
-              service: serviceName,
-              ok: exec.ok,
-              state: exec.state,
-              found: exec.found,
-              reason: exec.reason,
-            };
-          } catch (error) {
-            return {
-              service: serviceName,
-              ok: false,
-              state: 'UNKNOWN',
-              found: false,
-              reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
-            };
-          } finally {
-            job.done += 1;
-          }
-        }),
-      );
-      const failed = settled.filter((r) => !r.ok);
+      names.map(async (serviceName) => {
+        try {
+          const exec = await this.execServiceAction(serviceName, action);
+          return {
+            service: serviceName,
+            ok: exec.ok,
+            state: exec.state,
+            found: exec.found,
+            reason: exec.reason,
+          };
+        } catch (error) {
+          return {
+            service: serviceName,
+            ok: false,
+            state: 'UNKNOWN',
+            found: false,
+            reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
+          };
+        } finally {
+          job.done += 1;
+        }
+      }),
+    );
+    const failed = settled.filter((r) => !r.ok);
     try {
       this.audit.record({
         actor,

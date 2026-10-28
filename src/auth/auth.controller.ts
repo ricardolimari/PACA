@@ -19,7 +19,7 @@ import { PERM_USERS_MANAGE, permissionsFor } from './roles';
 import type { RequestWithUser } from './current-user';
 import type { Role } from './roles';
 
-const COOKIE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+const COOKIE_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 horas
 
 function setAuthCookie(res: Response, token: string): void {
   res.cookie(AUTH_COOKIE_NAME, token, {
@@ -73,11 +73,20 @@ export class AuthController {
   }
 
   @Post('logout')
-  async logout(
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.auth.logout(extractToken(req));
+    clearAuthCookie(res);
+    return { ok: true };
+  }
+
+  @Public()
+  @Post('logout-public')
+  async logoutPublic(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.auth.logout(extractToken(req));
+    const token = extractToken(req);
+    await this.auth.logout(token);
     clearAuthCookie(res);
     return { ok: true };
   }
@@ -129,7 +138,7 @@ export class AuthController {
     }
     const user =
       body.role !== undefined
-        ? await this.auth.updateUserRole(req.user, id, body.role as Role)
+        ? await this.auth.updateUserRole(req.user, id, body.role)
         : await this.auth.setUserActive(req.user, id, body.active !== false);
     return { ok: true, user };
   }

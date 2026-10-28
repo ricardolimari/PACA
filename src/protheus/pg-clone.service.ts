@@ -182,7 +182,9 @@ export function parsePgToolMajorVersion(output: string): number | null {
  *   (1 row)
  * Função pura e testável — retorna null quando não encontra número válido.
  */
-export function parsePgServerMajorVersion(versionNumOutput: string): number | null {
+export function parsePgServerMajorVersion(
+  versionNumOutput: string,
+): number | null {
   const text = String(versionNumOutput ?? '');
   // Extrai o primeiro número inteiro positivo da saída (ignora cabeçalho/rodapé)
   const match = text.match(/\b(\d+)\b/);
@@ -198,7 +200,10 @@ export function parsePgServerMajorVersion(versionNumOutput: string): number | nu
  * (`C:\Program Files\PostgreSQL\<major>\bin\<tool>.exe` no Windows).
  * Puro (sem checar o disco) — a existência é verificada na resolução.
  */
-export function pgServerVersionedPath(tool: PgClientTool, major: number): string {
+export function pgServerVersionedPath(
+  tool: PgClientTool,
+  major: number,
+): string {
   if (process.platform === 'win32') {
     return `C:\\Program Files\\PostgreSQL\\${major}\\bin\\${tool}.exe`;
   }
@@ -216,7 +221,8 @@ export function pgMajorMismatchError(
   clientMajor: number | null,
   serverMajor: number,
 ): string {
-  const clientLabel = clientMajor === null ? 'desconhecida' : String(clientMajor);
+  const clientLabel =
+    clientMajor === null ? 'desconhecida' : String(clientMajor);
   return (
     `Binários cliente Postgres incompatíveis com o servidor ` +
     `(${tool}: cliente ${clientLabel} x servidor ${serverMajor}): ` +
@@ -436,7 +442,9 @@ export class PgCloneService implements OnModuleInit {
         const { stdout } = await this.runner(embedded, ['--version'], {
           timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
         });
-        this.logger.log(`Postgres embarcado OK: ${stdout.trim()} (${embedded}).`);
+        this.logger.log(
+          `Postgres embarcado OK: ${stdout.trim()} (${embedded}).`,
+        );
       } catch (err) {
         this.logger.warn(
           `Postgres embarcado falhou (${embedded}): ${safeMessage(err, null)} — usando o PATH do sistema (fallback).`,
@@ -517,7 +525,8 @@ export class PgCloneService implements OnModuleInit {
           timeoutMs: PG_CLONE_TOOL_CHECK_TIMEOUT_MS,
         });
       } catch (err) {
-        if (isMissingBinary(err)) throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
+        if (isMissingBinary(err))
+          throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
         throw new Error(
           `Falha ao verificar "${bin}": ${safeMessage(err, null)}`,
         );
@@ -545,7 +554,9 @@ export class PgCloneService implements OnModuleInit {
       } catch (err) {
         if (isFriendlyPgError(err)) throw err;
         // Mensagem de erro nunca carrega a senha.
-        throw new Error(`Falha ao listar bancos: ${safeMessage(err, creds.password)}`);
+        throw new Error(
+          `Falha ao listar bancos: ${safeMessage(err, creds.password)}`,
+        );
       }
     }
     const candidates = ['postgres', 'template1'];
@@ -652,8 +663,10 @@ export class PgCloneService implements OnModuleInit {
     const { sourceDb, destDb, creds, opts } = args;
     const actor = opts.actor?.trim() || 'web-ui';
     const stamp = stampNow();
-    const stagingDir = (opts.stagingDir?.trim() ||
-      join(pacaConfig.dataDir, PG_CLONE_DEFAULT_STAGING_DIR)).trim();
+    const stagingDir = (
+      opts.stagingDir?.trim() ||
+      join(pacaConfig.dataDir, PG_CLONE_DEFAULT_STAGING_DIR)
+    ).trim();
     const dumpPath = join(stagingDir, `${sanitizeId(sourceDb)}_${stamp}.dump`);
     const logDir = this.cloneLogDir(destDb);
     await mkdir(stagingDir, { recursive: true });
@@ -764,7 +777,9 @@ export class PgCloneService implements OnModuleInit {
         );
       }
 
-      await progress(`Etapa 4/6: recriando o destino ${destDb} (DROP + CREATE).`);
+      await progress(
+        `Etapa 4/6: recriando o destino ${destDb} (DROP + CREATE).`,
+      );
       try {
         await this.runPsqlBin(
           psqlBin,
@@ -844,7 +859,11 @@ export class PgCloneService implements OnModuleInit {
       const major = parsePgServerMajorVersion(stdout);
       if (major === null) {
         throw new Error(
-          `resposta inesperada do servidor (${String(stdout ?? '').trim().slice(0, 80) || 'vazia'}).`,
+          `resposta inesperada do servidor (${
+            String(stdout ?? '')
+              .trim()
+              .slice(0, 80) || 'vazia'
+          }).`,
         );
       }
       return major;
@@ -905,7 +924,8 @@ export class PgCloneService implements OnModuleInit {
     const versioned = this.versionedBinPath(tool, serverMajor);
     if (versioned !== embeddedVersioned && this.fileExists(versioned)) {
       try {
-        if ((await this.getToolMajor(versioned)) === serverMajor) return versioned;
+        if ((await this.getToolMajor(versioned)) === serverMajor)
+          return versioned;
       } catch {
         /* segue para o PATH */
       }
@@ -936,11 +956,16 @@ export class PgCloneService implements OnModuleInit {
       try {
         major = await this.getToolMajor(bin);
       } catch (err) {
-        if (isMissingBinary(err)) throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
-        throw new Error(`Falha ao verificar "${tool}": ${safeMessage(err, null)}`);
+        if (isMissingBinary(err))
+          throw new Error(PG_CLIENT_TOOLS_MISSING_ERROR);
+        throw new Error(
+          `Falha ao verificar "${tool}": ${safeMessage(err, null)}`,
+        );
       }
       if (major === null) {
-        throw new Error(`Falha ao verificar "${tool}": versão ilegível (${bin}).`);
+        throw new Error(
+          `Falha ao verificar "${tool}": versão ilegível (${bin}).`,
+        );
       }
       if (major !== serverMajor) {
         throw new Error(pgMajorMismatchError(tool, major, serverMajor));
@@ -1013,7 +1038,9 @@ function isFriendlyPgError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   return (
     err.message === PG_CLIENT_TOOLS_MISSING_ERROR ||
-    err.message.startsWith('Binários cliente Postgres incompatíveis com o servidor') ||
+    err.message.startsWith(
+      'Binários cliente Postgres incompatíveis com o servidor',
+    ) ||
     err.message.startsWith('Versão do servidor PostgreSQL (') ||
     err.message.startsWith('Falha ao detectar a versão do servidor Postgres') ||
     err.message.startsWith('Falha ao verificar "')
@@ -1022,7 +1049,10 @@ function isFriendlyPgError(err: unknown): boolean {
 
 /** Mensagem segura: nunca carrega a senha (redação defensiva). */
 function safeMessage(err: unknown, password: string | null): string {
-  const raw = err instanceof Error ? err.message || String(err) : String(err ?? 'erro desconhecido');
+  const raw =
+    err instanceof Error
+      ? err.message || String(err)
+      : String(err ?? 'erro desconhecido');
   const friendly = friendlyDbAuthMessage(raw);
   if (friendly) return friendly;
   if (!password) return raw;

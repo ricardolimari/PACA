@@ -1,11 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Logger,
-  Post,
-  Req,
-} from '@nestjs/common';
+import { Body, Controller, Get, Logger, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { GitService } from '../protheus/git.service';
@@ -31,9 +24,7 @@ export class GitController {
       version,
       busy: this.git.isBusy(),
       settings,
-      hint: installed
-        ? undefined
-        : 'Git não instalado no servidor.',
+      hint: installed ? undefined : 'Git não instalado no servidor.',
     };
   }
 

@@ -92,10 +92,7 @@ export class UtilsController {
     @Req() req?: Request,
   ) {
     const drive = validateDriveLetter(body?.drive);
-    return this.utils.disableVolumeIndexing(
-      drive,
-      actorFromRequest(req ?? {}),
-    );
+    return this.utils.disableVolumeIndexing(drive, actorFromRequest(req ?? {}));
   }
 
   /** Histórico de memória dos serviços dos últimos N minutos (viewer). */
@@ -162,10 +159,7 @@ export class UtilsController {
     @Req() req?: Request,
   ) {
     this.dbNameShape(body, 'schema');
-    return this.utils.runOracleAnalyze(
-      body ?? {},
-      actorFromRequest(req ?? {}),
-    );
+    return this.utils.runOracleAnalyze(body ?? {}, actorFromRequest(req ?? {}));
   }
 
   /** PostgreSQL: `VACUUM (ANALYZE)` (+ opcional `REINDEX DATABASE`). */
@@ -199,9 +193,7 @@ export class UtilsController {
   ): void {
     const value = body?.[field];
     if (typeof value !== 'string' || !value.trim()) {
-      throw new BadRequestException(
-        `Informe "${field}" com um valor válido.`,
-      );
+      throw new BadRequestException(`Informe "${field}" com um valor válido.`);
     }
   }
 

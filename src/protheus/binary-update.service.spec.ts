@@ -20,7 +20,11 @@ import { execFile } from 'node:child_process';
 
 const mockedExecFile = execFile as jest.MockedFunction<typeof execFile>;
 
-function makeEnv(binDir: string, serviceName: string, type: 'appserver' | 'dbaccess' = 'appserver') {
+function makeEnv(
+  binDir: string,
+  serviceName: string,
+  type: 'appserver' | 'dbaccess' = 'appserver',
+) {
   return new ProtheusEnvironment({
     iniPath: join(binDir, 'appserver.ini'),
     serviceName,
@@ -38,6 +42,10 @@ function makeService(envs: ReturnType<typeof makeEnv>[]) {
   const store = new Map<string, string>([['lastBinPath', 'C:\\TOTVS\\bin']]);
   const settings = {
     get: (key: string) => store.get(key) ?? null,
+    dbaPaths: () => {
+      const legacy = String(store.get('lastDbaPath') ?? '').trim();
+      return legacy ? [legacy] : [];
+    },
   } as unknown as SettingsRepository;
   return new BinaryUpdateService(discovery, settings, new PatchService());
 }
@@ -45,7 +53,7 @@ function makeService(envs: ReturnType<typeof makeEnv>[]) {
 /** powershell responde ProductVersion por arquivo (basename -> versão). */
 let psStdoutFor: (argv: string[]) => string = () => '';
 function mockVersions() {
-  mockedExecFile.mockImplementation(((...args: unknown[]) => {
+  mockedExecFile.mockImplementation((...args: unknown[]) => {
     const argv = Array.isArray(args[1]) ? (args[1] as string[]) : [];
     const callback = args[args.length - 1] as (
       err: Error | null,
@@ -53,7 +61,7 @@ function mockVersions() {
     ) => void;
     callback(null, { stdout: psStdoutFor(argv), stderr: '' });
     return {} as never;
-  }) as never);
+  });
 }
 
 describe('binary-update (puro)', () => {
@@ -138,17 +146,17 @@ describe('BinaryUpdateService.getVersions', () => {
     const service = makeService([makeEnv(installed, 'svc2')]);
 
     let report = await service.getVersions(undefined);
-    expect(
-      report.targets.find((t) => t.role === 'appserver')?.status,
-    ).toBe('sem-referencia');
+    expect(report.targets.find((t) => t.role === 'appserver')?.status).toBe(
+      'sem-referencia',
+    );
 
     const empty = join(base, 'vazio');
     mkdirSync(empty, { recursive: true });
     const service2 = makeService([makeEnv(empty, 'svc3')]);
     report = await service2.getVersions(undefined);
-    expect(
-      report.targets.find((t) => t.role === 'appserver')?.status,
-    ).toBe('nao-encontrado');
+    expect(report.targets.find((t) => t.role === 'appserver')?.status).toBe(
+      'nao-encontrado',
+    );
   });
 
   it('printer sem par no destino é bloqueado no apply-role', async () => {
@@ -167,8 +175,16 @@ describe('BinaryUpdateService.getVersions', () => {
     const installed = join(base, 'binw');
     const reference = join(base, 'refw');
     writeBin(installed, 'appserver.exe', 'X');
-    writeBin(join(installed, 'webapp', 'resources', 'css'), 'webapp-10.1.4.min.css', 'css');
-    writeBin(join(reference, 'webapp', 'resources', 'css'), 'webapp-10.2.0.min.css', 'css');
+    writeBin(
+      join(installed, 'webapp', 'resources', 'css'),
+      'webapp-10.1.4.min.css',
+      'css',
+    );
+    writeBin(
+      join(reference, 'webapp', 'resources', 'css'),
+      'webapp-10.2.0.min.css',
+      'css',
+    );
     mockVersions();
     psStdoutFor = () => '';
     const service = makeService([makeEnv(installed, 'appw')]);

@@ -51,7 +51,10 @@ describe('EnvironmentCreateService', () => {
     const { service } = makeService();
     const iniPath = writeIni(base, join(base, 'rpo-src'));
     await expect(
-      service.create({ iniPath, baseSection: 'P12_PROD', newName: 'novo amb' }, 'tester'),
+      service.create(
+        { iniPath, baseSection: 'P12_PROD', newName: 'novo amb' },
+        'tester',
+      ),
     ).rejects.toThrow(/só letras maiúsculas/);
   });
 
@@ -59,7 +62,10 @@ describe('EnvironmentCreateService', () => {
     const { service } = makeService();
     const iniPath = writeIni(base, join(base, 'rpo-src'));
     await expect(
-      service.create({ iniPath, baseSection: 'P12_PROD', newName: 'P12_PROD' }, 'tester'),
+      service.create(
+        { iniPath, baseSection: 'P12_PROD', newName: 'P12_PROD' },
+        'tester',
+      ),
     ).rejects.toThrow(/Já existe uma seção/);
   });
 
@@ -67,7 +73,10 @@ describe('EnvironmentCreateService', () => {
     const { service } = makeService();
     const iniPath = writeIni(base, join(base, 'rpo-src'));
     await expect(
-      service.create({ iniPath, baseSection: 'INEXISTENTE', newName: 'P12_NOVO' }, 'tester'),
+      service.create(
+        { iniPath, baseSection: 'INEXISTENTE', newName: 'P12_NOVO' },
+        'tester',
+      ),
     ).rejects.toThrow(/não encontrada/);
   });
 

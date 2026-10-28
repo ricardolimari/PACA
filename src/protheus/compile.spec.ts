@@ -8,10 +8,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  RpoDeployService,
-  type RpoConfig,
-} from './rpo-deploy.service';
+import { RpoDeployService, type RpoConfig } from './rpo-deploy.service';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -121,9 +118,9 @@ describe('RpoDeployService.compile', () => {
       expect.objectContaining({ action: 'Compilação', result: 'success' }),
     );
     // log em arquivo no padrão do deploy
-    expect(
-      existsSync(join(pacaConfig.dataDir, 'compile-logs', 'ENV1')),
-    ).toBe(true);
+    expect(existsSync(join(pacaConfig.dataDir, 'compile-logs', 'ENV1'))).toBe(
+      true,
+    );
     const log = await service.compileLog('ENV1');
     expect(log.stamp).toBe(result.stamp);
     expect(log.lines).toContain('Compilando 1 fonte(s)');
@@ -224,7 +221,8 @@ describe('RpoDeployService.defragRpo', () => {
       scriptsSeen.push(readFileSync(scriptPath, 'latin1'));
       return Promise.resolve({
         exitCode: 0,
-        stdout: '[INFO] Starting RPO defragmentation.\n[LOG] RPO successfully defragged.\n',
+        stdout:
+          '[INFO] Starting RPO defragmentation.\n[LOG] RPO successfully defragged.\n',
         stderr: '',
       });
     };

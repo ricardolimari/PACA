@@ -5,10 +5,29 @@ import { AuditLogService, SettingsRepository } from '../persistence';
 
 function makeSettings(initial?: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial ?? {}));
+  const getArray = (key: string): string[] => {
+    const raw = map.get(key);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
   return {
     get: (key: string) => map.get(key) ?? null,
     set: (key: string, value: string) => {
       map.set(key, value);
+    },
+    getArray,
+    dbaPaths: () => {
+      const arr = getArray('lastDbaPaths')
+        .map((p) => String(p).trim())
+        .filter(Boolean);
+      if (arr.length) return arr;
+      const legacy = String(map.get('lastDbaPath') ?? '').trim();
+      return legacy ? [legacy] : [];
     },
     all: () => Object.fromEntries(map),
     _map: map,

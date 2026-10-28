@@ -15,7 +15,10 @@ import type { Request, Response } from 'express';
 @Controller()
 export class RootFallbackController {
   @Post()
-  async handleRootPost(@Req() req: Request, @Res() res: Response): Promise<void> {
+  async handleRootPost(
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
     const path = req.path;
     const userAgent = req.get('User-Agent') || 'desconhecido';
 

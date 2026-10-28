@@ -21,7 +21,11 @@ describe('db-error-message', () => {
 
   it('conexão recusada/timeout vira frase com host', () => {
     expect(
-      friendlyDbConnectionMessage('connect ECONNREFUSED 1.2.3.4:5432', 'h', 5432),
+      friendlyDbConnectionMessage(
+        'connect ECONNREFUSED 1.2.3.4:5432',
+        'h',
+        5432,
+      ),
     ).toBe(
       'Não foi possível conectar ao banco de dados em h:5432 — verifique a conexão.',
     );

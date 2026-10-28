@@ -66,8 +66,10 @@ function hasSectionKey(
   if (!secName) return false;
   const sec = doc[secName];
   if (!sec || typeof sec !== 'object') return false;
-  return Object.keys(sec as Record<string, unknown>).some(
-    (k) => k.toLowerCase() === key.toLowerCase() && String((sec as Record<string, unknown>)[k] ?? '').trim() !== '',
+  return Object.keys(sec).some(
+    (k) =>
+      k.toLowerCase() === key.toLowerCase() &&
+      String((sec as Record<string, unknown>)[k] ?? '').trim() !== '',
   );
 }
 
@@ -78,7 +80,8 @@ function inferTypeFromDocument(file: IniFile): EnvType {
     hasSection(doc, 'LICENSECLIENT') ||
     hasSectionKey(doc, 'General', 'App_Environment') ||
     hasSectionKey(doc, 'General', 'InstallPath') ||
-    (hasSection(doc, 'Service') && file.path.toLowerCase().includes('appserver'));
+    (hasSection(doc, 'Service') &&
+      file.path.toLowerCase().includes('appserver'));
 
   // Um appserver.ini normalmente tem [DBAccess] embutido só para configurar a
   // conexão de banco daquele appserver — não significa que o arquivo representa
@@ -159,7 +162,8 @@ export class ProtheusDiscoveryService {
       // DisplayName copiado no campo Name, ou BOM que quebrou o parse.
       // Prioridade: [Service] Name/DisplayName, fallback SERVICE_NAME/SERVICE_DISPLAY_NAME em qualquer seção.
       const rawServiceName = file.getServiceName();
-      let serviceName = (rawServiceName ?? '').trim() || fileName.replace('.ini', '');
+      let serviceName =
+        (rawServiceName ?? '').trim() || fileName.replace('.ini', '');
       let query = await this.sc.query(serviceName);
       if (!query.found) {
         const folderForResolve = iniPath.split(/[\\/]/).slice(0, -1).join('\\');
@@ -246,7 +250,8 @@ export class ProtheusDiscoveryService {
       return null;
     }
 
-    let serviceName = (file.getServiceName() ?? '').trim() || spec.serviceFallback;
+    let serviceName =
+      (file.getServiceName() ?? '').trim() || spec.serviceFallback;
     let query = await this.sc.query(serviceName);
     if (!query.found) {
       const resolved = await this.sc.resolveServiceByPath(
@@ -264,10 +269,11 @@ export class ProtheusDiscoveryService {
       serviceDisplayName: file.getServiceDisplayName(),
       type: spec.type,
       config: file.document,
+      isMiddleware: kind === 'dbaccess',
     });
     environment.setState(query.state, query.found);
     this.logger.log(
-      `Componente ${kind} identificado: serviço="${serviceName}" estado=${query.state}`,
+      `Componente ${kind} identificado: serviço="${serviceName}" (${kind === 'dbaccess' ? 'middleware DBAccess' : kind}) estado=${query.state}`,
     );
     return environment;
   }

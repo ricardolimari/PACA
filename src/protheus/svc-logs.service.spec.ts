@@ -33,9 +33,9 @@ function makeFolder(files: Record<string, string>): string {
 
 describe('extractBinaryPath', () => {
   it('remove aspas e argumentos (-service)', () => {
-    expect(
-      extractBinaryPath('"C:\\TOTVS\\bin\\appserver.exe" -service'),
-    ).toBe('C:\\TOTVS\\bin\\appserver.exe');
+    expect(extractBinaryPath('"C:\\TOTVS\\bin\\appserver.exe" -service')).toBe(
+      'C:\\TOTVS\\bin\\appserver.exe',
+    );
   });
 
   it('pega o primeiro token quando sem aspas', () => {
@@ -60,14 +60,18 @@ describe('extractConfigArg', () => {
   });
 
   it('retorna null sem arg de config', () => {
-    expect(extractConfigArg('"C:\\TOTVS\\bin\\appserver.exe" -service')).toBeNull();
+    expect(
+      extractConfigArg('"C:\\TOTVS\\bin\\appserver.exe" -service'),
+    ).toBeNull();
   });
 });
 
 describe('SvcLogsService', () => {
   it('resolve a pasta do serviço via sc PathName/binário (mockado)', async () => {
     const dir = makeFolder({});
-    const { service, sc } = makeService(`"${join(dir, 'appserver.exe')}" -service`);
+    const { service, sc } = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+    );
     const resolved = await service.resolveFolder('APPSERVER_X');
     expect(sc.binaryPathName).toHaveBeenCalledWith('APPSERVER_X');
     expect(resolved.folder).toBe(dir);
@@ -98,15 +102,15 @@ describe('SvcLogsService', () => {
   it('bloqueia path traversal (400 fora da pasta)', async () => {
     const dir = makeFolder({ 'appserver.LOG': 'log' });
     const { service } = makeService(`"${join(dir, 'appserver.exe')}" -service`);
-    await expect(service.resolveFile('SVC', '..\\windows\\system.ini')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    await expect(service.resolveFile('SVC', '../evil.log')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    await expect(service.resolveFile('SVC', 'sub\\dir.log')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      service.resolveFile('SVC', '..\\windows\\system.ini'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.resolveFile('SVC', '../evil.log'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.resolveFile('SVC', 'sub\\dir.log'),
+    ).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.resolveFile('SVC', '..')).rejects.toBeInstanceOf(
       BadRequestException,
     );
@@ -115,9 +119,9 @@ describe('SvcLogsService', () => {
   it('resolveFile 404 quando o arquivo não existe', async () => {
     const dir = makeFolder({});
     const { service } = makeService(`"${join(dir, 'appserver.exe')}" -service`);
-    await expect(service.resolveFile('SVC', 'ausente.LOG')).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
+    await expect(
+      service.resolveFile('SVC', 'ausente.LOG'),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('tail devolve as últimas N linhas', async () => {
@@ -195,7 +199,9 @@ describe('SvcLogsService', () => {
     const { service } = makeService('C:\\x\\appserver.exe');
     expect(() => service.validateTargets([])).toThrow(BadRequestException);
     expect(() => service.validateTargets(['rpo'])).toThrow(BadRequestException);
-    expect(() => service.validateTargets(undefined)).toThrow(BadRequestException);
+    expect(() => service.validateTargets(undefined)).toThrow(
+      BadRequestException,
+    );
   });
 
   it('resolveFolder 404 quando sc qc não retorna binário', async () => {

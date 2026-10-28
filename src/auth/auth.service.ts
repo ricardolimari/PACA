@@ -1,4 +1,9 @@
-import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createHmac,
+  createHash,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 import {
   Injectable,
   UnauthorizedException,
@@ -30,7 +35,8 @@ export interface AuthToken {
 }
 
 const SECRET_SETTING_KEY = 'auth.secret';
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas
+const INACTIVITY_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas de inatividade
 const FAILED_LOGIN_DELAY_MS = 600;
 
 function sleep(ms: number): Promise<void> {
@@ -68,7 +74,9 @@ export class AuthService {
   }
 
   private sign(payload: string): string {
-    return createHmac('sha256', this.getSecret()).update(payload, 'utf-8').digest('hex');
+    return createHmac('sha256', this.getSecret())
+      .update(payload, 'utf-8')
+      .digest('hex');
   }
 
   private issueTokenFor(user: UserRow): AuthToken {
@@ -186,7 +194,9 @@ export class AuthService {
       throw new BadRequestException('A senha deve ter ao menos 8 caracteres.');
     }
     if (!isRole(role)) {
-      throw new BadRequestException('Papel inválido (admin, operator ou viewer).');
+      throw new BadRequestException(
+        'Papel inválido (admin, operator ou viewer).',
+      );
     }
     if (this.users.findByUsername(name)) {
       throw new ConflictException('Nome de usuário já existe.');
@@ -214,7 +224,9 @@ export class AuthService {
     role: Role,
   ): Promise<PublicUser> {
     if (!isRole(role)) {
-      throw new BadRequestException('Papel inválido (admin, operator ou viewer).');
+      throw new BadRequestException(
+        'Papel inválido (admin, operator ou viewer).',
+      );
     }
     const target = this.requireUser(id);
     if (target.id === actor.id && target.role !== role) {
@@ -350,10 +362,11 @@ export class AuthService {
       const b = Buffer.from(expected, 'hex');
       if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
       const session = this.db.instance
-        .prepare(`SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`)
+        .prepare(
+          `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`,
+        )
         .get(sha256Hex(token)) as
-        | { user_id: number; expires_at: string }
-        | undefined;
+        { user_id: number; expires_at: string } | undefined;
       if (!session) return null;
       if (Date.parse(session.expires_at) <= Date.now()) {
         this.deleteSessionByHash(sha256Hex(token));
@@ -366,6 +379,10 @@ export class AuthService {
         this.deleteSessionsOfUser(row.id);
         return null;
       }
+      // Atualizar last_activity
+      this.db.instance
+        .prepare(`UPDATE sessions SET last_activity = ? WHERE token_hash = ?`)
+        .run(new Date().toISOString(), sha256Hex(token));
       this.pruneExpiredSessions();
       return toPublicUser(row);
     } catch {
@@ -388,6 +405,13 @@ export class AuthService {
       this.db.instance
         .prepare(`DELETE FROM sessions WHERE expires_at <= ?`)
         .run(new Date().toISOString());
+      // Also prune sessions inactive for more than 2 hours
+      const cutoff = new Date(Date.now() - INACTIVITY_TTL_MS).toISOString();
+      this.db.instance
+        .prepare(
+          `DELETE FROM sessions WHERE last_activity IS NOT NULL AND last_activity <= ?`,
+        )
+        .run(cutoff);
     } catch {
       /* limpeza é best-effort */
     }

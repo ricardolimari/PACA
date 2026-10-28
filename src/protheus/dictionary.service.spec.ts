@@ -10,10 +10,7 @@ import {
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as iconv from 'iconv-lite';
-import {
-  DictionaryService,
-  type DictionaryTarget,
-} from './dictionary.service';
+import { DictionaryService, type DictionaryTarget } from './dictionary.service';
 import { ScService } from './sc.service';
 import { AuditLogService } from '../persistence';
 import { NotifyService } from './notify.service';

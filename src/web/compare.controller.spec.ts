@@ -25,7 +25,7 @@ describe('CompareController', () => {
     const ctl = makeController({
       getLastAppliedSources: () =>
         Promise.resolve({ stamp: '2026-09-10_1010', appliedSources: applied }),
-    } as Partial<RpoDeployService>);
+    });
 
     await expect(ctl.last('')).rejects.toBeInstanceOf(BadRequestException);
     await expect(ctl.last(undefined)).rejects.toBeInstanceOf(
@@ -95,7 +95,7 @@ describe('CompareController', () => {
           modified: [],
           unchanged: [],
         }),
-    } as unknown as Partial<RpoDeployService>);
+    });
 
     const res = await ctl.compare(
       { files: [memFile('A.prw', 'x')] },
@@ -126,7 +126,7 @@ describe('CompareController', () => {
     };
     const ctl2 = makeController({
       compareSourceHashes: () => Promise.resolve(compared),
-    } as unknown as Partial<RpoDeployService>);
+    });
     await ctl2.compare(
       { files: [memFile('A.prw', 'x')] },
       { environmentId: 'ENV1' },

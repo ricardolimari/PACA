@@ -21,6 +21,37 @@ export class SettingsRepository {
       .run(key, value);
   }
 
+  /** Obtém um array de strings salvo como JSON. Retorna array vazio se não existir. */
+  getArray(key: string): string[] {
+    const raw = this.get(key);
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((p) => String(p));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Salva um array de strings como JSON. */
+  setArray(key: string, value: string[]): void {
+    this.set(key, JSON.stringify(value));
+  }
+
+  /**
+   * Pastas de DBAccess configuradas (master + slaves): array novo
+   * `lastDbaPaths` com fallback ao `lastDbaPath` legado (string única).
+   */
+  dbaPaths(): string[] {
+    const arr = this.getArray('lastDbaPaths')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (arr.length) return arr;
+    const legacy = (this.get('lastDbaPath') ?? '').trim();
+    return legacy ? [legacy] : [];
+  }
+
   all(): Record<string, string> {
     const rows = this.db.instance
       .prepare(`SELECT key, value FROM settings`)

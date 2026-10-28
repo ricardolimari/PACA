@@ -278,11 +278,7 @@ export interface DefragResult {
 
 /** Operação que ocupa o lock global do RPO (exposta em deploy/status). */
 export type RpoOperationKind =
-  | 'deploy'
-  | 'compile'
-  | 'rollback'
-  | 'restart'
-  | 'defrag';
+  'deploy' | 'compile' | 'rollback' | 'restart' | 'defrag';
 
 export interface RpoDiscoveredFolder {
   folder: string;
@@ -1236,8 +1232,7 @@ export class RpoDeployService {
     if (paths.length === 0) {
       return {
         ok: false,
-        error:
-          'Informe ao menos um fonte (.prw/.tlpp/.prx/.ch) para compilar.',
+        error: 'Informe ao menos um fonte (.prw/.tlpp/.prx/.ch) para compilar.',
         environmentId: envId,
       };
     }
@@ -1254,7 +1249,9 @@ export class RpoDeployService {
       result = await this.compileLocked(envId, paths, actor, stamp);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.error(`Compilação de "${paths.join(', ')}" falhou: ${message}`);
+      this.logger.error(
+        `Compilação de "${paths.join(', ')}" falhou: ${message}`,
+      );
       result = { ok: false, error: message, environmentId: envId, stamp };
       try {
         await this.appendCompileLog(envId, stamp, `ERRO: ${message}`);
@@ -1357,7 +1354,9 @@ export class RpoDeployService {
       result = await this.defragLocked(envId, actor, stamp);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.error(`Desfragmentação do RPO de "${envId}" falhou: ${message}`);
+      this.logger.error(
+        `Desfragmentação do RPO de "${envId}" falhou: ${message}`,
+      );
       result = { ok: false, error: message, environmentId: envId, stamp };
       try {
         await this.appendDefragLog(envId, stamp, `ERRO: ${message}`);
@@ -1822,11 +1821,15 @@ export class RpoDeployService {
     const { stamp, appliedSources } =
       await this.getLastAppliedSources(environmentId);
     if (appliedSources.length === 0) {
-      return { stamp, hasBaseline: false, new: [...incoming], modified: [], unchanged: [] };
+      return {
+        stamp,
+        hasBaseline: false,
+        new: [...incoming],
+        modified: [],
+        unchanged: [],
+      };
     }
-    const base = new Map(
-      appliedSources.map((s) => [s.name.toLowerCase(), s]),
-    );
+    const base = new Map(appliedSources.map((s) => [s.name.toLowerCase(), s]));
     const result: RpoSourceComparison & {
       stamp: string | null;
       hasBaseline: boolean;
@@ -2126,7 +2129,9 @@ export class RpoDeployService {
    */
   private listSiblingRpoFiles(folder: string): string[] {
     try {
-      return readdirSync(folder).filter((n) => n.toLowerCase().endsWith('.rpo'));
+      return readdirSync(folder).filter((n) =>
+        n.toLowerCase().endsWith('.rpo'),
+      );
     } catch {
       return [];
     }
@@ -2459,6 +2464,19 @@ export class RpoDeployService {
           level: 'block',
           message: `Serviço do compila "${cfg.compilaService}" não encontrado no Windows.`,
         });
+      } else if (query.state !== 'RUNNING') {
+        // O advpls/TDS conecta num appserver em execução: serviço parado
+        // impossibilita a aplicação e precisa ser apontado ANTES de qualquer
+        // outra checagem estática (evita diagnóstico enganoso).
+        items.push({
+          level: 'block',
+          message: `Serviço do compila "${cfg.compilaService}" está ${query.state} — inicie o serviço antes de aplicar (o advpls precisa do AppServer no ar).`,
+        });
+      } else {
+        items.push({
+          level: 'ok',
+          message: `Serviço do compila "${cfg.compilaService}" em execução.`,
+        });
       }
     }
 
@@ -2499,7 +2517,7 @@ export class RpoDeployService {
           items.push({
             level: 'block',
             message:
-              '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*").',
+              '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*"). Conectar via TDS/VS Code funciona sem essa chave, mas a APLICAÇÃO de patch é bloqueada pelo AppServer sem ela.',
           });
         } else {
           items.push({
@@ -3139,11 +3157,10 @@ export class RpoDeployService {
           // Reflete a pior: falha bloqueante > outdated-warn > ok; empate fica com a última.
           const rank = (r: { ok: boolean; isOutdatedWarn: boolean }): number =>
             !r.ok && !r.isOutdatedWarn ? 2 : !r.ok ? 1 : 0;
-          patchValidate = (
-            rank(sourceRes) >= rank(patchRes) ? sourceRes : patchRes
-          ) as typeof patchValidate;
+          patchValidate =
+            rank(sourceRes) >= rank(patchRes) ? sourceRes : patchRes;
         } else {
-          patchValidate = (await this.runDryRunValidation(
+          patchValidate = await this.runDryRunValidation(
             cfg,
             server,
             compila.sectionName,
@@ -3154,7 +3171,7 @@ export class RpoDeployService {
             blocks,
             warns,
             combinedItems,
-          )) as typeof patchValidate;
+          );
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -3285,7 +3302,7 @@ export class RpoDeployService {
   private async resolveProd(
     cfg: RpoConfig,
   ): Promise<Array<{ ini: string; sections: RpoSectionRef[] }>> {
-    let results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
+    const results: Array<{ ini: string; sections: RpoSectionRef[] }> = [];
     for (const rawIni of cfg.prodInis) {
       const { ini: iniPath, env } = parseProdIniEntry(rawIni);
       const file = await IniFile.read(iniPath);
@@ -3300,10 +3317,15 @@ export class RpoDeployService {
       const validSections: RpoSectionRef[] = [];
       for (const s of sections) {
         if (existsSync(s.folder)) validSections.push(s);
-        else this.logger.warn(`Seção "${s.name}" (${iniPath}) ignorada: pasta de RPO não existe (${s.folder})`);
+        else
+          this.logger.warn(
+            `Seção "${s.name}" (${iniPath}) ignorada: pasta de RPO não existe (${s.folder})`,
+          );
       }
       if (validSections.length === 0) {
-        this.logger.warn(`Arquivo ${iniPath} não tem seções com pasta de RPO válida.`);
+        this.logger.warn(
+          `Arquivo ${iniPath} não tem seções com pasta de RPO válida.`,
+        );
         continue;
       }
       results.push({
@@ -3315,7 +3337,7 @@ export class RpoDeployService {
       throw new Error('Nenhum appserver de produção com RPO configurado.');
     }
     return results;
-    }
+  }
 
   private selectSections(
     sections: RpoSectionRef[],
@@ -4474,9 +4496,7 @@ export class RpoDeployService {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         await progress(`ERRO: ${message}`);
-        this.logger.error(
-          `Deploy de "${environmentId}" bloqueado: ${message}`,
-        );
+        this.logger.error(`Deploy de "${environmentId}" bloqueado: ${message}`);
         this.audit.record({
           actor,
           action: 'Aplicação de patch',
@@ -4849,7 +4869,9 @@ export class RpoDeployService {
           await progress(
             `Patch: ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
           );
-          await progress(`${patchApplied.stdout}\n${patchApplied.stderr}`.trim());
+          await progress(
+            `${patchApplied.stdout}\n${patchApplied.stderr}`.trim(),
+          );
           return {
             ok: false,
             error: `Patch: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
@@ -4861,9 +4883,7 @@ export class RpoDeployService {
         await progress('Patch: patch aplicado com sucesso no compila.');
 
         const sourceAction = cfg.validateAction || 'compile';
-        await progress(
-          `Fontes: compilando no compila (${sourceAction})...`,
-        );
+        await progress(`Fontes: compilando no compila (${sourceAction})...`);
         const compiled = await this.runAdvplsWithCache(
           cfg,
           server,
@@ -4926,127 +4946,127 @@ export class RpoDeployService {
           stderr: `${patchApplied.stderr}\n${compiled.stderr}`,
         };
       } else {
-      await progress(
-        `Validando/compilando no compila (${actions.validate})...`,
-      );
-      validate = await this.runAdvplsWithCache(
-        cfg,
-        server,
-        compilaSection.sectionName,
-        actions.validate,
-        patchPaths,
-        live,
-      );
-      if (validate.exitCode !== 0) {
-        const validateOutput = `${validate.stdout}\n${validate.stderr}`;
-        const outdated = /older than RPO|outdated sources/i.test(
-          validateOutput,
+        await progress(
+          `Validando/compilando no compila (${actions.validate})...`,
         );
-        if (outdated) {
-          // O patch contém fontes/recursos mais antigos que o RPO. NÃO é um
-          // erro fatal: o patchApply segue aplicando SÓ os novos (padrão, sem
-          // applyOldProgram) ou todos (com applyOldProgram=True) — mesmo
-          // comportamento da extensão TDS do VS Code com "Apply old files".
-          await progress(
-            'AVISO: o patch contém fontes/recursos mais antigos que o RPO. A validação não é bloqueante nesse caso — aplicando via patchApply.',
+        validate = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          actions.validate,
+          patchPaths,
+          live,
+        );
+        if (validate.exitCode !== 0) {
+          const validateOutput = `${validate.stdout}\n${validate.stderr}`;
+          const outdated = /older than RPO|outdated sources/i.test(
+            validateOutput,
           );
-        } else {
-          if (isTimeoutOutput(validateOutput)) {
-            const tMsg = `validação/compilação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
-            await progress(`ERRO: ${tMsg}`);
+          if (outdated) {
+            // O patch contém fontes/recursos mais antigos que o RPO. NÃO é um
+            // erro fatal: o patchApply segue aplicando SÓ os novos (padrão, sem
+            // applyOldProgram) ou todos (com applyOldProgram=True) — mesmo
+            // comportamento da extensão TDS do VS Code com "Apply old files".
+            await progress(
+              'AVISO: o patch contém fontes/recursos mais antigos que o RPO. A validação não é bloqueante nesse caso — aplicando via patchApply.',
+            );
+          } else {
+            if (isTimeoutOutput(validateOutput)) {
+              const tMsg = `validação/compilação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+              await progress(`ERRO: ${tMsg}`);
+              await progress(validateOutput.trim());
+              return {
+                ok: false,
+                error: tMsg,
+                log: validateOutput,
+                check,
+                stamp,
+              };
+            }
+            if (
+              isAllConnectionAttemptsFailed(validateOutput) ||
+              (isConnectionFailureOutput(validateOutput) &&
+                toSignedExitCode(validate.exitCode) === -1)
+            ) {
+              const cMsg = FRIENDLY_CONNECTION_MSG;
+              await progress(`ERRO: ${cMsg}`);
+              await progress(validateOutput.trim());
+              return {
+                ok: false,
+                error: cMsg,
+                log: validateOutput,
+                check,
+                stamp,
+              };
+            }
+            await progress(
+              `ERRO: validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
+            );
             await progress(validateOutput.trim());
             return {
               ok: false,
-              error: tMsg,
+              error: `patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
               log: validateOutput,
+              check,
+              stamp,
+            };
+          }
+        } else {
+          await progress('Validação OK.');
+        }
+
+        await progress(`Aplicando patch no compila (${actions.apply})...`);
+        applied = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          actions.apply,
+          patchPaths,
+          live,
+        );
+        if (applied.exitCode !== 0) {
+          const appliedOutput = `${applied.stdout}\n${applied.stderr}`;
+          if (isTimeoutOutput(appliedOutput)) {
+            const tMsg = `aplicação do patch interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+            await progress(`ERRO: ${tMsg}`);
+            await progress(appliedOutput.trim());
+            return {
+              ok: false,
+              error: tMsg,
+              log: appliedOutput,
               check,
               stamp,
             };
           }
           if (
-            isAllConnectionAttemptsFailed(validateOutput) ||
-            (isConnectionFailureOutput(validateOutput) &&
-              toSignedExitCode(validate.exitCode) === -1)
+            isAllConnectionAttemptsFailed(appliedOutput) ||
+            (isConnectionFailureOutput(appliedOutput) &&
+              toSignedExitCode(applied.exitCode) === -1)
           ) {
             const cMsg = FRIENDLY_CONNECTION_MSG;
             await progress(`ERRO: ${cMsg}`);
-            await progress(validateOutput.trim());
+            await progress(appliedOutput.trim());
             return {
               ok: false,
               error: cMsg,
-              log: validateOutput,
+              log: appliedOutput,
               check,
               stamp,
             };
           }
           await progress(
-            `ERRO: validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
+            `ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
           );
-          await progress(validateOutput.trim());
+          await progress(`${applied.stdout}\n${applied.stderr}`.trim());
           return {
             ok: false,
-            error: `patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
-            log: validateOutput,
+            error: `Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
+            log: `${applied.stdout}\n${applied.stderr}`,
             check,
             stamp,
           };
         }
-      } else {
-        await progress('Validação OK.');
-      }
-
-      await progress(`Aplicando patch no compila (${actions.apply})...`);
-      applied = await this.runAdvplsWithCache(
-        cfg,
-        server,
-        compilaSection.sectionName,
-        actions.apply,
-        patchPaths,
-        live,
-      );
-      if (applied.exitCode !== 0) {
-        const appliedOutput = `${applied.stdout}\n${applied.stderr}`;
-        if (isTimeoutOutput(appliedOutput)) {
-          const tMsg = `aplicação do patch interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
-          await progress(`ERRO: ${tMsg}`);
-          await progress(appliedOutput.trim());
-          return {
-            ok: false,
-            error: tMsg,
-            log: appliedOutput,
-            check,
-            stamp,
-          };
-        }
-        if (
-          isAllConnectionAttemptsFailed(appliedOutput) ||
-          (isConnectionFailureOutput(appliedOutput) &&
-            toSignedExitCode(applied.exitCode) === -1)
-        ) {
-          const cMsg = FRIENDLY_CONNECTION_MSG;
-          await progress(`ERRO: ${cMsg}`);
-          await progress(appliedOutput.trim());
-          return {
-            ok: false,
-            error: cMsg,
-            log: appliedOutput,
-            check,
-            stamp,
-          };
-        }
-        await progress(
-          `ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
-        );
-        await progress(`${applied.stdout}\n${applied.stderr}`.trim());
-        return {
-          ok: false,
-          error: `Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
-          log: `${applied.stdout}\n${applied.stderr}`,
-          check,
-          stamp,
-        };
-      }
-      await progress('Patch aplicado com sucesso no compila.');
+        await progress('Patch aplicado com sucesso no compila.');
       } // fim do ramo patch-fonte puro; o misto foi orquestrado por grupo acima
       // Compila sincronizado (sem clonagem): restart pulado de propósito.
       // Nada após o patchApply consome o compila via TDS — só arquivo
@@ -5479,9 +5499,8 @@ export class RpoDeployService {
           ? 'separates'
           : 'all';
       const principalSvc = (
-        cfg.iniServices[
-          parseProdIniEntry(primaryEntryForFolders ?? '').ini
-        ] ?? ''
+        cfg.iniServices[parseProdIniEntry(primaryEntryForFolders ?? '').ini] ??
+        ''
       ).trim();
       if (restart) {
         const services = [...allServicesToRestart].filter(Boolean);

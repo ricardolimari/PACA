@@ -44,7 +44,14 @@ function makeService() {
 describe('AuditLogService (filtros + paginação + CSV)', () => {
   it('list() legado continua devolvendo array direto', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', null);
+    insert(
+      '2026-09-10T10:00:00.000Z',
+      'ana',
+      'Aplicação de patch',
+      'ENV1',
+      'success',
+      null,
+    );
     const rows = service.list();
     expect(Array.isArray(rows)).toBe(true);
     expect(rows).toHaveLength(1);
@@ -52,10 +59,38 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
 
   it('filtros combinados (action + actor + result + q) com COUNT total', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', '{"env":"ENV1"}');
-    insert('2026-09-10T11:00:00.000Z', 'ana', 'Rollback de RPO', 'ENV1', 'success', null);
-    insert('2026-09-10T12:00:00.000Z', 'bruno', 'Aplicação de patch', 'ENV2', 'failure', 'falhou feio');
-    insert('2026-09-10T13:00:00.000Z', 'ana', 'patch.apply', 'ENV1', 'success', null);
+    insert(
+      '2026-09-10T10:00:00.000Z',
+      'ana',
+      'Aplicação de patch',
+      'ENV1',
+      'success',
+      '{"env":"ENV1"}',
+    );
+    insert(
+      '2026-09-10T11:00:00.000Z',
+      'ana',
+      'Rollback de RPO',
+      'ENV1',
+      'success',
+      null,
+    );
+    insert(
+      '2026-09-10T12:00:00.000Z',
+      'bruno',
+      'Aplicação de patch',
+      'ENV2',
+      'failure',
+      'falhou feio',
+    );
+    insert(
+      '2026-09-10T13:00:00.000Z',
+      'ana',
+      'patch.apply',
+      'ENV1',
+      'success',
+      null,
+    );
 
     const page = service.listFiltered({
       action: 'de',
@@ -71,9 +106,30 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
 
   it('q busca em target e em detail (texto bruto)', () => {
     const { service, insert } = makeService();
-    insert('2026-09-10T10:00:00.000Z', 'ana', 'Aplicação de patch', 'ENV1', 'success', null);
-    insert('2026-09-10T11:00:00.000Z', 'ana', 'Aplicação de patch', 'OUTRO', 'success', 'motivo: ENV1 divergente');
-    insert('2026-09-10T12:00:00.000Z', 'ana', 'Aplicação de patch', 'NADA', 'success', 'sem relação');
+    insert(
+      '2026-09-10T10:00:00.000Z',
+      'ana',
+      'Aplicação de patch',
+      'ENV1',
+      'success',
+      null,
+    );
+    insert(
+      '2026-09-10T11:00:00.000Z',
+      'ana',
+      'Aplicação de patch',
+      'OUTRO',
+      'success',
+      'motivo: ENV1 divergente',
+    );
+    insert(
+      '2026-09-10T12:00:00.000Z',
+      'ana',
+      'Aplicação de patch',
+      'NADA',
+      'success',
+      'sem relação',
+    );
 
     const page = service.listFiltered({ q: 'env1' });
     expect(page.total).toBe(2);
@@ -86,7 +142,10 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     insert('2026-09-10T23:59:00.000Z', 'ana', 'c', null, 'success', null);
     insert('2026-09-11T00:01:00.000Z', 'ana', 'd', null, 'success', null);
 
-    const page = service.listFiltered({ since: '2026-09-10', until: '2026-09-10' });
+    const page = service.listFiltered({
+      since: '2026-09-10',
+      until: '2026-09-10',
+    });
     expect(page.total).toBe(2);
     expect(page.rows.map((r) => r.action).sort()).toEqual(['b', 'c']);
   });
@@ -157,7 +216,9 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
       },
     ]);
     const lines = csv.split('\r\n');
-    expect(lines[1]).toBe('2;2026-09-10T10:00:00.000Z;ana;patch.apply;ENV1;success;');
+    expect(lines[1]).toBe(
+      '2;2026-09-10T10:00:00.000Z;ana;patch.apply;ENV1;success;',
+    );
   });
 
   it('sanitizeAuditRetentionDays: inteiro, mín. 1, inválido cai no default 90', () => {
@@ -167,9 +228,13 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     // Piso de segurança: nunca 0 (nunca apaga tudo).
     expect(sanitizeAuditRetentionDays(0)).toBe(1);
     expect(sanitizeAuditRetentionDays(-5)).toBe(1);
-    expect(sanitizeAuditRetentionDays('abc')).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
+    expect(sanitizeAuditRetentionDays('abc')).toBe(
+      AUDIT_RETENTION_DEFAULT_DAYS,
+    );
     expect(sanitizeAuditRetentionDays('')).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
-    expect(sanitizeAuditRetentionDays(undefined)).toBe(AUDIT_RETENTION_DEFAULT_DAYS);
+    expect(sanitizeAuditRetentionDays(undefined)).toBe(
+      AUDIT_RETENTION_DEFAULT_DAYS,
+    );
     expect(sanitizeAuditRetentionDays(99999)).toBe(3650);
   });
 

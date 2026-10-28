@@ -238,8 +238,7 @@ export class BinariesService {
         /* pasta ilegível — segue com especiais */
       }
     }
-    const dbaRoot = (this.settings.get('lastDbaPath') ?? '').trim();
-    if (dbaRoot) {
+    for (const dbaRoot of this.settings.dbaPaths()) {
       try {
         const env = await this.discovery.discoverSpecial('dbaccess', dbaRoot);
         if (env) found.push(env);

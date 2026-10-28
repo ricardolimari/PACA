@@ -113,7 +113,9 @@ export class MetricsService {
             usedBytes: used,
             freeBytes: free,
             percentUsed:
-              typeof v.use === 'number' ? Math.round(v.use) : Math.round((used / total) * 100),
+              typeof v.use === 'number'
+                ? Math.round(v.use)
+                : Math.round((used / total) * 100),
           };
         });
     } catch (error) {

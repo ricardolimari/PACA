@@ -19,17 +19,17 @@ async function bootstrap() {
   // o endpoint de deploy agora responde rápido (fire-and-forget), mas aumentamos
   // os timeouts do servidor para o caso de outras operações longas (restart, hash, etc).
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
     const server: unknown = app.getHttpServer();
     if (
       server &&
       typeof (server as { setTimeout?: unknown }).setTimeout === 'function'
     ) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-      (server as { setTimeout: (t: number) => void }).setTimeout(10 * 60 * 1000);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      (server as { setTimeout: (t: number) => void }).setTimeout(
+        10 * 60 * 1000,
+      );
+
       (server as { keepAliveTimeout: number }).keepAliveTimeout = 65 * 1000;
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+
       (server as { headersTimeout: number }).headersTimeout = 66 * 1000;
     }
     // eslint-disable-next-line no-empty

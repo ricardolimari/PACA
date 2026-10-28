@@ -96,9 +96,7 @@ describe('GitService', () => {
   });
 
   it('erro amigável quando o git não está instalado', async () => {
-    const service = makeService(
-      makeSettings({ 'git.localPath': repoDir }),
-    );
+    const service = makeService(makeSettings({ 'git.localPath': repoDir }));
     replyError('spawn git ENOENT');
 
     const result = await service.pull('tester');

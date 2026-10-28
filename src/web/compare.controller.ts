@@ -47,8 +47,7 @@ export class CompareController {
       throw new BadRequestException('Informe "environmentId".');
     }
     const env = environmentId.trim();
-    const { stamp, appliedSources } =
-      await this.rpo.getLastAppliedSources(env);
+    const { stamp, appliedSources } = await this.rpo.getLastAppliedSources(env);
     return {
       ok: true,
       environmentId: env,
@@ -60,7 +59,6 @@ export class CompareController {
 
   @Post('sources')
   @UseInterceptors(FileFieldsInterceptor([{ name: 'files', maxCount: 50 }]))
-  // eslint-disable-next-line @typescript-eslint/require-await
   async compare(
     @UploadedFiles() files: { files?: MulterFile[] },
     @Body() body: { environmentId?: string },

@@ -4,11 +4,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { PatchService } from './patch.service';
 import { SettingsRepository } from '../persistence';
@@ -18,12 +14,7 @@ const execFileAsync = promisify(execFile);
 
 /** Papéis cobertos pela Central de Atualizações (só local, sem remoto). */
 export type BinaryRole =
-  | 'appserver'
-  | 'dbaccess'
-  | 'license'
-  | 'tss'
-  | 'webapp'
-  | 'printer';
+  'appserver' | 'dbaccess' | 'license' | 'tss' | 'webapp' | 'printer';
 
 export const BINARY_ROLE_LABEL: Record<BinaryRole, string> = {
   appserver: 'AppServer',
@@ -48,9 +39,10 @@ const REF_WALK_FILE_CAP = 20000;
 const VERSION_CHECK_TIMEOUT_MS = 15_000;
 
 /** "20.3.2.x" -> { parts: [20,3,2], rest: "x" } (tolerante). */
-export function parseProductVersion(
-  raw: string | null | undefined,
-): { parts: number[]; rest: string } {
+export function parseProductVersion(raw: string | null | undefined): {
+  parts: number[];
+  rest: string;
+} {
   const m = String(raw ?? '')
     .trim()
     .match(/^(\d+(?:\.\d+)*)(.*)$/);
@@ -157,10 +149,7 @@ function sha256File(path: string): Promise<string> {
   });
 }
 
-async function walkFiles(
-  dir: string,
-  out: string[] = [],
-): Promise<string[]> {
+async function walkFiles(dir: string, out: string[] = []): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -200,7 +189,9 @@ export class BinaryUpdateService {
       }
     }
     const specials: Array<[string, string | null | undefined]> = [
-      ['dbaccess', this.settings.get('lastDbaPath')],
+      ...this.settings
+        .dbaPaths()
+        .map((p) => ['dbaccess', p] as [string, string | null | undefined]),
       ['license', this.settings.get('lastLicensePath')],
       ['tss', this.settings.get('lastTssPath')],
     ];
@@ -257,9 +248,7 @@ export class BinaryUpdateService {
     return result;
   }
 
-  async getVersions(
-    referenceDirRaw?: string,
-  ): Promise<BinaryVersionsReport> {
+  async getVersions(referenceDirRaw?: string): Promise<BinaryVersionsReport> {
     const generatedAt = new Date().toISOString();
     const referenceDir = String(referenceDirRaw ?? '').trim() || null;
     const envs = await this.discoveredEnvironments().catch(() => []);
@@ -280,9 +269,7 @@ export class BinaryUpdateService {
             if (!refIndex.has(key)) refIndex.set(key, full);
             if (!refWebappDir) {
               const parts = full.split(sep);
-              const idx = parts.findIndex(
-                (p) => p.toLowerCase() === 'webapp',
-              );
+              const idx = parts.findIndex((p) => p.toLowerCase() === 'webapp');
               if (idx >= 0) {
                 refWebappDir = parts.slice(0, idx + 1).join(sep);
               }
@@ -363,7 +350,7 @@ export class BinaryUpdateService {
             if (refWebappDir) {
               try {
                 const refNames = (await walkFiles(refWebappDir)).map((f) =>
-                  relative(refWebappDir as string, f).split(sep).join('/'),
+                  relative(refWebappDir, f).split(sep).join('/'),
                 );
                 refToken = findWebappToken(refNames);
               } catch {

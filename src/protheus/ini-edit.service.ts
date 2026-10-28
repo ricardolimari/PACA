@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -101,7 +106,9 @@ export class IniEditService {
   ) {}
 
   /** Lê o `.ini` e devolve o conteúdo como texto UTF-8 para edição. */
-  async readContent(rawPath: string): Promise<{ path: string; content: string }> {
+  async readContent(
+    rawPath: string,
+  ): Promise<{ path: string; content: string }> {
     const full = this.requireIniFile(rawPath);
     const buffer = await readFile(full);
     return { path: full, content: decodeIniBuffer(buffer) };
@@ -210,7 +217,11 @@ export class IniEditService {
   async readSections(
     rawPath: string,
     sectionNames: string[],
-  ): Promise<{ ok: true; path: string; sections: Record<string, Record<string, string>> }> {
+  ): Promise<{
+    ok: true;
+    path: string;
+    sections: Record<string, Record<string, string>>;
+  }> {
     const full = this.requireIniFile(rawPath);
     const file = await IniFile.read(full);
     const sections: Record<string, Record<string, string>> = {};
@@ -247,20 +258,28 @@ export class IniEditService {
     sidecarBackupPath: string | null;
   }> {
     if (!Array.isArray(sections) || sections.length === 0) {
-      throw new BadRequestException('Informe "sections" com ao menos uma seção.');
+      throw new BadRequestException(
+        'Informe "sections" com ao menos uma seção.',
+      );
     }
     const full = this.requireIniFile(rawPath);
     return withIniLock(full, async () => {
       const originalBuffer = await readFile(full);
       let content = decodeIniBuffer(originalBuffer);
       let changed = false;
-      const expected: Array<{ section: string; key: string; value: string }> = [];
+      const expected: Array<{ section: string; key: string; value: string }> =
+        [];
       const touchedSections: string[] = [];
       for (const entry of sections) {
         const sectionName = (entry.section || '').trim();
         const ops = Array.isArray(entry.ops) ? entry.ops : [];
         if (!sectionName || ops.length === 0) continue;
-        const result = surgicalSetKeys(content, sectionName, ops, entry.createSection === true);
+        const result = surgicalSetKeys(
+          content,
+          sectionName,
+          ops,
+          entry.createSection === true,
+        );
         if (!result.sectionFound) {
           throw new BadRequestException(
             `Seção [${sectionName}] não encontrada em "${full}".`,
@@ -351,7 +370,8 @@ export class IniEditService {
       }
     }
     items.sort(
-      (a, b) => a.ini.localeCompare(b.ini) || a.section.localeCompare(b.section),
+      (a, b) =>
+        a.ini.localeCompare(b.ini) || a.section.localeCompare(b.section),
     );
     return { ok: true, items };
   }
@@ -366,7 +386,9 @@ export class IniEditService {
     theme: string,
     actor = 'web-ui',
   ) {
-    const value = String(theme ?? '').trim().toLowerCase();
+    const value = String(theme ?? '')
+      .trim()
+      .toLowerCase();
     if (!(INI_THEME_VALUES as readonly string[]).includes(value)) {
       throw new BadRequestException(
         `Tema inválido — use um de: ${INI_THEME_VALUES.join(', ')}.`,
@@ -530,17 +552,14 @@ export class IniEditService {
   private requireBackupFile(rawPath: unknown): string {
     const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
     if (!trimmed) {
-      throw new BadRequestException('Informe o "backupPath" do backup a restaurar.');
+      throw new BadRequestException(
+        'Informe o "backupPath" do backup a restaurar.',
+      );
     }
     const dir = iniBackupsDir();
     const full = resolve(trimmed);
     const rel = relative(dir, full);
-    if (
-      !rel ||
-      rel === '..' ||
-      rel.startsWith(`..${sep}`) ||
-      isAbsolute(rel)
-    ) {
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
       throw new BadRequestException(
         `Backup fora da pasta gerenciada: "${trimmed}". Escolha um backup listado em GET /api/ini/backups.`,
       );
@@ -648,6 +667,33 @@ export class IniEditService {
               }
             } catch {
               /* best-effort */
+            }
+          }
+          continue;
+        }
+        if (key === 'lastDbaPaths') {
+          // Array JSON de pastas de DBAccess (master + slaves): lista os
+          // .ini de cada pasta; pushIni deduplica contra o legado.
+          if (this.discovery) {
+            try {
+              const parsed: unknown = JSON.parse(value);
+              const dirs = Array.isArray(parsed) ? parsed.map(String) : [];
+              for (const dir of dirs) {
+                const trimmed = dir.trim();
+                if (!trimmed) continue;
+                try {
+                  if (statSync(trimmed).isDirectory()) {
+                    const files = await this.discovery.listIniFiles(trimmed);
+                    for (const file of files) {
+                      pushIni(file);
+                    }
+                  }
+                } catch {
+                  /* pasta individual ilegível — segue */
+                }
+              }
+            } catch {
+              /* JSON inválido — best-effort */
             }
           }
           continue;

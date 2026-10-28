@@ -1,4 +1,10 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as iconv from 'iconv-lite';
@@ -7,7 +13,8 @@ import { IniEditService, diffLineLists } from './ini-edit.service';
 import { pacaConfig } from '../config/paca.config';
 import type { AuditLogService } from '../persistence';
 
-const ORIGINAL = '[Service]\r\nName=Produção çãõ\r\n[General]\r\nSourcePath=C:\\RPO\r\n';
+const ORIGINAL =
+  '[Service]\r\nName=Produção çãõ\r\n[General]\r\nSourcePath=C:\\RPO\r\n';
 
 describe('IniEditService (FS temporário)', () => {
   let base: string;
@@ -60,9 +67,9 @@ describe('IniEditService (FS temporário)', () => {
     // Sidecar visível ao lado do .ini, com o mesmo conteúdo pré-escrita.
     expect(res.sidecarBackupPath).toMatch(/\.paca-bak-.*\.bak$/);
     expect(dirname(res.sidecarBackupPath as string)).toBe(base);
-    expect(iconv.decode(readFileSync(res.sidecarBackupPath as string), 'cp1252')).toBe(
-      ORIGINAL,
-    );
+    expect(
+      iconv.decode(readFileSync(res.sidecarBackupPath as string), 'cp1252'),
+    ).toBe(ORIGINAL);
     const sidecars = readdirSync(base).filter((entry) =>
       entry.includes('.paca-bak-'),
     );
@@ -80,9 +87,9 @@ describe('IniEditService (FS temporário)', () => {
 
   it('rejeita vazio e texto sem seção, sem tocar no original', async () => {
     const full = makeIni();
-    await expect(service.writeContent(full, '   ', 'ana')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      service.writeContent(full, '   ', 'ana'),
+    ).rejects.toBeInstanceOf(BadRequestException);
     await expect(
       service.writeContent(full, 'linha solta sem igual e sem seção', 'ana'),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -122,7 +129,10 @@ describe('IniEditService (FS temporário)', () => {
     expect(res.backups[0]).not.toBe(res.backups[1]);
     expect(iconv.decode(readFileSync(a), 'cp1252')).toBe('[Service]\nName=A\n');
     expect(iconv.decode(readFileSync(b), 'cp1252')).toBe('[Service]\nName=B\n');
-    expect(recorded[0]).toMatchObject({ actor: 'beto', action: 'Edição em lote .ini' });
+    expect(recorded[0]).toMatchObject({
+      actor: 'beto',
+      action: 'Edição em lote .ini',
+    });
   });
 
   it('diff aceita caminhos e textos, com linhas same/add/del', async () => {

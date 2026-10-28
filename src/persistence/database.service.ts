@@ -142,7 +142,8 @@ export class DatabaseService implements OnModuleDestroy {
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         token_hash TEXT NOT NULL UNIQUE,
         expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        last_activity TEXT
       );
     ` + UTIL_SAMPLES_DDL,
     );
@@ -155,6 +156,13 @@ export class DatabaseService implements OnModuleDestroy {
         `ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`,
       );
     }
+    // Sessões: adicionar coluna last_activity para rastrear inatividade
+    const sessionCols = this.db
+      .prepare(`PRAGMA table_info(sessions)`)
+      .all() as Array<{ name: string }>;
+    if (!sessionCols.some((c) => c.name === 'last_activity')) {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN last_activity TEXT`);
+    }
     // Autoria do agendamento: quem criou (para a auditoria mostrar o usuário
     // em vez de 'resident-service' na execução). Nullable: agendamentos
     // antigos ficam NULL e seguem com o fallback.
@@ -163,6 +171,23 @@ export class DatabaseService implements OnModuleDestroy {
       .all() as Array<{ name: string }>;
     if (!scheduleCols.some((c) => c.name === 'created_by')) {
       this.db.exec(`ALTER TABLE schedules ADD COLUMN created_by TEXT`);
+    }
+    // Migração: lastDbaPath (string) -> lastDbaPaths (array JSON)
+    const oldDbaPath = this.db
+      .prepare(`SELECT value FROM settings WHERE key = 'lastDbaPath'`)
+      .get() as { value: string } | undefined;
+    if (oldDbaPath && oldDbaPath.value) {
+      const existingPaths = this.db
+        .prepare(`SELECT value FROM settings WHERE key = 'lastDbaPaths'`)
+        .get() as { value: string } | undefined;
+      if (!existingPaths || !existingPaths.value) {
+        this.db
+          .prepare(
+            `INSERT INTO settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          )
+          .run('lastDbaPaths', JSON.stringify([oldDbaPath.value]));
+      }
     }
     // Backfill idempotente dos rótulos amigáveis da auditoria (histórico
     // com códigos técnicos → mesmos textos PT-BR das gravações novas).

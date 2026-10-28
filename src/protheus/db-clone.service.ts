@@ -298,7 +298,8 @@ export class DbCloneService {
     if (sourceDb.toLowerCase() === destDb.toLowerCase()) {
       return {
         ok: false,
-        error: 'Origem e destino são o mesmo banco — informe um "destDb" diferente.',
+        error:
+          'Origem e destino são o mesmo banco — informe um "destDb" diferente.',
       };
     }
     if (this.busy.size > 0) {
@@ -343,8 +344,10 @@ export class DbCloneService {
     const { sourceDb, destDb, creds, opts } = args;
     const actor = opts.actor?.trim() || 'web-ui';
     const stamp = stampNow();
-    const stagingDir = (opts.stagingDir?.trim() ||
-      join(pacaConfig.dataDir, DB_CLONE_DEFAULT_STAGING_DIR)).trim();
+    const stagingDir = (
+      opts.stagingDir?.trim() ||
+      join(pacaConfig.dataDir, DB_CLONE_DEFAULT_STAGING_DIR)
+    ).trim();
     const backupPath = join(stagingDir, `${sanitizeId(sourceDb)}_${stamp}.bak`);
     const logDir = this.cloneLogDir(destDb);
     await mkdir(stagingDir, { recursive: true });
@@ -390,7 +393,9 @@ export class DbCloneService {
 
     let session: DbCloneSession | null = null;
     try {
-      await progress(`Etapa 1/6: conectando em ${creds.host}:${creds.port} como ${creds.user}.`);
+      await progress(
+        `Etapa 1/6: conectando em ${creds.host}:${creds.port} como ${creds.user}.`,
+      );
       session = await this.connectionFactory(creds);
 
       await progress(`Etapa 2/6: BACKUP do banco ${sourceDb}.`);
@@ -412,7 +417,8 @@ export class DbCloneService {
       if (files.length === 0) {
         return finish({
           ok: false,
-          error: 'FILELISTONLY não retornou arquivos — backup vazio ou ilegível.',
+          error:
+            'FILELISTONLY não retornou arquivos — backup vazio ou ilegível.',
           backupPath,
         });
       }
@@ -504,14 +510,19 @@ export function buildMoveList(
   let logCount = 0;
   let otherCount = 0;
   return files.map((f) => {
-    const dir = (defaultDir?.trim() || dirname(f.physical)).replace(/[\\/]+$/, '');
+    const dir = (defaultDir?.trim() || dirname(f.physical)).replace(
+      /[\\/]+$/,
+      '',
+    );
     const sep = dir.includes('/') && !dir.includes('\\') ? '/' : '\\';
     const srcExt = extname(f.physical) || (f.type === 'L' ? '.ldf' : '.mdf');
     let fileName: string;
     if (f.type === 'L') {
       logCount += 1;
       fileName =
-        logCount === 1 ? `${destDb}_log${srcExt}` : `${destDb}_log${logCount}${srcExt}`;
+        logCount === 1
+          ? `${destDb}_log${srcExt}`
+          : `${destDb}_log${logCount}${srcExt}`;
     } else if (f.type === 'D') {
       dataCount += 1;
       fileName =
@@ -536,9 +547,7 @@ function safeMessage(err: unknown): string {
   return friendly ?? String(err ?? 'erro desconhecido');
 }
 
-async function closeQuietly(
-  session: DbCloneSession | null,
-): Promise<void> {
+async function closeQuietly(session: DbCloneSession | null): Promise<void> {
   if (!session) return;
   try {
     await session.close();

@@ -99,10 +99,7 @@ export class IniController {
   }
 
   @Put('batch')
-  async batch(
-    @Body() body: { files?: IniWriteItem[] },
-    @Req() req?: Request,
-  ) {
+  async batch(@Body() body: { files?: IniWriteItem[] }, @Req() req?: Request) {
     return this.iniEdit.writeBatch(
       body.files ?? [],
       actorFromRequest(req ?? {}),

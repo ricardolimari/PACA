@@ -29,7 +29,9 @@ describe('IniController', () => {
       { listIniFiles: () => Promise.resolve(['C:\\bin\\a.ini']) },
     );
     await expect(ctl.list('')).rejects.toBeInstanceOf(BadRequestException);
-    await expect(ctl.list(undefined)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctl.list(undefined)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
     const res = await ctl.list('C:\\bin');
     expect(res).toEqual({
       ok: true,
@@ -41,7 +43,8 @@ describe('IniController', () => {
 
   it('GET content exige path e repassa a leitura', async () => {
     const ctl = makeController({
-      readContent: (p: string) => Promise.resolve({ path: p, content: '[A]\n' }),
+      readContent: (p: string) =>
+        Promise.resolve({ path: p, content: '[A]\n' }),
     });
     await expect(ctl.content('  ')).rejects.toBeInstanceOf(BadRequestException);
     const res = await ctl.content('C:\\x\\appserver.ini');
@@ -57,7 +60,11 @@ describe('IniController', () => {
     const ctl = makeController({
       writeContent: (path: string, content: string, actor: string) => {
         seen.push({ path, actor });
-        return Promise.resolve({ ok: true as const, path, backupPath: 'b.bak' });
+        return Promise.resolve({
+          ok: true as const,
+          path,
+          backupPath: 'b.bak',
+        });
       },
       writeBatch: (files: unknown, actor: string) =>
         Promise.resolve({
@@ -81,7 +88,8 @@ describe('IniController', () => {
 
   it('POST diff exige a e b e devolve as linhas', async () => {
     const ctl = makeController({
-      diffInputs: () => Promise.resolve([{ line: 1, type: 'same', a: 'x', b: 'x' }]),
+      diffInputs: () =>
+        Promise.resolve([{ line: 1, type: 'same', a: 'x', b: 'x' }]),
     });
     await expect(ctl.diff({})).rejects.toBeInstanceOf(BadRequestException);
     const res = await ctl.diff({ a: 'x', b: 'x' });
@@ -160,10 +168,9 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     const target = join(base, 'appserver.ini');
     writeIni(target, '[A]\nK=1\n');
     // Gera um backup via escrita real (registra no índice).
-    await ctl.write(
-      { path: target, content: '[A]\nK=2\n' },
-      { user: { username: 'ana' } } as never,
-    );
+    await ctl.write({ path: target, content: '[A]\nK=2\n' }, {
+      user: { username: 'ana' },
+    } as never);
     // Segundo backup manual mais antigo.
     const dir = backupsDir();
     const oldBak = join(dir, 'appserver.ini-2020-01-01T10-00-00.bak');
@@ -175,9 +182,9 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     expect(res.ok).toBe(true);
     expect(res.count).toBe(2);
     // Mais recente primeiro.
-    expect(
-      new Date(res.backups[0].mtime).getTime(),
-    ).toBeGreaterThanOrEqual(new Date(res.backups[1].mtime).getTime());
+    expect(new Date(res.backups[0].mtime).getTime()).toBeGreaterThanOrEqual(
+      new Date(res.backups[1].mtime).getTime(),
+    );
     expect(res.backups[0].originalPath).toBe(target);
     expect(res.backups[1]).toMatchObject({
       file: 'appserver.ini-2020-01-01T10-00-00.bak',
@@ -196,7 +203,9 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     );
     // Traversal explícito também é barrado.
     await expect(
-      ctl.restore({ backupPath: join(dataDir, 'backups', 'ini', '..', 'x.bak') }),
+      ctl.restore({
+        backupPath: join(dataDir, 'backups', 'ini', '..', 'x.bak'),
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
@@ -208,10 +217,9 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     const backup = join(dir, 'appserver.ini-2026-01-01T10-00-00.bak');
     writeIni(backup, '[A]\nK=antigo\n');
 
-    const res = await ctl.restore(
-      { backupPath: backup, targetPath: target },
-      { user: { username: 'bia' } } as never,
-    );
+    const res = await ctl.restore({ backupPath: backup, targetPath: target }, {
+      user: { username: 'bia' },
+    } as never);
     expect(res).toMatchObject({
       ok: true,
       path: target,
@@ -222,11 +230,11 @@ describe('IniController backups/restore (serviço real, FS temporário)', () => 
     expect(readIni(res.novoBackupPath)).toBe('[A]\nK=atual\n');
     // Sem resto de tmp ao lado do ini (só o sidecar visível da edição).
     expect(
-      readdirSync(base).filter((f) => f.includes('.paca-') && f.endsWith('.tmp')),
+      readdirSync(base).filter(
+        (f) => f.includes('.paca-') && f.endsWith('.tmp'),
+      ),
     ).toEqual([]);
-    const sidecars = readdirSync(base).filter((f) =>
-      f.includes('.paca-bak-'),
-    );
+    const sidecars = readdirSync(base).filter((f) => f.includes('.paca-bak-'));
     expect(sidecars).toHaveLength(1);
     expect(readIni(join(base, sidecars[0]))).toBe('[A]\nK=atual\n');
     // Auditoria de sucesso registrada.

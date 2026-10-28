@@ -147,16 +147,21 @@ function buildAuditWhere(filters: AuditFilters): {
   }
   const q = filters.q?.trim();
   if (q) {
-    conds.push(`(LOWER(COALESCE(target, '')) LIKE ? OR LOWER(COALESCE(detail, '')) LIKE ?)`);
+    conds.push(
+      `(LOWER(COALESCE(target, '')) LIKE ? OR LOWER(COALESCE(detail, '')) LIKE ?)`,
+    );
     const like = `%${q.toLowerCase()}%`;
     params.push(like, like);
   }
-  return { clause: conds.length ? ` WHERE ${conds.join(' AND ')}` : '', params };
+  return {
+    clause: conds.length ? ` WHERE ${conds.join(' AND ')}` : '',
+    params,
+  };
 }
 
 function parseAuditRows(rows: unknown): Array<Record<string, unknown>> {
   return (rows as Array<Record<string, unknown>>).map((row) => {
-    const r = row as Record<string, unknown>;
+    const r = row;
     if (typeof r.detail === 'string') {
       try {
         r.detail = JSON.parse(r.detail);

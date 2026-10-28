@@ -123,6 +123,7 @@ describe('BinariesService (unidade, sem IO)', () => {
       } as unknown as ProtheusDiscoveryService,
       settings: {
         get: () => null,
+        dbaPaths: () => [],
       } as unknown as SettingsRepository,
       patch: new PatchService(),
       sc: {

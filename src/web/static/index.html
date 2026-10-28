@@ -1738,10 +1738,14 @@
             </div>
           </div>
           <div class="form-row">
-            <label class="path-label" for="dba-path">Pasta do DBAccess</label>
-            <div class="path-group">
-              <input type="text" id="dba-path" placeholder="Pasta do DBAccess (contém dbaccess.ini)…" aria-label="Pasta do DBAccess" autocomplete="off" spellcheck="false" />
-              <button id="browse-dba-btn" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do DBAccess">…</button>
+            <label class="path-label" for="dba-path">Pasta(s) do DBAccess</label>
+            <div class="path-group" style="flex-direction:column; gap:6px;">
+              <div id="dba-paths-container">
+                <!-- Itens DBAccess são inseridos aqui dinamicamente -->
+              </div>
+              <button type="button" id="add-dba-btn" class="ghost small" style="width:fit-content; margin-top:4px;">
+                + Adicionar DBAccess
+              </button>
             </div>
           </div>
           <div class="form-row">
@@ -2115,7 +2119,7 @@
       const $ = (id) => document.getElementById(id);
       const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch', dictionaryRun: 'Dicionário (UPDDISTR)' };
       const GROUP_LABEL = { bin: 'Bin', dbaccess: 'DBAccess', license: 'License', tss: 'TSS' };
-      const SPECIAL_INPUT = { dbaccess: 'dba-path', license: 'lic-path', tss: 'tss-path' };
+      const SPECIAL_INPUT = { license: 'lic-path', tss: 'tss-path' };
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
@@ -2123,7 +2127,12 @@
         if (env.serviceDisplayName) return env.serviceDisplayName;
         let name = String(env.serviceName || '');
         name = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
-        return name.split(' ').filter(Boolean).map(function(w){ return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ') || name;
+        let display = name.split(' ').filter(Boolean).map(function(w){ return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ') || name;
+        // Mostrar "(middleware)" para DBAccess que é apenas o gateway
+        if (env.isMiddleware && env.type === 'dbaccess') {
+          display += ' (middleware)';
+        }
+        return display;
       }
       function serviceTechnical(env) { return String(env.serviceName).replace(/\s+/g, ''); }
 
@@ -2217,6 +2226,8 @@
         });
         const data = await authJson(res);
         if (!res.ok || !data.ok) throw new Error(data.message || 'Usuário ou senha inválidos.');
+        localStorage.setItem('paca_login_time', Date.now().toString());
+        startInactivityWatch();
         return data.user;
       }
       async function doSetup(username, password) {
@@ -2227,10 +2238,14 @@
         });
         const data = await authJson(res);
         if (!res.ok || !data.ok) throw new Error(data.message || 'Não foi possível criar o administrador.');
+        localStorage.setItem('paca_login_time', Date.now().toString());
+        startInactivityWatch();
         return data.user;
       }
       async function doLogout() {
         try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+        localStorage.removeItem('paca_login_time');
+        if (inactivityTimer) clearTimeout(inactivityTimer);
         AuthSession = null;
         applyRoleToUI();
         try { goTo('exec'); } catch (e) {}
@@ -2344,6 +2359,47 @@
         }
       })();
       void bootAuth();
+
+      /* ---------- Auto-logout: 2h inatividade + fechar janela ---------- */
+      const INACTIVITY_LIMIT_MS = 2 * 60 * 60 * 1000; // 2 horas
+      let inactivityTimer = null;
+      function resetInactivityTimer() {
+        if (inactivityTimer) clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(async () => {
+          try { await fetch('/api/auth/logout-public', { method: 'POST', keepalive: true }); } catch (e) {}
+          AuthSession = null;
+          applyRoleToUI();
+          try { goTo('exec'); } catch (e) {}
+          showAuthOverlay('login');
+        }, INACTIVITY_LIMIT_MS);
+      }
+      function forceLogoutAndRedirect() {
+        if (inactivityTimer) clearTimeout(inactivityTimer);
+        try { fetch('/api/auth/logout-public', { method: 'POST', keepalive: true }); } catch (e) {}
+        AuthSession = null;
+        applyRoleToUI();
+        try { goTo('exec'); } catch (e) {}
+        showAuthOverlay('login');
+      }
+      // Reset timer on user activity
+      ['click', 'keydown', 'mousemove', 'scroll', 'touchstart'].forEach(function(evt) {
+        document.addEventListener(evt, resetInactivityTimer, { passive: true });
+      });
+      // Logout on window/tab close (sendBeacon)
+      window.addEventListener('beforeunload', function() {
+        try { navigator.sendBeacon('/api/auth/logout-public', ''); } catch (e) {}
+      });
+      // Start timer after successful login (bootAuth will call this via AuthSession check)
+      function startInactivityWatch() {
+        resetInactivityTimer();
+      }
+      // Check existing login timestamp on load
+      (function() {
+        const loginTime = parseInt(localStorage.getItem('paca_login_time') || '0', 10);
+        if (loginTime && Date.now() - loginTime > INACTIVITY_LIMIT_MS) {
+          forceLogoutAndRedirect();
+        }
+      })();
 
       /* ---------- Gestão de usuários (só admin) ---------- */
       const USER_ROLE_LABEL = { admin: 'admin', operator: 'operator', viewer: 'viewer' };
@@ -3830,7 +3886,8 @@
           const s = await res.json();
           const list = [];
           if (s.lastBinPath) list.push({ label: 'Pasta bin (Protheus)', path: s.lastBinPath, kind: 'bin' });
-          if (s.lastDbaPath) list.push({ label: 'DBAccess', path: s.lastDbaPath, kind: 'dbaccess' });
+          const dbaPaths = s.lastDbaPaths || (s.lastDbaPath ? [s.lastDbaPath] : []);
+          dbaPaths.forEach((p, i) => list.push({ label: dbaPaths.length > 1 ? 'DBAccess ' + (i + 1) : 'DBAccess', path: p, kind: 'dbaccess' }));
           if (s.lastLicensePath) list.push({ label: 'License Server', path: s.lastLicensePath, kind: 'license' });
           if (s.lastTssPath) list.push({ label: 'TSS', path: s.lastTssPath, kind: 'tss' });
           // includes via rpo config of lastRpoEnv
@@ -5310,10 +5367,9 @@
             }
           }).catch(()=>{}));
         }
-        const _dbaEl = $('dba-path');
-        const dbaPath = _dbaEl ? _dbaEl.value.trim() : '';
-        if (dbaPath) {
-          tasks.push(fetch('/api/services/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath)).then(r=>r.json()).then(data=>{
+        if (collectDbaPaths().length) {
+          await updateDbaPathsSetting();
+          tasks.push(fetch('/api/services/discover?kind=dbaccess').then(r=>r.json()).then(data=>{
             envGroups.dbaccess = (data.environments||[]).map(e=>({...e, sourceLabel: GROUP_LABEL.dbaccess}));
           }).catch(()=>{}));
         }
@@ -5428,22 +5484,43 @@
        async function scanSpecial(kind, opts) {
          const _silent = !!(opts && opts.silent);
          const _s = _silent ? { silent: true } : undefined;
-         const input = $(SPECIAL_INPUT[kind]);
          const btn = $(SPECIAL_BTN[kind]);
-         const path = input ? input.value.trim() : '';
-         if (!path) {
-           setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error', _s);
-           return;
+         let paths;
+         if (kind === 'dbaccess') {
+           // Múltiplos DBAccess (master + slaves): linhas dinâmicas.
+           paths = collectDbaPaths();
+           if (!paths.length) {
+             setStatus('Informe a pasta do DBAccess primeiro (botão "+ Adicionar DBAccess").', 'error', _s);
+             return;
+           }
+         } else {
+           const input = $(SPECIAL_INPUT[kind]);
+           const single = input ? input.value.trim() : '';
+           if (!single) {
+             setStatus('Informe a pasta do ' + GROUP_LABEL[kind] + ' primeiro.', 'error', _s);
+             return;
+           }
+           paths = [single];
          }
+         const path = paths.join('; ');
          if (btn) btn.disabled = true;
          setStatus('Descobrindo…'  + GROUP_LABEL[kind] + ' em ' + path + '...', '', _s);
          showProgress('Descobrindo…'  + GROUP_LABEL[kind] + '...');
          try {
-           const res = await fetch(
-             '/api/services/discover?kind=' + encodeURIComponent(kind) +
-             '&path=' + encodeURIComponent(path),
-           );
-           const data = await res.json();
+           let data;
+           if (kind === 'dbaccess') {
+             // Persiste as linhas atuais e pede a descoberta de TODOS os
+             // paths salvos (o endpoint itera master + slaves).
+             await updateDbaPathsSetting();
+             const res = await fetch('/api/services/discover?kind=dbaccess');
+             data = await res.json();
+           } else {
+             const res = await fetch(
+               '/api/services/discover?kind=' + encodeURIComponent(kind) +
+               '&path=' + encodeURIComponent(path),
+             );
+             data = await res.json();
+           }
            envGroups[kind] = (data.environments || []).map((e) => ({
              ...e,
              sourceLabel: GROUP_LABEL[kind],
@@ -5514,18 +5591,22 @@
            }
          } else { step++; }
 
-         // 2. DBAccess
-         const _dbaEl = $('dba-path');
-         const dbaPath = _dbaEl ? _dbaEl.value.trim() : '';
-         if (dbaPath) {
+         // 2. DBAccess (múltiplos: master + slaves — linhas dinâmicas)
+         const dbaPaths = collectDbaPaths();
+         if (dbaPaths.length) {
            attempted++;
-           progress('Adicionando DBAccess: ' + dbaPath + '...');
+           progress('Adicionando DBAccess: ' + dbaPaths.length + ' pasta(s)...');
            try {
-             const res = await fetch('/api/services/discover?kind=dbaccess&path=' + encodeURIComponent(dbaPath));
+             await fetch('/api/settings/dba-paths', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ paths: dbaPaths }),
+             });
+             const res = await fetch('/api/services/discover?kind=dbaccess');
              const data = await res.json();
              envGroups.dbaccess = (data.environments || []).map((e) => ({ ...e, sourceLabel: GROUP_LABEL.dbaccess }));
              renderEnvironments(); fillScheduleSelect();
-             if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado (espera dbaccess.ini)');
+             if (!envGroups.dbaccess.length) details.push('DBAccess: não encontrado nas ' + dbaPaths.length + ' pasta(s) (espera dbaccess.ini)');
              else { succeeded++; }
            } catch (e) { details.push('DBAccess: erro — ' + (e.message || String(e))); }
          } else { step++; }
@@ -5653,10 +5734,12 @@
             _settings = await res.json();
             try { refreshEnvTagsFromSettings(_settings); } catch {}
             // (a) preenchimento dos campos SEMPRE primeiro — antes de qualquer coisa que possa falhar
-            if (_settings.lastDbaPath) $('dba-path').value = _settings.lastDbaPath;
+            if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
+            // DBAccess: suporta array lastDbaPaths
+            const dbaPaths = _settings.lastDbaPaths || (_settings.lastDbaPath ? [_settings.lastDbaPath] : []);
+            renderDbaPaths(dbaPaths);
             if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath;
             if (_settings.lastTssPath) $('tss-path').value = _settings.lastTssPath;
-            if (_settings.lastBinPath) $('path').value = _settings.lastBinPath;
             if (_settings.lastRpoEnv) {
               rpoEnv = _settings.lastRpoEnv;
             }
@@ -5699,6 +5782,57 @@
               }
             }
           } catch { /* includes opcional — falha isolada, não bloqueia varredura */ }
+        }
+
+        // Renderiza a lista dinâmica de paths do DBAccess
+        function renderDbaPaths(paths) {
+          const container = $('dba-paths-container');
+          if (!container) return;
+          container.innerHTML = '';
+          paths.forEach((p, idx) => {
+            const row = document.createElement('div');
+            row.className = 'path-group';
+            row.style.display = 'flex';
+            row.style.gap = '6px';
+            row.innerHTML = '<input type="text" class="dba-path-input" placeholder="Pasta do DBAccess (contém dbaccess.ini)…" aria-label="Pasta do DBAccess" autocomplete="off" spellcheck="false" />' +
+              '<button type="button" class="browse" title="Selecionar pasta" aria-label="Selecionar pasta do DBAccess">…</button>' +
+              '<button type="button" class="danger-ghost small dba-remove-btn" title="Remover este DBAccess" style="padding:0 10px;">🗑</button>';
+            const input = row.querySelector('.dba-path-input');
+            input.value = p;
+            input.addEventListener('change', updateDbaPathsSetting);
+            const browseBtn = row.querySelector('.browse');
+            browseBtn.addEventListener('click', () => void browseAuto(input.id || 'dba-path-' + idx, 'folder'));
+            const removeBtn = row.querySelector('.dba-remove-btn');
+            removeBtn.addEventListener('click', () => {
+              row.remove();
+              updateDbaPathsSetting();
+            });
+            container.appendChild(row);
+          });
+          // Garante IDs únicos para os inputs
+          container.querySelectorAll('.dba-path-input').forEach((el, i) => {
+            if (!el.id) el.id = 'dba-path-' + i;
+          });
+        }
+
+        function collectDbaPaths() {
+          const container = $('dba-paths-container');
+          if (!container) return [];
+          return Array.from(container.querySelectorAll('.dba-path-input'))
+            .map(el => el.value.trim())
+            .filter(Boolean);
+        }
+
+        function updateDbaPathsSetting() {
+          const paths = collectDbaPaths();
+          // Salva a lista completa (master + slaves) no endpoint dedicado.
+          // Retorna a promise — quem descobre DBAccess espera isso para não
+          // correr contra o fetch de descoberta (paths obsoletos).
+          return fetch('/api/settings/dba-paths', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: paths })
+          }).catch(() => {});
         }
 
       // ---------------------------------------------------- Patch
@@ -8749,7 +8883,7 @@
 
 /* ---------- Configurações ---------- */
         $('browse-btn').addEventListener('click', () => void browseAuto('path', 'folder'));
-        $('browse-dba-btn').addEventListener('click', () => void browseAuto('dba-path', 'folder'));
+        // DBAccess: botões "…" são ligados por renderDbaPaths (linhas dinâmicas)
         $('browse-lic-btn').addEventListener('click', () => void browseAuto('lic-path', 'folder'));
         $('browse-tss-btn').addEventListener('click', () => void browseAuto('tss-path', 'folder'));
         $('browse-includes-btn')?.addEventListener('click', () => void browseAuto('config-rpo-includes', 'folder'));
@@ -8924,6 +9058,10 @@
       // Compat: elementos antigos podem não existir mais
        const legacyScan = $('scan-btn'); if (legacyScan) legacyScan.addEventListener('click', scan);
        const legacyDba = $('scan-dba-btn'); if (legacyDba) legacyDba.addEventListener('click', () => void scanSpecial('dbaccess'));
+       const addDbaBtn = $('add-dba-btn');
+       if (addDbaBtn) addDbaBtn.addEventListener('click', () => {
+         renderDbaPaths([...collectDbaPaths(), '']);
+       });
        const legacyLic = $('scan-lic-btn'); if (legacyLic) legacyLic.addEventListener('click', () => void scanSpecial('license'));
        const legacyTss = $('scan-tss-btn'); if (legacyTss) legacyTss.addEventListener('click', () => void scanSpecial('tss'));
        $('path').addEventListener('keydown', (e) => e.key === 'Enter' && scan());

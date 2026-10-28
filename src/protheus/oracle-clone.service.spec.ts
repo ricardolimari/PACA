@@ -337,9 +337,9 @@ describe('OracleCloneService', () => {
       serviceKind: 'service' as const,
     };
     expect(buildConnectDescriptor(required)).toBe('//oraserver:1521/ORCL');
-    expect(
-      buildConnectDescriptor({ ...required, serviceKind: 'sid' }),
-    ).toBe('oraserver:1521:ORCL');
+    expect(buildConnectDescriptor({ ...required, serviceKind: 'sid' })).toBe(
+      'oraserver:1521:ORCL',
+    );
     const exp = buildExpdpParfile({
       creds: required,
       sourceSchema: 'ORIG',

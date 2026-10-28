@@ -388,9 +388,7 @@ export class EnvironmentCreateService {
       throw new BadRequestException('Informe o "iniPath" do arquivo .ini.');
     }
     if (!trimmed.toLowerCase().endsWith('.ini')) {
-      throw new BadRequestException(
-        `Apenas arquivos .ini: "${trimmed}".`,
-      );
+      throw new BadRequestException(`Apenas arquivos .ini: "${trimmed}".`);
     }
     const full = resolve(trimmed);
     let isFile = false;

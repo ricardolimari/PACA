@@ -93,10 +93,7 @@ export class CompileController {
   }
 
   @Post('defrag')
-  async defrag(
-    @Body() body: { environmentId?: string },
-    @Req() req?: Request,
-  ) {
+  async defrag(@Body() body: { environmentId?: string }, @Req() req?: Request) {
     const environmentId = body.environmentId?.trim();
     if (!environmentId) {
       throw new BadRequestException('Informe "environmentId".');
@@ -202,7 +199,9 @@ export class CompileController {
           ];
     if (body.sourcePath?.trim()) sourcePaths.push(body.sourcePath.trim());
     if (body.patchPath?.trim()) sourcePaths.push(body.patchPath.trim());
-    sourcePaths = sourcePaths.map((p) => String(p ?? '').trim()).filter(Boolean);
+    sourcePaths = sourcePaths
+      .map((p) => String(p ?? '').trim())
+      .filter(Boolean);
     if (sourcePaths.length === 0) {
       throw new BadRequestException(
         'Informe "sourcePaths" ou envie arquivos (campo "files": .prw/.tlpp/.prx/.ch).',
@@ -240,7 +239,8 @@ export class CompileController {
         ok: true,
         started: true,
         environmentId,
-        message: 'Compilação iniciada. Acompanhe o progresso pelo log (polling).',
+        message:
+          'Compilação iniciada. Acompanhe o progresso pelo log (polling).',
       };
     }
     const result = raced;

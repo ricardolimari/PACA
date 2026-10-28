@@ -96,9 +96,7 @@ export class ScService {
       }
       return null;
     } catch (error) {
-      this.logger.debug(
-        `sc qc falhou para "${normalized}": ${String(error)}`,
-      );
+      this.logger.debug(`sc qc falhou para "${normalized}": ${String(error)}`);
       return null;
     }
   }

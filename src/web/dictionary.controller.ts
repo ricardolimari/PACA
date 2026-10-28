@@ -89,7 +89,10 @@ export class DictionaryController {
     const uploadsRoot = resolve(join(pacaConfig.dataDir, 'uploads'));
     for (const dir of dirs) {
       const resolved = resolve(dir);
-      if (resolved !== uploadsRoot && !resolved.startsWith(`${uploadsRoot}\\`)) {
+      if (
+        resolved !== uploadsRoot &&
+        !resolved.startsWith(`${uploadsRoot}\\`)
+      ) {
         throw new BadRequestException(
           `Pasta fora da área de upload: "${dir}".`,
         );
@@ -125,7 +128,9 @@ export class DictionaryController {
       );
     }
     if (!body.target || typeof body.target !== 'object') {
-      throw new BadRequestException('Informe "target" com as pastas do ambiente.');
+      throw new BadRequestException(
+        'Informe "target" com as pastas do ambiente.',
+      );
     }
     this.logger.log(
       `Preparação do dicionário solicitada: "${environmentId}" pacote em "${uploadDir}".`,
@@ -137,9 +142,7 @@ export class DictionaryController {
   }
 
   @Post('job-config')
-  async jobConfig(
-    @Body() body: { jobIniPath?: string; environment?: string },
-  ) {
+  async jobConfig(@Body() body: { jobIniPath?: string; environment?: string }) {
     const jobIniPath = body.jobIniPath?.trim();
     const environment = body.environment?.trim();
     if (!jobIniPath || !environment) {

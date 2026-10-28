@@ -104,9 +104,10 @@ describe('SettingsController.set (write-only de segredos)', () => {
       key: 'pgclone.password',
     });
     expect(set).toHaveBeenCalledWith('pgclone.password', 'nova');
-    expect(
-      ctl.set({ key: 'pgclone.host', value: '' }),
-    ).toEqual({ ok: true, key: 'pgclone.host' });
+    expect(ctl.set({ key: 'pgclone.host', value: '' })).toEqual({
+      ok: true,
+      key: 'pgclone.host',
+    });
     expect(set).toHaveBeenCalledWith('pgclone.host', '');
   });
 

@@ -66,8 +66,7 @@ export class OraclecloneController {
       this.saved('oracleclone.service') ||
       ORACLE_CLONE_DEFAULT_SERVICE;
     const serviceKind =
-      explicit(parts.serviceKind) ||
-      this.saved('oracleclone.serviceKind');
+      explicit(parts.serviceKind) || this.saved('oracleclone.serviceKind');
     if (!host || !user || !password) {
       throw new BadRequestException(
         'Configure o acesso ao banco Oracle em Configurações (servidor, usuário e senha).',

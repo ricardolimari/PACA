@@ -126,7 +126,9 @@ export class SvcLogsService {
   }
 
   /** Pastas candidatas: pasta do binário + pasta do .ini de `-config:`. */
-  private async candidateFolders(service: string): Promise<SvcLogFolder & { folders: string[] }> {
+  private async candidateFolders(
+    service: string,
+  ): Promise<SvcLogFolder & { folders: string[] }> {
     const resolved = await this.resolveFolder(service);
     const folders = [resolved.folder];
     const configArg = extractConfigArg(resolved.binaryPathName ?? '');
@@ -144,7 +146,9 @@ export class SvcLogsService {
   }
 
   /** Lista `*.LOG` + `console.log` das pastas do serviço. */
-  async list(service: string): Promise<{ folder: string; files: SvcLogFile[] }> {
+  async list(
+    service: string,
+  ): Promise<{ folder: string; files: SvcLogFile[] }> {
     const { folder, folders } = await this.candidateFolders(service);
     const seen = new Map<string, SvcLogFile>();
     for (const dir of folders) {
@@ -211,7 +215,9 @@ export class SvcLogsService {
       } catch {
         continue;
       }
-      const actual = entries.find((e) => e.toLowerCase() === name.toLowerCase());
+      const actual = entries.find(
+        (e) => e.toLowerCase() === name.toLowerCase(),
+      );
       if (!actual) {
         continue;
       }
@@ -231,7 +237,9 @@ export class SvcLogsService {
     if (!/[\\/]/.test(name) && !name.includes('..')) {
       throw new NotFoundException(`Arquivo "${name}" não encontrado.`);
     }
-    throw new BadRequestException(`Arquivo fora da pasta do serviço: "${file}".`);
+    throw new BadRequestException(
+      `Arquivo fora da pasta do serviço: "${file}".`,
+    );
   }
 
   /** Lê as últimas N linhas do arquivo (decode CP1252, cobre ANSI/UTF-8 ASCII). */
@@ -241,7 +249,9 @@ export class SvcLogsService {
     lines = 200,
   ): Promise<{ folder: string; file: string; lines: string[]; total: number }> {
     const abs = await this.resolveFile(service, file);
-    const count = Number.isFinite(lines) ? Math.max(1, Math.min(2000, Math.floor(lines))) : 200;
+    const count = Number.isFinite(lines)
+      ? Math.max(1, Math.min(2000, Math.floor(lines)))
+      : 200;
     const buffer = await readFile(abs);
     const text = iconv.decode(buffer, 'cp1252');
     const all = text.split(/\r?\n/);
@@ -260,7 +270,11 @@ export class SvcLogsService {
   validateTargets(raw: unknown): SvcLogTarget[] {
     const list = Array.isArray(raw) ? raw : [];
     const targets = list
-      .map((t) => String(t ?? '').trim().toLowerCase())
+      .map((t) =>
+        String(t ?? '')
+          .trim()
+          .toLowerCase(),
+      )
       .filter((t): t is SvcLogTarget =>
         (VALID_TARGETS as string[]).includes(t),
       );

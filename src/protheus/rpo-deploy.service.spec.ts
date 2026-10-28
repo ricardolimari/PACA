@@ -141,6 +141,37 @@ describe('RpoDeployService', () => {
     rmSync('C:\\outro\\rpo', { recursive: true, force: true });
   });
 
+  it('check(): serviço do compila parado vira bloqueio próprio, antes de confundir com outras falhas', async () => {
+    const stoppedSc = {
+      query: () => Promise.resolve({ found: true, state: 'STOPPED' as const }),
+    } as unknown as ScService;
+    const svc = new RpoDeployService(
+      stoppedSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    const check = await svc.check('ENV1');
+    expect(check.ok).toBe(false);
+    const stopped = check.items.filter(
+      (i) =>
+        i.level === 'block' &&
+        i.message.includes('compila') &&
+        i.message.includes('STOPPED'),
+    );
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0].message).toContain('inicie o serviço');
+
+    // Serviço em execução não bloqueia e aparece como item "ok".
+    const running = await service.check('ENV1');
+    expect(running.ok).toBe(true);
+    expect(
+      running.items.some(
+        (i) => i.level === 'ok' && i.message.includes('em execução'),
+      ),
+    ).toBe(true);
+  });
+
   it('usa o advpls embarcado quando advplsPath não está configurado', async () => {
     const embedded = service['embeddedAdvplsPath'];
     const realBase = join(base, 'protheus-test');
@@ -269,7 +300,10 @@ describe('RpoDeployService', () => {
 
     // auditoria + notificação
     expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'Aplicação de patch', result: 'success' }),
+      expect.objectContaining({
+        action: 'Aplicação de patch',
+        result: 'success',
+      }),
     );
     expect(notify.notify).toHaveBeenCalledWith(
       'ENV1',
@@ -1466,9 +1500,7 @@ describe('RpoDeployService', () => {
     mkdirSync(join(realBase2, 'prod', 'BIN'), { recursive: true });
     writeFileSync(
       absProdIni2,
-      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' +
-        absProdRpo +
-        '\r\n',
+      '[General]\r\nPort=9003\r\n[ENV1]\r\nSourcePath=' + absProdRpo + '\r\n',
     );
 
     const cfgObj = buildConfigObject(join(base, 'protheus-test'));
@@ -2320,7 +2352,9 @@ describe('RpoDeployService', () => {
     const manifest = await service.loadManifest('ENV1', result.stamp!);
     expect(manifest?.appliedSources).toHaveLength(3);
     const names = (manifest?.appliedSources ?? []).map((s) => s.name).sort();
-    expect(names).toEqual(['MATA103.prw', 'MATA104.prw', 'correcao.ptm'].sort());
+    expect(names).toEqual(
+      ['MATA103.prw', 'MATA104.prw', 'correcao.ptm'].sort(),
+    );
   });
 
   it('deploy misto com falha no compile dos fontes aborta sem promover nada', async () => {
@@ -2442,9 +2476,7 @@ describe('RpoDeployService', () => {
     writeFileSync(prw, 'fonte-a');
     const normalize = (
       service as unknown as {
-        normalizePatchFiles: (
-          p: string[],
-        ) => {
+        normalizePatchFiles: (p: string[]) => {
           type: string;
           files: string[];
           patchFiles: string[];
@@ -2466,7 +2498,7 @@ describe('RpoDeployService', () => {
     expect(onlySource.sourceFiles).toEqual([prw]);
   });
 
-  it("normalizePatchFiles misto classifica patch e fontes sem lançar erro", async () => {
+  it('normalizePatchFiles misto classifica patch e fontes sem lançar erro', async () => {
     const uploadDir = join(base, 'data', 'uploads', 'normalize-misto');
     mkdirSync(uploadDir, { recursive: true });
     const ptm = join(uploadDir, 'correcao.ptm');
@@ -2475,9 +2507,7 @@ describe('RpoDeployService', () => {
     writeFileSync(prw, 'fonte-a');
     const normalize = (
       service as unknown as {
-        normalizePatchFiles: (
-          p: string[],
-        ) => {
+        normalizePatchFiles: (p: string[]) => {
           type: string;
           files: string[];
           patchFiles: string[];
@@ -2518,8 +2548,14 @@ describe('RpoDeployService', () => {
     ]) {
       mkdirSync(d, { recursive: true });
     }
-    writeFileSync(primaryIni, `[ENV1]\r\nSourcePath=${rpoA}\r\nRootPath=${rootA}\r\n`);
-    writeFileSync(secondaryIni, `[ENV1]\r\nSourcePath=${rpoB}\r\nRootPath=${rootB}\r\n`);
+    writeFileSync(
+      primaryIni,
+      `[ENV1]\r\nSourcePath=${rpoA}\r\nRootPath=${rootA}\r\n`,
+    );
+    writeFileSync(
+      secondaryIni,
+      `[ENV1]\r\nSourcePath=${rpoB}\r\nRootPath=${rootB}\r\n`,
+    );
     settings.set(
       'rpo.DICTENV',
       JSON.stringify({
@@ -2548,7 +2584,9 @@ describe('RpoDeployService', () => {
 
     expect(target.systemLoadPath).toBe(join(rootA, 'systemload'));
     expect(target.primaryIniPath).toBe(primaryIni);
-    expect(target.divergent).toEqual([{ iniPath: secondaryIni, rootPath: rootB }]);
+    expect(target.divergent).toEqual([
+      { iniPath: secondaryIni, rootPath: rootB },
+    ]);
   });
 
   it('copyDictionaryToSystemLoad copia arquivo novo, faz backup de existente e audita com label próprio', async () => {

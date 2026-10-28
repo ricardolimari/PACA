@@ -24,7 +24,11 @@ export class NativePickerService {
     'pick.native.ps1',
   );
 
-  async pick(mode: 'folder' | 'file', startPath?: string, multi = false): Promise<PickResult> {
+  async pick(
+    mode: 'folder' | 'file',
+    startPath?: string,
+    multi = false,
+  ): Promise<PickResult> {
     try {
       await access(this.scriptPath, constants.F_OK);
     } catch {

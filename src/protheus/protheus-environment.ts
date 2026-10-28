@@ -18,6 +18,7 @@ export class ProtheusEnvironment {
     serviceDisplayName: string | undefined;
     type: EnvType;
     config: IniDocument;
+    isMiddleware?: boolean;
   }) {
     this.iniPath = environment.iniPath;
     this.binPath = environment.iniPath.split(/[\\/]/).slice(0, -1).join('\\');
@@ -26,11 +27,13 @@ export class ProtheusEnvironment {
     this.serviceName = environment.serviceName;
     this.serviceDisplayName = environment.serviceDisplayName;
     this.id = this.serviceName;
+    this.isMiddleware = environment.isMiddleware ?? false;
   }
 
   type: EnvType;
   serviceName: string;
   serviceDisplayName: string | undefined;
+  isMiddleware: boolean;
 
   get kind(): ProtheusServiceKind {
     switch (this.type) {
@@ -129,7 +132,12 @@ export class ProtheusEnvironment {
 
   get defaultEnvironmentName(): string | undefined {
     const def = this.getConfigValue('General', 'App_Environment')?.trim();
-    if (def) return def.split(',').map((s) => s.trim()).filter(Boolean).join(', ');
+    if (def)
+      return def
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ');
     const envs = this.rpoEnvironments;
     return envs.length ? envs[0].name : undefined;
   }
@@ -156,6 +164,7 @@ export class ProtheusEnvironment {
       state: this.stateValue,
       rpoEnvironments: this.rpoEnvironments,
       defaultEnvironment: this.defaultEnvironmentName,
+      isMiddleware: this.isMiddleware,
     };
   }
 }

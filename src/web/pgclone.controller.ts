@@ -164,12 +164,11 @@ export class PgcloneController {
     if (result && !result.ok) {
       return {
         ok: false,
-        error:
-          sanitizeDbErrorMessage(
-            result.error || 'Falha no clone.',
-            creds.host,
-            creds.port,
-          ),
+        error: sanitizeDbErrorMessage(
+          result.error || 'Falha no clone.',
+          creds.host,
+          creds.port,
+        ),
         log: result.log,
         stamp: result.stamp,
       };

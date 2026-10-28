@@ -19,8 +19,14 @@ export class BrowseController {
     @Req() req?: Request,
   ) {
     const mode = body.mode === 'file' ? 'file' : 'folder';
-    this.logger.log(`Seletor nativo solicitado (modo: ${mode}${body.multi ? ', multi' : ''}).`);
-    const result = await this.picker.pick(mode, body.startPath, body.multi === true);
+    this.logger.log(
+      `Seletor nativo solicitado (modo: ${mode}${body.multi ? ', multi' : ''}).`,
+    );
+    const result = await this.picker.pick(
+      mode,
+      body.startPath,
+      body.multi === true,
+    );
     this.audit.record({
       actor: actorFromRequest(req ?? {}),
       action: 'Navegação de arquivos',

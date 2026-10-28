@@ -143,10 +143,10 @@ function quoteParfileValue(value: string): string {
 }
 
 /** Normaliza o tipo de identificador Oracle (default: service name). */
-export function normalizeOracleServiceKind(
-  value: unknown,
-): OracleServiceKind {
-  return String(value ?? '').trim().toLowerCase() === 'sid'
+export function normalizeOracleServiceKind(value: unknown): OracleServiceKind {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase() === 'sid'
     ? 'sid'
     : 'service';
 }

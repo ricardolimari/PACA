@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#071129" />
+  <meta name="color-scheme" content="dark light" />
+  <title>PACA — Protheus Administration & Control Agent</title>
+  <meta name="description" content="PACA: Descoberta, deploy RPO, patch, clone de banco, agendamento e auditoria para ambientes Protheus/TOTVS. Painel web acessível via LAN, roda como serviço Windows." />
+  <meta name="keywords" content="Protheus, TOTVS, RPO, deploy, patch, administração, appserver, dbaccess, automação" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/logo.png" />
+  <link rel="preconnect" href="/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="PACA — Protheus Administration & Control Agent" />
+  <meta property="og:description" content="Descoberta, deploy RPO, patch, clone de banco, agendamento e auditoria para ambientes Protheus/TOTVS." />
+  <meta property="og:image" content="/logo.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="PACA — Protheus Administration & Control Agent" />
+  <meta name="twitter:description" content="Descoberta, deploy RPO, patch, clone de banco, agendamento e auditoria para ambientes Protheus/TOTVS." />
+  <meta name="twitter:image" content="/logo.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PACA",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Windows Server 2016+",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "BRL" },
+    "description": "Protheus Administration & Control Agent — Descoberta, deploy RPO, patch, clone de banco, agendamento e auditoria."
+  }
+  </script>
+</head>
+<body>
+  <a href="#main" class="skip-link visually-hidden">Pular para o conteúdo principal</a>
+
+  <header class="header" role="banner">
+    <div class="container header-inner">
+      <a href="/" class="logo" aria-label="PACA - Início">
+        <img src="/logo.png" alt="" class="logo-img" width="32" height="32" />
+        <span class="logo-text">PACA</span>
+      </a>
+      <nav class="header-nav" aria-label="Navegação principal">
+        <a href="#features" class="nav-link">Funcionalidades</a>
+        <a href="#flow" class="nav-link">Fluxo</a>
+        <a href="#stack" class="nav-link">Stack</a>
+        <a href="#requirements" class="nav-link">Requisitos</a>
+      </nav>
+      <div class="header-actions">
+        <button id="theme-toggle" class="btn btn-ghost" aria-label="Alternar tema" title="Alternar tema">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <a href="https://github.com" target="_blank" rel="noopener" class="btn btn-primary" id="cta-header">Baixar Instalador</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" role="main">
+    <!-- Hero Section -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container">
+        <div class="hero-grid">
+          <div class="hero-content">
+            <span class="hero-badge badge badge-accent">v<span id="hero-version">0.4.52</span></span>
+            <h1 id="hero-title">PACA — Protheus Administration & Control Agent</h1>
+            <p class="hero-subtitle">Descoberta, deploy RPO, patch, clone de banco, agendamento e auditoria para ambientes Protheus/TOTVS. Painel web acessível via LAN — roda como serviço Windows (NSSM).</p>
+            <div class="hero-ctas">
+              <a href="http://localhost:1010" target="_blank" rel="noopener" class="btn btn-primary" id="cta-panel">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                Acessar Painel
+              </a>
+              <a href="https://github.com" target="_blank" rel="noopener" class="btn btn-secondary" id="cta-download">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Baixar Instalador
+              </a>
+            </div>
+            <div class="hero-meta">
+              <span class="meta-item"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg> NestJS 11 + TypeScript</span>
+              <span class="meta-item"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><cylinder cx="12" cy="12" r="10" h="4"/><path d="M2 8v12c0 .5.5 1 1 1h18c.5 0 1-.5 1-1V8"/></svg> SQLite (WAL)</span>
+              <span class="meta-item"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg> NSSM Service</span>
+            </div>
+          </div>
+          <div class="hero-visual" aria-hidden="true">
+            <div class="dashboard-preview" id="dashboard-preview">
+              <div class="preview-header">
+                <div class="preview-dots"><span></span><span></span><span></span></div>
+                <span class="preview-title">PACA Dashboard</span>
+              </div>
+              <div class="preview-content">
+                <div class="preview-sidebar">
+                  <div class="preview-nav-item active"></div>
+                  <div class="preview-nav-item"></div>
+                  <div class="preview-nav-item"></div>
+                  <div class="preview-nav-item"></div>
+                  <div class="preview-nav-item"></div>
+                </div>
+                <div class="preview-main">
+                  <div class="preview-card-row">
+                    <div class="preview-card severity-ok"></div>
+                    <div class="preview-card severity-warn"></div>
+                    <div class="preview-card severity-neutral"></div>
+                  </div>
+                  <div class="preview-table">
+                    <div class="preview-table-header"></div>
+                    <div class="preview-table-row"></div>
+                    <div class="preview-table-row"></div>
+                    <div class="preview-table-row"></div>
+                    <div class="preview-table-row"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Problem -> Solution -->
+    <section id="problems" class="section" aria-labelledby="problems-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="problems-title" class="section-title">Problemas reais → Soluções nativas</h2>
+          <p class="section-subtitle">Dores do dia a dia do admin Protheus que o PACA resolve sem workarounds.</p>
+        </header>
+        <div class="grid grid-4" id="problems-grid"></div>
+      </div>
+    </section>
+
+    <!-- Features Grid -->
+    <section id="features" class="section" aria-labelledby="features-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="features-title" class="section-title">Funcionalidades</h2>
+          <p class="section-subtitle">Tudo o que você precisa para operar Protheus em produção, num único painel.</p>
+        </header>
+        <div class="grid grid-3" id="features-grid"></div>
+      </div>
+    </section>
+
+    <!-- Flow / Timeline -->
+    <section id="flow" class="section" aria-labelledby="flow-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="flow-title" class="section-title">Fluxo típico de deploy</h2>
+          <p class="section-subtitle">Do scan à promoção em produção — cada passo auditado, reversível e visível.</p>
+        </header>
+        <div class="timeline" id="flow-timeline"></div>
+      </div>
+    </section>
+
+    <!-- Stack & Architecture -->
+    <section id="stack" class="section" aria-labelledby="stack-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="stack-title" class="section-title">Arquitetura & Stack</h2>
+          <p class="section-subtitle">Escolhas tecnológicas deliberadas para rodar confiável no Windows Server como serviço.</p>
+        </header>
+        <div class="grid grid-4" id="stack-grid"></div>
+      </div>
+    </section>
+
+    <!-- Requirements -->
+    <section id="requirements" class="section" aria-labelledby="requirements-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="requirements-title" class="section-title">Requisitos & Instalação</h2>
+          <p class="section-subtitle">Simples: Windows, porta 1010, instalador NSIS. Sem Node.js manual, sem Docker.</p>
+        </header>
+        <div class="grid grid-4" id="requirements-grid"></div>
+      </div>
+    </section>
+
+    <!-- Screenshots -->
+    <section id="screenshots" class="section" aria-labelledby="screenshots-title">
+      <div class="container">
+        <header class="section-header">
+          <h2 id="screenshots-title" class="section-title">Painel em ação</h2>
+          <p class="section-subtitle">Tema escuro por padrão, tabelas densas, trilho de severidade, responsivo.</p>
+        </header>
+        <div class="grid grid-3" id="screenshots-grid"></div>
+      </div>
+    </section>
+
+    <!-- CTA Final -->
+    <section class="section cta-final" aria-labelledby="cta-title">
+      <div class="container">
+        <div class="cta-card">
+          <h2 id="cta-title">Pronto para automatizar sua operação Protheus?</h2>
+          <p>Baixe o instalador, rode o scan na pasta <code>bin</code> e comece a deployar RPOs com rollback versionado em minutos.</p>
+          <div class="cta-actions">
+            <a href="https://github.com" target="_blank" rel="noopener" class="btn btn-primary btn-lg" id="cta-final-download">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Baixar Instalador v<span id="cta-version">0.4.52</span>
+            </a>
+            <a href="http://localhost:1010" target="_blank" rel="noopener" class="btn btn-secondary btn-lg">Ver Painel Ao Vivo</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer" role="contentinfo">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a href="/" class="logo" aria-label="PACA - Início">
+            <img src="/logo.png" alt="" class="logo-img" width="28" height="28" />
+            <span class="logo-text">PACA</span>
+          </a>
+          <p>Protheus Administration & Control Agent. Feito para admins Protheus, por quem opera Protheus.</p>
+        </div>
+        <nav class="footer-nav" aria-label="Links úteis">
+          <h4>Produto</h4>
+          <ul>
+            <li><a href="#features">Funcionalidades</a></li>
+            <li><a href="#flow">Fluxo de Deploy</a></li>
+            <li><a href="#stack">Arquitetura</a></li>
+            <li><a href="#requirements">Requisitos</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-nav" aria-label="Recursos">
+          <h4>Recursos</h4>
+          <ul>
+            <li><a href="https://github.com" target="_blank" rel="noopener">GitHub</a></li>
+            <li><a href="https://github.com/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a></li>
+            <li><a href="https://github.com/blob/main/LICENSE" target="_blank" rel="noopener">Licença</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-nav" aria-label="Contato">
+          <h4>Contato</h4>
+          <ul>
+            <li><a href="mailto:contato@paca.dev">contato@paca.dev</a></li>
+            <li><a href="https://github.com/issues" target="_blank" rel="noopener">Reportar Bug</a></li>
+            <li><a href="https://github.com/discussions" target="_blank" rel="noopener">Discussões</a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <p>&copy; 2026 PACA. Todos os direitos reservados.</p>
+        <p class="footer-note">Não afiliado à TOTVS S.A. Protheus® é marca registrada da TOTVS S.A.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

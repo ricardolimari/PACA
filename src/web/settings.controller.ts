@@ -97,4 +97,22 @@ export class SettingsController {
     this.settings.set(key, value);
     return { ok: true, key };
   }
+
+  /**
+   * Salva a lista de pastas de DBAccess (master + slaves) de uma vez.
+   * O primeiro item é o master; consumidores legados (`lastDbaPath`)
+   * continuam funcionando apontando para ele.
+   */
+  @Post('dba-paths')
+  setDbaPaths(@Body() body: { paths?: unknown }) {
+    const raw = Array.isArray(body?.paths) ? body.paths : [];
+    const paths = [
+      ...new Set(raw.map((p) => String(p).trim()).filter(Boolean)),
+    ];
+    if (paths.length) {
+      this.settings.set('lastDbaPath', paths[0]);
+    }
+    this.settings.setArray('lastDbaPaths', paths);
+    return { ok: true, paths };
+  }
 }

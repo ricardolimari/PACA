@@ -36,7 +36,7 @@ describe('OperationLogService (redação, formato, pasta, rotação)', () => {
     const content = readLog(dir);
     // Timestamp ISO-8601 com offset, nível e origem.
     expect(content).toMatch(
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2} \[INFO \] \[api     \] POST \/api\/rpo\/deploy 200 actor=admin\n$/,
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2} \[INFO \] \[api {5}\] POST \/api\/rpo\/deploy 200 actor=admin\n$/,
     );
   });
 
@@ -187,7 +187,7 @@ describe('OperationLogService (redação, formato, pasta, rotação)', () => {
       new Date(2026, 8, 20, 12, 0, 0, 0),
     );
     expect(line).toMatch(
-      /^2026-09-20T12:00:00\.000[+-]\d{2}:\d{2} \[ERROR\] \[daemon  \] schedule x failed: boom$/,
+      /^2026-09-20T12:00:00\.000[+-]\d{2}:\d{2} \[ERROR\] \[daemon {2}\] schedule x failed: boom$/,
     );
     expect(line).not.toContain('\n');
   });

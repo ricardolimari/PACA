@@ -8,10 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
-import {
-  IS_PUBLIC_KEY,
-  REQUIRE_PERM_KEY,
-} from './require-perm.decorator';
+import { IS_PUBLIC_KEY, REQUIRE_PERM_KEY } from './require-perm.decorator';
 import { hasPerm, requiredPermFor, type Permission } from './roles';
 import type { RequestWithUser } from './current-user';
 

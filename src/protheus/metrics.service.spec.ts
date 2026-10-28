@@ -21,7 +21,14 @@ function healthyMocks() {
   mocked.currentLoad.mockResolvedValue({ currentLoad: 12.34 });
   mocked.mem.mockResolvedValue({ total: 8_000, available: 2_000 });
   mocked.fsSize.mockResolvedValue([
-    { fs: 'C:', mount: 'C:\\', size: 1_000, used: 400, available: 600, use: 40 },
+    {
+      fs: 'C:',
+      mount: 'C:\\',
+      size: 1_000,
+      used: 400,
+      available: 600,
+      use: 40,
+    },
     { fs: 'vazia', mount: 'D:\\', size: 0, used: 0, available: 0, use: 0 },
   ]);
 }

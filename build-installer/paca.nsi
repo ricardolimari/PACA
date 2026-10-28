@@ -10,7 +10,7 @@ Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "out\PACA-Setup-0.4.52.exe"
+OutFile "out\PACA-Setup-0.4.54.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -202,7 +202,7 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.52"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.54"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -229,8 +229,16 @@ Section "Instalar PACA" SEC_MAIN
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="PACA Web Panel" dir=in action=allow protocol=TCP localport=$PortValue'
   Pop $0
 
-  ; --- Abre o navegador após instalar ---
-  ExecShell "open" "http://127.0.0.1:$PortValue"
+  ; --- Pergunta se deseja abrir o painel ---
+  MessageBox MB_YESNO|MB_ICONQUESTION \
+    "A instalação foi concluída com sucesso!$\n$\n\
+    O serviço PACA está iniciando (pode levar alguns segundos).$\n$\n\
+    Deseja abrir o painel web agora?" \
+    IDYES OpenPanel IDNO Done
+
+  OpenPanel:
+    ExecShell "open" "http://127.0.0.1:$PortValue"
+  Done:
 SectionEnd
 
 Section "Uninstall"

@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+  existsSync,
+} from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
@@ -25,7 +34,10 @@ import {
   SettingsRepository,
   UtilSamplesRepository,
 } from '../persistence';
-import { DatabaseService, UTIL_SAMPLES_DDL } from '../persistence/database.service';
+import {
+  DatabaseService,
+  UTIL_SAMPLES_DDL,
+} from '../persistence/database.service';
 import { MaintenanceService } from './maintenance.service';
 import { ScService } from './sc.service';
 import { pacaConfig } from '../config/paca.config';
@@ -77,7 +89,10 @@ function makeEnv(opts: EnvOptions): ProtheusEnvironment {
     };
   }
   return new ProtheusEnvironment({
-    iniPath: join(opts.binPath, opts.dbServer ? 'dbaccess.ini' : 'appserver.ini'),
+    iniPath: join(
+      opts.binPath,
+      opts.dbServer ? 'dbaccess.ini' : 'appserver.ini',
+    ),
     serviceName: opts.serviceName,
     serviceDisplayName: opts.serviceName,
     type: opts.type ?? 'appserver',
@@ -112,8 +127,22 @@ function makeService(opts?: {
     queryex: jest.fn(),
   } as unknown as ScService;
   const maintenance = new MaintenanceService(discovery, sc, settings, audit);
-  const service = new UtilsService(discovery, settings, audit, samples, maintenance);
-  return { service, discovery, settings, audit, samples, sampleDb, maintenance };
+  const service = new UtilsService(
+    discovery,
+    settings,
+    audit,
+    samples,
+    maintenance,
+  );
+  return {
+    service,
+    discovery,
+    settings,
+    audit,
+    samples,
+    sampleDb,
+    maintenance,
+  };
 }
 
 /** Instala handler determinístico para execFile (nunca spawnar nada real). */
@@ -145,7 +174,8 @@ interface ExecScenario {
 function scenarioExec(scenario: ExecScenario = {}) {
   return (file: string, argv: string[]): string => {
     if (file === 'powercfg') {
-      if (argv[0] === '/getactivescheme') return scenario.power ?? POWER_BALANCED_PT;
+      if (argv[0] === '/getactivescheme')
+        return scenario.power ?? POWER_BALANCED_PT;
       return '';
     }
     if (file === 'powershell.exe') {
@@ -155,9 +185,7 @@ function scenarioExec(scenario: ExecScenario = {}) {
       }
       if (cmd.includes('Get-Partition')) {
         const bustype =
-          scenario.bustype === null
-            ? 'UNKNOWN'
-            : (scenario.bustype ?? 'NVMe');
+          scenario.bustype === null ? 'UNKNOWN' : (scenario.bustype ?? 'NVMe');
         if (cmd.includes('Win32_Volume')) {
           if (scenario.indexing === null) return 'ABSENT';
           return `TYPE=3\r\nINDEXING=${scenario.indexing ?? 'True'}\r\nBUSTYPE=${bustype}\r\n`;
@@ -184,7 +212,9 @@ describe('UtilsService — validação de entrada', () => {
   it('valida forma de caminho Windows: drive ou UNC; rejeita "foo"', () => {
     expect(validateWindowsPathInput('C:\\dados', 'caminho')).toBe('C:\\dados');
     expect(validateWindowsPathInput('e:/pasta')).toBe('e:/pasta');
-    expect(validateWindowsPathInput('\\\\servidor\\pasta')).toBe('\\\\servidor\\pasta');
+    expect(validateWindowsPathInput('\\\\servidor\\pasta')).toBe(
+      '\\\\servidor\\pasta',
+    );
     expect(() => validateWindowsPathInput('foo', 'caminho')).toThrow(
       /caminho inválido: "foo"/,
     );
@@ -238,9 +268,7 @@ describe('UtilsService — checkup de performance', () => {
       envs: [env],
       settings: { lastLicensePath: licenseIni, lastDbaPath: dbaccessIni },
     });
-    installExec(
-      scenarioExec({ power: POWER_BALANCED_PT, indexing: 'False' }),
-    );
+    installExec(scenarioExec({ power: POWER_BALANCED_PT, indexing: 'False' }));
 
     const report = await service.getCheckup();
 
@@ -399,13 +427,25 @@ describe('UtilsService — checkup de performance', () => {
 
   it('colocationVerdictFromDbAddress: loopback/local = colocated; resto = separate; vazio = unknown', () => {
     const local = ['srv01', 'srv01.local', '192.168.1.50'];
-    expect(colocationVerdictFromDbAddress('127.0.0.1', local)).toBe('colocated');
-    expect(colocationVerdictFromDbAddress('localhost', local)).toBe('colocated');
+    expect(colocationVerdictFromDbAddress('127.0.0.1', local)).toBe(
+      'colocated',
+    );
+    expect(colocationVerdictFromDbAddress('localhost', local)).toBe(
+      'colocated',
+    );
     expect(colocationVerdictFromDbAddress('[::1]', local)).toBe('colocated');
-    expect(colocationVerdictFromDbAddress('192.168.1.50', local)).toBe('colocated');
-    expect(colocationVerdictFromDbAddress('SRV01.LOCAL', local)).toBe('colocated');
-    expect(colocationVerdictFromDbAddress('192.0.2.10', local)).toBe('separate');
-    expect(colocationVerdictFromDbAddress('outro-host', local)).toBe('separate');
+    expect(colocationVerdictFromDbAddress('192.168.1.50', local)).toBe(
+      'colocated',
+    );
+    expect(colocationVerdictFromDbAddress('SRV01.LOCAL', local)).toBe(
+      'colocated',
+    );
+    expect(colocationVerdictFromDbAddress('192.0.2.10', local)).toBe(
+      'separate',
+    );
+    expect(colocationVerdictFromDbAddress('outro-host', local)).toBe(
+      'separate',
+    );
     expect(colocationVerdictFromDbAddress('', local)).toBe('unknown');
     expect(colocationVerdictFromDbAddress(null, local)).toBe('unknown');
   });
@@ -495,8 +535,7 @@ describe('UtilsService — checkup de performance', () => {
 
   function colocationItem(report: { results: Array<{ id: string }> }) {
     return report.results.find((r) => r.id === 'dbaccess-colocation') as
-      | { status: string; detail: string }
-      | undefined;
+      { status: string; detail: string } | undefined;
   }
 
   it('dbaccess-colocation: formato novo (alias) com prova viva local é crítico', async () => {
@@ -579,7 +618,8 @@ describe('UtilsService — checkup de performance', () => {
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
       if (file.toLowerCase() === 'sqlcmd') {
-        if (argv.join(' ').includes('local_net_address')) return ' 192.0.2.20\n';
+        if (argv.join(' ').includes('local_net_address'))
+          return ' 192.0.2.20\n';
         throw new Error('sqlcmd indisponível no teste');
       }
       return base(file, argv);
@@ -772,14 +812,20 @@ describe('UtilsService — limpeza da pasta system', () => {
     expect(preview.path).toBe(systemDir);
     expect(preview.totalFiles).toBe(3);
     expect(preview.totalBytes).toBe(6);
-    expect(preview.files.map((f) => f.name)).toEqual(['sc1.tmp', 'sc2.log', 'sc3']);
+    expect(preview.files.map((f) => f.name)).toEqual([
+      'sc1.tmp',
+      'sc2.log',
+      'sc3',
+    ]);
     const byPattern = Object.fromEntries(
       preview.byPattern.map((b) => [b.pattern, b.count]),
     );
     expect(byPattern['*.tmp']).toBe(1);
     expect(byPattern['sc*.log']).toBe(1);
     expect(byPattern['sc*']).toBe(1);
-    expect(preview.byPattern.find((b) => b.pattern === 'sc*.dtc')?.count).toBe(0);
+    expect(preview.byPattern.find((b) => b.pattern === 'sc*.dtc')?.count).toBe(
+      0,
+    );
   });
 
   it('preview com pasta system inexistente rejeita com BadRequest PT-BR', async () => {
@@ -876,7 +922,10 @@ describe('UtilsService — limpeza da pasta system', () => {
     });
     const { service } = makeService({ envs: [env] });
 
-    const resolved = await service.resolveCleanupRootPath('app_prod', undefined);
+    const resolved = await service.resolveCleanupRootPath(
+      'app_prod',
+      undefined,
+    );
     expect(resolved).toBe(root);
 
     await expect(
@@ -913,8 +962,9 @@ describe('UtilsService — remoção de TSK', () => {
     const { service, discovery, audit } = makeService({
       settings: { lastBinPath: tmpRoot },
     });
-    (discovery as unknown as Record<string, unknown>)['listIniFiles'] =
-      jest.fn().mockResolvedValue(iniPaths);
+    (discovery as unknown as Record<string, unknown>)['listIniFiles'] = jest
+      .fn()
+      .mockResolvedValue(iniPaths);
     return { service, audit };
   }
 
@@ -982,14 +1032,14 @@ describe('UtilsService — remoção de TSK', () => {
 describe('UtilsService — consulta SX6', () => {
   function mockStdouts(outputs: Array<string | Buffer>) {
     const queue = [...outputs];
-    mockedExecFile.mockImplementation(((...args: unknown[]) => {
+    mockedExecFile.mockImplementation((...args: unknown[]) => {
       const callback = args[args.length - 1] as (
         err: Error | null,
         result?: { stdout: string; stderr: string },
       ) => void;
       callback(null, { stdout: queue.shift() ?? '', stderr: '' });
       return {} as never;
-    }) as never);
+    });
   }
 
   const win = (s: string) => Buffer.from(s, 'latin1');
@@ -1102,9 +1152,7 @@ describe('UtilsService — consulta SX6', () => {
     );
     await expect(service.querySx6('')).rejects.toThrow(/Informe "variable"/);
     const { service: noAccess } = makeService({ settings: {} });
-    await expect(noAccess.querySx6('MV_X')).rejects.toThrow(
-      /Nenhum acesso/,
-    );
+    await expect(noAccess.querySx6('MV_X')).rejects.toThrow(/Nenhum acesso/);
     const { service: noSource } = makeService({
       settings: {
         'dbclone.engine': 'postgres',
@@ -1114,9 +1162,7 @@ describe('UtilsService — consulta SX6', () => {
         'pgclone.password': 'p',
       },
     });
-    await expect(noSource.querySx6('MV_X')).rejects.toThrow(
-      /banco de origem/,
-    );
+    await expect(noSource.querySx6('MV_X')).rejects.toThrow(/banco de origem/);
   });
 
   it('postgres WIN1252: bytes latin decodificados sem mojibake', async () => {
@@ -1209,14 +1255,21 @@ describe('UtilsService — ações do servidor Windows', () => {
         actor: 'tester',
         action: 'Indexação do disco (desabilitada)',
         target: 'E:',
-        detail: expect.objectContaining({ drive: 'E', before: 'True', after: 'False' }),
+        detail: expect.objectContaining({
+          drive: 'E',
+          before: 'True',
+          after: 'False',
+        }),
       }),
     );
   });
 
   it('disableVolumeIndexing: volume ausente rejeita com BadRequest PT-BR', async () => {
     installExec((file, argv) => {
-      if (file === 'powershell.exe' && (argv[argv.length - 1] ?? '').includes('Win32_Volume')) {
+      if (
+        file === 'powershell.exe' &&
+        (argv[argv.length - 1] ?? '').includes('Win32_Volume')
+      ) {
         return 'ABSENT';
       }
       return '';
@@ -1230,7 +1283,10 @@ describe('UtilsService — ações do servidor Windows', () => {
 
   it('disableVolumeIndexing: erro do PowerShell rejeita com BadRequest PT-BR', async () => {
     installExec((file, argv) => {
-      if (file === 'powershell.exe' && (argv[argv.length - 1] ?? '').includes('SetAttributes')) {
+      if (
+        file === 'powershell.exe' &&
+        (argv[argv.length - 1] ?? '').includes('SetAttributes')
+      ) {
         return 'ERROR=Acesso negado ao volume';
       }
       return '';
@@ -1374,7 +1430,9 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
     );
     expect(ov?.currentValue).toBe('104857600');
     expect(
-      (bySvc.get('APP_OK')?.findings ?? []).some((f) => f.id === 'consolemaxsize'),
+      (bySvc.get('APP_OK')?.findings ?? []).some(
+        (f) => f.id === 'consolemaxsize',
+      ),
     ).toBe(false);
     expect(bySvc.get('APP_OFF')?.findings).toEqual([]);
   });
@@ -1411,7 +1469,9 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
       }),
     ]);
     expect(
-      (bySvc.get('APP_PROD')?.findings ?? []).some((f) => f.id === 'showstatus'),
+      (bySvc.get('APP_PROD')?.findings ?? []).some(
+        (f) => f.id === 'showstatus',
+      ),
     ).toBe(false);
   });
 
@@ -1448,7 +1508,9 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
     const report = await service.getIniPerfFindings();
 
     expect(report.ok).toBe(true);
-    const brokenItem = report.servers.find((s) => s.serviceName === 'APP_BROKEN');
+    const brokenItem = report.servers.find(
+      (s) => s.serviceName === 'APP_BROKEN',
+    );
     expect(brokenItem?.error).toMatch(/não foi possível ler o .ini/);
     expect(brokenItem?.findings).toEqual([]);
     const okItem = report.servers.find((s) => s.serviceName === 'APP_OK');
@@ -1542,13 +1604,18 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
     // Contrato novo: o fix reporta o backup central e o sidecar visível.
     expect(result.backupPath).toMatch(/\.bak$/);
     expect(result.sidecarBackupPath).toMatch(/\.paca-bak-.*\.bak$/);
-    expect(readFileSync(result.sidecarBackupPath as string)).toEqual(readFileSync(result.backupPath as string));
-    const sidecars = readdirSync(dirname(env.iniPath)).filter((entry) => entry.includes('.paca-bak-'));
+    expect(readFileSync(result.sidecarBackupPath as string)).toEqual(
+      readFileSync(result.backupPath as string),
+    );
+    const sidecars = readdirSync(dirname(env.iniPath)).filter((entry) =>
+      entry.includes('.paca-bak-'),
+    );
     expect(sidecars).toHaveLength(1);
   });
 
   it('fix idempotente: já corrigido retorna already sem segunda escrita', async () => {
-    const original = '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=0\r\n';
+    const original =
+      '[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\nTrace=0\r\n';
     const env = makeAppserverIni('APP_PROD', original);
     const { service, audit } = makeService({ envs: [env] });
     // mtime no passado: qualquer reescrita mudaria o mtime
@@ -1577,7 +1644,13 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
     const { service } = makeService({ envs: [env] });
 
     await expect(
-      service.fixIniPerfFinding('SERVICO_FANTASMA', 'ENV1', 'Trace', '0', 'tester'),
+      service.fixIniPerfFinding(
+        'SERVICO_FANTASMA',
+        'ENV1',
+        'Trace',
+        '0',
+        'tester',
+      ),
     ).rejects.toThrow(/Serviço "SERVICO_FANTASMA" não encontrado/);
   });
 });
@@ -1606,7 +1679,13 @@ describe('UtilsService — amostradores de histórico (Fase 3)', () => {
           memoryBytes: 512 * 1024 * 1024,
           cpuPct: 12.5,
         },
-        { serviceName: 'APP_STOP', state: 'Stopped', pid: 0, memoryBytes: 0, cpuPct: null },
+        {
+          serviceName: 'APP_STOP',
+          state: 'Stopped',
+          pid: 0,
+          memoryBytes: 0,
+          cpuPct: null,
+        },
       ]);
 
     const count = await service.sampleMemory();
@@ -1746,7 +1825,9 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
   }
 
   /** Chamadas mockadas de um binário: [argv, options] por chamada. */
-  function execCallsOf(bin: string): Array<{ argv: string[]; options: Record<string, unknown> }> {
+  function execCallsOf(
+    bin: string,
+  ): Array<{ argv: string[]; options: Record<string, unknown> }> {
     return mockedExecFile.mock.calls
       .filter((c) => String(c[0]) === bin || String(c[0]).endsWith(bin))
       .map((c) => ({
@@ -1766,7 +1847,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       join(tmpRoot, 'dba1', 'dbaccess.ini'),
       '[dbaccess_MSSQL]\r\ntype=mssql2012\r\nserver=SQLSRV,1434\r\ndatabase=PROTHEUS12\r\n',
     );
-    const t1 = detectDbTargetFromIni((await IniFile.read(mssqlIni)).document, mssqlIni);
+    const t1 = detectDbTargetFromIni(
+      (await IniFile.read(mssqlIni)).document,
+      mssqlIni,
+    );
     expect(t1?.type).toBe('mssql');
     expect(t1?.host).toBe('SQLSRV');
     expect(t1?.port).toBe(1434);
@@ -1776,7 +1860,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       join(tmpRoot, 'dba2', 'dbaccess.ini'),
       '[PPOSTGRES]\r\nSeRvEr=PGSRV\r\nPoRt=5433\r\ndatabase="protheus"\r\n',
     );
-    const t2 = detectDbTargetFromIni((await IniFile.read(pgIni)).document, pgIni);
+    const t2 = detectDbTargetFromIni(
+      (await IniFile.read(pgIni)).document,
+      pgIni,
+    );
     expect(t2?.type).toBe('postgres');
     expect(t2?.host).toBe('PGSRV');
     expect(t2?.port).toBe(5433);
@@ -1786,7 +1873,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       join(tmpRoot, 'dba3', 'dbaccess.ini'),
       '[DBAccess]\r\nTyPe=OrAcLe\r\nSERVER=ORASRV\r\nDATABASE=ORCL\r\n',
     );
-    const t3 = detectDbTargetFromIni((await IniFile.read(oraIni)).document, oraIni);
+    const t3 = detectDbTargetFromIni(
+      (await IniFile.read(oraIni)).document,
+      oraIni,
+    );
     expect(t3?.type).toBe('oracle');
     expect(t3?.host).toBe('ORASRV');
     expect(t3?.port).toBe(1521); // default quando o ini não informa
@@ -1797,7 +1887,9 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       join(tmpRoot, 'dba4', 'dbaccess.ini'),
       '[DBAccess]\r\nTYPE=ODBC\r\nSERVER=x\r\n',
     );
-    expect(detectDbTargetFromIni((await IniFile.read(odbcIni)).document, odbcIni)).toBeNull();
+    expect(
+      detectDbTargetFromIni((await IniFile.read(odbcIni)).document, odbcIni),
+    ).toBeNull();
   });
 
   it('detectDbTargetFromIni formato NOVO da TOTVS: [POSTGRES/alias] + environments=, host da seção do ambiente do appserver.ini', async () => {
@@ -1946,9 +2038,12 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       if (file === 'where') return 'C:\\Tools\\sqlcmd.exe\r\n';
       if (file === 'sqlcmd') {
         const q = argAfter(argv, '-Q');
-        if (q.includes('DB_NAME()')) return 'PROTHEUS12|Microsoft SQL Server 2019 (RTM-CU15)\r\n';
-        if (q.includes('dm_db_index_physical_stats')) return 'dbo.SC7|45.2\r\ndbo.SA1|5.1\r\n';
-        if (q.includes('STATS_DATE')) return 'dbo.SC7.PK_SC7|2020-01-15 08:00:00\r\n';
+        if (q.includes('DB_NAME()'))
+          return 'PROTHEUS12|Microsoft SQL Server 2019 (RTM-CU15)\r\n';
+        if (q.includes('dm_db_index_physical_stats'))
+          return 'dbo.SC7|45.2\r\ndbo.SA1|5.1\r\n';
+        if (q.includes('STATS_DATE'))
+          return 'dbo.SC7.PK_SC7|2020-01-15 08:00:00\r\n';
         if (q.includes('is_auto_update_stats_on')) return 'PROTHEUS12|0|0\r\n';
         return '';
       }
@@ -1982,7 +2077,8 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     );
     const { service } = makeService({ settings: { lastDbaPath: dbaIni } });
     installExec((file) => {
-      if (file === 'where') throw new Error('INFO: Could not find files for the given pattern(s).');
+      if (file === 'where')
+        throw new Error('INFO: Could not find files for the given pattern(s).');
       return '';
     });
 
@@ -2013,7 +2109,9 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     const dbaIni = writeDbaccessIni(
       '[DBACCESS_MSSQL]\r\nTYPE=MSSQL2012\r\nSERVER=SQLSRV\r\nDATABASE=PROTHEUS12\r\n',
     );
-    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    const { service, audit } = makeService({
+      settings: { lastDbaPath: dbaIni },
+    });
     installExec((file) => {
       if (file === 'where') return 'C:\\Tools\\sqlcmd.exe\r\n';
       if (file === 'sqlcmd') return 'Updating [dbo].[SC7]. [PK_SC7]\r\n';
@@ -2021,7 +2119,12 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     });
 
     const result = await service.runMssqlStats(
-      { database: 'PROTHEUS12', user: 'sa', password: 'S3cr3t!', setAuto: true },
+      {
+        database: 'PROTHEUS12',
+        user: 'sa',
+        password: 'S3cr3t!',
+        setAuto: true,
+      },
       'operator1',
     );
 
@@ -2040,7 +2143,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     for (const call of sqlcmdCalls) {
       expect(call.argv.join(' ')).not.toContain('S3cr3t!');
       expect(call.argv).not.toContain('-E');
-      const env = (call.options.env ?? {}) as Record<string, string | undefined>;
+      const env = (call.options.env ?? {}) as Record<
+        string,
+        string | undefined
+      >;
       expect(env.SQLCMDUSER).toBe('sa');
       expect(env.SQLCMDPASSWORD).toBe('S3cr3t!');
     }
@@ -2060,7 +2166,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     expect(winAuth.length).toBe(1);
     expect(winAuth[0].argv).toContain('-E');
     expect(winAuth[0].argv).not.toContain('S3cr3t!');
-    const envNoUser = (winAuth[0].options.env ?? {}) as Record<string, string | undefined>;
+    const envNoUser = (winAuth[0].options.env ?? {}) as Record<
+      string,
+      string | undefined
+    >;
     expect(envNoUser.SQLCMDUSER).toBeUndefined();
     expect(envNoUser.SQLCMDPASSWORD).toBeUndefined();
   });
@@ -2069,20 +2178,27 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     const dbaIni = writeDbaccessIni(
       '[DBACCESS_MSSQL]\r\nTYPE=MSSQL\r\nSERVER=SQLSRV\r\nDATABASE=PROTHEUS12\r\n',
     );
-    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    const { service, audit } = makeService({
+      settings: { lastDbaPath: dbaIni },
+    });
     installExec((file, argv) => {
       if (file === 'where') return 'sqlcmd\r\n';
       if (file === 'sqlcmd') {
         const q = argAfter(argv, '-Q');
-        if (q.includes('SELECT TOP 20')) return 'dbo|SC7|45.2\r\ndbo|SA1|31.0\r\n';
+        if (q.includes('SELECT TOP 20'))
+          return 'dbo|SC7|45.2\r\ndbo|SA1|31.0\r\n';
         if (q.includes('SELECT COUNT(*)')) return '5\r\n';
-        if (q.includes('REBUILD;')) throw new Error('rebuild indisponível (online pending)');
+        if (q.includes('REBUILD;'))
+          throw new Error('rebuild indisponível (online pending)');
         return ''; // REORGANIZE e demais
       }
       return '';
     });
 
-    const result = await service.runMssqlReindex({ database: 'PROTHEUS12' }, 'operator1');
+    const result = await service.runMssqlReindex(
+      { database: 'PROTHEUS12' },
+      'operator1',
+    );
 
     expect(result.ok).toBe(true);
     const detail = result.detail as {
@@ -2113,12 +2229,17 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     const dbaIni = writeDbaccessIni(
       '[DBACCESS_ORACLE]\r\nTYPE=ORACLE\r\nSERVER=ORASRV\r\nDATABASE=ORCL\r\n',
     );
-    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    const { service, audit } = makeService({
+      settings: { lastDbaPath: dbaIni },
+    });
     let scriptContent = '';
     installExec((file, argv) => {
       if (file === 'where') return 'C:\\oracle\\sqlplus.exe\r\n';
       if (file === 'sqlplus') {
-        const scriptPath = String(argv[argv.length - 1] ?? '').replace(/^@/, '');
+        const scriptPath = String(argv[argv.length - 1] ?? '').replace(
+          /^@/,
+          '',
+        );
         scriptContent = readFileSync(scriptPath, 'utf-8');
         return '';
       }
@@ -2126,7 +2247,12 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     });
 
     const result = await service.runOracleAnalyze(
-      { schema: 'PROTHEUS', user: 'sysdba1', password: '0raS3cr3t', tns: 'ORCL' },
+      {
+        schema: 'PROTHEUS',
+        user: 'sysdba1',
+        password: '0raS3cr3t',
+        tns: 'ORCL',
+      },
       'operator2',
     );
 
@@ -2134,7 +2260,9 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     expect(result.schema).toBe('PROTHEUS');
     // script verbatim do artigo TOTVS (seção 3)
     expect(scriptContent).toContain('WHENEVER SQLERROR EXIT SQL.SQLCODE');
-    expect(scriptContent).toContain('exec sys.dbms_stats.gather_dictionary_stats');
+    expect(scriptContent).toContain(
+      'exec sys.dbms_stats.gather_dictionary_stats',
+    );
     expect(scriptContent).toContain(
       "exec sys.dbms_stats.gather_schema_stats('PROTHEUS', CASCADE=>TRUE, METHOD_OPT=>'FOR ALL INDEXED COLUMNS')",
     );
@@ -2154,21 +2282,30 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
       }),
     );
     // script temporário apagado ao final
-    expect(existsSync(String(sqlplusCalls[0].argv[3] ?? '').replace(/^@/, ''))).toBe(false);
+    expect(
+      existsSync(String(sqlplusCalls[0].argv[3] ?? '').replace(/^@/, '')),
+    ).toBe(false);
   });
 
   it('runOracleAnalyze: erro ORA- rejeita com BadRequest (tail do erro) e audita failure', async () => {
     const dbaIni = writeDbaccessIni(
       '[DBACCESS_ORACLE]\r\nTYPE=ORACLE\r\nSERVER=ORASRV\r\n',
     );
-    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    const { service, audit } = makeService({
+      settings: { lastDbaPath: dbaIni },
+    });
     installExec((file) => {
-      if (file === 'sqlplus') return 'ORA-01017: invalid username/password; logon denied\r\n';
+      if (file === 'sqlplus')
+        return 'ORA-01017: invalid username/password; logon denied\r\n';
       return '';
     });
 
     await expect(
-      service.runOracleAnalyze({ schema: 'PROTHEUS', user: 'u', password: 'p' }),
+      service.runOracleAnalyze({
+        schema: 'PROTHEUS',
+        user: 'u',
+        password: 'p',
+      }),
     ).rejects.toThrow(/ORA-01017/);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2182,15 +2319,23 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     const dbaIni = writeDbaccessIni(
       '[PPOSTGRES]\r\nSERVER=PGSRV\r\nPORT=5432\r\nDATABASE=protheus12\r\n',
     );
-    const { service, audit } = makeService({ settings: { lastDbaPath: dbaIni } });
+    const { service, audit } = makeService({
+      settings: { lastDbaPath: dbaIni },
+    });
     installExec((file, argv) => {
       if (file === 'where') return 'C:\\psql.exe\r\n';
-      if (argv.join(' ').includes('SHOW server_version_num')) return '160003\r\n';
+      if (argv.join(' ').includes('SHOW server_version_num'))
+        return '160003\r\n';
       return '';
     });
 
     const result = await service.runPgVacuum(
-      { database: 'protheus12', user: 'postgres', password: 'pgS3cr3t!', reindex: true },
+      {
+        database: 'protheus12',
+        user: 'postgres',
+        password: 'pgS3cr3t!',
+        reindex: true,
+      },
       'operator3',
     );
 
@@ -2202,18 +2347,29 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     // senha NUNCA em argv — apenas via env PGPASSWORD
     for (const call of psqlCalls) {
       expect(call.argv.join(' ')).not.toContain('pgS3cr3t!');
-      const env = (call.options.env ?? {}) as Record<string, string | undefined>;
+      const env = (call.options.env ?? {}) as Record<
+        string,
+        string | undefined
+      >;
       expect(env.PGPASSWORD).toBe('pgS3cr3t!');
     }
-    const vacuumCall = psqlCalls.find((c) => argAfter(c.argv, '-c') === 'VACUUM (ANALYZE);');
+    const vacuumCall = psqlCalls.find(
+      (c) => argAfter(c.argv, '-c') === 'VACUUM (ANALYZE);',
+    );
     expect(vacuumCall).toBeDefined();
     expect(vacuumCall?.argv).toEqual([
-      '-h', 'PGSRV',
-      '-p', '5432',
-      '-U', 'postgres',
-      '-d', 'protheus12',
-      '-v', 'ON_ERROR_STOP=1',
-      '-c', 'VACUUM (ANALYZE);',
+      '-h',
+      'PGSRV',
+      '-p',
+      '5432',
+      '-U',
+      'postgres',
+      '-d',
+      'protheus12',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      'VACUUM (ANALYZE);',
     ]);
     const reindexCall = psqlCalls.find(
       (c) => argAfter(c.argv, '-c') === 'REINDEX DATABASE "protheus12";',
@@ -2233,11 +2389,19 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     expect(() => validateMssqlIdentifier('x; DROP TABLE', 'database')).toThrow(
       /caracteres não suportados/,
     );
-    expect(() => validateMssqlIdentifier('  ', 'database')).toThrow(/Informe "database"/);
-    expect(validateMssqlIdentifier('PROTHEUS_12', 'database')).toBe('PROTHEUS_12');
-    expect(() => validateOracleSchema('x; DROP TABLE')).toThrow(/caracteres não suportados/);
+    expect(() => validateMssqlIdentifier('  ', 'database')).toThrow(
+      /Informe "database"/,
+    );
+    expect(validateMssqlIdentifier('PROTHEUS_12', 'database')).toBe(
+      'PROTHEUS_12',
+    );
+    expect(() => validateOracleSchema('x; DROP TABLE')).toThrow(
+      /caracteres não suportados/,
+    );
     expect(validateOracleSchema('PROD$12')).toBe('PROD$12');
-    expect(() => validatePgDatabaseName('x; DROP TABLE')).toThrow(/caracteres não suportados/);
+    expect(() => validatePgDatabaseName('x; DROP TABLE')).toThrow(
+      /caracteres não suportados/,
+    );
     expect(validatePgDatabaseName('protheus-12')).toBe('protheus-12');
     // identificador SQL Server com ] escapado (injeção por colchete impossível)
     expect(bracketQuoteIdent('a]b')).toBe('[a]]b]');
@@ -2245,7 +2409,10 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
 
   it('dbErrorTail redact a senha e corta o tail em 500 chars', () => {
     const tail = dbErrorTail(
-      { stderr: 'FATAL: password authentication failed for user "postgres" (tentativa: S3cr3t!)' },
+      {
+        stderr:
+          'FATAL: password authentication failed for user "postgres" (tentativa: S3cr3t!)',
+      },
       'S3cr3t!',
     );
     expect(tail).toContain('***');
@@ -2261,17 +2428,17 @@ describe('UtilsService — banco de dados (Fase 4)', () => {
     );
     const { service } = makeService({ settings: { lastDbaPath: dbaIni } });
 
-    await expect(service.runMssqlStats({ database: 'PROTHEUS12' })).rejects.toThrow(
-      /SGBD detectado é PostgreSQL, não SQL Server/,
-    );
+    await expect(
+      service.runMssqlStats({ database: 'PROTHEUS12' }),
+    ).rejects.toThrow(/SGBD detectado é PostgreSQL, não SQL Server/);
     expect(mockedExecFile).not.toHaveBeenCalled();
   });
 
   it('ação sem SGBD detectado rejeita orientando configurar o DBAccess no PACA', async () => {
     const { service } = makeService({ envs: [] });
 
-    await expect(service.runPgVacuum({ database: 'protheus12', user: 'u', password: 'p' })).rejects.toThrow(
-      /SGBD não detectado/,
-    );
+    await expect(
+      service.runPgVacuum({ database: 'protheus12', user: 'u', password: 'p' }),
+    ).rejects.toThrow(/SGBD não detectado/);
   });
 });

@@ -145,7 +145,9 @@ export class MaintenanceService {
       });
     };
     pushDesired(managed.license, 'license');
-    pushDesired(managed.dbaccess, 'dbaccess');
+    // Todos os DBAccess (master + slaves) ficam de pé — cada appserver
+    // depende do seu middleware; parar um slave derrubaria o appserver dele.
+    for (const dba of managed.dbaccess) pushDesired(dba, 'dbaccess');
     pushDesired(keepService, 'keep');
 
     // Snapshot dos estados (quais rodando) antes de tocar em nada.
@@ -156,7 +158,7 @@ export class MaintenanceService {
           service,
           state: q.found ? q.state : 'UNKNOWN',
           wasRunning: q.found && q.state === 'RUNNING',
-        } as ExclusiveSnapshotEntry;
+        };
       }),
     );
 
@@ -339,7 +341,7 @@ export class MaintenanceService {
   private async listManagedServices(): Promise<{
     all: string[];
     license?: string;
-    dbaccess?: string;
+    dbaccess: string[];
   }> {
     const binPath = this.settings.get('lastBinPath')?.trim();
     let appservers: string[] = [];
@@ -356,17 +358,18 @@ export class MaintenanceService {
       'license',
       this.settings.get('lastLicensePath')?.trim(),
     );
-    const dbaccess = await this.discoverSpecialName(
-      'dbaccess',
-      this.settings.get('lastDbaPath')?.trim(),
-    );
+    const dbaccess: string[] = [];
+    for (const dbaPath of this.settings.dbaPaths()) {
+      const name = await this.discoverSpecialName('dbaccess', dbaPath);
+      if (name) dbaccess.push(name);
+    }
     // União dedupada (case-insensitive), preservando a primeira grafia.
     const seen = new Set<string>();
     const all: string[] = [];
     for (const name of [
       ...appservers,
       ...(license ? [license] : []),
-      ...(dbaccess ? [dbaccess] : []),
+      ...dbaccess,
     ]) {
       const lower = name.toLowerCase();
       if (!seen.has(lower)) {
@@ -386,21 +389,21 @@ export class MaintenanceService {
    * falha de um serviço individual.
    */
   async snapshotProcessMetrics(): Promise<ProcessMetricEntry[]> {
-      const managed = await this.listManagedServices();
-      const names = managed.all;
-      if (names.length === 0) return [];
-      const literal =
-        '@(' + names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',') + ')';
-      const script =
-        `$names = ${literal}; ` +
-        `$perf = @{}; ` +
-        `Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $perf[[int]$_.Id] = $_ }; ` +
-        `Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name } | ForEach-Object { ` +
-        `  $ws = 0; $cpu = ''; ` +
-        `  $p = $perf[[int]$_.ProcessId]; ` +
-        `  if ($p) { $ws = [long]$p.WorkingSet64; $cpu = [string][int]$p.CPU }; ` +
-        `  Write-Output ($_.Name + '|' + $_.State + '|' + [int]$_.ProcessId + '|' + $ws + '|' + $cpu) ` +
-        `}`;
+    const managed = await this.listManagedServices();
+    const names = managed.all;
+    if (names.length === 0) return [];
+    const literal =
+      '@(' + names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',') + ')';
+    const script =
+      `$names = ${literal}; ` +
+      `$perf = @{}; ` +
+      `Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $perf[[int]$_.Id] = $_ }; ` +
+      `Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name } | ForEach-Object { ` +
+      `  $ws = 0; $cpu = ''; ` +
+      `  $p = $perf[[int]$_.ProcessId]; ` +
+      `  if ($p) { $ws = [long]$p.WorkingSet64; $cpu = [string][int]$p.CPU }; ` +
+      `  Write-Output ($_.Name + '|' + $_.State + '|' + [int]$_.ProcessId + '|' + $ws + '|' + $cpu) ` +
+      `}`;
     const seen = new Map<string, ProcessMetricEntry>();
     try {
       const { stdout } = await execFileAsync(
@@ -425,7 +428,8 @@ export class MaintenanceService {
           state: (state ?? '').trim() || 'UNKNOWN',
           pid: Number((pidRaw ?? '').trim()) || 0,
           memoryBytes: Number((wsRaw ?? '').trim()) || 0,
-          cpuPct: Number.isFinite(cpu) && (cpuRaw ?? '').trim() !== '' ? cpu : null,
+          cpuPct:
+            Number.isFinite(cpu) && (cpuRaw ?? '').trim() !== '' ? cpu : null,
         });
       }
     } catch (error) {
@@ -438,7 +442,13 @@ export class MaintenanceService {
     return names.map((name) => {
       const found = seen.get(name.toLowerCase());
       if (found) return found;
-      return { serviceName: name, state: 'NOT_FOUND', pid: 0, memoryBytes: 0, cpuPct: null };
+      return {
+        serviceName: name,
+        state: 'NOT_FOUND',
+        pid: 0,
+        memoryBytes: 0,
+        cpuPct: null,
+      };
     });
   }
 

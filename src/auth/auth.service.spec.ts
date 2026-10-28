@@ -21,7 +21,8 @@ function makeAuth() {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       token_hash TEXT NOT NULL UNIQUE,
       expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      last_activity TEXT
     );
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE audit_log (
@@ -59,9 +60,9 @@ describe('AuthService (setup/login/sessão)', () => {
       'ao menos 8 caracteres',
     );
     await service.setup('admin', 'senha-secreta-123');
-    await expect(
-      service.setup('outro', 'outra-senha-123'),
-    ).rejects.toThrow('configuração inicial já foi concluída');
+    await expect(service.setup('outro', 'outra-senha-123')).rejects.toThrow(
+      'configuração inicial já foi concluída',
+    );
   });
 
   it('login emite token e logout invalida a sessão', async () => {
@@ -147,9 +148,9 @@ describe('AuthService (setup/login/sessão)', () => {
     const off = await service.setUserActive(root.user, created.id, false);
     expect(off.active).toBe(false);
     // Desativado não loga nem mantém sessão válida.
-    await expect(
-      service.login('operador', 'outra-senha-123'),
-    ).rejects.toThrow('desativado');
+    await expect(service.login('operador', 'outra-senha-123')).rejects.toThrow(
+      'desativado',
+    );
     const on = await service.setUserActive(root.user, created.id, true);
     expect(on.active).toBe(true);
   });

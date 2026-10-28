@@ -82,9 +82,7 @@ export class AuditController {
     @Res() res?: Response,
   ) {
     if (format !== 'csv') {
-      throw new BadRequestException(
-        'Formato inválido. Use "?format=csv".',
-      );
+      throw new BadRequestException('Formato inválido. Use "?format=csv".');
     }
     validateAuditBounds(since, until);
     const page = this.audit.listFiltered({
@@ -94,7 +92,11 @@ export class AuditController {
       since,
       until,
       q,
-      limit: clampAuditLimit(limit, AUDIT_EXPORT_MAX_LIMIT, AUDIT_EXPORT_MAX_LIMIT),
+      limit: clampAuditLimit(
+        limit,
+        AUDIT_EXPORT_MAX_LIMIT,
+        AUDIT_EXPORT_MAX_LIMIT,
+      ),
       offset: clampAuditOffset(offset),
     });
     const csv = auditRowsToCsv(page.rows);
@@ -112,7 +114,11 @@ function validateAuditBounds(since?: string, until?: string): void {
     ['since', since],
     ['until', until],
   ] as const) {
-    if (value !== undefined && value.trim() !== '' && Number.isNaN(Date.parse(value.trim()))) {
+    if (
+      value !== undefined &&
+      value.trim() !== '' &&
+      Number.isNaN(Date.parse(value.trim()))
+    ) {
       throw new BadRequestException(`Data inválida em "${name}".`);
     }
   }

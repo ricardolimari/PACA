@@ -147,9 +147,7 @@ describe('ini-io (FS temporário)', () => {
     });
     const rawCrlf = readFileSync(crlfFile);
     expect(rawCrlf.includes(Buffer.from('\r\n'))).toBe(true);
-    expect(rawCrlf.toString('binary').replace(/\r\n/g, '')).not.toContain(
-      '\n',
-    );
+    expect(rawCrlf.toString('binary').replace(/\r\n/g, '')).not.toContain('\n');
 
     const lf = makeIni('lf.ini', '[A]\nK=1\n');
     await writeIniAtomic({
@@ -157,7 +155,8 @@ describe('ini-io (FS temporário)', () => {
       content: '[A]\nK=2\n',
       expectExact: true,
     });
-    expect(readFileSync(lf).includes(Buffer.from('\r'))).toBe(false);  });
+    expect(readFileSync(lf).includes(Buffer.from('\r'))).toBe(false);
+  });
 
   it('withIniLock serializa: duas promessas paralelas nunca intercalam', async () => {
     const full = join(base, 'lock.ini');
@@ -308,12 +307,8 @@ describe('ini-io (FS temporário)', () => {
       expect(rest).not.toContain(
         'appserver.ini.paca-bak-2026-01-03T10-00-00.bak',
       );
-      expect(rest).toContain(
-        'appserver.ini.paca-bak-2026-01-04T10-00-00.bak',
-      );
-      expect(rest).toContain(
-        'appserver.ini.paca-bak-2026-01-05T10-00-00.bak',
-      );
+      expect(rest).toContain('appserver.ini.paca-bak-2026-01-04T10-00-00.bak');
+      expect(rest).toContain('appserver.ini.paca-bak-2026-01-05T10-00-00.bak');
     });
 
     it('nunca lança quando a pasta não existe (resolve null)', async () => {

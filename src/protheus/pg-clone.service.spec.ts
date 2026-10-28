@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -86,7 +92,11 @@ function makeFake(
       }
       if (args.includes('--version')) {
         const version = behavior?.toolVersions?.[bin] ?? versionDefault;
-        const tool = bin.split(/[\\/]/).pop()?.replace(/\.exe$/, '') ?? bin;
+        const tool =
+          bin
+            .split(/[\\/]/)
+            .pop()
+            ?.replace(/\.exe$/, '') ?? bin;
         return { stdout: `${tool} (PostgreSQL) ${version}`, stderr: '' };
       }
       if (bin === 'psql' && args.includes('-tAc')) {
@@ -125,10 +135,7 @@ function createEmbeddedDummiesForMajor(major: number): string[] {
   const tools = ['pg_dump', 'pg_restore', 'psql'] as const;
   const created: string[] = [];
   for (const tool of tools) {
-    const full = pgBinInstallPath(
-      tool as 'pg_dump' | 'pg_restore' | 'psql',
-      major,
-    );
+    const full = pgBinInstallPath(tool, major);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, 'dummy');
     created.push(full);
@@ -173,9 +180,9 @@ describe('PgCloneService', () => {
     expect(psql?.args[psql.args.indexOf('-d') + 1]).toBe('orig');
     // Senha via PGPASSWORD env (nunca em args).
     expect(psql?.env?.PGPASSWORD).toBe(SECRET);
-    expect(JSON.stringify(seen.map((s) => ({ bin: s.bin, args: s.args })))).not.toContain(
-      SECRET,
-    );
+    expect(
+      JSON.stringify(seen.map((s) => ({ bin: s.bin, args: s.args }))),
+    ).not.toContain(SECRET);
   });
 
   it('listDatabases ignora chave antiga de maintenanceDb (sem -d maintenanceDb)', async () => {
@@ -216,7 +223,11 @@ describe('PgCloneService', () => {
           return { stdout: '170011\n', stderr: '' };
         }
         if (args.includes('--version')) {
-          const tool = bin.split(/[\\/]/).pop()?.replace(/\.exe$/, '') ?? bin;
+          const tool =
+            bin
+              .split(/[\\/]/)
+              .pop()
+              ?.replace(/\.exe$/, '') ?? bin;
           return { stdout: `${tool} (PostgreSQL) 17.11`, stderr: '' };
         }
         if (args.includes('-tAc')) {
@@ -279,14 +290,18 @@ describe('PgCloneService', () => {
     });
     expect(result.ok).toBe(true);
 
-    const dumpIdx = seen.findIndex((s) => s.bin === 'pg_dump' && !s.args.includes('--version'));
+    const dumpIdx = seen.findIndex(
+      (s) => s.bin === 'pg_dump' && !s.args.includes('--version'),
+    );
     const dropIdx = seen.findIndex(
       (s) => s.bin === 'psql' && /DROP DATABASE/i.test(s.args.join(' ')),
     );
     const createIdx = seen.findIndex(
       (s) => s.bin === 'psql' && /CREATE DATABASE/i.test(s.args.join(' ')),
     );
-    const restoreIdx = seen.findIndex((s) => s.bin === 'pg_restore' && !s.args.includes('--version'));
+    const restoreIdx = seen.findIndex(
+      (s) => s.bin === 'pg_restore' && !s.args.includes('--version'),
+    );
     expect(dumpIdx).toBeGreaterThanOrEqual(0);
     expect(dropIdx).toBeGreaterThan(dumpIdx);
     expect(createIdx).toBeGreaterThan(dropIdx);
@@ -405,7 +420,9 @@ describe('PgCloneService', () => {
       creds: CREDS,
     });
     expect(result.ok).toBe(true);
-    expect(seen.some((s) => /DROP DATABASE/i.test(s.args.join(' ')))).toBe(true);
+    expect(seen.some((s) => /DROP DATABASE/i.test(s.args.join(' ')))).toBe(
+      true,
+    );
     expect(seen.some((s) => s.bin === 'pg_restore')).toBe(true);
   });
 
@@ -472,7 +489,9 @@ describe('PgCloneService', () => {
   });
 
   it('escapa identificadores contra injeção via nome de banco', () => {
-    expect(escapePgIdent('X"; DROP TABLE users; --')).toBe('"X""; DROP TABLE users; --"');
+    expect(escapePgIdent('X"; DROP TABLE users; --')).toBe(
+      '"X""; DROP TABLE users; --"',
+    );
     const required = { ...CREDS, port: 5432 };
     const dump = buildPgDumpArgs(required, 'orig', 'C:\\x\\a.dump');
     expect(dump[0]).toBe('-h');
@@ -504,7 +523,12 @@ describe('PgCloneService', () => {
       creds: CREDS,
     });
     expect(result.ok).toBe(true);
-    const logPath = join(dataDir, 'pgclone-logs', 'replica', `${result.stamp}.log`);
+    const logPath = join(
+      dataDir,
+      'pgclone-logs',
+      'replica',
+      `${result.stamp}.log`,
+    );
     const content = readFileSync(logPath, 'utf-8');
     for (const n of [1, 2, 3, 4, 5, 6]) {
       expect(content).toMatch(new RegExp(`Etapa ${n}/6`));
@@ -619,8 +643,16 @@ describe('PgCloneService', () => {
       expect(parsePgServerMajorVersion('')).toBeNull();
       expect(parsePgServerMajorVersion('lixo')).toBeNull();
       // Saída real do psql com cabeçalho e rodapé
-      expect(parsePgServerMajorVersion('server_version_num\n--------------------\n160015\n(1 row)\n')).toBe(16);
-      expect(parsePgServerMajorVersion('server_version_num\n------------------\n170011\n(1 row)\n')).toBe(17);
+      expect(
+        parsePgServerMajorVersion(
+          'server_version_num\n--------------------\n160015\n(1 row)\n',
+        ),
+      ).toBe(16);
+      expect(
+        parsePgServerMajorVersion(
+          'server_version_num\n------------------\n170011\n(1 row)\n',
+        ),
+      ).toBe(17);
     });
 
     it('pgServerVersionedPath aponta a instalação oficial do major', () => {
@@ -643,7 +675,9 @@ describe('PgCloneService', () => {
       service.runner = runner;
       const major = await service.getServerMajorVersion(REQUIRED, 'orig');
       expect(major).toBe(16);
-      const show = seen.find((s) => s.args.join(' ').includes('server_version_num'));
+      const show = seen.find((s) =>
+        s.args.join(' ').includes('server_version_num'),
+      );
       expect(show).toBeDefined();
       expect(show?.args[show.args.indexOf('-d') + 1]).toBe('orig');
       expect(show?.env?.PGPASSWORD).toBe(SECRET);
@@ -667,7 +701,9 @@ describe('PgCloneService', () => {
     it('getServerMajorVersion sem psql vira erro amigável de ferramentas ausentes', async () => {
       const { runner } = makeFake({ missingBin: 'psql' });
       service.runner = runner;
-      await expect(service.getServerMajorVersion(REQUIRED, 'orig')).rejects.toThrow(
+      await expect(
+        service.getServerMajorVersion(REQUIRED, 'orig'),
+      ).rejects.toThrow(
         'ferramentas cliente Postgres não encontradas no servidor',
       );
     });
@@ -771,10 +807,14 @@ describe('PgCloneService', () => {
         expect(JSON.stringify(audit.record.mock.calls)).not.toContain(SECRET);
         // Nenhum dump/restore chegou a rodar com binário incompatível.
         expect(
-          seen.some((s) => s.bin === 'pg_dump' && !s.args.includes('--version')),
+          seen.some(
+            (s) => s.bin === 'pg_dump' && !s.args.includes('--version'),
+          ),
         ).toBe(false);
         expect(
-          seen.some((s) => s.bin === 'pg_restore' && !s.args.includes('--version')),
+          seen.some(
+            (s) => s.bin === 'pg_restore' && !s.args.includes('--version'),
+          ),
         ).toBe(false);
       } finally {
         removeEmbeddedDummies(created);

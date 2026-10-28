@@ -1,10 +1,7 @@
 import { EnvironmentsController } from './environments.controller';
 import type { ScService } from '../protheus/sc.service';
 import type { ProtheusDiscoveryService } from '../protheus/discovery.service';
-import type {
-  AuditLogService,
-  SettingsRepository,
-} from '../persistence';
+import type { AuditLogService, SettingsRepository } from '../persistence';
 import type { EnvironmentCreateService } from '../protheus/environment-create.service';
 
 function makeController(fakeSc: Partial<ScService>) {

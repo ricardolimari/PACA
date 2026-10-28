@@ -37,12 +37,12 @@
  * - GET /api/compare/last
  * - GET /api/schedules
  * - GET /api/dictionary/status, /log, /last-result
-  * - GET /api/dbclone/databases, /status, /log, /last-result
-  * - GET /api/dbclone/pg/databases, /status, /log, /last-result
-  * - GET /api/dbclone/oracle/databases, /status, /log, /last-result
+ * - GET /api/dbclone/databases, /status, /log, /last-result
+ * - GET /api/dbclone/pg/databases, /status, /log, /last-result
+ * - GET /api/dbclone/oracle/databases, /status, /log, /last-result
  * - GET /api/metrics
  * - GET /api/ini/list, /api/ini/content, /api/ini/backups
-  *
+ *
  * Mutação operacional (operator ou admin, permissão "operate"):
  * - POST /api/services/scan, POST /api/services/:serviço/start|stop|restart
  * - POST /api/services/bulk (ação em massa: um registro de auditoria)
@@ -50,12 +50,12 @@
  * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
  * - POST /api/compare/sources
  * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
-  * - POST /api/dbclone/clone
-  * - POST /api/dbclone/pg/clone
-  * - POST /api/dbclone/oracle/clone
+ * - POST /api/dbclone/clone
+ * - POST /api/dbclone/pg/clone
+ * - POST /api/dbclone/oracle/clone
  * - POST /api/schedules, DELETE /api/schedules/:id
  * - PUT /api/ini/content, /api/ini/batch; POST /api/ini/diff, /api/ini/restore
-  *
+ *
  * Administração (só admin, permissão "config.manage"):
  * - POST /api/settings
  * - POST /api/services/rpo
@@ -74,9 +74,7 @@ export const PERM_CONFIG_MANAGE = 'config.manage';
 export const PERM_USERS_MANAGE = 'users.manage';
 
 export type Permission =
-  | typeof PERM_OPERATE
-  | typeof PERM_CONFIG_MANAGE
-  | typeof PERM_USERS_MANAGE;
+  typeof PERM_OPERATE | typeof PERM_CONFIG_MANAGE | typeof PERM_USERS_MANAGE;
 
 export function isRole(value: unknown): value is Role {
   return value === 'admin' || value === 'operator' || value === 'viewer';
@@ -112,7 +110,10 @@ export function requiredPermFor(
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return null;
 
   // Navegação e sessão: sem mutação, basta autenticação.
-  if (verb === 'POST' && (path === '/api/browse' || path === '/api/auth/logout')) {
+  if (
+    verb === 'POST' &&
+    (path === '/api/browse' || path === '/api/auth/logout')
+  ) {
     return null;
   }
 

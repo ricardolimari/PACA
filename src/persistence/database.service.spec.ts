@@ -34,9 +34,9 @@ describe('backfillAuditActionLabels (rótulos amigáveis da auditoria)', () => {
     mem.exec(SCHEMA);
     insertAction(mem, 'rpo.deploy');
     backfillAuditActionLabels(mem);
-    const row = mem
-      .prepare(`SELECT action FROM audit_log`)
-      .get() as { action: string };
+    const row = mem.prepare(`SELECT action FROM audit_log`).get() as {
+      action: string;
+    };
     expect(row.action).toBe('Aplicação de patch');
     mem.close();
   });

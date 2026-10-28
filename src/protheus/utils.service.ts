@@ -5,7 +5,15 @@ import { promisify } from 'node:util';
 import { hostname } from 'node:os';
 import { promises as dnsPromises } from 'node:dns';
 import * as si from 'systeminformation';
-import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { ProtheusDiscoveryService } from './discovery.service';
@@ -49,8 +57,7 @@ export const INI_PERF_DOCS_URL =
   'https://centraldeatendimento.totvs.com/hc/pt-br/articles/360017515552';
 
 /** GUID oficial do plano de energia "Alto Desempenho" do Windows. */
-export const HIGH_PERFORMANCE_GUID =
-  '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
+export const HIGH_PERFORMANCE_GUID = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
 
 /** Limiar oficial TOTVS (item 2.10): mais de 6000 arquivos na pasta system degradam. */
 export const SYSTEM_FILES_WARN_THRESHOLD = 6000;
@@ -72,10 +79,7 @@ export const CLEANUP_PATTERNS = [
 
 export type CheckupStatus = 'ok' | 'warn' | 'critical';
 export type CheckupFixAction =
-  | 'high-performance'
-  | 'system-cleanup'
-  | 'disable-indexing'
-  | null;
+  'high-performance' | 'system-cleanup' | 'disable-indexing' | null;
 
 export interface CheckupItem {
   id: string;
@@ -411,10 +415,18 @@ export interface DbCreds {
  * PPOSTGRES/ORACLE/MSSQLSRV32/FFSODBC...). Retorna null quando o valor
  * não permite classificar (ex.: ODBC genérico).
  */
-export function classifyDbmsType(raw: string | undefined | null): DbmsType | null {
-  const value = String(raw ?? '').trim().toUpperCase();
+export function classifyDbmsType(
+  raw: string | undefined | null,
+): DbmsType | null {
+  const value = String(raw ?? '')
+    .trim()
+    .toUpperCase();
   if (!value) return null;
-  if (value.startsWith('MSSQL') || value.includes('MSSQLSRV') || value === 'FFSODBC') {
+  if (
+    value.startsWith('MSSQL') ||
+    value.includes('MSSQLSRV') ||
+    value === 'FFSODBC'
+  ) {
     return 'mssql';
   }
   if (
@@ -465,7 +477,11 @@ export function colocationVerdictFromDbAddress(
   }
   const set = new Set(
     localNames
-      .map((n) => String(n ?? '').trim().toLowerCase())
+      .map((n) =>
+        String(n ?? '')
+          .trim()
+          .toLowerCase(),
+      )
       .filter(Boolean),
   );
   return set.has(a) ? 'colocated' : 'separate';
@@ -554,27 +570,43 @@ export function detectDbTargetFromIni(
   }
   const sectionType =
     type ??
-    (classifyDbmsType(
-      sectionNames.find((name) => /^(mssql|ppostgres|postgres|oracle)/i.test(name.trim())),
+    classifyDbmsType(
+      sectionNames.find((name) =>
+        /^(mssql|ppostgres|postgres|oracle)/i.test(name.trim()),
+      ),
     ) ??
-      null);
+    null;
   if (!sectionType) return null;
   const sec = typeSection ?? '';
   const from = (key: string) =>
     sec ? iniDocGet(doc, sec, key) : iniDocGetAny(doc, key);
-  const hostRaw = from('SERVER') ?? from('DBMSSERVER') ?? iniDocGetAny(doc, 'DBMSSERVER') ?? iniDocGetAny(doc, 'SERVER');
+  const hostRaw =
+    from('SERVER') ??
+    from('DBMSSERVER') ??
+    iniDocGetAny(doc, 'DBMSSERVER') ??
+    iniDocGetAny(doc, 'SERVER');
   if (!hostRaw || !hostRaw.trim()) {
     return detectDbTargetFromVendorAliases(doc, source, envs, sectionType);
   }
   const { host, port: hostPort } = splitHostPort(hostRaw);
   if (!host) return null;
-  const portRaw = from('PORT') ?? from('DBMSPORT') ?? iniDocGetAny(doc, 'DBMSPORT');
+  const portRaw =
+    from('PORT') ?? from('DBMSPORT') ?? iniDocGetAny(doc, 'DBMSPORT');
   const port = hostPort ?? (portRaw ? Number(portRaw.trim()) : Number.NaN);
   const finalPort =
-    Number.isInteger(port) && port > 0 && port < 65536 ? port : defaultDbPort(sectionType);
-  const nameRaw = from('DATABASE') ?? from('DB') ?? iniDocGetAny(doc, 'DATABASE');
+    Number.isInteger(port) && port > 0 && port < 65536
+      ? port
+      : defaultDbPort(sectionType);
+  const nameRaw =
+    from('DATABASE') ?? from('DB') ?? iniDocGetAny(doc, 'DATABASE');
   const name = nameRaw ? stripOuterQuotes(nameRaw).trim() : '';
-  return { type: sectionType, host, port: finalPort, name: name || null, source };
+  return {
+    type: sectionType,
+    host,
+    port: finalPort,
+    name: name || null,
+    source,
+  };
 }
 
 /**
@@ -655,9 +687,9 @@ function detectDbTargetFromVendorAliases(
   let port: number | null = null;
   let name = fallbackName;
   for (const env of envs) {
-    const defaultEnv = (
-      env.getConfigValue('General', 'App_Environment') ?? ''
-    ).trim().toLowerCase();
+    const defaultEnv = (env.getConfigValue('General', 'App_Environment') ?? '')
+      .trim()
+      .toLowerCase();
     let firstHit: { host: string; port: number | null; name: string } | null =
       null;
     let defaultHit: { host: string; port: number | null; name: string } | null =
@@ -745,7 +777,9 @@ export function detectDbTargetFromAppserver(
   const hostRaw = (env.getConfigValue('DBACCESS', 'DBMSSERVER') ?? '').trim();
   if (!hostRaw) return null;
   const { host, port } = splitHostPort(hostRaw);
-  const portRaw = Number((env.getConfigValue('DBACCESS', 'DBMSPORT') ?? '').trim());
+  const portRaw = Number(
+    (env.getConfigValue('DBACCESS', 'DBMSPORT') ?? '').trim(),
+  );
   return {
     type,
     host,
@@ -777,7 +811,9 @@ export function validateMssqlIdentifier(value: unknown, label: string): string {
 export function validateOracleSchema(value: unknown): string {
   const name = String(value ?? '').trim();
   if (!name) {
-    throw new BadRequestException('Informe "schema" (owner) com um valor válido.');
+    throw new BadRequestException(
+      'Informe "schema" (owner) com um valor válido.',
+    );
   }
   if (!/^[A-Za-z0-9_$#]+$/.test(name)) {
     throw new BadRequestException(
@@ -791,7 +827,9 @@ export function validateOracleSchema(value: unknown): string {
 export function validatePgDatabaseName(value: unknown): string {
   const name = String(value ?? '').trim();
   if (!name) {
-    throw new BadRequestException('Informe "database" (nome do banco) com um valor válido.');
+    throw new BadRequestException(
+      'Informe "database" (nome do banco) com um valor válido.',
+    );
   }
   if (!/^[a-zA-Z0-9_$-]+$/.test(name)) {
     throw new BadRequestException(
@@ -819,7 +857,9 @@ function parseDbDate(raw: string): Date | null {
   const text = raw.trim();
   if (!text || /^null$/i.test(text) || /^nunca$/i.test(text)) return null;
   const normalized = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(text);
-  const parsed = new Date(normalized ? `${normalized[1]}T${normalized[2]}Z` : text);
+  const parsed = new Date(
+    normalized ? `${normalized[1]}T${normalized[2]}Z` : text,
+  );
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
@@ -855,7 +895,6 @@ function dbToolLabel(type: DbmsType): string {
   if (type === 'oracle') return 'Oracle';
   return 'PostgreSQL';
 }
-
 
 const INI_SECTION_HEADER_RE = /^\s*\[(.+)\]\s*$/;
 const INI_KEY_LINE_RE = /^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$/;
@@ -904,7 +943,12 @@ export function surgicalSetKeys(
       expected.push({ section: label, key: op.key, value: op.value ?? '' });
     }
     out.push('');
-    return { sectionFound: true, changed: true, content: out.join(eol), expected };
+    return {
+      sectionFound: true,
+      changed: true,
+      content: out.join(eol),
+      expected,
+    };
   }
   const pending = new Map(ops.map((op) => [op.key.toLowerCase(), op]));
   const out: string[] = [];
@@ -942,11 +986,7 @@ export function surgicalSetKeys(
     let pos = endIdx;
     // Insere antes das linhas em branco no fim da seção (se houver).
     while (pos - 1 > headerIdx && out[pos - 1].trim() === '') pos--;
-    out.splice(
-      pos,
-      0,
-      ...inserts.map((op) => `${op.key}=${op.value ?? ''}`),
-    );
+    out.splice(pos, 0, ...inserts.map((op) => `${op.key}=${op.value ?? ''}`));
     for (const op of inserts) {
       expected.push({ section: label, key: op.key, value: op.value ?? '' });
     }
@@ -1008,7 +1048,9 @@ export function validateWindowsPathInput(
 
 /** Valida/normaliza uma letra de unidade vinda da requisição (A-Z). */
 export function validateDriveLetter(value: unknown): string {
-  const letter = String(value ?? '').trim().toUpperCase();
+  const letter = String(value ?? '')
+    .trim()
+    .toUpperCase();
   if (!/^[A-Z]$/.test(letter)) {
     throw new BadRequestException(
       `Informe "drive" com uma única letra de unidade (ex.: E).`,
@@ -1019,11 +1061,7 @@ export function validateDriveLetter(value: unknown): string {
 
 /** Normaliza caminho para comparação: minúsculas, barra única, sem trailing slash. */
 function normalizeWinPath(path: string): string {
-  return path
-    .trim()
-    .replace(/\//g, '\\')
-    .replace(/\\+$/, '')
-    .toLowerCase();
+  return path.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 }
 
 function errorMessage(error: unknown): string {
@@ -1044,7 +1082,9 @@ function stripOuterQuotes(value: string): string {
 
 /** Interpreta um valor de flag de .ini: 1/true/on/yes ligam, resto desliga. */
 function truthyIniFlag(value: string | undefined): boolean {
-  const raw = String(value ?? '').trim().toLowerCase();
+  const raw = String(value ?? '')
+    .trim()
+    .toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
 }
 
@@ -1061,8 +1101,7 @@ export class UtilsService {
   // retomada após F5. Em memória, como os demais busies.
   private cleanupBusy: { root: string; total: number } | null = null;
   private tskBusy: { total: number } | null = null;
-  private lastTskResult: { result: TskCleanupResult; at: string } | null =
-    null;
+  private lastTskResult: { result: TskCleanupResult; at: string } | null = null;
   private lastCleanupResult: { result: CleanupResult; at: string } | null =
     null;
 
@@ -1087,23 +1126,23 @@ export class UtilsService {
       this.loadSpecialIni('dbaccess', 'lastDbaPath'),
     ]);
     const checks: Array<{
-          id: string;
-          title: string;
-          docsUrl: string;
-          run: () => Promise<Partial<CheckupItem>>;
-        }> = [
-          {
-            id: 'power-plan',
-            title: 'Plano de energia do servidor',
-            docsUrl: TOTVS_DOCS_URL,
-            run: () => this.checkPowerPlan(),
-          },
-          {
-            id: 'disk-indexing',
-            title: 'Indexação de disco',
-            docsUrl: TOTVS_DOCS_URL,
-            run: () => this.checkDiskIndexing(envs),
-          },
+      id: string;
+      title: string;
+      docsUrl: string;
+      run: () => Promise<Partial<CheckupItem>>;
+    }> = [
+      {
+        id: 'power-plan',
+        title: 'Plano de energia do servidor',
+        docsUrl: TOTVS_DOCS_URL,
+        run: () => this.checkPowerPlan(),
+      },
+      {
+        id: 'disk-indexing',
+        title: 'Indexação de disco',
+        docsUrl: TOTVS_DOCS_URL,
+        run: () => this.checkDiskIndexing(envs),
+      },
       {
         id: 'showstatus',
         title: 'ShowStatus no License Server',
@@ -1245,7 +1284,7 @@ export class UtilsService {
       };
     }
     const type = out.match(/^TYPE=(\d+)\s*$/m)?.[1];
-    const indexing = out.match(/^INDEXING=(True|False)\s*$/mi)?.[1];
+    const indexing = out.match(/^INDEXING=(True|False)\s*$/im)?.[1];
     const bustype = out.match(/^BUSTYPE=([^\r\n]+?)\s*$/m)?.[1];
     if (type && type !== '3') {
       return {
@@ -1375,7 +1414,10 @@ export class UtilsService {
   private async checkAppserverCohesion(
     envs: ProtheusEnvironment[],
   ): Promise<Partial<CheckupItem>> {
-    const byRoot = new Map<string, Array<{ service: string; rootPath: string }>>();
+    const byRoot = new Map<
+      string,
+      Array<{ service: string; rootPath: string }>
+    >();
     for (const env of envs) {
       if (env.kind !== 'appserver') continue;
       const rootPath = this.rootPathOfEnv(env);
@@ -1534,12 +1576,10 @@ export class UtilsService {
     }
     try {
       const looked: string[] = await Promise.race([
-        dnsPromises
-          .lookup(h, { all: true })
-          .then(
-            (list) => list.map((a) => String(a.address ?? '').toLowerCase()),
-            () => [] as string[],
-          ),
+        dnsPromises.lookup(h, { all: true }).then(
+          (list) => list.map((a) => String(a.address ?? '').toLowerCase()),
+          () => [] as string[],
+        ),
         new Promise<string[]>((resolve) => {
           const t = setTimeout(() => resolve([]), 4000);
           (t as unknown as { unref?: () => void }).unref?.();
@@ -1629,14 +1669,11 @@ export class UtilsService {
     }
     const tool = await this.checkDbTool(target.type);
     if (!tool.available) {
-      return undetermined(
-        `ferramenta ${tool.name ?? 'cliente'} indisponível`,
-      );
+      return undetermined(`ferramenta ${tool.name ?? 'cliente'} indisponível`);
     }
-    const answer = await this.probeDbServerAddress(
-      target,
-      tool.name,
-    ).catch(() => null);
+    const answer = await this.probeDbServerAddress(target, tool.name).catch(
+      () => null,
+    );
     if (!answer) {
       return undetermined('banco inacessível sem credencial');
     }
@@ -1689,10 +1726,7 @@ export class UtilsService {
     const hosts: string[] = [];
     for (const h of ['localhost', target.host]) {
       const t = String(h ?? '').trim();
-      if (
-        t &&
-        !hosts.some((x) => x.toLowerCase() === t.toLowerCase())
-      ) {
+      if (t && !hosts.some((x) => x.toLowerCase() === t.toLowerCase())) {
         hosts.push(t);
       }
     }
@@ -1836,9 +1870,7 @@ export class UtilsService {
         }
       }
       if (found.length < 2) continue;
-      const signatures = new Set(
-        found.map((f) => `${f.size}::${f.mtimeMs}`),
-      );
+      const signatures = new Set(found.map((f) => `${f.size}::${f.mtimeMs}`));
       if (signatures.size > 1) {
         divergent = true;
         lines.push(
@@ -2184,9 +2216,12 @@ export class UtilsService {
   // ----------------------------------------------------------- ações do servidor
 
   /** Aplica o plano de energia Alto Desempenho (GUID oficial). */
-  async setPowerPlan(
-    actor = 'web-ui',
-  ): Promise<{ ok: boolean; before: string; after: string; already?: boolean }> {
+  async setPowerPlan(actor = 'web-ui'): Promise<{
+    ok: boolean;
+    before: string;
+    after: string;
+    already?: boolean;
+  }> {
     const before = await this.getActivePowerPlan();
     if (isHighPerformancePlan(before)) {
       return { ok: true, before, after: before, already: true };
@@ -2238,8 +2273,10 @@ export class UtilsService {
         `Falha ao desabilitar a indexação do volume ${letter}: ${psError.trim()}`,
       );
     }
-    const before = out.match(/^BEFORE=(True|False)\s*$/mi)?.[1] ?? 'desconhecido';
-    const afterRaw = out.match(/^AFTER=(True|False|ABSENT)\s*$/mi)?.[1] ?? 'desconhecido';
+    const before =
+      out.match(/^BEFORE=(True|False)\s*$/im)?.[1] ?? 'desconhecido';
+    const afterRaw =
+      out.match(/^AFTER=(True|False|ABSENT)\s*$/im)?.[1] ?? 'desconhecido';
     const ok = afterRaw.toLowerCase() === 'false';
     this.audit.record({
       actor,
@@ -2389,13 +2426,19 @@ export class UtilsService {
     if ((consoleLog ?? '').trim() === '1') {
       const maxRaw = ini.get('General', 'ConsoleMaxSize');
       const max = maxRaw ? Number(maxRaw.trim()) : Number.NaN;
-      if (!maxRaw || !Number.isFinite(max) || max > INI_PERF_CONSOLE_MAX_BYTES) {
+      if (
+        !maxRaw ||
+        !Number.isFinite(max) ||
+        max > INI_PERF_CONSOLE_MAX_BYTES
+      ) {
         const unbounded = !maxRaw || !Number.isFinite(max);
         findings.push({
           id: 'consolemaxsize',
           key: 'ConsoleMaxSize',
           section: 'General',
-          currentValue: unbounded ? '(ausente — sem limite)' : (maxRaw?.trim() ?? ''),
+          currentValue: unbounded
+            ? '(ausente — sem limite)'
+            : (maxRaw?.trim() ?? ''),
           severity: 'warn',
           message: unbounded
             ? 'ConsoleLog=1 sem limite (ConsoleMaxSize ausente) — o console.log pode crescer sem teto e degradar I/O e disco. Limite recomendado: 50MB.'
@@ -2428,9 +2471,7 @@ export class UtilsService {
     const sectionName = section.trim();
     const keyName = key.trim();
     if (!sectionName) {
-      throw new BadRequestException(
-        'Informe "section" com um valor válido.',
-      );
+      throw new BadRequestException('Informe "section" com um valor válido.');
     }
     if (!keyName) {
       throw new BadRequestException('Informe "key" com um valor válido.');
@@ -2446,7 +2487,9 @@ export class UtilsService {
     const afterTrimmed = (valueToSet ?? '').trim();
     const restartMessage = `A correção só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`;
     const unchanged =
-      valueToSet === null ? before === undefined : beforeTrimmed === afterTrimmed;
+      valueToSet === null
+        ? before === undefined
+        : beforeTrimmed === afterTrimmed;
     if (unchanged) {
       return {
         ok: true,
@@ -2523,11 +2566,20 @@ export class UtilsService {
     sectionName: string,
     ops: IniKeyOp[],
     opts: { createSection: boolean },
-  ): Promise<{ changed: boolean; backupPath: string | null; sidecarBackupPath: string | null }> {
+  ): Promise<{
+    changed: boolean;
+    backupPath: string | null;
+    sidecarBackupPath: string | null;
+  }> {
     return withIniLock(iniPath, async () => {
       const originalBuffer = await readFile(iniPath);
       const original = decodeIniBuffer(originalBuffer);
-      const result = surgicalSetKeys(original, sectionName, ops, opts.createSection);
+      const result = surgicalSetKeys(
+        original,
+        sectionName,
+        ops,
+        opts.createSection,
+      );
       if (!result.sectionFound) {
         throw new BadRequestException(
           `Seção [${sectionName}] não encontrada em "${iniPath}" — verifique o nome do ambiente.`,
@@ -2637,7 +2689,9 @@ export class UtilsService {
           : null;
       const p95 =
         sorted.length > 0
-          ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]
+          ? sorted[
+              Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)
+            ]
           : null;
       const max = sorted.length > 0 ? sorted[sorted.length - 1] : null;
       const lastPoint = points.length > 0 ? points[points.length - 1] : null;
@@ -2770,17 +2824,23 @@ export class UtilsService {
         );
       }
     } catch (error) {
-      this.auditDbFailure('Estatísticas SQL Server', `BANCO:${database}`, actor, {
-        database,
-        setAuto,
-        erro: dbErrorTail(error, creds.password),
-      });
+      this.auditDbFailure(
+        'Estatísticas SQL Server',
+        `BANCO:${database}`,
+        actor,
+        {
+          database,
+          setAuto,
+          erro: dbErrorTail(error, creds.password),
+        },
+      );
       throw new BadRequestException(
         `Falha ao atualizar as estatísticas do banco ${database}: ${dbErrorTail(error, creds.password)}`,
       );
     }
     const updatedStats =
-      outputRows(statsOutput).filter((line) => line.includes('[')).length || null;
+      outputRows(statsOutput).filter((line) => line.includes('[')).length ||
+      null;
     const durationMs = Date.now() - startedAt;
     this.audit.record({
       actor,
@@ -2855,10 +2915,15 @@ export class UtilsService {
       const total = parseNumberTolerant(outputRows(countOut)[0] ?? '0') || 0;
       remaining = Math.max(0, total - rows.length);
     } catch (error) {
-      this.auditDbFailure('Rebuild de índices SQL Server', `BANCO:${database}`, actor, {
-        database,
-        erro: dbErrorTail(error, creds.password),
-      });
+      this.auditDbFailure(
+        'Rebuild de índices SQL Server',
+        `BANCO:${database}`,
+        actor,
+        {
+          database,
+          erro: dbErrorTail(error, creds.password),
+        },
+      );
       throw new BadRequestException(
         `Falha ao listar os índices fragmentados do banco ${database}: ${dbErrorTail(error, creds.password)}`,
       );
@@ -2930,7 +2995,12 @@ export class UtilsService {
    * O script roda via sqlplus num arquivo temporário apagado ao final.
    */
   async runOracleAnalyze(
-    input: { schema?: unknown; user?: unknown; password?: unknown; tns?: unknown },
+    input: {
+      schema?: unknown;
+      user?: unknown;
+      password?: unknown;
+      tns?: unknown;
+    },
     actor = 'web-ui',
   ): Promise<DbActionResult> {
     const startedAt = Date.now();
@@ -2953,11 +3023,16 @@ export class UtilsService {
     try {
       await this.runSqlplusScript(target, sqlBody, { user, password, tns });
     } catch (error) {
-      this.auditDbFailure('Estatísticas Oracle (dbms_stats)', `BANCO:${schema}`, actor, {
-        schema,
-        tns: tns || '(local)',
-        erro: dbErrorTail(error, password),
-      });
+      this.auditDbFailure(
+        'Estatísticas Oracle (dbms_stats)',
+        `BANCO:${schema}`,
+        actor,
+        {
+          schema,
+          tns: tns || '(local)',
+          erro: dbErrorTail(error, password),
+        },
+      );
       throw new BadRequestException(
         `Falha ao atualizar as estatísticas do schema ${schema}: ${dbErrorTail(error, password)}`,
       );
@@ -3014,7 +3089,11 @@ export class UtilsService {
       password,
     };
     try {
-      const { bin } = await this.resolvePsqlForDb(target, { user, password }, database);
+      const { bin } = await this.resolvePsqlForDb(
+        target,
+        { user, password },
+        database,
+      );
       // psqlExec já prependa -h/-p/-U/-d; aqui só o SQL (senha via env PGPASSWORD).
       await this.psqlExec(
         bin,
@@ -3077,7 +3156,9 @@ export class UtilsService {
    * Só leitura: sem auditoria, sem retomada.
    */
   async querySx6(variable: string): Promise<Sx6Result> {
-    const variableName = String(variable ?? '').trim().toUpperCase();
+    const variableName = String(variable ?? '')
+      .trim()
+      .toUpperCase();
     if (!variableName) {
       throw new BadRequestException(
         'Informe "variable" (nome do parâmetro, ex.: MV_ESPECIE).',
@@ -3098,7 +3179,11 @@ export class UtilsService {
     let picked: { eng: Sx6Engine; prefix: string } | null = null;
     for (const eng of candidates) {
       const prefix =
-        eng === 'mssql' ? 'dbclone' : eng === 'postgres' ? 'pgclone' : 'oracleclone';
+        eng === 'mssql'
+          ? 'dbclone'
+          : eng === 'postgres'
+            ? 'pgclone'
+            : 'oracleclone';
       const host = (this.settings.get(`${prefix}.host`) ?? '').trim();
       const user = (this.settings.get(`${prefix}.user`) ?? '').trim();
       const password = this.settings.get(`${prefix}.password`) ?? '';
@@ -3128,9 +3213,7 @@ export class UtilsService {
       type: eng,
       host,
       port:
-        Number.isInteger(portNum) && portNum > 0
-          ? portNum
-          : defaultDbPort(eng),
+        Number.isInteger(portNum) && portNum > 0 ? portNum : defaultDbPort(eng),
       name: null,
       source: 'config',
     };
@@ -3223,7 +3306,8 @@ export class UtilsService {
       }
     }
     rows.sort(
-      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+      (a, b) =>
+        a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
     );
     return { ok: true, engine: 'mssql', database: db, variable, tables, rows };
   }
@@ -3290,9 +3374,17 @@ export class UtilsService {
       }
     }
     rows.sort(
-      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+      (a, b) =>
+        a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
     );
-    return { ok: true, engine: 'postgres', database: db, variable, tables, rows };
+    return {
+      ok: true,
+      engine: 'postgres',
+      database: db,
+      variable,
+      tables,
+      rows,
+    };
   }
 
   private async querySx6Oracle(
@@ -3359,7 +3451,8 @@ export class UtilsService {
       }
     }
     rows.sort(
-      (a, b) => a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
+      (a, b) =>
+        a.table.localeCompare(b.table) || a.filial.localeCompare(b.filial),
     );
     return { ok: true, engine: 'oracle', database, variable, tables, rows };
   }
@@ -3450,7 +3543,11 @@ export class UtilsService {
         timeout: DB_TOOL_CHECK_TIMEOUT_MS,
         windowsHide: true,
       });
-      const first = stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? tool;
+      const first =
+        stdout
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find(Boolean) ?? tool;
       return { available: true, name: first, hint: null };
     } catch {
       return {
@@ -3474,148 +3571,177 @@ export class UtilsService {
       this.sqlcmdExec(target, database, sql, creds, timeoutMs);
     const items: DbStatusItem[] = [];
     items.push(
-      await this.safeDbItem('db-version', 'Versão do SQL Server e base', TOTVS_DOCS_URL, async () => {
-        const out = await run(
-          "SELECT DB_NAME() + '|' + CAST(@@VERSION AS NVARCHAR(MAX)) AS info",
-        );
-        const lines = out.split(/\r?\n/);
-        const first = lines[0] ?? '';
-        const bar = first.indexOf('|');
-        const dbName = bar >= 0 ? first.slice(0, bar).trim() : '';
-        const version =
-          [bar >= 0 ? first.slice(bar + 1) : first, ...lines.slice(1)]
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim() || 'versão não informada';
-        return {
-          id: 'db-version',
-          title: 'Versão do SQL Server e base',
-          status: 'ok' as const,
-          detail: `Base "${dbName || '(padrão do login)'}" em ${target.host}:${target.port} — ${version.slice(0, 200)}`,
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+      await this.safeDbItem(
+        'db-version',
+        'Versão do SQL Server e base',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await run(
+            "SELECT DB_NAME() + '|' + CAST(@@VERSION AS NVARCHAR(MAX)) AS info",
+          );
+          const lines = out.split(/\r?\n/);
+          const first = lines[0] ?? '';
+          const bar = first.indexOf('|');
+          const dbName = bar >= 0 ? first.slice(0, bar).trim() : '';
+          const version =
+            [bar >= 0 ? first.slice(bar + 1) : first, ...lines.slice(1)]
+              .join(' ')
+              .replace(/\s+/g, ' ')
+              .trim() || 'versão não informada';
+          return {
+            id: 'db-version',
+            title: 'Versão do SQL Server e base',
+            status: 'ok' as const,
+            detail: `Base "${dbName || '(padrão do login)'}" em ${target.host}:${target.port} — ${version.slice(0, 200)}`,
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        },
+      ),
     );
     items.push(
-      await this.safeDbItem('db-fragmentation', 'Fragmentação de índices', TOTVS_DOCS_URL, async () => {
-        const out = await run(
-          'SELECT TOP 5 OBJECT_SCHEMA_NAME(ips.object_id) + \'.\' + OBJECT_NAME(ips.object_id) AS table_name, ' +
-            'MAX(ips.avg_fragmentation_in_percent) AS frag_pct ' +
-            'FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, \'SAMPLED\') AS ips ' +
-            'WHERE ips.index_id > 0 AND ips.object_id > 0 AND ips.avg_fragmentation_in_percent > 0 ' +
-            'GROUP BY ips.object_id ORDER BY frag_pct DESC',
-          90_000,
-        );
-        const rows = outputRows(out)
-          .map((line) => {
-            const [table, frag] = line.split('|');
+      await this.safeDbItem(
+        'db-fragmentation',
+        'Fragmentação de índices',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await run(
+            "SELECT TOP 5 OBJECT_SCHEMA_NAME(ips.object_id) + '.' + OBJECT_NAME(ips.object_id) AS table_name, " +
+              'MAX(ips.avg_fragmentation_in_percent) AS frag_pct ' +
+              "FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, 'SAMPLED') AS ips " +
+              'WHERE ips.index_id > 0 AND ips.object_id > 0 AND ips.avg_fragmentation_in_percent > 0 ' +
+              'GROUP BY ips.object_id ORDER BY frag_pct DESC',
+            90_000,
+          );
+          const rows = outputRows(out)
+            .map((line) => {
+              const [table, frag] = line.split('|');
+              return {
+                table: (table ?? '').trim(),
+                fragPct: parseNumberTolerant(frag ?? ''),
+              };
+            })
+            .filter(
+              (row) => row.table.length > 0 && Number.isFinite(row.fragPct),
+            );
+          if (rows.length === 0) {
             return {
-              table: (table ?? '').trim(),
-              fragPct: parseNumberTolerant(frag ?? ''),
+              id: 'db-fragmentation',
+              title: 'Fragmentação de índices',
+              status: 'ok' as const,
+              detail: 'Nenhum índice com fragmentação medida acima de 0%.',
+              docsUrl: TOTVS_DOCS_URL,
             };
-          })
-          .filter((row) => row.table.length > 0 && Number.isFinite(row.fragPct));
-        if (rows.length === 0) {
+          }
+          const worst = rows.reduce(
+            (acc, row) => Math.max(acc, row.fragPct),
+            0,
+          );
+          const lines = rows
+            .map((row) => `${row.table}: ${row.fragPct.toFixed(1)}%`)
+            .join(' | ');
           return {
             id: 'db-fragmentation',
             title: 'Fragmentação de índices',
-            status: 'ok' as const,
-            detail: 'Nenhum índice com fragmentação medida acima de 0%.',
+            status:
+              worst > DB_MSSQL_FRAGMENTATION_WARN_PCT
+                ? ('warn' as const)
+                : ('ok' as const),
+            detail:
+              (worst > DB_MSSQL_FRAGMENTATION_WARN_PCT
+                ? `${rows.filter((r) => r.fragPct > DB_MSSQL_FRAGMENTATION_WARN_PCT).length} tabela(s) acima de ${DB_MSSQL_FRAGMENTATION_WARN_PCT}% — use "Reconstruir índices" (rebuild/reorganize). `
+                : 'Dentro do aceitável. ') + `Top: ${lines}`,
             docsUrl: TOTVS_DOCS_URL,
           };
-        }
-        const worst = rows.reduce((acc, row) => Math.max(acc, row.fragPct), 0);
-        const lines = rows
-          .map((row) => `${row.table}: ${row.fragPct.toFixed(1)}%`)
-          .join(' | ');
-        return {
-          id: 'db-fragmentation',
-          title: 'Fragmentação de índices',
-          status: worst > DB_MSSQL_FRAGMENTATION_WARN_PCT ? ('warn' as const) : ('ok' as const),
-          detail:
-            (worst > DB_MSSQL_FRAGMENTATION_WARN_PCT
-              ? `${rows.filter((r) => r.fragPct > DB_MSSQL_FRAGMENTATION_WARN_PCT).length} tabela(s) acima de ${DB_MSSQL_FRAGMENTATION_WARN_PCT}% — use "Reconstruir índices" (rebuild/reorganize). `
-              : 'Dentro do aceitável. ') + `Top: ${lines}`,
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+        },
+      ),
     );
     items.push(
-      await this.safeDbItem('db-statistics', 'Idade das estatísticas', TOTVS_DOCS_URL, async () => {
-        const out = await run(
-          'SELECT TOP 5 OBJECT_SCHEMA_NAME(i.object_id) + \'.\' + OBJECT_NAME(i.object_id) + \'.\' + i.name AS index_name, ' +
-            'COALESCE(CONVERT(varchar(19), STATS_DATE(i.object_id, i.index_id), 120), \'nunca\') AS last_stats ' +
-            'FROM sys.indexes AS i WHERE i.is_primary_key = 1 AND i.object_id > 0 ' +
-            'ORDER BY STATS_DATE(i.object_id, i.index_id) ASC',
-        );
-        const rows = outputRows(out)
-          .map((line) => {
-            const bar = line.lastIndexOf('|');
+      await this.safeDbItem(
+        'db-statistics',
+        'Idade das estatísticas',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await run(
+            "SELECT TOP 5 OBJECT_SCHEMA_NAME(i.object_id) + '.' + OBJECT_NAME(i.object_id) + '.' + i.name AS index_name, " +
+              "COALESCE(CONVERT(varchar(19), STATS_DATE(i.object_id, i.index_id), 120), 'nunca') AS last_stats " +
+              'FROM sys.indexes AS i WHERE i.is_primary_key = 1 AND i.object_id > 0 ' +
+              'ORDER BY STATS_DATE(i.object_id, i.index_id) ASC',
+          );
+          const rows = outputRows(out)
+            .map((line) => {
+              const bar = line.lastIndexOf('|');
+              return {
+                index: (bar >= 0 ? line.slice(0, bar) : line).trim(),
+                last: bar >= 0 ? line.slice(bar + 1).trim() : 'nunca',
+              };
+            })
+            .filter((row) => row.index.length > 0);
+          if (rows.length === 0) {
             return {
-              index: (bar >= 0 ? line.slice(0, bar) : line).trim(),
-              last: bar >= 0 ? line.slice(bar + 1).trim() : 'nunca',
+              id: 'db-statistics',
+              title: 'Idade das estatísticas',
+              status: 'ok' as const,
+              detail:
+                'Nenhum índice de chave primária para avaliar nesta base.',
+              docsUrl: TOTVS_DOCS_URL,
             };
-          })
-          .filter((row) => row.index.length > 0);
-        if (rows.length === 0) {
+          }
+          const oldest = rows.reduce(
+            (acc, row) => {
+              const date = parseDbDate(row.last);
+              if (!date) return acc;
+              return !acc || date.getTime() < acc.getTime() ? date : acc;
+            },
+            null as Date | null,
+          );
+          const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
+          const days = oldest
+            ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000)
+            : null;
+          const warn = hasNever || (days !== null && days > DB_STATS_WARN_DAYS);
           return {
             id: 'db-statistics',
             title: 'Idade das estatísticas',
-            status: 'ok' as const,
-            detail: 'Nenhum índice de chave primária para avaliar nesta base.',
+            status: warn ? ('warn' as const) : ('ok' as const),
+            detail:
+              (warn
+                ? `Estatísticas antigas — use "Atualizar estatísticas" (sp_updatestats). `
+                : 'Dentro do aceitável. ') +
+              `Mais antigas: ${rows
+                .slice(0, 5)
+                .map((row) => `${row.index} (${row.last})`)
+                .join(' | ')}`,
             docsUrl: TOTVS_DOCS_URL,
           };
-        }
-        const oldest = rows.reduce(
-          (acc, row) => {
-            const date = parseDbDate(row.last);
-            if (!date) return acc;
-            return !acc || date.getTime() < acc.getTime() ? date : acc;
-          },
-          null as Date | null,
-        );
-        const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
-        const days = oldest
-          ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000)
-          : null;
-        const warn =
-          hasNever ||
-          (days !== null && days > DB_STATS_WARN_DAYS);
-        return {
-          id: 'db-statistics',
-          title: 'Idade das estatísticas',
-          status: warn ? ('warn' as const) : ('ok' as const),
-          detail:
-            (warn
-              ? `Estatísticas antigas — use "Atualizar estatísticas" (sp_updatestats). `
-              : 'Dentro do aceitável. ') +
-            `Mais antigas: ${rows
-              .slice(0, 5)
-              .map((row) => `${row.index} (${row.last})`)
-              .join(' | ')}`,
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+        },
+      ),
     );
     items.push(
-      await this.safeDbItem('db-autostats', 'Auto-estatísticas do banco', TOTVS_DOCS_URL, async () => {
-        const out = await run(
-          'SELECT name + \'|\' + CAST(is_auto_update_stats_on AS varchar(1)) + \'|\' + CAST(is_auto_create_stats_on AS varchar(1)) FROM sys.databases WHERE name = DB_NAME()',
-        );
-        const line = outputRows(out)[0] ?? '';
-        const [dbName, autoUpdate, autoCreate] = line.split('|').map((p) => (p ?? '').trim());
-        const on = (v: string) => v === '1';
-        const both = on(autoUpdate) && on(autoCreate);
-        return {
-          id: 'db-autostats',
-          title: 'Auto-estatísticas do banco',
-          status: both ? ('ok' as const) : ('warn' as const),
-          detail: both
-            ? `AUTO_UPDATE_STATISTICS e AUTO_CREATE_STATISTICS ligados em "${dbName}" (recomendado TOTVS).`
-            : `AUTO_UPDATE_STATISTICS=${autoUpdate || '?'} e AUTO_CREATE_STATISTICS=${autoCreate || '?'} em "${dbName}" — a TOTVS recomenda ambos ligados; "Atualizar estatísticas" com a opção de ativar corrige.`,
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+      await this.safeDbItem(
+        'db-autostats',
+        'Auto-estatísticas do banco',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await run(
+            "SELECT name + '|' + CAST(is_auto_update_stats_on AS varchar(1)) + '|' + CAST(is_auto_create_stats_on AS varchar(1)) FROM sys.databases WHERE name = DB_NAME()",
+          );
+          const line = outputRows(out)[0] ?? '';
+          const [dbName, autoUpdate, autoCreate] = line
+            .split('|')
+            .map((p) => (p ?? '').trim());
+          const on = (v: string) => v === '1';
+          const both = on(autoUpdate) && on(autoCreate);
+          return {
+            id: 'db-autostats',
+            title: 'Auto-estatísticas do banco',
+            status: both ? ('ok' as const) : ('warn' as const),
+            detail: both
+              ? `AUTO_UPDATE_STATISTICS e AUTO_CREATE_STATISTICS ligados em "${dbName}" (recomendado TOTVS).`
+              : `AUTO_UPDATE_STATISTICS=${autoUpdate || '?'} e AUTO_CREATE_STATISTICS=${autoCreate || '?'} em "${dbName}" — a TOTVS recomenda ambos ligados; "Atualizar estatísticas" com a opção de ativar corrige.`,
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        },
+      ),
     );
     return items;
   }
@@ -3627,80 +3753,111 @@ export class UtilsService {
   ): Promise<DbStatusItem[]> {
     const items: DbStatusItem[] = [];
     items.push(
-      await this.safeDbItem('db-version', 'Versão do Oracle', TOTVS_DOCS_URL, async () => {
-        const out = await this.runSqlplusScript(
-          target,
-          'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
-            'SELECT banner FROM v$version WHERE ROWNUM <= 2;\n' +
-            'EXIT\n',
-          creds.user && creds.password
-            ? { user: creds.user, password: creds.password, tns: target.name ?? '' }
-            : { user: '/', password: '', tns: '' },
-        );
-        const banner = outputRows(out).join(' ').replace(/\s+/g, ' ').trim();
-        return {
-          id: 'db-version',
-          title: 'Versão do Oracle',
-          status: 'ok' as const,
-          detail: banner
-            ? `${banner.slice(0, 200)} — conectado como ${creds.user ?? '/ AS SYSDBA (local)'}.`
-            : 'Conectado, mas a versão não foi retornada.',
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+      await this.safeDbItem(
+        'db-version',
+        'Versão do Oracle',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await this.runSqlplusScript(
+            target,
+            'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
+              'SELECT banner FROM v$version WHERE ROWNUM <= 2;\n' +
+              'EXIT\n',
+            creds.user && creds.password
+              ? {
+                  user: creds.user,
+                  password: creds.password,
+                  tns: target.name ?? '',
+                }
+              : { user: '/', password: '', tns: '' },
+          );
+          const banner = outputRows(out).join(' ').replace(/\s+/g, ' ').trim();
+          return {
+            id: 'db-version',
+            title: 'Versão do Oracle',
+            status: 'ok' as const,
+            detail: banner
+              ? `${banner.slice(0, 200)} — conectado como ${creds.user ?? '/ AS SYSDBA (local)'}.`
+              : 'Conectado, mas a versão não foi retornada.',
+            docsUrl: TOTVS_DOCS_URL,
+          };
+        },
+      ),
     );
     items.push(
-      await this.safeDbItem('db-statistics', 'Última análise das tabelas (dbms_stats)', TOTVS_DOCS_URL, async () => {
-        const out = await this.runSqlplusScript(
-          target,
-          'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
-            "SELECT owner || '|' || num_rows || '|' || NVL(TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI:SS'), 'nunca')\n" +
-            "FROM dba_tables WHERE owner NOT IN ('SYS','SYSTEM')\n" +
-            'ORDER BY last_analyzed NULLS FIRST FETCH FIRST 5 ROWS ONLY;\n' +
-            'EXIT\n',
-          creds.user && creds.password
-            ? { user: creds.user, password: creds.password, tns: target.name ?? '' }
-            : { user: '/', password: '', tns: '' },
-        );
-        const rows = outputRows(out)
-          .map((line) => {
-            const [owner, numRows, last] = line.split('|');
+      await this.safeDbItem(
+        'db-statistics',
+        'Última análise das tabelas (dbms_stats)',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await this.runSqlplusScript(
+            target,
+            'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300\n' +
+              "SELECT owner || '|' || num_rows || '|' || NVL(TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI:SS'), 'nunca')\n" +
+              "FROM dba_tables WHERE owner NOT IN ('SYS','SYSTEM')\n" +
+              'ORDER BY last_analyzed NULLS FIRST FETCH FIRST 5 ROWS ONLY;\n' +
+              'EXIT\n',
+            creds.user && creds.password
+              ? {
+                  user: creds.user,
+                  password: creds.password,
+                  tns: target.name ?? '',
+                }
+              : { user: '/', password: '', tns: '' },
+          );
+          const rows = outputRows(out)
+            .map((line) => {
+              const [owner, numRows, last] = line.split('|');
+              return {
+                owner: (owner ?? '').trim(),
+                numRows: (numRows ?? '').trim(),
+                last: (last ?? '').trim(),
+              };
+            })
+            .filter((row) => row.owner.length > 0);
+          if (rows.length === 0) {
             return {
-              owner: (owner ?? '').trim(),
-              numRows: (numRows ?? '').trim(),
-              last: (last ?? '').trim(),
+              id: 'db-statistics',
+              title: 'Última análise das tabelas (dbms_stats)',
+              status: 'ok' as const,
+              detail:
+                'Nenhuma tabela de schema de aplicação encontrada (ou sem acesso à dba_tables).',
+              docsUrl: TOTVS_DOCS_URL,
             };
-          })
-          .filter((row) => row.owner.length > 0);
-        if (rows.length === 0) {
+          }
+          const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
+          const oldest = rows.reduce(
+            (acc, row) => {
+              const date = parseDbDate(row.last);
+              if (!date) return acc;
+              return acc === null || date.getTime() < acc.getTime()
+                ? date
+                : acc;
+            },
+            null as Date | null,
+          );
+          const days = oldest
+            ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000)
+            : null;
+          const warn = hasNever || (days !== null && days > DB_STATS_WARN_DAYS);
           return {
             id: 'db-statistics',
             title: 'Última análise das tabelas (dbms_stats)',
-            status: 'ok' as const,
-            detail: 'Nenhuma tabela de schema de aplicação encontrada (ou sem acesso à dba_tables).',
+            status: warn ? ('warn' as const) : ('ok' as const),
+            detail:
+              (warn
+                ? 'Estatísticas antigas/nunca analisadas — use "Atualizar estatísticas Oracle" (dbms_stats). '
+                : 'Dentro do aceitável. ') +
+              rows
+                .map(
+                  (row) =>
+                    `${row.owner}: ${row.numRows || '?'} rows (${row.last})`,
+                )
+                .join(' | '),
             docsUrl: TOTVS_DOCS_URL,
           };
-        }
-        const hasNever = rows.some((row) => /^nunca$/i.test(row.last));
-        const oldest = rows.reduce((acc, row) => {
-          const date = parseDbDate(row.last);
-          if (!date) return acc;
-          return acc === null || date.getTime() < acc.getTime() ? date : acc;
-        }, null as Date | null);
-        const days = oldest ? Math.floor((Date.now() - oldest.getTime()) / 86_400_000) : null;
-        const warn = hasNever || (days !== null && days > DB_STATS_WARN_DAYS);
-        return {
-          id: 'db-statistics',
-          title: 'Última análise das tabelas (dbms_stats)',
-          status: warn ? ('warn' as const) : ('ok' as const),
-          detail:
-            (warn
-              ? 'Estatísticas antigas/nunca analisadas — use "Atualizar estatísticas Oracle" (dbms_stats). '
-              : 'Dentro do aceitável. ') +
-            rows.map((row) => `${row.owner}: ${row.numRows || '?'} rows (${row.last})`).join(' | '),
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+        },
+      ),
     );
     return items;
   }
@@ -3729,7 +3886,9 @@ export class UtilsService {
           detail:
             'Não foi possível conectar para as consultas de status: ' +
             dbErrorTail(resolveError, password) +
-            (password ? '' : ' — sem senha informada, informe usuário e senha no card e clique em "Verificar agora".'),
+            (password
+              ? ''
+              : ' — sem senha informada, informe usuário e senha no card e clique em "Verificar agora".'),
           docsUrl: DB_HOMOLOGADOS_DOCS_URL,
         },
       ];
@@ -3743,86 +3902,101 @@ export class UtilsService {
       password,
     };
     items.push(
-      await this.safeDbItem('db-version', 'Versão do PostgreSQL', DB_HOMOLOGADOS_DOCS_URL, async () => {
-        const out = await this.psqlExec(
-          bin,
-          target,
-          database,
-          ['-w', '-tAc', 'SELECT version()'],
-          pgCreds,
-          DB_STATUS_TIMEOUT_MS,
-        );
-        const version = out.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-        return {
-          id: 'db-version',
-          title: 'Versão do PostgreSQL',
-          status: 'ok' as const,
-          detail: `${version.slice(0, 200) || 'versão não retornada'} — psql ${major ? `embarcado ${major}` : 'do PATH'}, base "${database}".`,
-          docsUrl: DB_HOMOLOGADOS_DOCS_URL,
-        };
-      }),
+      await this.safeDbItem(
+        'db-version',
+        'Versão do PostgreSQL',
+        DB_HOMOLOGADOS_DOCS_URL,
+        async () => {
+          const out = await this.psqlExec(
+            bin,
+            target,
+            database,
+            ['-w', '-tAc', 'SELECT version()'],
+            pgCreds,
+            DB_STATUS_TIMEOUT_MS,
+          );
+          const version =
+            out
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find(Boolean) ?? '';
+          return {
+            id: 'db-version',
+            title: 'Versão do PostgreSQL',
+            status: 'ok' as const,
+            detail: `${version.slice(0, 200) || 'versão não retornada'} — psql ${major ? `embarcado ${major}` : 'do PATH'}, base "${database}".`,
+            docsUrl: DB_HOMOLOGADOS_DOCS_URL,
+          };
+        },
+      ),
     );
     items.push(
-      await this.safeDbItem('db-deadtuples', 'Tuplas mortas por tabela (VACUUM)', TOTVS_DOCS_URL, async () => {
-        const out = await this.psqlExec(
-          bin,
-          target,
-          database,
-          [
-            '-w',
-            '-tAc',
-            'SELECT schemaname || \'|\' || relname || \'|\' || n_dead_tup || \'|\' || n_live_tup || \'|\' || COALESCE(last_vacuum::text, \'nunca\') || \'|\' || COALESCE(last_autovacuum::text, \'nunca\') ' +
-              'FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT 5',
-          ],
-          pgCreds,
-          DB_STATUS_TIMEOUT_MS,
-        );
-        const rows = outputRows(out)
-          .map((line) => {
-            const [schemaName, rel, dead, live, lastVacuum, lastAuto] = line.split('|');
+      await this.safeDbItem(
+        'db-deadtuples',
+        'Tuplas mortas por tabela (VACUUM)',
+        TOTVS_DOCS_URL,
+        async () => {
+          const out = await this.psqlExec(
+            bin,
+            target,
+            database,
+            [
+              '-w',
+              '-tAc',
+              "SELECT schemaname || '|' || relname || '|' || n_dead_tup || '|' || n_live_tup || '|' || COALESCE(last_vacuum::text, 'nunca') || '|' || COALESCE(last_autovacuum::text, 'nunca') " +
+                'FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT 5',
+            ],
+            pgCreds,
+            DB_STATUS_TIMEOUT_MS,
+          );
+          const rows = outputRows(out)
+            .map((line) => {
+              const [schemaName, rel, dead, live, lastVacuum, lastAuto] =
+                line.split('|');
+              return {
+                table: `${(schemaName ?? '').trim()}.${(rel ?? '').trim()}`,
+                dead: parseNumberTolerant(dead ?? '0'),
+                live: parseNumberTolerant(live ?? '0'),
+                lastVacuum: (lastVacuum ?? '').trim(),
+                lastAuto: (lastAuto ?? '').trim(),
+              };
+            })
+            .filter((row) => row.table !== '.');
+          if (rows.length === 0) {
             return {
-              table: `${(schemaName ?? '').trim()}.${(rel ?? '').trim()}`,
-              dead: parseNumberTolerant(dead ?? '0'),
-              live: parseNumberTolerant(live ?? '0'),
-              lastVacuum: (lastVacuum ?? '').trim(),
-              lastAuto: (lastAuto ?? '').trim(),
+              id: 'db-deadtuples',
+              title: 'Tuplas mortas por tabela (VACUUM)',
+              status: 'ok' as const,
+              detail: `Nenhuma tabela de usuário na base "${database}".`,
+              docsUrl: TOTVS_DOCS_URL,
             };
-          })
-          .filter((row) => row.table !== '.');
-        if (rows.length === 0) {
+          }
+          const worst = rows.reduce(
+            (acc, row) =>
+              !acc || row.dead / Math.max(1, row.live) > acc
+                ? row.dead / Math.max(1, row.live)
+                : acc,
+            0,
+          );
+          const warn = worst > 0.2;
           return {
             id: 'db-deadtuples',
             title: 'Tuplas mortas por tabela (VACUUM)',
-            status: 'ok' as const,
-            detail: `Nenhuma tabela de usuário na base "${database}".`,
+            status: warn ? ('warn' as const) : ('ok' as const),
+            detail:
+              (warn
+                ? 'Acúmulo de tuplas mortas — use "VACUUM (ANALYZE)" fora do horário de pico. '
+                : 'Dentro do aceitável. ') +
+              rows
+                .map(
+                  (row) =>
+                    `${row.table}: ${row.dead} mortas/${row.live} vivas (vacuum ${row.lastVacuum}, auto ${row.lastAuto})`,
+                )
+                .join(' | '),
             docsUrl: TOTVS_DOCS_URL,
           };
-        }
-        const worst = rows.reduce(
-          (acc, row) =>
-            !acc || row.dead / Math.max(1, row.live) > acc
-              ? row.dead / Math.max(1, row.live)
-              : acc,
-          0,
-        );
-        const warn = worst > 0.2;
-        return {
-          id: 'db-deadtuples',
-          title: 'Tuplas mortas por tabela (VACUUM)',
-          status: warn ? ('warn' as const) : ('ok' as const),
-          detail:
-            (warn
-              ? 'Acúmulo de tuplas mortas — use "VACUUM (ANALYZE)" fora do horário de pico. '
-              : 'Dentro do aceitável. ') +
-            rows
-              .map(
-                (row) =>
-                  `${row.table}: ${row.dead} mortas/${row.live} vivas (vacuum ${row.lastVacuum}, auto ${row.lastAuto})`,
-              )
-              .join(' | '),
-          docsUrl: TOTVS_DOCS_URL,
-        };
-      }),
+        },
+      ),
     );
     return items;
   }
@@ -4009,7 +4183,8 @@ export class UtilsService {
           DB_TOOL_CHECK_TIMEOUT_MS,
         );
         const major = parsePgServerMajorVersion(out);
-        const versioned = major !== null ? pgBinEmbeddedPath('psql', major) : null;
+        const versioned =
+          major !== null ? pgBinEmbeddedPath('psql', major) : null;
         return { bin: versioned ?? bin, major };
       } catch (error) {
         lastError = error;
@@ -4032,7 +4207,10 @@ export class UtilsService {
   ): Promise<string> {
     const dir = join(pacaConfig.dataDir, 'utils-db');
     await mkdir(dir, { recursive: true });
-    const scriptPath = join(dir, `oracle-${Date.now()}-${randomUUID().slice(0, 8)}.sql`);
+    const scriptPath = join(
+      dir,
+      `oracle-${Date.now()}-${randomUUID().slice(0, 8)}.sql`,
+    );
     await writeFile(scriptPath, sqlBody, { encoding: 'utf-8' });
     const connectString = connect.user.startsWith('/')
       ? '/ AS SYSDBA'
@@ -4049,7 +4227,10 @@ export class UtilsService {
       );
       const out = String(stdout ?? '');
       if (/^(ORA-|SP2-|TNS-)/m.test(out)) {
-        throw new Error(out.split(/\r?\n/).find((l) => /^(ORA-|SP2-|TNS-)/.test(l.trim())) ?? 'erro sqlplus');
+        throw new Error(
+          out.split(/\r?\n/).find((l) => /^(ORA-|SP2-|TNS-)/.test(l.trim())) ??
+            'erro sqlplus',
+        );
       }
       return out;
     } finally {
@@ -4132,11 +4313,10 @@ export class UtilsService {
 
   /** Nome amigável do plano de energia ativo (texto entre parênteses do powercfg). */
   private async getActivePowerPlan(): Promise<string> {
-    const { stdout } = await execFileAsync(
-      'powercfg',
-      ['/getactivescheme'],
-      { timeout: 10_000, windowsHide: true },
-    );
+    const { stdout } = await execFileAsync('powercfg', ['/getactivescheme'], {
+      timeout: 10_000,
+      windowsHide: true,
+    });
     const match = stdout.match(/\(([^)]+)\)/);
     return (match ? match[1] : stdout).trim() || 'desconhecido';
   }

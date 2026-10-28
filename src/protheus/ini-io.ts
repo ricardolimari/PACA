@@ -296,9 +296,7 @@ async function failVerify(
   throw new IniVerifyError(msg);
 }
 
-async function writeIniAtomicInner(
-  opts: IniWriteAtomicOptions,
-): Promise<void> {
+async function writeIniAtomicInner(opts: IniWriteAtomicOptions): Promise<void> {
   const { fullPath, content, originalBuffer, expectExact, expectKeys, logger } =
     opts;
   // Rede de segurança (catch-all): garante o sidecar mesmo quando o call
@@ -308,7 +306,7 @@ async function writeIniAtomicInner(
   if (originalBuffer) {
     await writeIniSidecarBackup(fullPath, originalBuffer, logger);
   }
-  const encoded = iconv.encode(content, 'cp1252') as Buffer;
+  const encoded = iconv.encode(content, 'cp1252');
   await sweepStaleTmps(fullPath, logger);
   await writeBufferAtomic(fullPath, encoded);
 

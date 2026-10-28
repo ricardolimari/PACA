@@ -191,10 +191,14 @@ export class GitService {
 
   private async headShort(localPath: string): Promise<string | undefined> {
     try {
-      const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd: localPath,
-        timeout: 15000,
-      });
+      const { stdout } = await execFileAsync(
+        'git',
+        ['rev-parse', '--short', 'HEAD'],
+        {
+          cwd: localPath,
+          timeout: 15000,
+        },
+      );
       return String(stdout ?? '').trim() || undefined;
     } catch {
       return undefined;
