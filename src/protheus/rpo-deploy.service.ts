@@ -25,6 +25,7 @@ import {
   writeIniAtomic,
   type IniExpectedKey,
 } from './ini-io';
+import { failureReasonPrefix } from './advpls-output';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -5058,12 +5059,12 @@ export class RpoDeployService {
               };
             }
             await progress(
-              `Patch: ERRO: validação falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
+              `Patch: ERRO: ${failureReasonPrefix(patchValidateOutput, cfg.includesDir)}validação falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
             );
             await progress(patchValidateOutput.trim());
             return {
               ok: false,
-              error: `Patch: patchValidate falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
+              error: `Patch: ${failureReasonPrefix(patchValidateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
               log: patchValidateOutput,
               check,
               stamp,
@@ -5113,14 +5114,14 @@ export class RpoDeployService {
             };
           }
           await progress(
-            `Patch: ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
+            `Patch: ERRO: ${failureReasonPrefix(patchAppliedOutput, cfg.includesDir)}aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
           );
           await progress(
             `${patchApplied.stdout}\n${patchApplied.stderr}`.trim(),
           );
           return {
             ok: false,
-            error: `Patch: aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
+            error: `Patch: ${failureReasonPrefix(patchAppliedOutput, cfg.includesDir)}aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
             log: `${patchApplied.stdout}\n${patchApplied.stderr}`,
             check,
             stamp,
@@ -5169,12 +5170,12 @@ export class RpoDeployService {
             };
           }
           await progress(
-            `Fontes: ERRO: compilação falhou no compila (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
+            `Fontes: ERRO: ${failureReasonPrefix(compiledOutput, cfg.includesDir)}compilação falhou no compila (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
           );
           await progress(`${compiled.stdout}\n${compiled.stderr}`.trim());
           return {
             ok: false,
-            error: `Fontes: ${sourceAction} falhou (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
+            error: `Fontes: ${failureReasonPrefix(compiledOutput, cfg.includesDir)}${sourceAction} falhou (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
             log: `${compiled.stdout}\n${compiled.stderr}`,
             check,
             stamp,
@@ -5246,12 +5247,12 @@ export class RpoDeployService {
               };
             }
             await progress(
-              `ERRO: validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
+              `ERRO: ${failureReasonPrefix(validateOutput, cfg.includesDir)}validação/compilação falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
             );
             await progress(validateOutput.trim());
             return {
               ok: false,
-              error: `patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
+              error: `${failureReasonPrefix(validateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
               log: validateOutput,
               check,
               stamp,
@@ -5301,12 +5302,12 @@ export class RpoDeployService {
             };
           }
           await progress(
-            `ERRO: aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
+            `ERRO: ${failureReasonPrefix(appliedOutput, cfg.includesDir)}aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
           );
           await progress(`${applied.stdout}\n${applied.stderr}`.trim());
           return {
             ok: false,
-            error: `Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
+            error: `${failureReasonPrefix(appliedOutput, cfg.includesDir)}Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
             log: `${applied.stdout}\n${applied.stderr}`,
             check,
             stamp,

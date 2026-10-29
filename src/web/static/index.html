@@ -8116,7 +8116,10 @@
               } else if (hasError) {
                 // Ponto 4: só após falha mencionar rollback, com motivo claro — Resultado mostra só resumo curto
                 const hasRollback = logText.includes('rollback automático') || logText.includes('Rollback automático');
-                const motivoLog = (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || '';
+                // Prioriza a linha ERRO: do próprio PACA ("[HH:MM:SS] ERRO: ..." ou "[HH:MM:SS] Fontes: ERRO: ..."):
+                // o advpls também imprime "[ERROR] ..." genérico, e a regex solta pegava essa primeira.
+                const motivoLog = (logText.match(/^\[\d{2}:\d{2}:\d{2}\]\s+(?:[^\n:\[]{1,12}:\s*)?ERRO[^:\n]*:\s*(.+)$/m) || [])[1]
+                  || (logText.match(/ERRO[^:\n]*:\s*(.+)/) || [])[1] || '';
                 const motivo = motivoLog || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim() || 'falha não especificada';
                 const bannerMsg = 'Deploy falhou: ' + motivo + (hasRollback ? ' — rollback automático em execução.' : '');
                 const extra = hasRollback ? 'Rollback automático em execução — os appservers serão restaurados para o estado anterior.' : 'Se a falha ocorreu após a promoção, o rollback automático será executado.';

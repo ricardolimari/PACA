@@ -689,6 +689,64 @@ describe('RpoDeployService', () => {
     expect(scriptsSeen.length).toBe(2); // auth + validate, sem apply
   });
 
+  it('falha de compilação por include ausente mostra o motivo real (C2090), não a mensagem genérica do advpls', async () => {
+    const srcDir = join(base, 'protheus-test', 'src-include');
+    mkdirSync(srcDir, { recursive: true });
+    const prw = join(srcDir, 'ATFR072_CUSTOM.PRW');
+    writeFileSync(
+      prw,
+      '#include "ATFR072C.ch"\r\nUser Function ATFR072()\r\nReturn\r\n',
+    );
+    const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+    cfgObj.validateAction = 'compile';
+    cfgObj.applyAction = 'compile';
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    service.runner = (command, args) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      const script = readFileSync(scriptPath).toString('latin1');
+      if (
+        script.includes('action=compile') ||
+        script.includes('action=recompile')
+      ) {
+        return Promise.resolve({
+          exitCode: 255,
+          stdout:
+            '[ERROR] File C:/x/ATFR072_CUSTOM.PRW has no valid content after precompiled.\n' +
+            '[SERVER MESSAGE] APPRE41.PRW(2) Error C2090  File not found ATFR072C.ch\n' +
+            '[SERVER MESSAGE] (1) Error Can not compile files without valid content\n',
+          stderr: '',
+        });
+      }
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: '[INFO] ok\n',
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', prw, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('include "ATFR072C.ch" não encontrado');
+    expect(result.error).toContain('Nada foi promovido');
+    // a linha ERRO: do log de deploy também carrega o motivo (é de onde o painel o extrai)
+    const logDir = join(base, 'data', 'rpo-logs', 'ENV1');
+    const logFile = readdirSync(logDir).sort().pop()!;
+    const logText = readFileSync(join(logDir, logFile), 'utf8');
+    expect(logText).toMatch(
+      /\[\d{2}:\d{2}:\d{2}\] ERRO: include "ATFR072C\.ch" não encontrado/,
+    );
+  });
+
   it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
     const stops: string[] = [];
     const starts: string[] = [];
