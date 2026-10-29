@@ -36,7 +36,70 @@ export const SUPPORT_AUDIT_ROWS = 500;
 export const SUPPORT_TAIL_BYTES = 2 * 1024 * 1024;
 /** Quantos logs mais recentes de cada pasta de log de operação entram. */
 const SUPPORT_OPLOG_FILES_PER_DIR = 5;
-const SUPPORT_OPLOG_DIRS = ['rpo-logs', 'pgclone-logs'];
+/**
+ * Pastas de log de operações longas em `dataDir`. Deploy/compilação/defrag
+ * gravam em `<pasta>/<ambiente>/<carimbo>.log`; clones e dicionário usam a
+ * mesma convenção — por isso a coleta desce um nível.
+ */
+const SUPPORT_OPLOG_DIRS = [
+  'rpo-logs',
+  'compile-logs',
+  'defrag-logs',
+  'dictionary-logs',
+  'dbclone-logs',
+  'pgclone-logs',
+  'oracleclone-logs',
+];
+
+/**
+ * Arquivos de log mais recentes de uma pasta de operação: os da própria pasta
+ * e os de cada subpasta (um nível, = ambiente), no máximo `perDir` por pasta,
+ * do mais novo para o mais antigo. Caminho relativo com `/`.
+ */
+export function collectRecentLogFiles(
+  root: string,
+  perDir = SUPPORT_OPLOG_FILES_PER_DIR,
+): Array<{ rel: string; full: string }> {
+  const out: Array<{ rel: string; full: string }> = [];
+  const newestIn = (dir: string, relPrefix: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    const files: Array<{ name: string; mtime: number }> = [];
+    for (const name of entries) {
+      try {
+        const st = statSync(join(dir, name));
+        if (st.isFile()) files.push({ name, mtime: st.mtimeMs });
+      } catch {
+        /* arquivo sumiu entre readdir e stat */
+      }
+    }
+    files
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, perDir)
+      .forEach((f) =>
+        out.push({ rel: `${relPrefix}${f.name}`, full: join(dir, f.name) }),
+      );
+  };
+  newestIn(root, '');
+  let subs: string[] = [];
+  try {
+    subs = readdirSync(root).filter((n) => {
+      try {
+        return statSync(join(root, n)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    /* pasta inexistente */
+  }
+  for (const sub of subs) newestIn(join(root, sub), `${sub}/`);
+  return out;
+}
 
 /**
  * Redige os valores sensíveis de um `.ini` linha a linha (`chave=valor`).
@@ -265,20 +328,13 @@ export class SupportBundleService {
           add(`logs/nssm-${name}`, redactLogText(readTail(file)));
         }
       }
-      // Logs de operações longas (deploy de RPO, clone de banco).
+      // Logs de operações longas (deploy/compilação de RPO, clone de banco...):
+      // é aqui que fica a saída do advpls quando um deploy falha.
       for (const sub of SUPPORT_OPLOG_DIRS) {
-        const dir = join(pacaConfig.dataDir, sub);
-        if (!existsSync(dir)) continue;
-        const newest = readdirSync(dir)
-          .map((name) => ({ name, mtime: statSync(join(dir, name)).mtimeMs }))
-          .filter((f) => statSync(join(dir, f.name)).isFile())
-          .sort((a, b) => b.mtime - a.mtime)
-          .slice(0, SUPPORT_OPLOG_FILES_PER_DIR);
-        for (const f of newest) {
-          add(
-            `logs/${sub}/${f.name}`,
-            redactLogText(readTail(join(dir, f.name))),
-          );
+        const root = join(pacaConfig.dataDir, sub);
+        if (!existsSync(root)) continue;
+        for (const f of collectRecentLogFiles(root)) {
+          add(`logs/${sub}/${f.rel}`, redactLogText(readTail(f.full)));
         }
       }
     });
