@@ -191,6 +191,7 @@ export class ResidentService implements OnApplicationShutdown {
               dictPaths?: string[];
               description?: string;
               restart?: boolean;
+              applyOldProgram?: boolean;
               restartScope?: 'all' | 'separates';
               upddistr?: {
                 jobService?: string;
@@ -217,6 +218,7 @@ export class ResidentService implements OnApplicationShutdown {
                 dictPaths?: string[];
                 description?: string;
                 restart?: boolean;
+                applyOldProgram?: boolean;
                 restartScope?: 'all' | 'separates';
                 upddistr?: {
                   jobService?: string;
@@ -261,6 +263,11 @@ export class ResidentService implements OnApplicationShutdown {
                 confirmCloneCompila: true,
                 dictPaths,
                 restartScope: payload.restartScope,
+                // Opção escolhida no agendamento (undefined = configuração salva).
+                applyOldProgram:
+                  typeof payload.applyOldProgram === 'boolean'
+                    ? payload.applyOldProgram
+                    : undefined,
                 description:
                   typeof payload.description === 'string'
                     ? payload.description.slice(0, 500)

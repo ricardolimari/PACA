@@ -304,6 +304,7 @@ export class RpoController {
       saveCredentials?: boolean;
       confirmCloneCompila?: boolean;
       confirmDivergentOverwrite?: boolean;
+      applyOldProgram?: boolean;
       upddistr?: UpddistrPhaseInput;
     },
     @Req() req?: Request,
@@ -484,6 +485,10 @@ export class RpoController {
         saveCredentials: body.saveCredentials,
         confirmCloneCompila: body.confirmCloneCompila,
         confirmDivergentOverwrite: body.confirmDivergentOverwrite,
+        applyOldProgram:
+          typeof body.applyOldProgram === 'boolean'
+            ? body.applyOldProgram
+            : undefined,
         dictPaths,
         description: description.slice(0, 500),
       },

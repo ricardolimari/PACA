@@ -289,6 +289,28 @@ describe('RpoController.deploy — confirmação de sobrescrita de RPOs divergen
     expect(calls).toHaveLength(0);
   });
 
+  it('applyOldProgram da requisição chega ao deploy (e só quando é booleano)', async () => {
+    const on = makeDeployController({});
+    await on.ctl.deploy({ ...validBody, applyOldProgram: true });
+    expect(on.calls).toHaveLength(1);
+    expect(on.calls[0].opts.applyOldProgram).toBe(true);
+
+    const off = makeDeployController({});
+    await off.ctl.deploy({ ...validBody, applyOldProgram: false });
+    expect(off.calls[0].opts.applyOldProgram).toBe(false);
+
+    // ausente ou lixo: undefined (segue a configuração salva)
+    const none = makeDeployController({});
+    await none.ctl.deploy({ ...validBody });
+    expect(none.calls[0].opts.applyOldProgram).toBeUndefined();
+    const junk = makeDeployController({});
+    await junk.ctl.deploy({
+      ...validBody,
+      applyOldProgram: 'true' as unknown as boolean,
+    });
+    expect(junk.calls[0].opts.applyOldProgram).toBeUndefined();
+  });
+
   it('sem divergência: inicia o deploy normalmente (sem requireConfirmation)', async () => {
     const { ctl, calls } = makeDeployController({});
     const res = await ctl.deploy({ ...validBody });

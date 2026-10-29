@@ -199,6 +199,14 @@ export interface RpoDeployOptions {
    */
   confirmDivergentOverwrite?: boolean;
   /**
+   * Opção POR DEPLOY "aplicar fontes/recursos mais antigos que o RPO"
+   * (`applyOldProgram=True` no patchApply). Quando informada, vale no lugar da
+   * configuração salva — assim o operador, que não grava configuração, também
+   * consegue usá-la. Ausente = usa a configuração salva (API antiga/agendados
+   * criados antes desta opção).
+   */
+  applyOldProgram?: boolean;
+  /**
    * Arquivos de dicionário de dados (sx*.txt/*.unq) detectados no upload do
    * pacote acumulado: copiados para o systemload do appserver principal de
    * produção logo após o patch aplicado no compila, antes da promoção. Falha
@@ -4707,7 +4715,12 @@ export class RpoDeployService {
     const live = (chunk: string) =>
       this.appendDeployLogRaw(environmentId, stamp, chunk);
 
-    const cfg = this.getConfig(environmentId);
+    const savedCfg = this.getConfig(environmentId);
+    // A opção por deploy vence a configuração salva (ver RpoDeployOptions.applyOldProgram).
+    const cfg =
+      savedCfg && typeof options.applyOldProgram === 'boolean'
+        ? { ...savedCfg, applyOldProgram: options.applyOldProgram }
+        : savedCfg;
     if (!cfg) {
       const msg =
         'Configure o ambiente de compilação (compila, produção e RPO alvo) antes de aplicar.';
@@ -4718,6 +4731,11 @@ export class RpoDeployService {
         error: msg,
         stamp,
       };
+    }
+    if (cfg.applyOldProgram) {
+      await progress(
+        'Opção "aplicar fontes/recursos mais antigos que o RPO" ATIVA neste deploy.',
+      );
     }
     if (!patchPaths || patchPaths.length === 0) {
       const msg =

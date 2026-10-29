@@ -977,6 +977,59 @@ describe('RpoDeployService', () => {
     });
   });
 
+  describe('opção por deploy "aplicar fontes/recursos mais antigos que o RPO"', () => {
+    /** Deploy de patch com a config salva e a opção por deploy dadas; devolve o script do patchApply. */
+    const applyScript = async (
+      saved: boolean,
+      perDeploy?: boolean,
+    ): Promise<string> => {
+      const runner = service.runner;
+      const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+      Object.assign(cfgObj, { applyOldProgram: saved });
+      settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+      service = new RpoDeployService(
+        fakeSc,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      pacaConfig.dataDir = join(base, 'data');
+      service.runner = runner;
+      scriptsSeen.length = 0;
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        {
+          confirmCloneCompila: true,
+          ...(perDeploy === undefined ? {} : { applyOldProgram: perDeploy }),
+        },
+      );
+      expect(result.ok).toBe(true);
+      return (
+        scriptsSeen
+          .map((b) => b.toString('latin1'))
+          .find((sc) => sc.includes('action=patchApply')) ?? ''
+      );
+    };
+
+    it('ligada na requisição vale mesmo com a configuração salva desligada (operador não grava configuração)', async () => {
+      const script = await applyScript(false, true);
+      expect(script).toContain('action=patchApply');
+      expect(script).toContain('applyOldProgram=True');
+    });
+
+    it('desligada na requisição vale mesmo com a configuração salva ligada', async () => {
+      const script = await applyScript(true, false);
+      expect(script).toContain('action=patchApply');
+      expect(script).not.toContain('applyOldProgram');
+    });
+
+    it('sem a opção na requisição (API antiga/agendado antigo), segue a configuração salva', async () => {
+      expect(await applyScript(true)).toContain('applyOldProgram=True');
+    });
+  });
+
   it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
     const stops: string[] = [];
     const starts: string[] = [];

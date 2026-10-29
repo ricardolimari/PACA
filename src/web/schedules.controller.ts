@@ -50,6 +50,7 @@ export class SchedulesController {
         description?: string;
         restartScope?: 'all' | 'separates';
         restart?: boolean;
+        applyOldProgram?: boolean;
         role?: string;
         zipPath?: string;
         companies?: string[];
