@@ -55,3 +55,42 @@ export function failureReasonPrefix(
   const reason = explainCompileFailure(output, includesDir);
   return reason ? `${reason} — ` : '';
 }
+
+export interface MissingInclude {
+  /** Nome do include que o compilador não achou (ex.: `ATFR072C.ch`). */
+  file: string;
+  /** Arquivo-fonte que o referencia e a linha (ex.: `APPRE41.PRW`, 2). */
+  from: string;
+  line: number;
+}
+
+/** Includes que o compilador não encontrou (erro C2090), sem repetição. */
+export function extractMissingIncludes(output: string): MissingInclude[] {
+  const found: MissingInclude[] = [];
+  const seen = new Set<string>();
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const m = SERVER_ERROR_RE.exec(line);
+    if (!m || m[3].toUpperCase() !== 'C2090') continue;
+    const nf = /^File not found\s+(\S+)/i.exec(m[4]);
+    if (!nf) continue;
+    const key = nf[1].toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({ file: nf[1], from: m[1], line: Number(m[2]) });
+  }
+  return found;
+}
+
+/**
+ * Campos estruturados para o resultado do deploy quando a falha é include
+ * ausente: o painel mostra o arquivo e a pasta do servidor onde colocá-lo.
+ * Vazio (`{}`) para qualquer outra falha.
+ */
+export function failureDetails(
+  output: string,
+  includesDir?: string,
+): { missingIncludes?: MissingInclude[]; includesDir?: string } {
+  const missingIncludes = extractMissingIncludes(output);
+  if (missingIncludes.length === 0) return {};
+  return { missingIncludes, includesDir: includesDir?.trim() || '' };
+}

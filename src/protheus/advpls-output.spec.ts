@@ -1,4 +1,9 @@
-import { explainCompileFailure, failureReasonPrefix } from './advpls-output';
+import {
+  explainCompileFailure,
+  extractMissingIncludes,
+  failureDetails,
+  failureReasonPrefix,
+} from './advpls-output';
 
 // Saída real do advpls num deploy de fonte que falhou (SRV-BASE, 2026-10-29).
 const REAL_OUTPUT = [
@@ -76,5 +81,39 @@ describe('regex do motivo no painel (index.html)', () => {
       ),
     ).toBe('compilação falhou no compila (exit code 1).');
     expect(motivo('ERRO: algo falhou')).toBe('algo falhou');
+  });
+});
+
+describe('includes ausentes (dados para o painel)', () => {
+  it('extractMissingIncludes devolve arquivo, origem e linha, sem repetir', () => {
+    expect(extractMissingIncludes(REAL_OUTPUT)).toEqual([
+      { file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 },
+    ]);
+  });
+
+  it('vários includes distintos saem todos (case-insensitive na deduplicação)', () => {
+    const out = [
+      '[SERVER MESSAGE] A.PRW(1) Error C2090  File not found X.ch',
+      '[SERVER MESSAGE] A.PRW(3) Error C2090  File not found y.CH',
+      '[SERVER MESSAGE] A.PRW(9) Error C2090  File not found x.CH',
+    ].join('\n');
+    expect(extractMissingIncludes(out).map((i) => i.file)).toEqual([
+      'X.ch',
+      'y.CH',
+    ]);
+  });
+
+  it('failureDetails só preenche quando há include ausente; erro comum não polui', () => {
+    expect(failureDetails(REAL_OUTPUT, ' C:\\INCLUDES ')).toEqual({
+      missingIncludes: [{ file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 }],
+      includesDir: 'C:\\INCLUDES',
+    });
+    expect(failureDetails(REAL_OUTPUT, undefined).includesDir).toBe('');
+    expect(
+      failureDetails(
+        '[SERVER MESSAGE] M.PRW(1) Error C2001  Syntax error',
+        'C:/I',
+      ),
+    ).toEqual({});
   });
 });

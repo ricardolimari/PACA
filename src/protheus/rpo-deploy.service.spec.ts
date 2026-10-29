@@ -737,6 +737,11 @@ describe('RpoDeployService', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain('include "ATFR072C.ch" não encontrado');
+    // dados estruturados para o painel mostrar o arquivo e a pasta do servidor
+    expect(result.missingIncludes).toEqual([
+      { file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 },
+    ]);
+    expect(result.includesDir).toBe('');
     expect(result.error).toContain('Nada foi promovido');
     // a linha ERRO: do log de deploy também carrega o motivo (é de onde o painel o extrai)
     const logDir = join(base, 'data', 'rpo-logs', 'ENV1');

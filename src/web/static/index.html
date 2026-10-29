@@ -7065,6 +7065,29 @@
         return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
       }
       // Helpers para banner persistente de erro de deploy (requisito: nunca só no console)
+      // Falha por include ausente: diz QUAL arquivo falta e EM QUAL pasta do servidor colocá-lo.
+      // Um modal por deploy (guarda pelo carimbo), mesmo que o ciclo de polling passe de novo.
+      let _missingIncludesShownFor = '';
+      function showMissingIncludesModal(result) {
+        const list = result && Array.isArray(result.missingIncludes) ? result.missingIncludes : [];
+        if (!list.length) return;
+        const key = String(result.stamp || '') + '|' + list.map((i) => i.file).join(',');
+        if (key === _missingIncludesShownFor) return;
+        _missingIncludesShownFor = key;
+        const dir = String(result.includesDir || '').trim();
+        const names = list.map((i) => i.file);
+        const body = (list.length === 1
+          ? 'O compilador não encontrou o include "' + names[0] + '" (referenciado em ' + list[0].from + ', linha ' + list[0].line + ').'
+          : 'O compilador não encontrou ' + list.length + ' includes.')
+          + (dir
+            ? ' Coloque o arquivo na pasta de Includes do SERVIDOR onde o PACA está instalado e envie o fonte de novo. Nada foi promovido.'
+            : ' A pasta de Includes ainda não está configurada: defina-a em Configurações (campo Includes), coloque o arquivo nela e envie o fonte de novo. Nada foi promovido.');
+        const detail = (dir ? 'Pasta de Includes no servidor: ' + dir + '\n' : 'Pasta de Includes: (não configurada)\n')
+          + 'Arquivo(s) faltando: ' + names.join(', ')
+          + '\nPode haver outros includes faltando: o compilador para no primeiro que não acha.';
+        void showSaveResult({ title: 'Include não encontrado', body, detail, variant: 'error' });
+      }
+
       function showDeployErrorBanner(msg, opts) {
         const el = $('rpo-deploy-error');
         if (!el) return;
@@ -8083,12 +8106,14 @@
               // Consulta last-result como fonte autoritativa (evita depender só de substring do log)
               let lastResultError = '';
               let lastResultHasError = false;
+              let lastResultFull = null;
               try {
                 const lrRes = await fetch('/api/rpo/deploy/last-result?environmentId=' + encodeURIComponent(rpoEnv));
                 const lrData = await lrRes.json();
                 if (lrData && lrData.last && lrData.last.result && !lrData.last.result.ok) {
                   lastResultHasError = true;
                   lastResultError = lrData.last.result.error || '';
+                  lastResultFull = lrData.last.result;
                 }
               } catch { /* best-effort */ }
               const isLogError = logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou');
@@ -8126,6 +8151,7 @@
                 renderResultSummary({ ok: false, error: bannerMsg, note: extra });
                 showDeployErrorBanner(bannerMsg);
                 setStatus(DEPLOY_SHORT_TOAST, 'error');
+                showMissingIncludesModal(lastResultFull);
               } else {
                 // Fallback: verifica histórico para saber se manifest foi criado — Resultado sempre resumo curto
                 try {
@@ -8188,6 +8214,7 @@
                 renderResultSummary({ ok: false, error: fullMsg, note: summaryFromLog || '' });
                 showDeployErrorBanner(fullMsg);
                 setStatus(DEPLOY_SHORT_TOAST, 'error');
+                showMissingIncludesModal(data);
                 // Também reflete no log se veio só via resposta síncrona (sem arquivo ainda)
                 if (logEl && (!logEl.textContent || logEl.textContent.trim() === '' || logEl.textContent === '(nenhum deploy iniciado neste ambiente)')) {
                   logEl.textContent = '[' + deployTimestamp() + '] ERRO: ' + motivo;

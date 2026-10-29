@@ -25,7 +25,11 @@ import {
   writeIniAtomic,
   type IniExpectedKey,
 } from './ini-io';
-import { failureReasonPrefix } from './advpls-output';
+import {
+  failureDetails,
+  failureReasonPrefix,
+  type MissingInclude,
+} from './advpls-output';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -229,6 +233,10 @@ export interface RpoDeployResult {
   restartPending?: boolean;
   /** Motivo pelo qual o dicionário (systemload) NÃO foi copiado, quando o patch foi aplicado mesmo assim. */
   dictCopyError?: string;
+  /** Includes que o compilador não achou (falha por include ausente); a UI mostra o arquivo e a pasta de Includes do servidor. */
+  missingIncludes?: MissingInclude[];
+  /** Pasta de Includes configurada (vazia = não configurada) — acompanha `missingIncludes`. */
+  includesDir?: string;
   /** UI deve perguntar ao usuário antes de reprocessar (ex.: atualizar compila). */
   requireConfirmation?:
     | {
@@ -5065,6 +5073,7 @@ export class RpoDeployService {
             return {
               ok: false,
               error: `Patch: ${failureReasonPrefix(patchValidateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
+              ...failureDetails(patchValidateOutput, cfg.includesDir),
               log: patchValidateOutput,
               check,
               stamp,
@@ -5122,6 +5131,7 @@ export class RpoDeployService {
           return {
             ok: false,
             error: `Patch: ${failureReasonPrefix(patchAppliedOutput, cfg.includesDir)}aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
+            ...failureDetails(patchAppliedOutput, cfg.includesDir),
             log: `${patchApplied.stdout}\n${patchApplied.stderr}`,
             check,
             stamp,
@@ -5176,6 +5186,7 @@ export class RpoDeployService {
           return {
             ok: false,
             error: `Fontes: ${failureReasonPrefix(compiledOutput, cfg.includesDir)}${sourceAction} falhou (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
+            ...failureDetails(compiledOutput, cfg.includesDir),
             log: `${compiled.stdout}\n${compiled.stderr}`,
             check,
             stamp,
@@ -5253,6 +5264,7 @@ export class RpoDeployService {
             return {
               ok: false,
               error: `${failureReasonPrefix(validateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
+              ...failureDetails(validateOutput, cfg.includesDir),
               log: validateOutput,
               check,
               stamp,
@@ -5308,6 +5320,7 @@ export class RpoDeployService {
           return {
             ok: false,
             error: `${failureReasonPrefix(appliedOutput, cfg.includesDir)}Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
+            ...failureDetails(appliedOutput, cfg.includesDir),
             log: `${applied.stdout}\n${applied.stderr}`,
             check,
             stamp,
