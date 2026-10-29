@@ -859,6 +859,124 @@ describe('RpoDeployService', () => {
     });
   });
 
+  describe('divergência de RPOs: visão estruturada para o modal', () => {
+    /** Cria 3 appservers de produção (principal + REST + SCHEDULE), cada um com seu custom.rpo. */
+    function setupThree(
+      content: { principal: string; rest: string; schedule: string },
+      opts: { withServiceNames?: boolean } = {},
+    ) {
+      const root = join(base, 'div');
+      const make = (label: string, text: string) => {
+        const folder = join(root, 'APO', `APO_${label}`);
+        const ini = join(root, 'BIN', `APPSERVER_${label}`, 'appserver.ini');
+        mkdirSync(folder, { recursive: true });
+        mkdirSync(join(root, 'BIN', `APPSERVER_${label}`), { recursive: true });
+        writeFileSync(join(folder, 'custom.rpo'), text);
+        writeFileSync(
+          ini,
+          `[General]\r\n[ENV1]\r\nSourcePath=${folder}\r\nRPOCustom=${join(folder, 'custom.rpo')}\r\n`,
+        );
+        return { folder, ini };
+      };
+      const principal = make('TESTE', content.principal);
+      const rest = make('REST_TESTE', content.rest);
+      const sched = make('SCHEDULE_TESTE', content.schedule);
+      const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+      cfgObj.prodInis = [principal.ini, rest.ini, sched.ini];
+      cfgObj.prodServices = [
+        'appserver_teste',
+        'appserver_rest_teste',
+        'schedule_teste',
+      ];
+      cfgObj.iniServices =
+        opts.withServiceNames === false
+          ? {}
+          : {
+              [principal.ini]: 'appserver_teste',
+              [rest.ini]: 'appserver_rest_teste',
+              [sched.ini]: 'schedule_teste',
+            };
+      Object.assign(cfgObj, { primaryProdIni: principal.ini });
+      settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+      service = new RpoDeployService(
+        fakeSc,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      pacaConfig.dataDir = join(base, 'data');
+      return { principal, rest, sched };
+    }
+
+    it('caso do cliente: principal difere e REST/SCHEDULE são iguais entre si — só os dois são destinos', async () => {
+      const { principal, rest, sched } = setupThree({
+        principal: 'RPO-NOVO',
+        rest: 'RPO-VELHO',
+        schedule: 'RPO-VELHO',
+      });
+      const disc = await service.discover('ENV1');
+      expect(disc.divergent).toBe(true);
+      expect(disc.divergence).toBeDefined();
+      // o principal é a referência e NÃO está na lista do que será sobrescrito
+      expect(disc.divergence!.principals).toEqual([
+        { folder: principal.folder, services: ['appserver_teste'] },
+      ]);
+      expect(disc.divergence!.targets.map((t) => t.folder).sort()).toEqual(
+        [rest.folder, sched.folder].sort(),
+      );
+      const byFolder = Object.fromEntries(
+        disc.divergence!.targets.map((t) => [t.folder, t]),
+      );
+      expect(byFolder[rest.folder].services).toEqual(['appserver_rest_teste']);
+      expect(byFolder[sched.folder].services).toEqual(['schedule_teste']);
+      expect(byFolder[rest.folder].differing).toEqual([
+        { file: 'custom.rpo', state: 'diferente' },
+      ]);
+      // o texto técnico continua disponível para "Detalhes técnicos"
+      const msg = disc.items.find((i) => i.level === 'block')!.message;
+      expect(msg).toContain('custom.rpo');
+      expect(msg).toContain('backup temporário');
+      expect(msg).not.toContain('backup antes de cada sobrescrita');
+    });
+
+    it('só um secundário difere: o que já é igual ao principal não entra na lista', async () => {
+      const { rest } = setupThree({
+        principal: 'RPO-NOVO',
+        rest: 'RPO-VELHO',
+        schedule: 'RPO-NOVO',
+      });
+      const disc = await service.discover('ENV1');
+      expect(disc.divergent).toBe(true);
+      expect(disc.divergence!.targets).toHaveLength(1);
+      expect(disc.divergence!.targets[0].folder).toBe(rest.folder);
+    });
+
+    it('sem divergência: não há visão estruturada', async () => {
+      setupThree({ principal: 'IGUAL', rest: 'IGUAL', schedule: 'IGUAL' });
+      const disc = await service.discover('ENV1');
+      expect(disc.divergent).toBe(false);
+      expect(disc.divergence).toBeUndefined();
+    });
+
+    it('sem nome de serviço configurado, usa o nome da pasta do .ini', async () => {
+      setupThree(
+        { principal: 'RPO-NOVO', rest: 'RPO-VELHO', schedule: 'RPO-VELHO' },
+        { withServiceNames: false },
+      );
+      const disc = await service.discover('ENV1');
+      const services = disc
+        .divergence!.targets.flatMap((t) => t.services)
+        .sort();
+      expect(services).toEqual([
+        'APPSERVER_REST_TESTE',
+        'APPSERVER_SCHEDULE_TESTE',
+      ]);
+      expect(disc.divergence!.principals[0].services).toEqual([
+        'APPSERVER_TESTE',
+      ]);
+    });
+  });
+
   it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
     const stops: string[] = [];
     const starts: string[] = [];

@@ -686,7 +686,7 @@
         #rpo-schedule-modal .sched-dt-wrap { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
         #rpo-schedule-modal .sched-dt-field, #rpo-schedule-modal .sched-dt-date, #rpo-schedule-modal .sched-dt-time { flex: 1 1 auto; min-width: 0; width: 100%; }
       }
-      #confirm-modal .modal-box { width: min(440px, 92vw); }
+      #confirm-modal .modal-box { width: min(440px, 92vw); overflow-y: auto; } /* conteúdo alto rola (antes cortava o Cancelar no celular) */
       #confirm-modal #confirm-body { white-space: pre-line; }
       #captcha-modal .modal-box { width: min(440px, 92vw); }
       #captcha-modal #captcha-body { white-space: pre-line; }
@@ -7072,6 +7072,65 @@
         return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
       }
       // Helpers para banner persistente de erro de deploy (requisito: nunca só no console)
+      // Confirmação de sobrescrita de RPOs divergentes (requireConfirmation 'divergentRpo').
+      // Linguagem do operador: quem é a referência (principal), SÓ quem muda, o que acontece com
+      // os serviços e a verdade sobre o backup (temporário: só reverte falha no meio do deploy).
+      // Hashes e caminhos completos ficam em "Detalhes técnicos" (recolhido).
+      function buildDivergenceConfirm(rc) {
+        const targets = Array.isArray(rc.targets) ? rc.targets : [];
+        const principals = Array.isArray(rc.principals) ? rc.principals : [];
+        const techHtml = '<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:11.5px;color:var(--muted);">Detalhes técnicos</summary>'
+          + '<pre style="max-height:200px;overflow:auto;white-space:pre-wrap;font-size:10.5px;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;padding:6px 8px;margin:6px 0 0;color:var(--text);">'
+          + escapeHtml(rc.detail || 'Detalhe indisponível.') + '</pre></details>';
+        const wrap = (inner) => '<div style="font-family:var(--font-ui);white-space:normal;color:var(--text);font-size:12px;line-height:1.45;">' + inner + '</div>';
+        if (!targets.length) {
+          // Sem o detalhe estruturado (servidor antigo): lista simples, sem prometer backup.
+          const folderList = (rc.folders || []).map((f) => '<li style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(f) + '</li>').join('');
+          return {
+            title: 'RPOs de produção fora de sincronia',
+            body: 'Os RPOs de produção ativos estão diferentes entre si. Para aplicar o patch, o PACA vai sobrescrever os que divergem com o RPO do principal.',
+            detailHtml: wrap('<ul style="margin:0 0 6px 16px;padding:0;">' + folderList + '</ul>') + techHtml,
+            okLabel: 'Sobrescrever e aplicar',
+          };
+        }
+        const nameOf = (x) => (x.services && x.services.length ? x.services.join(', ') : x.folder);
+        const refName = principals.length ? principals.map(nameOf).join(' / ') : 'principal';
+        const n = targets.length;
+        const body = 'O RPO do principal (' + refName + ') é diferente do de ' + n + (n === 1 ? ' appserver' : ' appservers')
+          + '. Para aplicar o patch, o PACA vai copiar o RPO do principal por cima ' + (n === 1 ? 'dele' : 'deles') + ', deixando todos iguais.';
+        const ui = 'font-family:var(--font-ui);';
+        const pathLine = (f) => '<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--muted);word-break:break-all;">' + escapeHtml(f) + '</div>';
+        const filesCell = (list) => {
+          const shown = (list || []).slice(0, 3).map((f) => escapeHtml(f.file) + (f.state === 'ausente' ? ' (ausente)' : ''));
+          return shown.join(', ') + ((list || []).length > 3 ? ' +' + (list.length - 3) : '');
+        };
+        const rows = principals.map((p) =>
+          '<tr><td style="' + ui + '"><div><strong>' + escapeHtml(nameOf(p)) + '</strong> <span class="pill neutral">principal</span>' + pathLine(p.folder) + '</div></td>'
+          + '<td data-label="O que acontece" style="' + ui + '">fica como está</td>'
+          + '<td data-label="Arquivo diferente" style="' + ui + '">—</td></tr>'
+        ).concat(targets.map((t) =>
+          '<tr><td style="' + ui + '"><div><strong>' + escapeHtml(nameOf(t)) + '</strong>' + pathLine(t.folder) + '</div></td>'
+          + '<td data-label="O que acontece" style="' + ui + 'color:var(--danger);font-weight:600;">será sobrescrito</td>'
+          + '<td data-label="Arquivo diferente">' + filesCell(t.differing) + '</td></tr>'
+        )).join('');
+        const table = '<table class="env-table sched" style="width:100%;margin:2px 0 0;"><thead><tr><th>Appserver</th><th>O que acontece</th><th>Arquivo diferente</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        const toStop = Array.from(new Set(targets.reduce((acc, t) => acc.concat(t.services || []), [])));
+        const stopLine = toStop.length
+          ? '<div style="margin-top:10px;">' + escapeHtml(toStop.join(', ')) + (toStop.length > 1 ? ' serão parados' : ' será parado')
+            + ' durante a cópia. Se o deploy falhar no meio, ' + (n > 1 ? 'os RPOs voltam ao estado anterior sozinhos.' : 'o RPO volta ao estado anterior sozinho.') + '</div>'
+          : '';
+        const warn = '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);font-size:11.5px;">'
+          + '⚠️ Depois de concluído, o RPO atual ' + (n === 1 ? 'desse appserver' : 'desses ' + n + ' appservers')
+          + ' NÃO fica guardado: ele é substituído e não dá para recuperar. Se alguém aplicou patch direto ' + (n === 1 ? 'nele' : 'neles')
+          + ' (fora do PACA), essa alteração se perde.</div>';
+        return {
+          title: 'RPOs de produção fora de sincronia',
+          body: body,
+          detailHtml: wrap(table + stopLine + warn) + techHtml,
+          okLabel: 'Sobrescrever ' + n + ' RPO' + (n === 1 ? '' : 's') + ' e aplicar',
+        };
+      }
+
       // Falha por include ausente: diz QUAL arquivo falta, EM QUAL pasta do servidor ele vai e
       // pergunta se o operador quer enviá-lo agora (Sim abre o seletor de arquivo do navegador e o
       // PACA grava na pasta de Includes das Configurações). Um aviso por deploy (guarda pelo carimbo),
@@ -8143,16 +8202,12 @@
             }
             if (data.requireConfirmation && data.requireConfirmation.type === 'divergentRpo') {
               const rc = data.requireConfirmation;
-              const folderList = (rc.folders || []).map(function(f){ return '<li style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(f) + '</li>'; }).join('');
+              const view = buildDivergenceConfirm(rc);
               const yes = await confirmAction({
-                title: 'Sobrescrever RPOs divergentes?',
-                body: 'Os RPOs de produção ativos nos caminhos configurados estão DIVERGENTES entre si (hashes diferentes).',
-                detailHtml:
-                  '<div style="font-size:12px;color:var(--text);margin-bottom:8px;">Se confirmar, o deploy aplica normalmente no compila e sobrepõe os caminhos de produção divergentes com o RPO do principal, deixando todos iguais (cada pasta tem backup para rollback, e os serviços afetados são parados antes das cópias):</div>' +
-                  '<ul style="margin:0 0 10px 16px;padding:0;">' + folderList + '</ul>' +
-                  '<div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Arquivos divergentes:</div>' +
-                  '<pre style="max-height:220px;overflow:auto;white-space:pre-wrap;font-size:10.5px;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);">' + escapeHtml(rc.detail || 'Detalhe indisponível.') + '</pre>',
-                okLabel: 'Sim, sobrescrever e deixar iguais',
+                title: view.title,
+                body: view.body,
+                detailHtml: view.detailHtml,
+                okLabel: view.okLabel,
               });
               if (!yes) {
                 setStatus('Deploy cancelado: sobrescrita de RPOs divergentes não autorizada.', 'warn');

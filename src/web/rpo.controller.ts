@@ -415,6 +415,12 @@ export class RpoController {
               type: 'divergentRpo' as const,
               folders: disc.distinct.map((d) => d.folder),
               detail,
+              ...(disc.divergence
+                ? {
+                    principals: disc.divergence.principals,
+                    targets: disc.divergence.targets,
+                  }
+                : {}),
             },
           };
         }

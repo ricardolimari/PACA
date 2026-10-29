@@ -232,6 +232,63 @@ describe('RpoController.deploy — confirmação de sobrescrita de RPOs divergen
     expect(calls).toHaveLength(0);
   });
 
+  it('com RPOs divergentes: a confirmação leva principal e destinos estruturados, e mantém folders/detail', async () => {
+    const divergence = {
+      principals: [{ folder: 'C:\\a\\rpo', services: ['appserver_teste'] }],
+      targets: [
+        {
+          folder: 'C:\\b\\rpo',
+          services: ['schedule_teste'],
+          differing: [{ file: 'custom.rpo', state: 'diferente' as const }],
+        },
+      ],
+    };
+    const { ctl, calls } = makeDeployController({
+      discover: () =>
+        Promise.resolve({
+          ok: false,
+          configured: true,
+          distinct: [
+            {
+              folder: 'C:\\a\\rpo',
+              hash: 'h1',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+            {
+              folder: 'C:\\b\\rpo',
+              hash: 'h2',
+              inis: [],
+              files: [],
+              fallback: false,
+            },
+          ],
+          divergent: true,
+          items: [{ level: 'block', message: 'texto técnico custom.rpo: ...' }],
+          divergence,
+        }),
+    });
+    const res = (await ctl.deploy({ ...validBody })) as {
+      requireConfirmation?: {
+        type: string;
+        folders?: string[];
+        detail?: string;
+        principals?: unknown;
+        targets?: unknown;
+      };
+    };
+    expect(res.requireConfirmation?.type).toBe('divergentRpo');
+    expect(res.requireConfirmation?.principals).toEqual(divergence.principals);
+    expect(res.requireConfirmation?.targets).toEqual(divergence.targets);
+    expect(res.requireConfirmation?.folders).toEqual([
+      'C:\\a\\rpo',
+      'C:\\b\\rpo',
+    ]);
+    expect(res.requireConfirmation?.detail).toContain('texto técnico');
+    expect(calls).toHaveLength(0);
+  });
+
   it('sem divergência: inicia o deploy normalmente (sem requireConfirmation)', async () => {
     const { ctl, calls } = makeDeployController({});
     const res = await ctl.deploy({ ...validBody });

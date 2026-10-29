@@ -253,8 +253,12 @@ export interface RpoDeployResult {
         type: 'divergentRpo';
         /** Pastas (SourcePath) que serão sobrescritas para ficarem iguais. */
         folders: string[];
-        /** Detalhe por arquivo da divergência (texto para o modal). */
+        /** Detalhe por arquivo da divergência (texto técnico, para "Detalhes técnicos"). */
         detail: string;
+        /** Principal(is) = referência; não são sobrescritos. */
+        principals?: RpoDivergenceFolder[];
+        /** Só o que será sobrescrito, com os arquivos que diferem. */
+        targets?: RpoDivergenceTarget[];
       };
 }
 
@@ -350,12 +354,34 @@ export interface RpoSeparateEnvironment {
   service: string;
 }
 
+/** Appserver(s) de uma pasta de RPO, em nome de serviço (o que o operador reconhece). */
+export interface RpoDivergenceFolder {
+  folder: string;
+  services: string[];
+}
+
+/** Destino que será sobrescrito com o RPO do principal, com o que difere. */
+export interface RpoDivergenceTarget extends RpoDivergenceFolder {
+  differing: Array<{ file: string; state: 'diferente' | 'ausente' }>;
+}
+
+/**
+ * Divergência de RPOs de produção para o modal de confirmação: quem é a
+ * referência (principal) e SÓ os destinos que realmente mudam.
+ */
+export interface RpoDivergence {
+  principals: RpoDivergenceFolder[];
+  targets: RpoDivergenceTarget[];
+}
+
 export interface RpoDiscovery {
   ok: boolean;
   configured: boolean;
   distinct: RpoDiscoveredFolder[];
   divergent: boolean;
   items: RpoCheckItem[];
+  /** Presente quando `divergent`: dado estruturado para a confirmação de sobrescrita. */
+  divergence?: RpoDivergence;
 }
 
 export type AdvplsRunner = (
@@ -2214,65 +2240,179 @@ export class RpoDeployService {
   }
 
   /**
-   * Detalhe por arquivo da divergência, ENXUTO: lista apenas os arquivos
-   * cujo conteúdo realmente difere entre as pastas (arquivos iguais em
-   * todas as pastas não poluem a mensagem), com hash curto de 8 chars —
-   * o suficiente para o operador identificar o RPO divergente na hora.
-   * Detalhe completo (sha256 cheio, tamanho, AUSENTE) fica para o
-   * diagnóstico de suporte, não para a mensagem do dia a dia.
+   * Hashes por arquivo de cada pasta e os arquivos cujo conteúdo realmente
+   * difere entre elas (arquivos iguais em todas as pastas não entram). Uma
+   * única passada de hashes serve ao texto técnico e à visão estruturada.
    */
+  private async computeRpoDivergence(distinct: RpoDiscoveredFolder[]): Promise<{
+    perFolder: Array<{
+      folder: string;
+      fallback: boolean;
+      hashes: Map<string, { name: string; hash: string; size: number }>;
+    }>;
+    allKeysCount: number;
+    differing: Array<{
+      key: string;
+      cells: Array<{ folder: string; hash: string | null }>;
+    }>;
+  }> {
+    const perFolder: Array<{
+      folder: string;
+      fallback: boolean;
+      hashes: Map<string, { name: string; hash: string; size: number }>;
+    }> = [];
+    for (const d of distinct) {
+      perFolder.push({
+        folder: d.folder,
+        fallback: d.fallback,
+        hashes: await this.rpoFileHashes(d.folder, d.files),
+      });
+    }
+    const allKeys = new Set<string>();
+    for (const pf of perFolder) {
+      for (const key of pf.hashes.keys()) {
+        allKeys.add(key);
+      }
+    }
+    const differing: Array<{
+      key: string;
+      cells: Array<{ folder: string; hash: string | null }>;
+    }> = [];
+    for (const key of [...allKeys].sort()) {
+      const unique = new Set(
+        perFolder.map(
+          (pf) =>
+            `${pf.hashes.get(key)?.hash ?? 'AUSENTE'}:${pf.hashes.get(key)?.size ?? -1}`,
+        ),
+      );
+      if (unique.size <= 1) continue; // igual em todas: não é divergência
+      differing.push({
+        key,
+        cells: perFolder.map((pf) => ({
+          folder: pf.folder,
+          hash: pf.hashes.get(key)?.hash ?? null,
+        })),
+      });
+    }
+    return { perFolder, allKeysCount: allKeys.size, differing };
+  }
+
+  /**
+   * Detalhe por arquivo da divergência em texto, ENXUTO: lista apenas os
+   * arquivos cujo conteúdo realmente difere entre as pastas, com hash curto
+   * de 8 chars. É o texto técnico (log, pré-checagem, "Detalhes técnicos");
+   * o modal de confirmação usa a visão estruturada (`buildRpoDivergence`).
+   */
+  private formatRpoDivergence(
+    distinct: RpoDiscoveredFolder[],
+    computed: Awaited<ReturnType<RpoDeployService['computeRpoDivergence']>>,
+  ): string {
+    const folders = `Pastas: ${distinct
+      .map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}`)
+      .join(' vs ')}.`;
+    if (computed.allKeysCount === 0 || computed.differing.length === 0) {
+      return folders;
+    }
+    return computed.differing
+      .map((d) => {
+        const cells = d.cells.map(
+          (c) => `${c.hash ? c.hash.slice(0, 8) : 'AUSENTE'} "${c.folder}"`,
+        );
+        return `${d.key}: ${cells.join(' ≠ ')}`;
+      })
+      .join('; ');
+  }
+
   private async describeRpoDivergence(
     distinct: RpoDiscoveredFolder[],
   ): Promise<string> {
     try {
-      const perFolder: Array<{
-        folder: string;
-        fallback: boolean;
-        hashes: Map<string, { name: string; hash: string; size: number }>;
-      }> = [];
-      for (const d of distinct) {
-        perFolder.push({
-          folder: d.folder,
-          fallback: d.fallback,
-          hashes: await this.rpoFileHashes(d.folder, d.files),
-        });
-      }
-      const allKeys = new Set<string>();
-      for (const pf of perFolder) {
-        for (const key of pf.hashes.keys()) {
-          allKeys.add(key);
-        }
-      }
-      if (allKeys.size === 0) {
-        return `Pastas: ${distinct
-          .map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}`)
-          .join(' vs ')}.`;
-      }
-      const differing: string[] = [];
-      for (const key of [...allKeys].sort()) {
-        const unique = new Set(
-          perFolder.map(
-            (pf) =>
-              `${pf.hashes.get(key)?.hash ?? 'AUSENTE'}:${pf.hashes.get(key)?.size ?? -1}`,
-          ),
-        );
-        if (unique.size <= 1) continue; // igual em todas: não é divergência
-        const cells = perFolder.map((pf) => {
-          const hit = pf.hashes.get(key);
-          const cell = hit ? hit.hash.slice(0, 8) : 'AUSENTE';
-          return `${cell} "${pf.folder}"`;
-        });
-        differing.push(`${key}: ${cells.join(' ≠ ')}`);
-      }
-      if (!differing.length) {
-        return `Pastas: ${distinct
-          .map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}`)
-          .join(' vs ')}.`;
-      }
-      return differing.join('; ');
+      return this.formatRpoDivergence(
+        distinct,
+        await this.computeRpoDivergence(distinct),
+      );
     } catch {
       return `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
     }
+  }
+
+  /** Nome(s) de serviço dos .ini de uma pasta (fallback: nome da pasta do .ini). */
+  private servicesOfInis(cfg: RpoConfig, inis: string[]): string[] {
+    const names = new Set<string>();
+    for (const raw of inis) {
+      const { ini } = parseProdIniEntry(raw);
+      const svc = cfg.iniServices?.[ini]?.trim();
+      names.add(svc || basename(dirname(ini)));
+    }
+    return [...names];
+  }
+
+  /**
+   * Visão estruturada da divergência para o modal de confirmação: o(s)
+   * principal(is) (referência, não sobrescrito) e SÓ as pastas que mudam
+   * (hash diferente do principal de referência), com os arquivos que diferem.
+   */
+  private buildRpoDivergence(
+    cfg: RpoConfig,
+    distinct: RpoDiscoveredFolder[],
+    computed: Awaited<ReturnType<RpoDeployService['computeRpoDivergence']>>,
+  ): RpoDivergence {
+    const norm = (v: string): string => v.trim().toLowerCase();
+    const primaryEntries = this.getPrimaryProdInis(cfg).map(norm);
+    const isPrincipal = (d: RpoDiscoveredFolder): boolean =>
+      d.inis.some((i) => primaryEntries.includes(norm(i)));
+    let principals = distinct.filter(isPrincipal);
+    if (principals.length === 0 && distinct.length > 0) {
+      principals = [distinct[0]];
+    }
+    // Referência = o primeiro principal na ordem escolhida pelo operador (é o
+    // RPO que o deploy copia por cima dos secundários).
+    const reference =
+      primaryEntries
+        .map((e) => principals.find((d) => d.inis.some((i) => norm(i) === e)))
+        .find(Boolean) ?? principals[0];
+    const hashesOf = (folder: string) =>
+      computed.perFolder.find((pf) => pf.folder === folder)?.hashes ??
+      new Map<string, { name: string; hash: string; size: number }>();
+    const refHashes = reference
+      ? hashesOf(reference.folder)
+      : new Map<string, { name: string; hash: string; size: number }>();
+
+    const targets: RpoDivergenceTarget[] = [];
+    for (const d of distinct) {
+      if (principals.includes(d) || !reference) continue;
+      if (d.hash === reference.hash) continue; // igual ao principal: nada muda
+      const own = hashesOf(d.folder);
+      const keys = new Set<string>([...refHashes.keys(), ...own.keys()]);
+      const differing: RpoDivergenceTarget['differing'] = [];
+      for (const key of [...keys].sort()) {
+        const ref = refHashes.get(key);
+        const cur = own.get(key);
+        if (!ref && !cur) continue;
+        const name = (cur ?? ref)?.name ?? key;
+        if (!cur) {
+          differing.push({ file: name, state: 'ausente' });
+        } else if (!ref || ref.hash !== cur.hash || ref.size !== cur.size) {
+          differing.push({ file: name, state: 'diferente' });
+        }
+      }
+      if (differing.length === 0) {
+        // Pasta comparada inteira (sem arquivo de RPO declarado): sem nome de arquivo.
+        differing.push({ file: '(pasta inteira)', state: 'diferente' });
+      }
+      targets.push({
+        folder: d.folder,
+        services: this.servicesOfInis(cfg, d.inis),
+        differing,
+      });
+    }
+    return {
+      principals: principals.map((d) => ({
+        folder: d.folder,
+        services: this.servicesOfInis(cfg, d.inis),
+      })),
+      targets,
+    };
   }
 
   private async cloneFolder(source: string, dest: string): Promise<void> {
@@ -2975,6 +3115,7 @@ export class RpoDeployService {
       divergent =
         distinct.length > 1 && new Set(distinct.map((d) => d.hash)).size > 1;
     }
+    let divergence: RpoDivergence | undefined;
     if (distinct.length === 0) {
       items.push({
         level: 'block',
@@ -2985,9 +3126,17 @@ export class RpoDeployService {
         comparable.length > 1
           ? `${divergentKeys.length} arquivo(s) com conteúdo diferente`
           : 'hashes de pastas diferentes';
+      let detailText: string;
+      try {
+        const computed = await this.computeRpoDivergence(distinct);
+        detailText = this.formatRpoDivergence(distinct, computed);
+        divergence = this.buildRpoDivergence(cfg, distinct, computed);
+      } catch {
+        detailText = `Hashes: ${distinct.map((d) => `"${d.folder}"=${d.hash.slice(0, 8)}…`).join(' vs ')}.`;
+      }
       items.push({
         level: 'block',
-        message: `RPOs fora de sincronia: ${anomaly} em ${distinct.length} caminho(s). Com confirmação, os divergentes serão sobrescritos com o RPO do principal (backup antes de cada sobrescrita). ${await this.describeRpoDivergence(distinct)}`,
+        message: `RPOs fora de sincronia: ${anomaly} em ${distinct.length} caminho(s). Com confirmação, os divergentes serão sobrescritos com o RPO do principal (backup temporário só para reverter se o deploy falhar). ${detailText}`,
       });
     } else {
       items.push({
@@ -3002,6 +3151,7 @@ export class RpoDeployService {
       distinct,
       divergent,
       items,
+      ...(divergence ? { divergence } : {}),
     };
   }
 
