@@ -1459,42 +1459,203 @@ export class UtilsService {
    * TDN Sizing: não é recomendado o uso do DBAccess na máquina do banco de
    * dados — deve ficar junto à aplicação.
    *
-   * Ordem das fontes (primeira que resolver vence):
-   * 1. appserver.ini do Principal (`[DBAccess] Server=`, senão `DBServer`/
-   *    `DBMSSERVER` da seção do ambiente) — fonte oficial;
-   * 2. `Server=` do dbaccess.ini avulso (legado);
-   * 3. prova viva (pergunta ao próprio banco);
-   * 4. indeterminado (nunca acusa sem prova).
+   * Nova lógica: compara o IP do banco (das Configurações do PACA) com o IP
+   * do DBACCESS (do appserver.ini do Principal). O IP do banco NÃO está nos
+   * .ini — está no ODBC e salvo nas Configurações.
+   *
+   * 1. Detecta tipo de banco (MSSQL/PostgreSQL/Oracle) no dbaccess.ini ou appserver.ini
+   * 2. Lê IP do banco das Configurações (dbclone.host / pgclone.host / oracleclone.host)
+   * 3. Lê IP do DBACCESS do appserver.ini do Principal (principalDbHost)
+   * 4. Resolve ambos para IP e compara
    */
   private async checkDbaccessColocation(
     dbaccessIni: IniFile | null,
     envs: ProtheusEnvironment[] = [],
   ): Promise<Partial<CheckupItem>> {
-    const principal = await this.principalDbHost().catch(() => null);
-    if (principal) {
-      return this.colocationResult(
-        principal.host,
-        `appserver.ini do Principal (${principal.source})`,
-      );
-    }
-    if (!dbaccessIni) {
+    // 1. Detecta tipo de banco
+    const dbType = this.detectDatabaseType(dbaccessIni, envs);
+    if (!dbType) {
       return {
         status: 'ok',
-        detail: 'DBAccess não configurado no PACA — nada a verificar.',
+        detail: 'Tipo de banco não identificado — não foi possível verificar colocação.',
         fixAction: null,
       };
     }
-    const server = (
-      dbaccessIni.get('DBAccess', 'Server') ??
-      dbaccessIni.getFromAnySection('Server') ??
-      ''
-    ).trim();
-    if (server) {
-      return this.colocationResult(server, 'dbaccess.ini');
+
+    // 2. IP do banco vem das Configurações do PACA
+    const dbHostSetting = this.getDbHostSettingKey(dbType);
+    const dbHost = (this.settings.get(dbHostSetting) ?? '').trim();
+    if (!dbHost) {
+      return {
+        status: 'warn',
+        detail:
+          `IP do banco (${dbHostSetting}) não configurado na página Configurações do PACA — ` +
+          `não foi possível verificar se o DBAccess está na mesma máquina do banco. ` +
+          `Configure o IP do banco em Configurações > Clonagem de Banco (${dbType.toUpperCase()}) para habilitar esta verificação.`,
+        fixAction: null,
+      };
     }
-    // Formato novo (aliases de vendor, sem Server=): tenta a prova viva —
-    // pergunta ao próprio banco onde ele está, em vez de adivinhar .ini.
-    return this.checkDbaccessColocationLive(dbaccessIni, envs);
+
+    // 3. IP do DBACCESS vem do appserver.ini do Principal (prioridade)
+    // Fallback: dbaccess.ini legado ([DBAccess] Server=) ou appserver.ini dos ambientes
+    const principal = await this.principalDbHost().catch(() => null);
+    let dbaccessHost = principal?.host?.trim();
+    let dbaccessSource = principal ? `appserver.ini do Principal (${principal.source})` : '';
+
+    if (!dbaccessHost && dbaccessIni) {
+      // Fallback: dbaccess.ini legado com [DBAccess] Server=
+      const legacyServer = dbaccessIni.get('DBAccess', 'Server')?.trim();
+      if (legacyServer) {
+        dbaccessHost = legacyServer;
+        dbaccessSource = 'dbaccess.ini (legado)';
+      }
+    }
+    if (!dbaccessHost) {
+      // Fallback: appserver.ini dos ambientes descobertos ([DBAccess] Server= ou [Ambiente] DBServer/DBMSSERVER)
+      for (const env of envs) {
+        const fromEnv = env.getConfigValue('DBAccess', 'Server') ??
+          env.getConfigValue('DBAccess', 'DBMSSERVER') ??
+          env.getConfigValue('General', 'DBServer') ??
+          env.getConfigValue('General', 'DBMSSERVER');
+        if (fromEnv) {
+          dbaccessHost = fromEnv.trim();
+          dbaccessSource = `${env.iniPath} [${env.getConfigValue('General', 'App_Environment') || 'env'}]`;
+          break;
+        }
+      }
+    }
+
+    if (!dbaccessHost) {
+      return {
+        status: 'ok',
+        detail: 'Não foi possível obter IP do DBACCESS (Principal não configurado, dbaccess.ini sem [DBAccess] Server=, ambientes sem DBServer/DBMSSERVER).',
+        fixAction: null,
+      };
+    }
+
+    // 4. Resolve ambos para IP e compara
+    return this.compareDbAndDbaccessHosts(dbHost, dbaccessHost, dbType, dbaccessSource);
+  }
+
+  /**
+   * Detecta o tipo de banco (mssql/postgres/oracle) a partir do dbaccess.ini
+   * ou, se não der, do appserver.ini dos ambientes descobertos.
+   */
+  private detectDatabaseType(
+    dbaccessIni: IniFile | null,
+    envs: ProtheusEnvironment[],
+  ): DbmsType | null {
+    // Tenta primeiro no dbaccess.ini
+    if (dbaccessIni) {
+      const type =
+        classifyDbmsType(dbaccessIni.getFromAnySection('TYPE')) ??
+        classifyDbmsType(dbaccessIni.getFromAnySection('CLIENTLIBRARY'));
+      if (type) return type;
+      // Formato novo: procura seções MSSQL/POSTGRES/ORACLE
+      for (const secName of Object.keys(dbaccessIni.document)) {
+        const upper = secName.trim().toUpperCase();
+        if (upper.startsWith('MSSQL')) return 'mssql';
+        if (upper.startsWith('POSTGRES') || upper.startsWith('PPOSTGRES')) return 'postgres';
+        if (upper.startsWith('ORACLE')) return 'oracle';
+      }
+    }
+    // Fallback: procura no appserver.ini dos ambientes
+    for (const env of envs) {
+      const clientLib = env.getConfigValue('DBACCESS', 'CLIENTLIBRARY');
+      const type = classifyDbmsType(clientLib);
+      if (type) return type;
+      const dbmsType = env.getConfigValue('DBACCESS', 'TYPE') ?? env.getConfigValue('General', 'TYPE');
+      const type2 = classifyDbmsType(dbmsType);
+      if (type2) return type2;
+    }
+    return null;
+  }
+
+  /** Chave de configuração do IP do banco conforme o tipo. */
+  private getDbHostSettingKey(dbType: DbmsType): string {
+    switch (dbType) {
+      case 'mssql':
+        return 'dbclone.host';
+      case 'postgres':
+        return 'pgclone.host';
+      case 'oracle':
+        return 'oracleclone.host';
+    }
+  }
+
+  /**
+   * Compara IP do banco (das Configurações) com IP do DBACCESS.
+   * Resolve hostnames para IPs antes de comparar.
+   */
+  private async compareDbAndDbaccessHosts(
+    dbHost: string,
+    dbaccessHost: string,
+    dbType: DbmsType,
+    dbaccessSource: string = '',
+  ): Promise<Partial<CheckupItem>> {
+    const [dbIps, dbaccessIps] = await Promise.all([
+      this.resolveHostToIps(dbHost),
+      this.resolveHostToIps(dbaccessHost),
+    ]);
+
+    if (dbIps.length === 0 || dbaccessIps.length === 0) {
+      return {
+        status: 'ok',
+        detail: `Não foi possível resolver IPs para comparação (banco: ${dbHost}, DBACCESS: ${dbaccessHost}).`,
+        fixAction: null,
+      };
+    }
+
+    const dbIpSet = new Set(dbIps.map((ip) => ip.toLowerCase()));
+    const isColocated = dbaccessIps.some((ip) => dbIpSet.has(ip.toLowerCase()));
+
+    const sourceInfo = dbaccessSource ? ` — ${dbaccessSource}` : '';
+
+    if (isColocated) {
+      return {
+        status: 'critical',
+        detail:
+          `O DBAccess está na MESMA máquina do banco de dados ` +
+          `(banco: ${dbHost} → ${dbIps.join(', ')}, DBACCESS: ${dbaccessHost} → ${dbaccessIps.join(', ')})${sourceInfo} — ` +
+          'a recomendação oficial TOTVS é rodar o DBAccess junto à aplicação, não no servidor de banco.',
+        fixAction: null,
+      };
+    }
+
+    return {
+      status: 'ok',
+      detail:
+        `DBAccess (${dbaccessHost} → ${dbaccessIps.join(', ')}) e banco ` +
+        `(${dbHost} → ${dbIps.join(', ')}) estão em máquinas separadas — conforme a recomendação TOTVS.${sourceInfo}`,
+      fixAction: null,
+    };
+  }
+
+  /**
+   * Resolve hostname para lista de IPs (IPv4/IPv6). Inclui o próprio hostname
+   * na lista para comparação textual também.
+   */
+  private async resolveHostToIps(host: string): Promise<string[]> {
+    const h = host.trim();
+    if (!h) return [];
+    const ips: string[] = [h.toLowerCase()]; // inclui o hostname original
+    // Se já parece um IP (IPv4 ou IPv6), não tenta resolver DNS
+    const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || /^\[?[0-9a-f:]+\]?$/i.test(h);
+    if (!isIp) {
+      try {
+        const looked = await Promise.race([
+          dnsPromises.lookup(h, { all: true }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000)),
+        ]);
+        for (const a of looked) {
+          if (a.address) ips.push(a.address.toLowerCase());
+        }
+      } catch {
+        // ignora falha de resolução/timeout
+      }
+    }
+    // Remove duplicatas
+    return [...new Set(ips)];
   }
 
   /**

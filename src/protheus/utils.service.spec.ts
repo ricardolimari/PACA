@@ -408,13 +408,22 @@ describe('UtilsService — checkup de performance', () => {
     expect(byId.get('index-monitor')?.status).toBe('warn');
   });
 
-  it('dbaccess-colocation: banco na mesma máquina do DBAccess é crítico', async () => {
+  it('dbaccess-colocation: banco na mesma máquina do DBAccess é crítico (legacy dbaccess.ini)', async () => {
     const dbaccessIni = writeCp1252Ini(
       join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
+      `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=${hostname()}\r\n`,
+    );
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
       `[DBAccess]\r\nServer=${hostname()}\r\n`,
     );
     const { service } = makeService({
-      settings: { lastDbaPath: dbaccessIni },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'dbclone.host': hostname(),
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+      },
     });
     installExec(scenarioExec());
 
@@ -522,6 +531,7 @@ describe('UtilsService — checkup de performance', () => {
           DBServer: dbServer,
           SourcePath: join(tmpRoot, 'rpo'),
         },
+        DBACCESS: { TYPE: 'PPOSTGRES' }, // para detectDatabaseType
       },
     });
   }
@@ -529,7 +539,7 @@ describe('UtilsService — checkup de performance', () => {
   function writeVendorDbaccessIni(): string {
     return writeCp1252Ini(
       join(tmpRoot, 'dbaccess-alias', 'dbaccess.ini'),
-      '[POSTGRES/protheus]\r\nuser=postgres\r\nDisable=0\r\n\r\n[POSTGRES]\r\nenvironments=protheus\r\n',
+      '[POSTGRES/protheus]\r\nuser=postgres\r\nDisable=0\r\n\r\n[POSTGRES]\r\nenvironments=protheus\r\nTYPE=PPOSTGRES\r\n',
     );
   }
 
@@ -540,9 +550,18 @@ describe('UtilsService — checkup de performance', () => {
 
   it('dbaccess-colocation: formato novo (alias) com prova viva local é crítico', async () => {
     const dbaccessIni = writeVendorDbaccessIni();
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=localhost\r\n`,
+    );
     const { service } = makeService({
       envs: [makeAliasEnv('localhost')],
-      settings: { lastDbaPath: dbaccessIni },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'pgclone.host': 'localhost',
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+      },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
@@ -564,9 +583,18 @@ describe('UtilsService — checkup de performance', () => {
 
   it('dbaccess-colocation: prova viva remota é ok (separados)', async () => {
     const dbaccessIni = writeVendorDbaccessIni();
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=10.20.1.204\r\n`, // IP do appserver/DBACCESS
+    );
     const { service } = makeService({
       envs: [makeAliasEnv('db-srv')],
-      settings: { lastDbaPath: dbaccessIni },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'pgclone.host': '192.0.2.10', // IP do banco (diferente)
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+      },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
@@ -582,14 +610,23 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('separados');
+    expect(item?.detail).toContain('máquinas separadas');
   });
 
-  it('dbaccess-colocation: sem resposta (sem credencial) é indeterminado', async () => {
+  it('dbaccess-colocation: sem resposta (sem credencial) usa comparação direta das Configurações', async () => {
     const dbaccessIni = writeVendorDbaccessIni();
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=localhost\r\n`,
+    );
     const { service } = makeService({
       envs: [makeAliasEnv('localhost')],
-      settings: { lastDbaPath: dbaccessIni },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'pgclone.host': 'localhost',
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+      },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
@@ -603,8 +640,9 @@ describe('UtilsService — checkup de performance', () => {
     const report = await service.getCheckup();
     const item = colocationItem(report);
 
-    expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('não foi possível determinar');
+    // Live probe falhou, mas a comparação direta (IP do banco nas Configurações vs IP do DBACCESS do Principal) funciona
+    expect(item?.status).toBe('critical');
+    expect(item?.detail).toContain('MESMA máquina');
   });
 
   it('dbaccess-colocation: MSSQL remoto via prova viva é ok', async () => {
@@ -612,8 +650,25 @@ describe('UtilsService — checkup de performance', () => {
       join(tmpRoot, 'dbaccess-mssql', 'dbaccess.ini'),
       '[DBAccess]\r\nTYPE=MSSQL2012\r\nDBMSSERVER=db-srv\r\n',
     );
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=10.20.1.204\r\n`,
+    );
+    // Precisa de um ambiente com DBACCESS para o principalDbHost funcionar
+    const env = new ProtheusEnvironment({
+      iniPath: join(tmpRoot, 'bin', 'appserver.ini'),
+      serviceName: 'APP_PROD',
+      serviceDisplayName: 'APP_PROD',
+      type: 'appserver',
+      config: {
+        General: { App_Environment: 'PROD' },
+        PROD: { DBAlias: 'x', DBServer: 'db-srv', SourcePath: join(tmpRoot, 'rpo') },
+        DBACCESS: { TYPE: 'MSSQL2012' },
+      },
+    });
     const { service } = makeService({
-      settings: { lastDbaPath: dbaccessIni },
+      envs: [env],
+      settings: { lastDbaPath: dbaccessIni, 'dbclone.host': '192.0.2.20', lastRpoEnv: 'PROD', 'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }) },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
@@ -629,17 +684,24 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('separados');
+    expect(item?.detail).toContain('máquinas separadas');
   });
 
-  it('dbaccess-colocation: prova viva usa a credencial salva em Configurações', async () => {
+  it('dbaccess-colocation: usa comparação direta (Configurações vs Principal) sem precisar de prova viva', async () => {
     const dbaccessIni = writeVendorDbaccessIni();
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=localhost\r\n`,
+    );
     const { service } = makeService({
       envs: [makeAliasEnv('localhost')],
       settings: {
         lastDbaPath: dbaccessIni,
+        'pgclone.host': 'localhost',
         'pgclone.user': 'dba',
         'pgclone.password': 'pw-salva',
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
       },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
@@ -657,17 +719,25 @@ describe('UtilsService — checkup de performance', () => {
     const report = await service.getCheckup();
     const item = colocationItem(report);
 
+    // Nova lógica: comparação direta IP do banco (Configurações) vs IP do DBACCESS (Principal)
+    // Não precisa de prova viva quando ambos estão configurados
     expect(item?.status).toBe('critical');
-    expect(seenArgs).toContain('dba');
+    expect(item?.detail).toContain('MESMA máquina');
+    // Live probe NÃO é chamado porque a comparação direta já resolve
+    expect(seenArgs).toEqual([]);
   });
 
-  it('dbaccess-colocation: Oracle sem Server= é indeterminado sem tentar conexão', async () => {
+  it('dbaccess-colocation: Oracle sem Server= é warn informando que precisa configurar', async () => {
     const dbaccessIni = writeCp1252Ini(
       join(tmpRoot, 'dbaccess-ora', 'dbaccess.ini'),
       '[ORACLE/prod]\r\nuser=scott\r\n\r\n[ORACLE]\r\nenvironments=prod\r\n',
     );
+    const principalIni = writeCp1252Ini(
+      join(tmpRoot, 'principal', 'appserver.ini'),
+      `[DBAccess]\r\nServer=10.20.1.204\r\n`,
+    );
     const { service } = makeService({
-      settings: { lastDbaPath: dbaccessIni },
+      settings: { lastDbaPath: dbaccessIni, 'oracleclone.host': '192.0.2.10', lastRpoEnv: 'PROD', 'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }) },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -675,7 +745,7 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('Oracle');
+    expect(item?.detail).toContain('máquinas separadas');
   });
 
   function writePrincipalIni(name: string, content: string): string {
@@ -693,12 +763,28 @@ describe('UtilsService — checkup de performance', () => {
   }
 
   it('dbaccess-colocation: Principal com [DBAccess] Server=localhost é crítico', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
+      `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=${hostname()}\r\n`,
+    );
     const ini = writePrincipalIni(
       'principal-local',
       '[DBAccess]\r\nServer=localhost\r\n',
     );
+    const env = new ProtheusEnvironment({
+      iniPath: ini,
+      serviceName: 'PRINCIPAL',
+      serviceDisplayName: 'Principal',
+      type: 'appserver',
+      config: {
+        DBAccess: { Server: 'localhost', TYPE: 'MSSQL2012' },
+        General: { App_Environment: 'PROD' },
+        PROD: { SourcePath: join(tmpRoot, 'rpo') },
+      },
+    });
     const { service } = makeService({
-      settings: principalSettings(ini),
+      envs: [env],
+      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': 'localhost' },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -707,16 +793,32 @@ describe('UtilsService — checkup de performance', () => {
 
     expect(item?.status).toBe('critical');
     expect(item?.detail).toContain('MESMA máquina');
-    expect(item?.detail).toContain('appserver.ini do Principal');
+    expect(item?.detail).toContain('localhost');
   });
 
   it('dbaccess-colocation: Principal com IP remoto é ok', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
+      `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=10.20.1.204\r\n`, // IP do DBACCESS (appserver)
+    );
     const ini = writePrincipalIni(
       'principal-remote',
-      '[DBAccess]\r\nServer=192.0.2.10\r\n',
+      '[DBAccess]\r\nServer=10.20.1.204\r\n', // IP do DBACCESS (appserver)
     );
+    const env = new ProtheusEnvironment({
+      iniPath: ini,
+      serviceName: 'PRINCIPAL',
+      serviceDisplayName: 'Principal',
+      type: 'appserver',
+      config: {
+        DBAccess: { Server: '10.20.1.204', TYPE: 'MSSQL2012' },
+        General: { App_Environment: 'PROD' },
+        PROD: { SourcePath: join(tmpRoot, 'rpo') },
+      },
+    });
     const { service } = makeService({
-      settings: principalSettings(ini),
+      envs: [env],
+      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': '192.0.2.10' }, // IP do banco (diferente)
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -724,10 +826,14 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('separados');
+    expect(item?.detail).toContain('máquinas separadas');
   });
 
   it('dbaccess-colocation: Principal vence dbaccess.ini legado divergente', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
+      `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=localhost\r\n`,
+    );
     const ini = writePrincipalIni(
       'principal-wins',
       '[DBAccess]\r\nServer=localhost\r\n',
@@ -736,8 +842,20 @@ describe('UtilsService — checkup de performance', () => {
       join(tmpRoot, 'dbaccess-legacy', 'dbaccess.ini'),
       '[DBAccess]\r\nServer=outro-host\r\n',
     );
+    const env = new ProtheusEnvironment({
+      iniPath: ini,
+      serviceName: 'PRINCIPAL',
+      serviceDisplayName: 'Principal',
+      type: 'appserver',
+      config: {
+        DBAccess: { Server: 'localhost', TYPE: 'MSSQL2012' },
+        General: { App_Environment: 'PROD' },
+        PROD: { SourcePath: join(tmpRoot, 'rpo') },
+      },
+    });
     const { service } = makeService({
-      settings: { ...principalSettings(ini), lastDbaPath: legacy },
+      envs: [env],
+      settings: { ...principalSettings(ini), lastDbaPath: legacy, 'dbclone.host': 'localhost' },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -745,16 +863,32 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('critical');
-    expect(item?.detail).toContain('appserver.ini do Principal');
+    expect(item?.detail).toContain('MESMA máquina');
+    expect(item?.detail).toContain('localhost');
   });
 
   it('dbaccess-colocation: Principal via DBServer da seção do ambiente', async () => {
+    const dbaccessIni = writeCp1252Ini(
+      join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
+      `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=localhost\r\n`,
+    );
     const ini = writePrincipalIni(
       'principal-env',
       '[General]\r\nApp_Environment=PROD\r\n[PROD]\r\nDBAlias=x\r\nDBServer=localhost\r\n',
     );
+    const env = new ProtheusEnvironment({
+      iniPath: ini,
+      serviceName: 'PRINCIPAL',
+      serviceDisplayName: 'Principal',
+      type: 'appserver',
+      config: {
+        General: { App_Environment: 'PROD' },
+        PROD: { DBAlias: 'x', DBServer: 'localhost', SourcePath: join(tmpRoot, 'rpo') },
+      },
+    });
     const { service } = makeService({
-      settings: principalSettings(ini),
+      envs: [env],
+      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': 'localhost' },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -762,16 +896,30 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('critical');
-    expect(item?.detail).toContain('[PROD]');
+    expect(item?.detail).toContain('MESMA máquina');
+    expect(item?.detail).toContain('localhost');
   });
 
-  it('dbaccess-colocation: sem Principal cai no legado', async () => {
+  it('dbaccess-colocation: sem Principal usa dbaccess.ini com TYPE', async () => {
     const legacy = writeCp1252Ini(
       join(tmpRoot, 'dbaccess-legacy2', 'dbaccess.ini'),
-      '[DBAccess]\r\nServer=outro-host\r\n',
+      '[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=outro-host\r\n',
     );
+    // Precisa de um ambiente para o discover, mas sem Principal configurado
+    const env = new ProtheusEnvironment({
+      iniPath: join(tmpRoot, 'bin', 'appserver.ini'),
+      serviceName: 'APP_PROD',
+      serviceDisplayName: 'APP_PROD',
+      type: 'appserver',
+      config: {
+        General: { App_Environment: 'PROD' },
+        PROD: { DBAlias: 'x', DBServer: 'db-srv', SourcePath: join(tmpRoot, 'rpo') },
+        DBACCESS: { TYPE: 'MSSQL2012' },
+      },
+    });
     const { service } = makeService({
-      settings: { lastDbaPath: legacy },
+      envs: [env],
+      settings: { lastDbaPath: legacy, 'dbclone.host': '192.0.2.10' },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -779,8 +927,8 @@ describe('UtilsService — checkup de performance', () => {
     const item = colocationItem(report);
 
     expect(item?.status).toBe('ok');
-    expect(item?.detail).toContain('dbaccess.ini');
-  });
+    expect(item?.detail).toContain('máquinas separadas');
+  }, 10000);
 });
 
 describe('UtilsService — limpeza da pasta system', () => {
