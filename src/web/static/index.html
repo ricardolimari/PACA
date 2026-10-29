@@ -171,9 +171,7 @@
       .nav-sep { height: 1px; background: var(--border); margin: 6px 6px; border-radius: 999px; opacity: 1; }
       .nav-item .ico { width: 15px; height: 15px; flex: 0 0 auto; opacity: 0.9; }
       .nav-item .sep { flex: 1; }
-      /* Rodapé: engrenagem de tema + usuário na 1ª linha; a versão desce para uma linha própria (com o
-         papel "OPERATOR", mais largo que "ADMIN", tudo numa linha só não cabia e a versão se sobrepunha ao Sair). */
-      .side-foot { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+      .side-foot { border-top: 1px solid var(--border); padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
       #theme-toggle {
         flex: 0 0 auto;
         width: 26px;
@@ -192,7 +190,7 @@
       }
       #theme-toggle:hover { background: var(--panel-2); border-color: var(--border-2); }
       #theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-      .side-foot .version { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); width: 100%; text-align: center; }
+      .side-foot .version { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); }
       .menu-toggle { display: none; }
       .sidebar-backdrop { display: none; }
       @supports (padding: env(safe-area-inset-left)) {
@@ -249,6 +247,18 @@
       .user-chip.hidden { display: none; }
       .user-chip-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
       #theme-toggle { flex-shrink: 0; }
+      .side-foot .version { flex-shrink: 0; white-space: nowrap; }
+      /* Rodapé compacto (desktop): engrenagem + papel + Sair + versão numa linha só na barra lateral de ~177px,
+         mesmo com "OPERATOR" (mais largo que "ADMIN"): espaços e fontes um ponto abaixo; um papel ainda mais
+         longo é truncado com reticências em vez de empurrar os vizinhos. No celular (<= 768px) o rodapé empilha
+         e mantém os alvos de toque grandes, por isso a compactação não vale lá. */
+      @media (min-width: 769px) {
+        .side-foot { gap: 4px; }
+        .side-foot .version { font-size: 9.5px; }
+        .side-foot .user-chip { gap: 4px; }
+        .side-foot #user-chip-role { font-size: 9px; padding: 1px 5px; letter-spacing: 0.03em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .side-foot #logout-btn { font-size: 10.5px; padding: 3px 7px; }
+      }
       /* Linha de criação de usuário (empilha no mobile) */
       .users-create-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
       .users-create-row .field { display: flex; flex-direction: column; gap: 4px; }
