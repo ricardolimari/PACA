@@ -6287,6 +6287,14 @@
         }
       }
 
+       // Lembra qual AppServer de compilação foi escolhido. Gravar configuração (POST /api/settings) exige
+       // config.manage (só admin): operador/viewer só LÊ lastRpoEnv. Gravar no boot (loadRpoConfig silencioso)
+       // fazia o operador levar 403 + toast "Sem permissão para esta ação" logo após o login.
+       async function persistLastRpoEnv(value) {
+         if (!canPerm('config.manage')) return;
+         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: value }) }); } catch {}
+       }
+
        async function loadRpoConfig(serviceName, opts) {
           if (serviceName && typeof serviceName === 'object' && serviceName.silent) { opts = serviceName; serviceName = ''; }
           const _silent = !!(opts && opts.silent);
@@ -6306,7 +6314,7 @@
             compEl.value = exists ? targetVal : chosenService;
           }
          // Persiste lastRpoEnv — agora disparado também pelo change do compila (sem botão Carregar)
-         try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+         await persistLastRpoEnv(rpoEnv);
          try {
            const res = await fetch(
              '/api/rpo/config?environmentId=' + encodeURIComponent(rpoEnv),
@@ -9181,7 +9189,7 @@
           } else if (rpoEnv) {
             // Ambiente salvo não existe mais — limpa lastRpoEnv
             rpoEnv = '';
-            try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: '' }) }); } catch {}
+            await persistLastRpoEnv('');
           }
         } catch {}
         // (deep-link via hash já aplicado no início do init — mover para
@@ -9640,7 +9648,7 @@
         const chosenRaw = cfgComp.value;
         const parsed = parseCompilaValue(chosenRaw);
         rpoEnv = parsed.serviceName;
-        try { await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastRpoEnv', value: rpoEnv }) }); } catch {}
+        await persistLastRpoEnv(rpoEnv);
         await loadRpoConfig(chosenRaw);
       });
       const cfgPipelineSave = $('config-pipeline-save');
