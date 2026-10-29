@@ -4268,9 +4268,18 @@ export class RpoDeployService {
       // de clonagem do compila (requireConfirmation). O arquivo precisa
       // continuar existindo até a segunda chamada com confirmCloneCompila=true.
       const needsConfirmation = Boolean(result?.requireConfirmation);
+      // Include ausente: o operador envia o arquivo pelo painel e o deploy é
+      // retomado com os MESMOS arquivos — apagar o upload aqui faria a
+      // retomada falhar com "Arquivo não encontrado". Se ele desistir, o
+      // painel limpa pelo endpoint de cleanup (cleanupPendingUpload).
+      const waitingForInclude = (result?.missingIncludes?.length ?? 0) > 0;
       if (needsConfirmation) {
         this.logger.log(
           `Confirmação pendente (cloneCompila) — mantendo diretório temporário de upload para "${normalizedPaths.join(', ')}".`,
+        );
+      } else if (waitingForInclude) {
+        this.logger.log(
+          `Include ausente — mantendo diretório temporário de upload para retomada: "${normalizedPaths.join(', ')}".`,
         );
       } else {
         const dictPaths = Array.isArray(options.dictPaths)

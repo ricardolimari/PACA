@@ -752,6 +752,113 @@ describe('RpoDeployService', () => {
     );
   });
 
+  describe('upload após falha de compilação', () => {
+    const INCLUDE_FAIL_OUTPUT =
+      '[ERROR] File C:/x/ATFR072_CUSTOM.PRW has no valid content after precompiled.\n' +
+      '[SERVER MESSAGE] APPRE41.PRW(2) Error C2090  File not found ATFR072C.ch\n';
+
+    function setupSourceDeploy(
+      failOutput: (includesDir: string) => string | null,
+    ) {
+      const incDir = join(base, 'protheus-test', 'includes-retomada');
+      mkdirSync(incDir, { recursive: true });
+      const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+      cfgObj.validateAction = 'compile';
+      cfgObj.applyAction = 'compile';
+      Object.assign(cfgObj, { includesDir: incDir });
+      settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+      service = new RpoDeployService(
+        fakeSc,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      pacaConfig.dataDir = join(base, 'data');
+      // fonte "enviado pelo navegador": dentro de <dataDir>\uploads\<uuid>
+      const uploadDir = join(base, 'data', 'uploads', 'u-retomada');
+      mkdirSync(uploadDir, { recursive: true });
+      const prw = join(uploadDir, 'ATFR072_CUSTOM.PRW');
+      writeFileSync(
+        prw,
+        '#include "ATFR072C.ch"\r\nUser Function ATFR072()\r\nReturn\r\n',
+      );
+      service.runner = (command, args) => {
+        const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+        const script = readFileSync(scriptPath).toString('latin1');
+        if (
+          script.includes('action=compile') ||
+          script.includes('action=recompile')
+        ) {
+          const out = failOutput(incDir);
+          if (out !== null) {
+            return Promise.resolve({ exitCode: 255, stdout: out, stderr: '' });
+          }
+        }
+        return Promise.resolve({
+          exitCode: 0,
+          stdout: '[INFO] ok\n',
+          stderr: '',
+        });
+      };
+      return { incDir, uploadDir, prw };
+    }
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+    it('include ausente MANTÉM o upload e o mesmo deploy segue depois que o include é colocado', async () => {
+      const { incDir, uploadDir, prw } = setupSourceDeploy((dir) =>
+        existsSync(join(dir, 'ATFR072C.ch')) ? null : INCLUDE_FAIL_OUTPUT,
+      );
+
+      const first = await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+      });
+      await settle();
+      expect(first.ok).toBe(false);
+      expect(first.missingIncludes?.[0].file).toBe('ATFR072C.ch');
+      expect(first.includesDir).toBe(incDir);
+      // o arquivo continua lá para a retomada (antes era apagado: "Arquivo não encontrado")
+      expect(existsSync(prw)).toBe(true);
+      expect(existsSync(uploadDir)).toBe(true);
+
+      // o operador envia o include e o painel reaplica com os MESMOS arquivos
+      writeFileSync(join(incDir, 'ATFR072C.ch'), '#define X 1\r\n');
+      const second = await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+      });
+      expect(second.error ?? '').not.toMatch(/Arquivo não encontrado/);
+      expect(second.missingIncludes).toBeUndefined();
+      expect(second.ok).toBe(true);
+    });
+
+    it('falha que NÃO é include ausente continua apagando o upload', async () => {
+      const { uploadDir, prw } = setupSourceDeploy(
+        () => '[SERVER MESSAGE] MATA010.PRW(10) Error C2001  Syntax error\n',
+      );
+
+      const result = await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+      });
+      await settle();
+      expect(result.ok).toBe(false);
+      expect(result.missingIncludes).toBeUndefined();
+      expect(existsSync(uploadDir)).toBe(false);
+    });
+
+    it('cleanupPendingUpload (usado quando o operador desiste) apaga o upload mantido', async () => {
+      const { uploadDir, prw } = setupSourceDeploy(() => INCLUDE_FAIL_OUTPUT);
+      await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+      });
+      await settle();
+      expect(existsSync(uploadDir)).toBe(true);
+
+      service.cleanupPendingUpload([prw]);
+      await settle();
+      expect(existsSync(uploadDir)).toBe(false);
+    });
+  });
+
   it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
     const stops: string[] = [];
     const starts: string[] = [];

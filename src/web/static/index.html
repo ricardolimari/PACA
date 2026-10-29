@@ -5949,6 +5949,9 @@
       // qualquer confirmação de deploy. rpoDeploy()/rpoSchedule() consomem
       // rpoSelectedPaths pronto, sem re-upload nem modal no meio.
       let rpoUploadedPaths = [];
+      // Contexto do último deploy iniciado (o que o operador já respondeu): permite retomá-lo sem
+      // repetir as perguntas depois de enviar um include que faltou. Zerado quando a seleção é limpa.
+      let _deployResumeCtx = null;
       let rpoUploadedFiles = [];
       let rpoSelectedPaths = [];
       // Dicionário de dados (sx*.txt/*.unq) do pacote acumulado: grupo próprio
@@ -6136,6 +6139,7 @@
         showUploadReviewError('');
       }
       function invalidateUploadReviewState() {
+        _deployResumeCtx = null;
         clearUploadReviewState();
         try {
           const fi = $('rpo-patch-files');
@@ -7099,14 +7103,27 @@
       async function offerIncludeUpload(what, names, dir, more) {
         const yes = await confirmAction({
           title: 'Include não encontrado',
-          body: what + ' Deseja enviar ' + (names.length === 1 ? 'esse arquivo' : 'esses arquivos') + ' agora? Ele será gravado na pasta de Includes do servidor. Nada foi promovido.',
+          body: what + ' Deseja enviar ' + (names.length === 1 ? 'esse arquivo' : 'esses arquivos') + ' agora? Ele será gravado na pasta de Includes do servidor e o fonte será aplicado automaticamente em seguida. Nada foi promovido.',
           detail: 'Pasta de Includes no servidor: ' + dir + '\nArquivo(s) faltando: ' + names.join(', ') + more,
           variant: 'error',
-          okLabel: 'Sim, enviar agora',
-          cancelLabel: 'Agora não',
+          okLabel: 'Sim, enviar e continuar',
+          cancelLabel: 'Cancelar deploy',
           okClass: '',
         });
-        if (yes) pickIncludeFiles(names);
+        if (yes) { pickIncludeFiles(names); return; }
+        // Desistiu: o servidor manteve o upload para a retomada; descarta agora.
+        const ctx = _deployResumeCtx;
+        if (ctx) {
+          try {
+            await fetch('/api/rpo/upload/cleanup', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ patchPaths: ctx.patchPaths.concat(ctx.dictSel || []) }),
+            });
+          } catch {}
+        }
+        invalidateUploadReviewState();
+        setStatus('Deploy cancelado: include não enviado.', 'warn');
       }
       // O seletor de arquivo do navegador só abre a partir de um gesto do usuário: este código roda
       // logo depois do clique em "Sim", dentro da janela de ativação do navegador.
@@ -7143,11 +7160,18 @@
           }
           const saved = Array.isArray(data.saved) ? data.saved : [];
           const rejected = Array.isArray(data.rejected) ? data.rejected : [];
+          // Tudo gravado e há deploy a retomar: segue sozinho (o painel de deploy mostra o progresso;
+          // sem popup nem toast no meio do fluxo).
+          if (saved.length > 0 && rejected.length === 0 && _deployResumeCtx) {
+            setStatus('Include ' + saved.map((f) => f.file).join(', ') + ' gravado em ' + (data.includesDir || 'Includes') + ' — reaplicando o fonte...', '', { silent: true });
+            await rpoDeploy({ resume: true });
+            return;
+          }
           const lines = saved.map((f) => 'Gravado: ' + f.path + ' (' + f.bytes + ' bytes)')
             .concat(rejected.map((r) => 'Não gravado: ' + r.file + ' — ' + r.reason));
           await showSaveResult({
             title: 'Include enviado',
-            body: 'Include gravado na pasta de Includes do servidor. Aplique o fonte novamente.' + (rejected.length ? ' Alguns arquivos não foram gravados (veja abaixo).' : ''),
+            body: 'Include gravado na pasta de Includes do servidor.' + (_deployResumeCtx ? ' Clique em "Aplicar Agora" para aplicar o fonte.' : ' Aplique o fonte novamente.') + (rejected.length ? ' Alguns arquivos não foram gravados (veja abaixo).' : ''),
             detail: lines.join('\n'),
             variant: rejected.length ? 'warn' : 'ok',
           });
@@ -7722,7 +7746,9 @@
           opUnmark();
         }
       }
-      async function rpoDeployCore() {
+      async function rpoDeployCore(opts) {
+        // Retomada após enviar um include: mesmos arquivos e mesmas respostas do deploy anterior.
+        const resume = !!(opts && opts.resume && _deployResumeCtx);
         const deployBtn = $('rpo-deploy');
         if (deployBtn && deployBtn.disabled && deployBtn.textContent === 'Aplicando...') {
           const m = 'Já existe uma aplicação em andamento. Aguarde ela terminar (incluindo o reinício dos appservers) antes de aplicar outra.';
@@ -7840,7 +7866,7 @@
           : 'O patch será aplicado no compila e promovido para a produção.';
         const okLabelDeploy = needsClone ? 'Sim, atualizar o compila e aplicar' : 'Aplicar patch (deploy)';
         const variant = 'neutral';
-        const ok = await confirmAction({
+        const ok = resume ? true : await confirmAction({
           title: 'Aplicar patch (deploy)',
           body: bodyText,
           detailHtml: detailHtml,
@@ -7855,7 +7881,7 @@
         // só oferecido quando o pacote tem dicionário.
         let upddistrChoice = null;
         if (dictSel.length > 0) {
-          upddistrChoice = await askUpddistrPhase(rpoEnv, dictSel.length);
+          upddistrChoice = resume ? _deployResumeCtx.upddistrChoice : await askUpddistrPhase(rpoEnv, dictSel.length);
         }
         const confirmCloneCompilaInitial = needsClone;
         let creds;
@@ -7884,7 +7910,10 @@
         // restartScope: 'all' = caixinha marcada; 'separates' = forçado pelos
         // separados (principal nunca reinicia); 'hot' = sem reinício.
         let restartScope = restartRequested ? 'all' : 'hot';
-        if (!restart) {
+        if (resume) {
+          restart = _deployResumeCtx.restart;
+          restartScope = _deployResumeCtx.restartScope;
+        } else if (!restart) {
           const separate = await fetchSeparateRpos(rpoEnv);
           if (separate.length > 0) {
             const go = await confirmSeparateRpos(separate);
@@ -7927,6 +7956,7 @@
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
           return;
         }
+        _deployResumeCtx = { patchPaths: patchPaths.slice(), dictSel: dictSel.slice(), upddistrChoice, restart, restartRequested, restartScope };
         setStatus('Arquivos prontos (' + patchPaths.length + '). Iniciando deploy...', '', { silent: true });
         setStatus('Deploy em andamento (pode levar alguns minutos)...', '', { silent: true });
         if (deployBtn) { deployBtn.disabled = true; deployBtn.textContent = 'Aplicando...'; }
