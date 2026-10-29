@@ -1456,6 +1456,114 @@ describe('RpoDeployService', () => {
     );
   });
 
+  it('vários principais na MESMA pasta (broker + slaves): uma versão só por deploy, todos os .ini reapontados, um rollback só', async () => {
+    // O carimbo das versões tem granularidade de minuto: trava só o Date (o resto
+    // dos timers segue real) para fazer dois deploys em minutos distintos.
+    jest.useFakeTimers({
+      now: new Date(2026, 9, 29, 10, 0, 0),
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+        'queueMicrotask',
+        'performance',
+        'hrtime',
+      ],
+    });
+    try {
+      const realBase = join(base, 'protheus-test');
+      const sharedRpo = join(realBase, 'prod', 'rpo');
+      const absProdIni = join(realBase, 'prod', 'BIN', 'appserver.ini');
+      // .ini de uma única seção (o padrão do harness tem um [ENV2] de RPO separado)
+      writeFileSync(
+        absProdIni,
+        `[General]\r\nPort=9002\r\n[ENV1]\r\nSourcePath=${sharedRpo}\r\n`,
+      );
+      // dois appservers a mais (ex.: slaves) cujo .ini aponta para a MESMA pasta
+      const mk = (name: string, port: number) => {
+        const dir = join(realBase, 'prod', 'BIN_' + name);
+        mkdirSync(dir, { recursive: true });
+        const ini = join(dir, 'appserver.ini');
+        writeFileSync(
+          ini,
+          `[General]\r\nPort=${port}\r\n[ENV1]\r\nSourcePath=${sharedRpo}\r\n`,
+        );
+        return ini;
+      };
+      const slave1 = mk('slave1', 9101);
+      const slave2 = mk('slave2', 9102);
+      const principals = [absProdIni, slave1, slave2];
+      service.saveConfig('ENV1', {
+        ...buildConfigObject(realBase),
+        prodInis: principals,
+        prodServices: ['prodsvc', 'slave1svc', 'slave2svc'],
+        iniServices: {
+          [absProdIni]: 'prodsvc',
+          [slave1]: 'slave1svc',
+          [slave2]: 'slave2svc',
+        },
+        primaryProdInis: principals,
+      });
+      // SourcePath de cada .ini (as linhas, não o arquivo: o prefixo da pasta
+      // base também casaria com a pasta versionada)
+      const sourcePathOf = (ini: string): string[] =>
+        readFileSync(ini, 'utf8')
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith('SourcePath='));
+      const deployOnce = () =>
+        service.deploy('ENV1', join(realBase, 'patch'), 'web-ui', {
+          restart: false,
+          confirmCloneCompila: true,
+        });
+
+      // ---- 1º deploy: UMA pasta versionada para os três principais ----
+      const first = await deployOnce();
+      expect(first.ok).toBe(true);
+      const v1 = first.folder!;
+      expect(
+        readdirSync(sharedRpo).filter((n) => n.startsWith('rpo_')),
+      ).toHaveLength(1);
+      for (const ini of principals) {
+        expect(sourcePathOf(ini)).toEqual([`SourcePath=${v1}`]);
+      }
+      const manifest = await service.loadManifest('ENV1', first.stamp!);
+      expect(manifest?.newFolders).toHaveLength(1);
+      expect(manifest?.inis.map((i) => i.ini).sort()).toEqual(
+        [...principals].sort(),
+      );
+      // histórico: UMA entrada por deploy (não uma por principal)
+      expect(await service.listHistory('ENV1')).toHaveLength(1);
+
+      // ---- 2º deploy (outro minuto): nova versão única para os três ----
+      jest.setSystemTime(new Date(2026, 9, 29, 10, 5, 0));
+      const second = await deployOnce();
+      expect(second.ok).toBe(true);
+      expect(second.stamp).not.toBe(first.stamp);
+      const v2 = second.folder!;
+      expect(v2).not.toBe(v1);
+      expect(
+        readdirSync(sharedRpo).filter((n) => n.startsWith('rpo_')),
+      ).toHaveLength(2);
+      for (const ini of principals) {
+        expect(sourcePathOf(ini)).toEqual([`SourcePath=${v2}`]);
+      }
+      expect(await service.listHistory('ENV1')).toHaveLength(2);
+
+      // ---- UM rollback para a 1ª versão devolve os três juntos ----
+      const rolled = await service.rollback('ENV1', first.stamp!);
+      expect(rolled.ok).toBe(true);
+      for (const ini of principals) {
+        expect(sourcePathOf(ini)).toEqual([`SourcePath=${v1}`]);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('getPrimaryProdInis: fallback ao legado singular quando a lista não foi configurada', () => {
     const realBase = join(base, 'protheus-test');
     const cfg = {
