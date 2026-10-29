@@ -423,6 +423,10 @@
         box-shadow: var(--shadow-sm);
         margin-bottom: 28px;
       }
+      /* Resultado do deploy (Patchs/Fontes): a seção inteira — título e margem — só aparece quando há
+         resultado. Todo o código já alterna a classe .hidden de #rpo-check-result; navegador sem :has()
+         ignora a regra e mantém o comportamento anterior. */
+      .config-section:has(> #rpo-check-result.hidden) { display: none; }
       .config-section .form-row,
       .config-section .path-row { margin-bottom: 8px; }
       .config-section .form-row:last-child, .config-section .path-row:last-child { margin-bottom: 0; }
