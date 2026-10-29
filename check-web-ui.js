@@ -5,8 +5,8 @@
  * Roda automaticamente antes de `npm run build` (ver "prebuild" no
  * package.json) e trava o build — e por consequência trava o
  * deploy-local.ps1, que aborta se `npm run build` falhar — sempre que
- * detectar as duas classes de erro que já derrubaram a tela de login
- * do PACA mais de uma vez:
+ * detectar as classes de erro que já derrubaram a tela de login
+ * do PACA (ou estragaram todo o texto dela) mais de uma vez:
  *
  *   1. Erro de sintaxe no <script> inline (ex.: um fragmento de código
  *      órfão deixado por uma edição incompleta). Um <script> inválido
@@ -41,6 +41,19 @@
  *      aconteceu de verdade (toda a lógica da tela "Ajustes de Ambiente"
  *      apareceu duplicada, lado a lado, no mesmo arquivo).
  *
+ *   5. Encoding corrompido: texto UTF-8 regravado por outra ferramenta
+ *      lendo o arquivo como Windows-1252 ("dupla codificação": `Página`
+ *      vira `PÃ¡gina`, `—` vira `â€”`), geralmente com BOM. A sintaxe do
+ *      <script> continua válida, então NADA acima pega — o painel sobe com
+ *      todos os acentos quebrados. Aconteceu 3 vezes (CHANGELOG.md no
+ *      release 0.4.57; index.html duas vezes em 2026-10-29, a segunda foi
+ *      parar numa instalação por deploy-local). A detecção NÃO conta letras
+ *      soltas (o verificador antigo dava milhares de falsos positivos com
+ *      `NÃO`, `Ú`...): relê cada linha como Windows-1252 e só acusa quando o
+ *      resultado é UTF-8 válido e diferente da linha — `Página` e `NÃO`
+ *      falham nesse teste (não são UTF-8 válido), `PÃ¡gina` passa. BOM no
+ *      início também falha (regra do AGENTS.md: UTF-8 sem BOM).
+ *
  * Isso NÃO é um linter genérico — é um teste bem específico para essas
  * classes exatas de regressão, porque cada uma já aconteceu de verdade
  * neste projeto (ver CHANGELOG.md). Não expanda este arquivo para virar
@@ -52,7 +65,11 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const HTML_PATH = path.join(__dirname, 'src', 'web', 'static', 'index.html');
+// PACA_CHECK_WEB_UI_HTML só existe para testar o script de ponta a ponta com
+// uma cópia adulterada; o build e o deploy sempre usam o arquivo do repositório.
+const HTML_PATH =
+  process.env.PACA_CHECK_WEB_UI_HTML ||
+  path.join(__dirname, 'src', 'web', 'static', 'index.html');
 
 function fail(title, details) {
   console.error('\n' + '='.repeat(70));
@@ -65,6 +82,50 @@ function fail(title, details) {
       'do PACA mais de uma vez. Corrija antes de continuar.\n',
   );
   process.exitCode = 1;
+}
+
+// ---------- 5) Encoding: dupla codificação UTF-8 ----------
+// Bytes do Windows-1252 nas posições 0x80-0x9F (o resto de 0x00-0xFF coincide
+// com os 256 primeiros code points do Unicode).
+const CP1252_SPECIALS = new Map([
+  [0x20ac, 0x80], [0x201a, 0x82], [0x0192, 0x83], [0x201e, 0x84], [0x2026, 0x85],
+  [0x2020, 0x86], [0x2021, 0x87], [0x02c6, 0x88], [0x2030, 0x89], [0x0160, 0x8a],
+  [0x2039, 0x8b], [0x0152, 0x8c], [0x017d, 0x8e], [0x2018, 0x91], [0x2019, 0x92],
+  [0x201c, 0x93], [0x201d, 0x94], [0x2022, 0x95], [0x2013, 0x96], [0x2014, 0x97],
+  [0x02dc, 0x98], [0x2122, 0x99], [0x0161, 0x9a], [0x203a, 0x9b], [0x0153, 0x9c],
+  [0x017e, 0x9e], [0x0178, 0x9f],
+]);
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true });
+// Linha com este marcador é ignorada (ex.: comentário que documenta mojibake).
+const ALLOW_MARKER = 'check-web-ui:allow-mojibake';
+
+/** Relê a linha como Windows-1252 e decodifica como UTF-8; null se não for possível. */
+function reinterpretAsUtf8(line) {
+  const bytes = new Uint8Array(line.length);
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    const b = code < 0x100 ? code : CP1252_SPECIALS.get(code);
+    if (b === undefined) return null; // caractere fora do cp1252: não é dupla codificação simples
+    bytes[i] = b;
+  }
+  try {
+    return UTF8_STRICT.decode(bytes);
+  } catch {
+    return null; // não é UTF-8 válido: texto normal (`Página`, `NÃO`, `Ú`...)
+  }
+}
+
+/** Linhas que são UTF-8 relido como Windows-1252: [{ line, text, fixed }]. */
+function findDoubleEncodedLines(text) {
+  const found = [];
+  const lines = String(text).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (!/[^\x00-\x7f]/.test(line) || line.includes(ALLOW_MARKER)) continue;
+    const fixed = reinterpretAsUtf8(line);
+    if (fixed !== null && fixed !== line) found.push({ line: i + 1, text: line, fixed });
+  }
+  return found;
 }
 
 /**
@@ -117,6 +178,41 @@ function main() {
     return;
   }
   const html = fs.readFileSync(HTML_PATH, 'utf-8');
+
+  // ---------- 5) Encoding (roda primeiro: com o texto quebrado o resto perde o sentido) ----------
+  const hasBom = html.charCodeAt(0) === 0xfeff;
+  const garbled = findDoubleEncodedLines(html);
+  if (garbled.length > 0 || hasBom) {
+    const parts = [];
+    if (garbled.length > 0) {
+      parts.push(
+        `${garbled.length} linha(s) com DUPLA CODIFICAÇÃO UTF-8 (texto UTF-8 relido como Windows-1252 e regravado: ` +
+          '`Página` virou `PÃ¡gina`, `—` virou `â€”`). Primeiras:',
+      );
+      for (const g of garbled.slice(0, 6)) {
+        parts.push(
+          `  - linha ${g.line}: ${g.text.trim().slice(0, 90)}\n` +
+            `      deveria ser: ${g.fixed.trim().slice(0, 90)}`,
+        );
+      }
+      if (garbled.length > 6) parts.push(`  ... e mais ${garbled.length - 6} linha(s).`);
+    }
+    if (hasBom) {
+      parts.push('O arquivo começa com BOM (EF BB BF). A regra do projeto é UTF-8 SEM BOM.');
+    }
+    fail(
+      'Encoding corrompido em index.html',
+      parts.join('\n') +
+        '\n\nCausa mais comum: outra ferramenta/editor regravou o arquivo lendo UTF-8 como\n' +
+        'Windows-1252. O painel sobe com todos os acentos quebrados e NADA mais acusa isso\n' +
+        '(a sintaxe do <script> segue válida) — já foi parar numa instalação por deploy-local.\n' +
+        'Correção: restaure a versão boa do git (`git show HEAD:src/web/static/index.html`)\n' +
+        'e reaplique só as suas edições; ou reverta a regravação linha a linha (encode\n' +
+        'Windows-1252 -> decode UTF-8), sem BOM. Não corrija por substituição de strings.\n' +
+        `Linha que documenta mojibake de propósito? Acrescente o marcador "${ALLOW_MARKER}".`,
+    );
+    return;
+  }
 
   const scriptMatches = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)];
   if (scriptMatches.length === 0) {
@@ -272,7 +368,11 @@ function main() {
     return;
   }
 
-  console.log('check-web-ui: OK (sintaxe do <script> válida, nenhum id órfão referenciado direto, nenhuma seção de página fora de <main>, nenhuma função duplicada).');
+  console.log('check-web-ui: OK (sintaxe do <script> válida, nenhum id órfão referenciado direto, nenhuma seção de página fora de <main>, nenhuma função duplicada, encoding UTF-8 íntegro).');
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { findDoubleEncodedLines, reinterpretAsUtf8 };
