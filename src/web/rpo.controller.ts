@@ -13,8 +13,9 @@ import {
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
+import { INCLUDE_MAX_BYTES } from '../protheus/include-upload';
 import { join } from 'path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pacaConfig } from '../config/paca.config';
@@ -723,6 +724,69 @@ export class RpoController {
         };
       }),
     };
+  }
+
+  /**
+   * Envia o(s) include(s) que faltaram na compilação direto para a pasta de
+   * Includes configurada no servidor. Multipart: campo `files` (arquivos),
+   * `environmentId` e `expected` (JSON com os nomes pedidos pelo compilador).
+   */
+  @Post('includes/upload')
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'files', maxCount: 20 }], {
+      storage: memoryStorage(),
+      limits: { fileSize: INCLUDE_MAX_BYTES, files: 20 },
+    }),
+  )
+  uploadIncludes(
+    @UploadedFiles() uploaded: { files?: MulterFile[] },
+    @Body() body: { environmentId?: string; expected?: string },
+    @Req() req?: Request,
+  ) {
+    const environmentId = body?.environmentId?.trim();
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    let expected: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(body?.expected ?? '[]');
+      if (Array.isArray(parsed)) {
+        expected = parsed.filter((n): n is string => typeof n === 'string');
+      }
+    } catch {
+      throw new BadRequestException('Lista de includes esperados inválida.');
+    }
+    const files = (uploaded?.files ?? []).map((f) => ({
+      name: f.originalname,
+      buffer: f.buffer,
+    }));
+    if (files.length === 0) {
+      throw new BadRequestException('Nenhum arquivo enviado.');
+    }
+    try {
+      const result = this.rpo.uploadIncludes(
+        environmentId,
+        expected,
+        files,
+        actorFromRequest(req ?? {}),
+      );
+      if (result.saved.length === 0) {
+        return {
+          ok: false,
+          message: `Nenhum include foi gravado: ${result.rejected
+            .map((r) => `${r.file} — ${r.reason}`)
+            .join('; ')}`,
+          includesDir: result.includesDir,
+          saved: [],
+          rejected: result.rejected,
+        };
+      }
+      return { ok: true, ...result };
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   @Post('upload')

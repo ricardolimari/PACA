@@ -30,6 +30,11 @@ import {
   failureReasonPrefix,
   type MissingInclude,
 } from './advpls-output';
+import {
+  saveIncludeFiles,
+  type IncludeUploadFile,
+  type IncludeUploadResult,
+} from './include-upload';
 import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
@@ -979,6 +984,53 @@ export class RpoDeployService {
       principalFolder,
       suggested: principalFolder ? rpoAnchorFolder(principalFolder) : undefined,
     };
+  }
+
+  /**
+   * Grava na pasta de Includes configurada os arquivos que o compilador pediu
+   * (include ausente). Só aceita o nome exato do include faltante; auditado.
+   */
+  uploadIncludes(
+    environmentId: string,
+    expected: string[],
+    files: IncludeUploadFile[],
+    actor = 'web-ui',
+  ): IncludeUploadResult & { includesDir: string } {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      throw new Error(
+        'Configure o ambiente de compilação (Configurações) antes de enviar includes.',
+      );
+    }
+    const includesDir = cfg.includesDir?.trim() ?? '';
+    let result: IncludeUploadResult;
+    try {
+      result = saveIncludeFiles({ includesDir, expected, files });
+    } catch (error) {
+      this.audit.record({
+        actor,
+        action: 'Envio de include',
+        target: includesDir || environmentId,
+        result: 'failure',
+        detail: {
+          reason: error instanceof Error ? error.message : String(error),
+          expected,
+        },
+      });
+      throw error;
+    }
+    this.audit.record({
+      actor,
+      action: 'Envio de include',
+      target: includesDir,
+      result: result.saved.length > 0 ? 'success' : 'failure',
+      detail: {
+        environmentId,
+        saved: result.saved.map((f) => ({ file: f.file, bytes: f.bytes })),
+        rejected: result.rejected,
+      },
+    });
+    return { ...result, includesDir };
   }
 
   async detectAdvpls(): Promise<string[]> {

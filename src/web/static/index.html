@@ -2709,7 +2709,7 @@
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
-      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar' }) {
+      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar', okClass }) {
         return new Promise((resolve) => {
           const modal = $('confirm-modal');
           $('confirm-title-text').textContent = title;
@@ -2734,6 +2734,9 @@
           }
           const okBtn = $('confirm-ok');
           okBtn.textContent = okLabel;
+          // Padrão do modal: botão de ação destrutiva (danger). Ações que não são destrutivas
+          // (ex.: enviar um include) passam okClass: '' para o estilo primário.
+          okBtn.className = okClass === undefined ? 'danger' : okClass;
           const cancelBtn = $('confirm-cancel');
           cancelBtn.textContent = cancelLabel;
           modal.classList.remove('hidden');
@@ -7065,8 +7068,10 @@
         return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
       }
       // Helpers para banner persistente de erro de deploy (requisito: nunca só no console)
-      // Falha por include ausente: diz QUAL arquivo falta e EM QUAL pasta do servidor colocá-lo.
-      // Um modal por deploy (guarda pelo carimbo), mesmo que o ciclo de polling passe de novo.
+      // Falha por include ausente: diz QUAL arquivo falta, EM QUAL pasta do servidor ele vai e
+      // pergunta se o operador quer enviá-lo agora (Sim abre o seletor de arquivo do navegador e o
+      // PACA grava na pasta de Includes das Configurações). Um aviso por deploy (guarda pelo carimbo),
+      // mesmo que o ciclo de polling passe de novo.
       let _missingIncludesShownFor = '';
       function showMissingIncludesModal(result) {
         const list = result && Array.isArray(result.missingIncludes) ? result.missingIncludes : [];
@@ -7076,16 +7081,79 @@
         _missingIncludesShownFor = key;
         const dir = String(result.includesDir || '').trim();
         const names = list.map((i) => i.file);
-        const body = (list.length === 1
+        const what = list.length === 1
           ? 'O compilador não encontrou o include "' + names[0] + '" (referenciado em ' + list[0].from + ', linha ' + list[0].line + ').'
-          : 'O compilador não encontrou ' + list.length + ' includes.')
-          + (dir
-            ? ' Coloque o arquivo na pasta de Includes do SERVIDOR onde o PACA está instalado e envie o fonte de novo. Nada foi promovido.'
-            : ' A pasta de Includes ainda não está configurada: defina-a em Configurações (campo Includes), coloque o arquivo nela e envie o fonte de novo. Nada foi promovido.');
-        const detail = (dir ? 'Pasta de Includes no servidor: ' + dir + '\n' : 'Pasta de Includes: (não configurada)\n')
-          + 'Arquivo(s) faltando: ' + names.join(', ')
-          + '\nPode haver outros includes faltando: o compilador para no primeiro que não acha.';
-        void showSaveResult({ title: 'Include não encontrado', body, detail, variant: 'error' });
+          : 'O compilador não encontrou ' + list.length + ' includes.';
+        const more = '\nPode haver outros includes faltando: o compilador para no primeiro que não acha.';
+        if (!dir) {
+          void showSaveResult({
+            title: 'Include não encontrado',
+            body: what + ' A pasta de Includes ainda não está configurada: defina-a em Configurações (campo Includes), envie o arquivo e aplique o fonte de novo. Nada foi promovido.',
+            detail: 'Pasta de Includes: (não configurada)\nArquivo(s) faltando: ' + names.join(', ') + more,
+            variant: 'error',
+          });
+          return;
+        }
+        void offerIncludeUpload(what, names, dir, more);
+      }
+      async function offerIncludeUpload(what, names, dir, more) {
+        const yes = await confirmAction({
+          title: 'Include não encontrado',
+          body: what + ' Deseja enviar ' + (names.length === 1 ? 'esse arquivo' : 'esses arquivos') + ' agora? Ele será gravado na pasta de Includes do servidor. Nada foi promovido.',
+          detail: 'Pasta de Includes no servidor: ' + dir + '\nArquivo(s) faltando: ' + names.join(', ') + more,
+          variant: 'error',
+          okLabel: 'Sim, enviar agora',
+          cancelLabel: 'Agora não',
+          okClass: '',
+        });
+        if (yes) pickIncludeFiles(names);
+      }
+      // O seletor de arquivo do navegador só abre a partir de um gesto do usuário: este código roda
+      // logo depois do clique em "Sim", dentro da janela de ativação do navegador.
+      function pickIncludeFiles(names) {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = true;
+        input.accept = '.ch,.th,.inc,.h,.prw,.prx,.tlpp';
+        input.style.display = 'none';
+        input.addEventListener('change', () => {
+          const files = Array.from(input.files || []);
+          input.remove();
+          if (files.length) void uploadMissingIncludes(files, names);
+        });
+        document.body.appendChild(input);
+        input.click();
+      }
+      async function uploadMissingIncludes(files, names) {
+        const fd = new FormData();
+        fd.append('environmentId', rpoEnv || '');
+        fd.append('expected', JSON.stringify(names));
+        files.forEach((f) => fd.append('files', f, f.name));
+        try {
+          const res = await fetch('/api/rpo/includes/upload', { method: 'POST', body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            await showSaveResult({
+              title: 'Include não enviado',
+              body: String(data.message || ('Falha ao enviar (HTTP ' + res.status + ').')),
+              detail: data.includesDir ? 'Pasta de Includes no servidor: ' + data.includesDir : '',
+              variant: 'error',
+            });
+            return;
+          }
+          const saved = Array.isArray(data.saved) ? data.saved : [];
+          const rejected = Array.isArray(data.rejected) ? data.rejected : [];
+          const lines = saved.map((f) => 'Gravado: ' + f.path + ' (' + f.bytes + ' bytes)')
+            .concat(rejected.map((r) => 'Não gravado: ' + r.file + ' — ' + r.reason));
+          await showSaveResult({
+            title: 'Include enviado',
+            body: 'Include gravado na pasta de Includes do servidor. Aplique o fonte novamente.' + (rejected.length ? ' Alguns arquivos não foram gravados (veja abaixo).' : ''),
+            detail: lines.join('\n'),
+            variant: rejected.length ? 'warn' : 'ok',
+          });
+        } catch (e) {
+          await showSaveResult({ title: 'Include não enviado', body: 'Erro ao enviar: ' + (e.message || String(e)), variant: 'error' });
+        }
       }
 
       function showDeployErrorBanner(msg, opts) {
