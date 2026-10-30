@@ -213,19 +213,18 @@ export class ObjectInspectorService
   }
 
   /**
-   * Sobe o advpls em segundo plano e, com ele pronto, já conecta no compila
-   * do último ambiente usado e lê o RPO, para a tela abrir instantânea.
+   * Sobe o advpls em segundo plano (só o processo, ~30 s) para o primeiro
+   * pedido não esperar por isso. NÃO lista nada: o RPO só é lido quando o
+   * usuário pede, clicando no botão da tela.
    */
   async warm(): Promise<void> {
     const advpls = this.advplsPath();
     if (!existsSync(advpls)) return;
     try {
       await this.ensureSession(advpls).ready;
-      const environmentId = this.rpo.getLastRpoEnvironmentId();
-      if (environmentId) await this.list(environmentId);
     } catch (e) {
       this.logger.warn(
-        `Pré-carga do Inspetor de Objetos não concluída: ${e instanceof Error ? e.message : String(e)}`,
+        `Não consegui aquecer o advpls 2.1: ${e instanceof Error ? e.message : String(e)}`,
       );
     }
   }

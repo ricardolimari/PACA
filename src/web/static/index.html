@@ -1353,6 +1353,18 @@
           </div>
           <div id="cmp-result" class="empty" aria-live="polite">Nenhuma comparação executada. Selecione fontes e clique em Comparar.</div>
         </div>
+        <div class="config-section" id="rpo-remove-card" data-require="config.manage">
+          <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
+          <p class="field-hint">Remove fontes e recursos do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Liste os fontes do RPO, pesquise pelo nome e marque os que serão removidos.</p>
+          <div class="form-row">
+            <button id="rmv-refresh" class="ghost small" title="Lê o RPO do compila no AppServer">Listar fontes do RPO</button>
+            <input type="search" id="rmv-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar fonte no RPO" style="flex:1;min-width:200px;max-width:420px;" />
+            <span id="rmv-count" class="exec-updated" aria-live="polite"></span>
+            <button id="rmv-remove" class="danger small" disabled title="Remove do RPO os fontes marcados na lista">Remover do RPO…</button>
+          </div>
+          <pre id="rmv-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:8px 0;white-space:pre-wrap;"></pre>
+          <div id="rmv-body"><div class="empty">Clique em "Listar fontes do RPO" para ler o RPO do compila.</div></div>
+        </div>
         <div class="config-section" id="rpo-defrag-card" data-require="operate">
           <h3>Desfragmentar RPO <span class="h3-note">— compila e produção</span></h3>
           <p class="field-hint">Desfragmenta o RPO do compila (ação <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Em RPOs grandes pode demorar.</p>
@@ -1371,7 +1383,7 @@
             <p class="page-desc">Fontes e recursos que estão dentro do RPO do compila, inclusive os que nunca passaram pelo PACA.</p>
           </div>
           <div class="actions">
-            <button id="obj-refresh" class="ghost small" title="Consulta o AppServer do compila de novo">Atualizar lista</button>
+            <button id="obj-refresh" class="small" title="Lê o RPO do compila no AppServer">Listar objetos</button>
             <button id="obj-export" class="ghost small" title="Baixa em CSV o que está filtrado na tela">Exportar CSV</button>
           </div>
         </div>
@@ -1379,10 +1391,8 @@
           <input type="search" id="obj-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" style="flex:1;min-width:200px;max-width:420px;" />
           <label class="obj-tres"><input type="checkbox" id="obj-tres" style="width:auto;" /> Incluir objetos TRES</label>
           <span id="obj-count" class="exec-updated" aria-live="polite"></span>
-          <button id="obj-remove" class="danger small" data-require="config.manage" disabled title="Remove do RPO os fontes marcados na lista (só administrador)">Remover do RPO…</button>
         </div>
-        <pre id="obj-remove-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:0 0 10px;white-space:pre-wrap;"></pre>
-        <div id="obj-body"><div class="empty">Abra esta tela para listar o RPO do compila.</div></div>
+        <div id="obj-body"><div class="empty">Clique em "Listar objetos" para ler o RPO do compila.</div></div>
       </section>
 
       <section id="ini" class="page hidden">
@@ -2662,7 +2672,6 @@
         }
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); void loadExecSystem(); void loadRecentActivity('exec-audit'); }
         if (page === 'users') loadUsers();
-        if (page === 'objects') { void loadObjectsPage(); }
         if (page === 'logs') { fillSvcLogsSelect(); }
         if (page === 'dbclone') { void loadDbClonePage(); }
         if (page === 'utils') { void loadUtilsPage(); }
@@ -3707,9 +3716,15 @@
         const url = '/api/audit/export?format=csv' + (qs ? '&' + qs : '');
         window.open(url, '_blank', 'noopener');
       }
-      /* ---------- Inspetor de Objetos ---------- */
+      /* ---------- Lista de objetos do RPO ----------
+         Usada pelo Inspetor de Objetos (só consulta) e pelo card "Remover fonte do RPO" (Patchs / Fontes, só admin).
+         Nada é listado sozinho: só quando o usuário clica no botão da tela. */
       const OBJ_MAX_ROWS = 300;
-      const objState = { env: '', tres: false, all: [], loading: false, loadedAt: '', sel: new Set(), removing: false };
+      function objMakeView(prefix, selectable) {
+        return { p: prefix, selectable, env: '', tres: false, all: [], loading: false, sel: new Set(), removing: false };
+      }
+      const objInspector = objMakeView('obj', false);
+      const objRemover = objMakeView('rmv', true);
       async function objResolveEnv() {
         if (rpoEnv) return rpoEnv;
         try {
@@ -3718,52 +3733,71 @@
         } catch {}
         return '';
       }
-      function objFiltered() {
-        const q = $('obj-q').value.trim().toLowerCase();
-        return q ? objState.all.filter((o) => o.name.toLowerCase().includes(q)) : objState.all;
+      function objFiltered(v) {
+        const q = $(v.p + '-q').value.trim().toLowerCase();
+        return q ? v.all.filter((o) => o.name.toLowerCase().includes(q)) : v.all;
       }
-      function objRender() {
-        const body = $('obj-body');
-        const count = $('obj-count');
-        if (!objState.all.length) { count.textContent = ''; return; }
-        const rows = objFiltered();
+      function objSyncSel(v) {
+        if (!v.selectable) return;
+        const n = v.sel.size;
+        const btn = $(v.p + '-remove');
+        btn.disabled = n === 0 || v.removing;
+        btn.textContent = n ? 'Remover ' + n + ' do RPO…' : 'Remover do RPO…';
+      }
+      function objRender(v) {
+        const body = $(v.p + '-body');
+        const count = $(v.p + '-count');
+        if (!v.all.length) { count.textContent = ''; return; }
+        const rows = objFiltered(v);
         const shown = rows.slice(0, OBJ_MAX_ROWS);
-        count.textContent = rows.length === objState.all.length
-          ? `${rows.length.toLocaleString('pt-BR')} objetos no RPO`
-          : `${rows.length.toLocaleString('pt-BR')} de ${objState.all.length.toLocaleString('pt-BR')} objetos`;
+        const pick = v.selectable && isAdmin();
+        count.textContent = rows.length === v.all.length
+          ? rows.length.toLocaleString('pt-BR') + ' objetos no RPO'
+          : rows.length.toLocaleString('pt-BR') + ' de ' + v.all.length.toLocaleString('pt-BR') + ' objetos';
         if (!rows.length) {
           body.innerHTML = '<div class="empty">Nenhum objeto com esse nome no RPO.</div>';
           return;
         }
         body.innerHTML =
-          '<table class="sched"><thead><tr>' + (isAdmin() ? '<th style="width:32px;"></th>' : '') + '<th>Programa</th><th>Data</th><th>Status</th><th>RPO</th></tr></thead><tbody>' +
-          shown.map((o) => `<tr>
-            ${isAdmin() ? `<td data-label="Remover"><input type="checkbox" class="obj-pick" data-name="${escapeHtml(o.name)}" aria-label="Selecionar ${escapeHtml(o.name)}" style="width:auto;" ${objState.sel.has(o.name) ? 'checked' : ''} /></td>` : ''}
-            <td data-label="Programa" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(o.name)}</td>
-            <td data-label="Data" style="font-family:var(--font-mono);">${escapeHtml(o.date)}</td>
-            <td data-label="Status" style="font-family:var(--font-mono);">${escapeHtml(o.srcStatus)}</td>
-            <td data-label="RPO" style="font-family:var(--font-mono);">${escapeHtml(o.rpoStatus)}</td>
-          </tr>`).join('') +
+          '<table class="sched"><thead><tr>' + (pick ? '<th style="width:32px;"></th>' : '') + '<th>Programa</th><th>Data</th><th>Status</th><th>RPO</th></tr></thead><tbody>' +
+          shown.map((o) => '<tr>' +
+            (pick ? '<td data-label="Remover"><input type="checkbox" class="obj-pick" data-name="' + escapeHtml(o.name) + '" aria-label="Selecionar ' + escapeHtml(o.name) + '" style="width:auto;"' + (v.sel.has(o.name) ? ' checked' : '') + ' /></td>' : '') +
+            '<td data-label="Programa" style="font-family:var(--font-mono);font-weight:600;">' + escapeHtml(o.name) + '</td>' +
+            '<td data-label="Data" style="font-family:var(--font-mono);">' + escapeHtml(o.date) + '</td>' +
+            '<td data-label="Status" style="font-family:var(--font-mono);">' + escapeHtml(o.srcStatus) + '</td>' +
+            '<td data-label="RPO" style="font-family:var(--font-mono);">' + escapeHtml(o.rpoStatus) + '</td>' +
+          '</tr>').join('') +
           '</tbody></table>' +
           (rows.length > shown.length
-            ? `<div class="empty">Mostrando os primeiros ${OBJ_MAX_ROWS} de ${rows.length.toLocaleString('pt-BR')}. Digite mais do nome para afunilar.</div>`
+            ? '<div class="empty">Mostrando os primeiros ' + OBJ_MAX_ROWS + ' de ' + rows.length.toLocaleString('pt-BR') + '. Digite mais do nome para afunilar.</div>'
             : '');
       }
-      async function loadObjectsPage(opts) {
+      /* Volta ao estado "não listado" (depois de remover/desfragmentar o RPO, a lista antiga não vale mais). */
+      function objReset(v) {
+        v.all = [];
+        v.sel.clear();
+        $(v.p + '-count').textContent = '';
+        $(v.p + '-body').innerHTML = '<div class="empty">' + (v.selectable
+          ? 'Clique em "Listar fontes do RPO" para ler o RPO do compila.'
+          : 'Clique em "Listar objetos" para ler o RPO do compila.') + '</div>';
+        $(v.p + '-refresh').textContent = v.selectable ? 'Listar fontes do RPO' : 'Listar objetos';
+        objSyncSel(v);
+      }
+      async function objLoad(v, opts) {
         const refresh = !!(opts && opts.refresh);
-        const body = $('obj-body');
-        const tres = $('obj-tres').checked;
-        if (objState.loading) return;
-        // Já listado nesta sessão e sem pedido de atualização: só mostra de novo.
-        if (!refresh && objState.all.length && objState.tres === tres) { objRender(); return; }
+        const body = $(v.p + '-body');
+        const tresEl = $(v.p + '-tres');
+        const tres = !!(tresEl && tresEl.checked);
+        if (v.loading) return;
         const env = await objResolveEnv();
         if (!env) {
           body.innerHTML = '<div class="empty">Nenhum ambiente de compila configurado. Defina o compila em Configurações (Definições de Compilação).</div>';
           return;
         }
-        objState.loading = true;
-        $('obj-refresh').disabled = true;
-        $('obj-count').textContent = '';
+        v.loading = true;
+        const btn = $(v.p + '-refresh');
+        btn.disabled = true;
+        $(v.p + '-count').textContent = '';
         body.innerHTML = '<div class="empty">Lendo o RPO do compila… se o PACA acabou de iniciar, a primeira leitura pode levar até 40 segundos.</div>';
         try {
           const res = await fetch('/api/rpo/objects', {
@@ -3773,57 +3807,50 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.ok) throw new Error(data.message || ('Falha ' + res.status));
-          objState.env = env;
-          objState.tres = tres;
-          objState.all = data.objects || [];
-          objState.loadedAt = data.fetchedAt || '';
-          objRender();
+          v.env = env;
+          v.tres = tres;
+          v.all = data.objects || [];
+          btn.textContent = 'Atualizar lista';
+          objRender(v);
         } catch (e) {
-          objState.all = [];
-          body.innerHTML = `<div class="empty">Não foi possível listar o RPO: ${escapeHtml(String(e.message || e))}</div>`;
+          v.all = [];
+          body.innerHTML = '<div class="empty">Não foi possível listar o RPO: ' + escapeHtml(String(e.message || e)) + '</div>';
         } finally {
-          objState.loading = false;
-          $('obj-refresh').disabled = false;
+          v.loading = false;
+          btn.disabled = false;
         }
       }
-      function objExportCsv() {
-        const rows = objFiltered();
+      function objExportCsv(v) {
+        const rows = objFiltered(v);
         if (!rows.length) return;
         const csv = ['Programa;Data;Status;RPO'].concat(rows.map((o) => [o.name, o.date, o.srcStatus, o.rpoStatus].join(';'))).join('\r\n');
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+        a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
         a.download = 'objetos-rpo.csv';
         a.click();
         URL.revokeObjectURL(a.href);
       }
-      (function initObjectsPage() {
-        let timer = null;
-        $('obj-q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(objRender, 120); });
-        $('obj-tres').addEventListener('change', () => { void loadObjectsPage(); });
-        $('obj-refresh').addEventListener('click', () => { void loadObjectsPage({ refresh: true }); });
-        $('obj-export').addEventListener('click', objExportCsv);
-        $('obj-body').addEventListener('change', (ev) => {
-          const t = ev.target;
-          if (!t || !t.classList || !t.classList.contains('obj-pick')) return;
-          if (t.checked) objState.sel.add(t.dataset.name); else objState.sel.delete(t.dataset.name);
-          objSyncSel();
-        });
-        $('obj-remove').addEventListener('click', () => { void objRemoveFlow(); });
+      function objLog(text, replace) { rpoOpLog($('rmv-log'), text, replace); }
+      (function initObjectLists() {
+        for (const v of [objInspector, objRemover]) {
+          let timer = null;
+          $(v.p + '-q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => objRender(v), 120); });
+          // Primeiro clique lê (cache do servidor vale 5 min); depois do primeiro, o botão é "Atualizar lista" e força nova leitura.
+          $(v.p + '-refresh').addEventListener('click', () => { void objLoad(v, { refresh: v.all.length > 0 }); });
+          const tres = $(v.p + '-tres');
+          if (tres) tres.addEventListener('change', () => { if (v.all.length) void objLoad(v, { refresh: true }); });
+          if (v.selectable) {
+            $(v.p + '-body').addEventListener('change', (ev) => {
+              const t = ev.target;
+              if (!t || !t.classList || !t.classList.contains('obj-pick')) return;
+              if (t.checked) v.sel.add(t.dataset.name); else v.sel.delete(t.dataset.name);
+              objSyncSel(v);
+            });
+            $(v.p + '-remove').addEventListener('click', () => { void objRemoveFlow(); });
+          }
+        }
+        $('obj-export').addEventListener('click', () => objExportCsv(objInspector));
       })();
-
-      function objSyncSel() {
-        const n = objState.sel.size;
-        const btn = $('obj-remove');
-        btn.disabled = n === 0 || objState.removing;
-        btn.textContent = n ? `Remover ${n} do RPO…` : 'Remover do RPO…';
-      }
-
-      function objLog(text, replace) {
-        const el = $('obj-remove-log');
-        el.classList.remove('hidden');
-        el.textContent = replace ? text : el.textContent + text;
-        el.scrollTop = el.scrollHeight;
-      }
 
       /* Operação de RPO "igual ao deploy" (remover fontes, desfragmentar): confirma em linguagem do operador,
          força o reinício dos RPOs separados, chama o endpoint (com as confirmações de compila/RPO divergente)
@@ -3933,11 +3960,12 @@
         return finished || { ok: false, error: 'falha não especificada' };
       }
 
-      /* Remover fonte do RPO: só admin; seleção do Inspetor de Objetos. */
+      /* Remover fonte do RPO (card em Patchs / Fontes): só admin; seleção feita na lista do próprio card. */
       async function objRemoveFlow() {
-        if (objState.removing || !objState.sel.size) return;
-        const names = Array.from(objState.sel);
-        const env = objState.env || (await objResolveEnv());
+        const v = objRemover;
+        if (v.removing || !v.sel.size) return;
+        const names = Array.from(v.sel);
+        const env = v.env || (await objResolveEnv());
         if (!env) return;
         const listHtml = '<div style="margin-top:10px;font-size:12.5px;"><strong>Fontes a remover (' + names.length + '):</strong></div><ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
           names.slice(0, 15).map((n) => '<li>' + escapeHtml(n) + '</li>').join('') +
@@ -3953,18 +3981,20 @@
           defaultDesc: 'Remoção do RPO: ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' e mais ' + (names.length - 5) : ''),
           endpoint: '/api/rpo/remove',
           payload: { sources: names },
-          logEl: $('obj-remove-log'),
-          onStart: () => { objState.removing = true; objSyncSel(); },
+          logEl: $('rmv-log'),
+          onStart: () => { v.removing = true; objSyncSel(v); },
         });
-        objState.removing = false;
-        if (result.cancelled) { objState.sel.clear(); objRender(); objSyncSel(); return; }
+        v.removing = false;
+        if (result.cancelled) { v.sel.clear(); objRender(v); objSyncSel(v); return; }
         if (result.ok) {
           setStatus('Fontes removidos do RPO. Atualizando a lista…', 'ok');
-          objState.sel.clear();
-          objState.all = [];
-          await loadObjectsPage({ refresh: true });
+          objReset(objInspector);
+          v.all = [];
+          v.sel.clear();
+          await objLoad(v, { refresh: true });
+          try { await loadRpoHistory(); } catch {}
         }
-        objSyncSel();
+        objSyncSel(v);
       }
 
       /* Desfragmentar RPO (página Patchs / Fontes): defragRPO no compila + promoção pelo fluxo do deploy. */
@@ -3993,7 +4023,7 @@
         if (result.ok) {
           setStatus('RPO desfragmentado e promovido.', 'ok');
           try { await loadRpoHistory(); } catch {}
-          try { objState.all = []; } catch {}
+          try { objReset(objInspector); objReset(objRemover); } catch {}
         }
       }
       (function initDefragCard() {
