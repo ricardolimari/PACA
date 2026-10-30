@@ -3323,9 +3323,19 @@
          amigável (técnico no tooltip); senão (cache vazio ou alvo
          não-serviço: caminho, banco, usuário), mostra o texto cru.
          Retorna HTML já escapado. */
-      function auditTargetDisplay(action, target) {
+      function auditTargetDisplay(action, target, detail) {
         if (action === 'Aplicação de patch' || action === 'Rollback de RPO') {
           return '-';
+        }
+        // Remoção de fonte: o objeto da ação é o(s) fonte(s) removido(s), não o serviço do compila.
+        if (action === 'Remoção de fonte do RPO') {
+          let d = detail;
+          if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+          const names = d && Array.isArray(d.removedSources) ? d.removedSources.map(String) : [];
+          if (names.length) {
+            return '<span style="font-family:var(--font-mono);">' + escapeHtml(names.slice(0, 3).join(', ')) + '</span>' +
+              (names.length > 3 ? ' e mais ' + (names.length - 3) : '');
+          }
         }
         const raw = String(target ?? '');
         if (!raw) return '';
@@ -3417,6 +3427,25 @@
             if (dc != null && dc > 0) {
               s += ' · + dicionário no systemload (' + qty(dc, 'arquivo', 'arquivos') + ')';
             }
+            return s;
+          }
+          case 'Remoção de fonte do RPO': {
+            if (d.reason) return fail();
+            // Nome(s) do(s) fonte(s) removido(s) + versão gerada, no mesmo formato do deploy.
+            const removed = Array.isArray(d.removedSources) ? d.removedSources.map(String) : [];
+            let s = removed.length
+              ? 'Removido: <span style="font-family:var(--font-mono);">' + removed.slice(0, 5).map(E).join(', ') + '</span>' +
+                (removed.length > 5 ? ' e mais ' + (removed.length - 5) : '')
+              : 'Remoção de fonte';
+            if (d.stamp) s += ' · Versão ' + E(String(d.stamp));
+            if (d.description && !/^Remoção do RPO:/.test(String(d.description))) s += ' - “' + E(String(d.description)) + '”';
+            return s;
+          }
+          case 'Desfragmentação de RPO': {
+            if (d.reason || d.error) return fail();
+            let s = 'Desfragmentado';
+            if (d.stamp) s += ' · Versão ' + E(String(d.stamp));
+            if (d.description && d.description !== 'Desfragmentação do RPO') s += ' - “' + E(String(d.description)) + '”';
             return s;
           }
           case 'Rollback de RPO': {
@@ -3995,7 +4024,7 @@
                 <td data-label="Hora">${escapeHtml(new Date(String(a.timestamp)).toLocaleString('pt-BR'))}</td>
                 <td data-label="Ação" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(auditLabel(String(a.action)))}</td>
                 <td data-label="Usuário" style="font-family:var(--font-mono);">${escapeHtml(auditActor(a.actor))}</td>
-                <td data-label="Objeto">${auditTargetDisplay(a.action, a.target)}</td>
+                <td data-label="Objeto">${auditTargetDisplay(a.action, a.target, a.detail)}</td>
                 <td data-label="Resultado">${resultPill(String(a.result))}</td>
                 <td data-label="Detalhe" style="color:var(--muted);font-size:11px;">${auditDetailCell(a.action, a.detail)}</td>
               </tr>`)
