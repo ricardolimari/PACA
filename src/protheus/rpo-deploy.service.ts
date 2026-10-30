@@ -792,6 +792,11 @@ export class RpoDeployService {
 
   // ------------------------------------------------------------------ config
 
+  /** Último ambiente de RPO escolhido no painel (Configurações), se houver. */
+  getLastRpoEnvironmentId(): string | undefined {
+    return this.settings.get('lastRpoEnv')?.trim() || undefined;
+  }
+
   getConfig(environmentId: string): RpoConfig | null {
     const raw = this.settings.get(`rpo.${environmentId}`);
     if (!raw) {

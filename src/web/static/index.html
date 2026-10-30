@@ -3724,7 +3724,7 @@
         objState.loading = true;
         $('obj-refresh').disabled = true;
         $('obj-count').textContent = '';
-        body.innerHTML = '<div class="empty">Conectando ao AppServer do compila e lendo o RPO… a primeira consulta leva cerca de 40 segundos.</div>';
+        body.innerHTML = '<div class="empty">Lendo o RPO do compila… se o PACA acabou de iniciar, a primeira leitura pode levar até 40 segundos.</div>';
         try {
           const res = await fetch('/api/rpo/objects', {
             method: 'POST',

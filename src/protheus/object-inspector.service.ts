@@ -1,4 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,6 +47,10 @@ export class LspPipeClient {
     { resolve: (v: unknown) => void; reject: (e: Error) => void }
   >();
   private closed: Error | null = null;
+
+  get isClosed(): boolean {
+    return this.closed !== null;
+  }
 
   constructor(private readonly child: ChildProcess) {
     child.stdout?.on('data', (d: Buffer) => this.onData(d));
@@ -142,32 +151,46 @@ export class LspPipeClient {
 const INITIALIZE_TIMEOUT_MS = 120_000; // o advpls leva ~30 s só para subir
 const REQUEST_TIMEOUT_MS = 120_000;
 const CACHE_TTL_MS = 5 * 60_000;
+const IDLE_MS = 30 * 60_000; // sem uso, o advpls aquecido é encerrado
 
 type Cached = { at: number; list: RpoObject[]; includeTres: boolean };
+
+type Conn = { server: string; environment: string; user: string; psw: string };
+
+/** advpls já iniciado (initialize feito) + conexões autenticadas por servidor/ambiente/usuário. */
+interface WarmSession {
+  client: LspPipeClient;
+  ready: Promise<void>;
+  tokens: Map<string, Promise<string>>;
+}
 
 /**
  * Lista os objetos do RPO do compila pelo mesmo caminho do "Inspetor de
  * Objetos" do VS Code: o advpls em modo `language-server` (pedido
  * `$totvsserver/inspectorObjects`). O modo script do advpls não lista; por
  * isso usa o advpls 2.1 embarcado em `bin/advpls21` (o 2.0 fecha ao receber o
- * `initialize`). Resultado em cache por 5 min; pedidos simultâneos do mesmo
- * ambiente compartilham uma única conexão.
+ * `initialize`).
+ *
+ * O advpls leva ~30 s só para subir e mais alguns segundos para conectar e
+ * autenticar; a leitura em si é ~2 s. Por isso, como o VS Code, o processo
+ * fica **aquecido**: sobe em segundo plano quando o PACA inicia, guarda a
+ * conexão autenticada e só é encerrado depois de 30 min sem uso. Resultado
+ * também em cache por 5 min; pedidos simultâneos compartilham a mesma conexão.
  */
 @Injectable()
-export class ObjectInspectorService {
+export class ObjectInspectorService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly logger = new Logger(ObjectInspectorService.name);
   private readonly cache = new Map<string, Cached>();
   private readonly inflight = new Map<string, Promise<RpoObject[]>>();
+  private session: WarmSession | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
 
   /** Troca nos testes para não subir o advpls de verdade. */
   fetchObjects: (
     advpls: string,
-    conn: {
-      server: string;
-      environment: string;
-      user: string;
-      psw: string;
-    },
+    conn: Conn,
     includeTres: boolean,
   ) => Promise<RpoObject[]> = (advpls, conn, tres) =>
     this.fetchViaAdvpls(advpls, conn, tres);
@@ -177,6 +200,34 @@ export class ObjectInspectorService {
   /** advpls 2.1 embarcado na instalação (app\bin\advpls21\advpls.exe). */
   advplsPath(): string {
     return join(__dirname, '..', '..', 'bin', 'advpls21', 'advpls.exe');
+  }
+
+  onApplicationBootstrap(): void {
+    // Testes (jest) nunca sobem o advpls de verdade.
+    if (process.env.JEST_WORKER_ID) return;
+    void this.warm();
+  }
+
+  onModuleDestroy(): void {
+    this.shutdown();
+  }
+
+  /**
+   * Sobe o advpls em segundo plano e, com ele pronto, já conecta no compila
+   * do último ambiente usado e lê o RPO, para a tela abrir instantânea.
+   */
+  async warm(): Promise<void> {
+    const advpls = this.advplsPath();
+    if (!existsSync(advpls)) return;
+    try {
+      await this.ensureSession(advpls).ready;
+      const environmentId = this.rpo.getLastRpoEnvironmentId();
+      if (environmentId) await this.list(environmentId);
+    } catch (e) {
+      this.logger.warn(
+        `Pré-carga do Inspetor de Objetos não concluída: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   async list(
@@ -231,121 +282,186 @@ export class ObjectInspectorService {
     };
   }
 
-  private async fetchViaAdvpls(
-    advpls: string,
-    conn: { server: string; environment: string; user: string; psw: string },
-    includeTres: boolean,
-  ): Promise<RpoObject[]> {
+  private shutdown(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    const s = this.session;
+    this.session = null;
+    s?.client.dispose();
+  }
+
+  private touchIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.logger.log('advpls 2.1 sem uso há 30 min: encerrado.');
+      this.shutdown();
+    }, IDLE_MS);
+    this.idleTimer.unref();
+  }
+
+  /** Devolve o advpls aquecido, subindo um novo se não houver (ou se morreu). */
+  private ensureSession(advpls: string): WarmSession {
+    if (this.session && !this.session.client.isClosed) {
+      this.touchIdle();
+      return this.session;
+    }
     // O advpls exige uma pasta de trabalho real no `initialize`; `null` o derruba.
     const workspace = join(pacaConfig.dataDir, 'lsp-workspace');
     mkdirSync(workspace, { recursive: true });
     const rootUri = pathToFileURL(workspace).href;
-    const [host, rawPort] = conn.server.split(':');
-    const port = Number(rawPort || '1234');
-    const started = Date.now();
     const child = spawn(advpls, ['language-server'], {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     const client = new LspPipeClient(child);
-    try {
-      await client.request(
-        'initialize',
-        {
-          processId: process.pid,
-          clientInfo: { name: 'PACA', version: '1' },
-          locale: 'pt-br',
-          rootPath: workspace,
-          rootUri,
-          capabilities: {},
-          initializationOptions: {
-            launchArgs: [],
-            settings: [
-              { scope: 'advpls', key: 'fsencoding', value: 'cp1252' },
-              { scope: 'advpls', key: 'notificationlevel', value: 'none' },
-              { scope: 'server', key: 'usageInfo', value: 'disabled' },
-            ],
+    const started = Date.now();
+    const session: WarmSession = {
+      client,
+      tokens: new Map(),
+      ready: client
+        .request(
+          'initialize',
+          {
+            processId: process.pid,
+            clientInfo: { name: 'PACA', version: '1' },
+            locale: 'pt-br',
+            rootPath: workspace,
+            rootUri,
+            capabilities: {},
+            initializationOptions: {
+              launchArgs: [],
+              settings: [
+                { scope: 'advpls', key: 'fsencoding', value: 'cp1252' },
+                { scope: 'advpls', key: 'notificationlevel', value: 'none' },
+                { scope: 'server', key: 'usageInfo', value: 'disabled' },
+              ],
+            },
+            trace: 'off',
+            workspaceFolders: [{ uri: rootUri, name: 'paca' }],
           },
-          trace: 'off',
-          workspaceFolders: [{ uri: rootUri, name: 'paca' }],
+          INITIALIZE_TIMEOUT_MS,
+        )
+        .then(() => {
+          client.notify('initialized', {});
+          this.logger.log(
+            `advpls 2.1 aquecido em ${Math.round((Date.now() - started) / 1000)} s.`,
+          );
+        }),
+    };
+    // Falha ao subir: descarta, para a próxima chamada tentar de novo.
+    session.ready.catch(() => {
+      if (this.session === session) this.shutdown();
+      else client.dispose();
+    });
+    this.session = session;
+    this.touchIdle();
+    return session;
+  }
+
+  /** Conecta e autentica (uma vez por servidor/ambiente/usuário enquanto o advpls viver). */
+  private async connect(client: LspPipeClient, conn: Conn): Promise<string> {
+    const [host, rawPort] = conn.server.split(':');
+    const port = Number(rawPort || '1234');
+    const validation = await client.request<{ build?: string }>(
+      '$totvsserver/validation',
+      {
+        validationInfo: {
+          server: host,
+          port,
+          serverType: 'totvs_server_protheus',
         },
-        INITIALIZE_TIMEOUT_MS,
+      },
+      REQUEST_TIMEOUT_MS,
+    );
+    if (!validation?.build) {
+      throw new Error(
+        `Não consegui descobrir o build do AppServer ${conn.server}. Ele está no ar?`,
       );
-      client.notify('initialized', {});
-      const validation = await client.request<{ build?: string }>(
-        '$totvsserver/validation',
-        {
-          validationInfo: {
-            server: host,
-            port,
-            serverType: 'totvs_server_protheus',
+    }
+    const connected = await client.request<{ connectionToken?: string }>(
+      '$totvsserver/connect',
+      {
+        connectionInfo: {
+          connType: 3,
+          serverName: 'paca',
+          identification: 'paca',
+          serverType: 1,
+          server: host,
+          port,
+          build: validation.build,
+          bSecure: 0,
+          environment: conn.environment,
+          autoReconnect: true,
+        },
+      },
+      REQUEST_TIMEOUT_MS,
+    );
+    if (!connected?.connectionToken) {
+      throw new Error(`Não consegui conectar ao AppServer ${conn.server}.`);
+    }
+    const auth = await client.request<{ connectionToken?: string }>(
+      '$totvsserver/authentication',
+      {
+        authenticationInfo: {
+          connectionToken: connected.connectionToken,
+          environment: conn.environment,
+          user: conn.user,
+          password: conn.psw,
+          encoding: 'CP1252',
+        },
+      },
+      REQUEST_TIMEOUT_MS,
+    );
+    return auth?.connectionToken || connected.connectionToken;
+  }
+
+  private async fetchViaAdvpls(
+    advpls: string,
+    conn: Conn,
+    includeTres: boolean,
+  ): Promise<RpoObject[]> {
+    const started = Date.now();
+    const key = `${conn.server}|${conn.environment}|${conn.user}`;
+    for (let attempt = 0; ; attempt++) {
+      const session = this.ensureSession(advpls);
+      try {
+        await session.ready;
+        let tokenPromise = session.tokens.get(key);
+        if (!tokenPromise) {
+          tokenPromise = this.connect(session.client, conn);
+          session.tokens.set(key, tokenPromise);
+        }
+        const token = await tokenPromise;
+        const res = await session.client.request<{ objects?: string[] }>(
+          '$totvsserver/inspectorObjects',
+          {
+            inspectorObjectsInfo: {
+              connectionToken: token,
+              environment: conn.environment,
+              includeTres,
+            },
           },
-        },
-        REQUEST_TIMEOUT_MS,
-      );
-      if (!validation?.build) {
-        throw new Error(
-          `Não consegui descobrir o build do AppServer ${conn.server}. Ele está no ar?`,
+          REQUEST_TIMEOUT_MS,
         );
+        const objects: RpoObject[] = [];
+        for (const line of res?.objects ?? []) {
+          const parsed = parseInspectorObject(line);
+          if (parsed) objects.push(parsed);
+        }
+        this.touchIdle();
+        this.logger.log(
+          `Inspetor de Objetos: ${objects.length} objetos de "${conn.environment}" em ${Date.now() - started} ms.`,
+        );
+        return objects;
+      } catch (e) {
+        session.tokens.delete(key);
+        const message = e instanceof Error ? e.message : String(e);
+        // Credencial recusada não melhora tentando de novo; o resto (conexão
+        // caída, advpls morto) ganha uma segunda tentativa com sessão nova.
+        if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
+        this.logger.warn(`Inspetor de Objetos: ${message} — tentando de novo.`);
+        if (session.client.isClosed) this.shutdown();
       }
-      const connected = await client.request<{ connectionToken?: string }>(
-        '$totvsserver/connect',
-        {
-          connectionInfo: {
-            connType: 3,
-            serverName: 'paca',
-            identification: 'paca',
-            serverType: 1,
-            server: host,
-            port,
-            build: validation.build,
-            bSecure: 0,
-            environment: conn.environment,
-            autoReconnect: true,
-          },
-        },
-        REQUEST_TIMEOUT_MS,
-      );
-      if (!connected?.connectionToken) {
-        throw new Error(`Não consegui conectar ao AppServer ${conn.server}.`);
-      }
-      // O token da conexão não autenticada é descartado na autenticação.
-      const auth = await client.request<{ connectionToken?: string }>(
-        '$totvsserver/authentication',
-        {
-          authenticationInfo: {
-            connectionToken: connected.connectionToken,
-            environment: conn.environment,
-            user: conn.user,
-            password: conn.psw,
-            encoding: 'CP1252',
-          },
-        },
-        REQUEST_TIMEOUT_MS,
-      );
-      const token = auth?.connectionToken || connected.connectionToken;
-      const res = await client.request<{ objects?: string[] }>(
-        '$totvsserver/inspectorObjects',
-        {
-          inspectorObjectsInfo: {
-            connectionToken: token,
-            environment: conn.environment,
-            includeTres,
-          },
-        },
-        REQUEST_TIMEOUT_MS,
-      );
-      const objects: RpoObject[] = [];
-      for (const line of res?.objects ?? []) {
-        const parsed = parseInspectorObject(line);
-        if (parsed) objects.push(parsed);
-      }
-      this.logger.log(
-        `Inspetor de Objetos: ${objects.length} objetos de "${conn.environment}" em ${Date.now() - started} ms.`,
-      );
-      return objects;
-    } finally {
-      client.dispose();
     }
   }
 }
