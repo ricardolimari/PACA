@@ -1187,6 +1187,34 @@ export class RpoDeployService {
     return undefined;
   }
 
+  /** Dados de conexão ao AppServer do compila (servidor, ambiente e credenciais TDS salvas). */
+  async getCompilaConnection(environmentId: string): Promise<{
+    server: string;
+    environment: string;
+    user: string;
+    psw: string;
+  }> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg) {
+      throw new Error(
+        `Ambiente "${environmentId}" sem configuração de RPO/compila. Configure em Configurações.`,
+      );
+    }
+    if (!cfg.tdsUser) {
+      throw new Error(
+        'Usuário TDS não configurado. Peça a um administrador para salvar as credenciais do compila.',
+      );
+    }
+    const compila = await this.resolveCompila(cfg);
+    const server = await this.resolveCompilaServer(cfg);
+    return {
+      server,
+      environment: compila.sectionName,
+      user: cfg.tdsUser,
+      psw: cfg.tdsPsw,
+    };
+  }
+
   private async resolveCompilaServer(cfg: RpoConfig): Promise<string> {
     const port = await this.getCompilaPort(cfg);
     if (port) {

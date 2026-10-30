@@ -397,6 +397,7 @@
       .feed-target { color: var(--muted); font-family: var(--font-mono); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
       .feed-time { color: var(--faint); font-size: 10.5px; font-family: var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
       /* Auditoria: barra de filtros + paginação (tabela densa reaproveitada) */
+      .obj-tres { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
       .audit-filters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
       .audit-filters .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       .audit-filters .field label { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
@@ -1033,6 +1034,10 @@
                       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 21h14"/></svg>
                       Patchs / Fontes
                     </button>
+          <button class="nav-item" data-page="objects" data-require="operate">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M8 11h6"/></svg>
+            Inspetor de Objetos
+          </button>
           <button class="nav-item" data-page="ini">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>
             Arquivos .ini
@@ -1351,6 +1356,25 @@
       </section>
 
       <!-- ==================== Arquivos .ini (editor) ==================== -->
+      <section id="objects" class="page hidden" data-require="operate">
+        <div class="page-head">
+          <div>
+            <h2>Inspetor de Objetos</h2>
+            <p class="page-desc">Fontes e recursos que estão dentro do RPO do compila, inclusive os que nunca passaram pelo PACA.</p>
+          </div>
+          <div class="actions">
+            <button id="obj-refresh" class="ghost small" title="Consulta o AppServer do compila de novo">Atualizar lista</button>
+            <button id="obj-export" class="ghost small" title="Baixa em CSV o que está filtrado na tela">Exportar CSV</button>
+          </div>
+        </div>
+        <div class="audit-actions">
+          <input type="search" id="obj-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" style="flex:1;min-width:200px;max-width:420px;" />
+          <label class="obj-tres"><input type="checkbox" id="obj-tres" style="width:auto;" /> Incluir objetos TRES</label>
+          <span id="obj-count" class="exec-updated" aria-live="polite"></span>
+        </div>
+        <div id="obj-body"><div class="empty">Abra esta tela para listar o RPO do compila.</div></div>
+      </section>
+
       <section id="ini" class="page hidden">
         <div class="page-head">
           <div>
@@ -2594,7 +2618,7 @@
 
       /* ---------- Navegação por páginas ---------- */
       const PAGE_KEY = 'paca-page';
-      const VALID_PAGES = new Set(['exec','services','schedules','patch','rpo','ini','logs','dbclone','utils','audit','config','users']);
+      const VALID_PAGES = new Set(['exec','services','schedules','patch','rpo','objects','ini','logs','dbclone','utils','audit','config','users']);
       const DEFAULT_PAGE = 'exec';
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = DEFAULT_PAGE;
@@ -2628,6 +2652,7 @@
         }
         if (page === 'exec') { try { paintHealthDots(); } catch {} void loadExecMetrics(); void loadExecSystem(); void loadRecentActivity('exec-audit'); }
         if (page === 'users') loadUsers();
+        if (page === 'objects') { void loadObjectsPage(); }
         if (page === 'logs') { fillSvcLogsSelect(); }
         if (page === 'dbclone') { void loadDbClonePage(); }
         if (page === 'utils') { void loadUtilsPage(); }
@@ -3643,6 +3668,102 @@
         const url = '/api/audit/export?format=csv' + (qs ? '&' + qs : '');
         window.open(url, '_blank', 'noopener');
       }
+      /* ---------- Inspetor de Objetos ---------- */
+      const OBJ_MAX_ROWS = 300;
+      const objState = { env: '', tres: false, all: [], loading: false, loadedAt: '' };
+      async function objResolveEnv() {
+        if (rpoEnv) return rpoEnv;
+        try {
+          const s = await fetch('/api/settings').then((r) => r.json());
+          if (s && s.lastRpoEnv) { rpoEnv = s.lastRpoEnv; return rpoEnv; }
+        } catch {}
+        return '';
+      }
+      function objFiltered() {
+        const q = $('obj-q').value.trim().toLowerCase();
+        return q ? objState.all.filter((o) => o.name.toLowerCase().includes(q)) : objState.all;
+      }
+      function objRender() {
+        const body = $('obj-body');
+        const count = $('obj-count');
+        if (!objState.all.length) { count.textContent = ''; return; }
+        const rows = objFiltered();
+        const shown = rows.slice(0, OBJ_MAX_ROWS);
+        count.textContent = rows.length === objState.all.length
+          ? `${rows.length.toLocaleString('pt-BR')} objetos no RPO`
+          : `${rows.length.toLocaleString('pt-BR')} de ${objState.all.length.toLocaleString('pt-BR')} objetos`;
+        if (!rows.length) {
+          body.innerHTML = '<div class="empty">Nenhum objeto com esse nome no RPO.</div>';
+          return;
+        }
+        body.innerHTML =
+          '<table class="sched"><thead><tr><th>Programa</th><th>Data</th><th>Status</th><th>RPO</th></tr></thead><tbody>' +
+          shown.map((o) => `<tr>
+            <td data-label="Programa" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(o.name)}</td>
+            <td data-label="Data" style="font-family:var(--font-mono);">${escapeHtml(o.date)}</td>
+            <td data-label="Status" style="font-family:var(--font-mono);">${escapeHtml(o.srcStatus)}</td>
+            <td data-label="RPO" style="font-family:var(--font-mono);">${escapeHtml(o.rpoStatus)}</td>
+          </tr>`).join('') +
+          '</tbody></table>' +
+          (rows.length > shown.length
+            ? `<div class="empty">Mostrando os primeiros ${OBJ_MAX_ROWS} de ${rows.length.toLocaleString('pt-BR')}. Digite mais do nome para afunilar.</div>`
+            : '');
+      }
+      async function loadObjectsPage(opts) {
+        const refresh = !!(opts && opts.refresh);
+        const body = $('obj-body');
+        const tres = $('obj-tres').checked;
+        if (objState.loading) return;
+        // Já listado nesta sessão e sem pedido de atualização: só mostra de novo.
+        if (!refresh && objState.all.length && objState.tres === tres) { objRender(); return; }
+        const env = await objResolveEnv();
+        if (!env) {
+          body.innerHTML = '<div class="empty">Nenhum ambiente de compila configurado. Defina o compila em Configurações (Definições de Compilação).</div>';
+          return;
+        }
+        objState.loading = true;
+        $('obj-refresh').disabled = true;
+        $('obj-count').textContent = '';
+        body.innerHTML = '<div class="empty">Conectando ao AppServer do compila e lendo o RPO… a primeira consulta leva cerca de 40 segundos.</div>';
+        try {
+          const res = await fetch('/api/rpo/objects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: env, refresh, includeTres: tres }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.message || ('Falha ' + res.status));
+          objState.env = env;
+          objState.tres = tres;
+          objState.all = data.objects || [];
+          objState.loadedAt = data.fetchedAt || '';
+          objRender();
+        } catch (e) {
+          objState.all = [];
+          body.innerHTML = `<div class="empty">Não foi possível listar o RPO: ${escapeHtml(String(e.message || e))}</div>`;
+        } finally {
+          objState.loading = false;
+          $('obj-refresh').disabled = false;
+        }
+      }
+      function objExportCsv() {
+        const rows = objFiltered();
+        if (!rows.length) return;
+        const csv = ['Programa;Data;Status;RPO'].concat(rows.map((o) => [o.name, o.date, o.srcStatus, o.rpoStatus].join(';'))).join('\r\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+        a.download = 'objetos-rpo.csv';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }
+      (function initObjectsPage() {
+        let timer = null;
+        $('obj-q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(objRender, 120); });
+        $('obj-tres').addEventListener('change', () => { void loadObjectsPage(); });
+        $('obj-refresh').addEventListener('click', () => { void loadObjectsPage({ refresh: true }); });
+        $('obj-export').addEventListener('click', objExportCsv);
+      })();
+
       async function loadAudit() {
         const el = $('audit-body');
         el.innerHTML = '<div class="empty">Carregando…</div>';

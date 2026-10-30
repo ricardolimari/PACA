@@ -10,6 +10,7 @@ import { BinariesController } from './binaries.controller';
 import { BrowseController } from './browse.controller';
 import { FsController } from './fs.controller';
 import { RpoController } from './rpo.controller';
+import { ObjectsController } from './objects.controller';
 import { CompareController } from './compare.controller';
 import { CompileController } from './compile.controller';
 import { GitController } from './git.controller';
@@ -41,6 +42,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     BrowseController,
     FsController,
     RpoController,
+    ObjectsController,
     CompareController,
     CompileController,
     GitController,

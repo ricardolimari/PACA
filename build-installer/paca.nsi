@@ -166,6 +166,10 @@ Section "Instalar PACA" SEC_MAIN
   SetOutPath "$INSTDIR\app\bin\advpls"
   File /r "content\app\bin\advpls\*"
 
+  ; --- advpls 2.1 embarcado (modo language-server: Inspetor de Objetos) ---
+  SetOutPath "$INSTDIR\app\bin\advpls21"
+  File /r "content\app\bin\advpls21\*"
+
   ; --- Postgres clients embarcados 15/16/17 (psql/pg_dump/pg_restore + DLLs) ---
   SetOutPath "$INSTDIR\app\bin\pgsql\15"
   File /r "content\app\bin\pgsql\15\*.*"
