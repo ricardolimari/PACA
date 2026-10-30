@@ -951,6 +951,55 @@ describe('RpoDeployService', () => {
       expect(disc.divergence!.targets[0].folder).toBe(rest.folder);
     });
 
+    it('deploy a quente (sem reinício) religa os RPOs separados que o PACA parou para sobrescrever', async () => {
+      setupThree({
+        principal: 'RPO-NOVO',
+        rest: 'RPO-VELHO',
+        schedule: 'RPO-VELHO',
+      });
+      const stops: string[] = [];
+      const starts: string[] = [];
+      const spySc = {
+        query: () =>
+          Promise.resolve({ found: true, state: 'RUNNING' as const }),
+        start: (name: string) => {
+          starts.push(name);
+          return Promise.resolve({ found: true, state: 'RUNNING' as const });
+        },
+        stop: (name: string) => {
+          stops.push(name);
+          return Promise.resolve({ found: true, state: 'STOPPED' as const });
+        },
+        restart: (name: string) => {
+          starts.push(name);
+          return Promise.resolve({ found: true, state: 'RUNNING' as const });
+        },
+      } as unknown as ScService;
+      service = new RpoDeployService(
+        spySc,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      service.runner = () =>
+        Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+      pacaConfig.dataDir = join(base, 'data');
+      const result = await service.deploy('ENV1', [], 'admin', {
+        restart: false,
+        confirmCloneCompila: true,
+        confirmDivergentOverwrite: true,
+        removeSources: ['A.PRW'],
+        description: 'quente',
+      });
+      expect(result.ok).toBe(true);
+      const separates = ['appserver_rest_teste', 'schedule_teste'];
+      for (const svc of separates) {
+        expect(stops).toContain(svc);
+        expect(starts).toContain(svc);
+      }
+      expect(starts).not.toContain('appserver_teste');
+    });
+
     it('sem divergência: não há visão estruturada', async () => {
       setupThree({ principal: 'IGUAL', rest: 'IGUAL', schedule: 'IGUAL' });
       const disc = await service.discover('ENV1');
@@ -1027,6 +1076,56 @@ describe('RpoDeployService', () => {
 
     it('sem a opção na requisição (API antiga/agendado antigo), segue a configuração salva', async () => {
       expect(await applyScript(true)).toContain('applyOldProgram=True');
+    });
+  });
+
+  describe('desfragmentar RPO no fluxo versionado (defragRPO)', () => {
+    it('roda defragRPO no compila e promove como um deploy (pasta nova, histórico, auditoria)', async () => {
+      const result = await service.deploy('ENV1', [], 'operador', {
+        confirmCloneCompila: true,
+        defragRpo: true,
+        description: 'desfragmentação programada',
+      });
+      expect(result.ok).toBe(true);
+      expect(result.folder).toBeTruthy();
+      const scripts = scriptsSeen.map((b) => b.toString('latin1'));
+      const script = scripts.find((sc) => sc.includes('action=defragRPO'));
+      expect(script).toContain('[defragRPO]');
+      expect(scripts.some((sc) => sc.includes('patchApply'))).toBe(false);
+      expect(scripts.some((sc) => sc.includes('deleteProg'))).toBe(false);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'Desfragmentação de RPO',
+          result: 'success',
+        }),
+      );
+      expect(JSON.stringify(await service.listHistory('ENV1'))).toContain(
+        'Desfragmentação do RPO',
+      );
+    });
+
+    it('falha do defragRPO aborta sem promover nenhuma pasta', async () => {
+      const runner = service.runner;
+      service.runner = (command, args) => {
+        const script = args
+          .map((a) => (existsSync(a) ? readFileSync(a).toString('latin1') : ''))
+          .join('');
+        if (script.includes('action=defragRPO')) {
+          return Promise.resolve({
+            exitCode: 1,
+            stdout: '[ERROR] defrag failed',
+            stderr: '',
+          });
+        }
+        return runner(command, args);
+      };
+      const result = await service.deploy('ENV1', [], 'operador', {
+        confirmCloneCompila: true,
+        defragRpo: true,
+        description: 'x',
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/desfragmentação falhou no compila/);
     });
   });
 

@@ -222,6 +222,12 @@ export interface RpoDeployOptions {
    */
   removeSources?: string[];
   /**
+   * Desfragmentar o RPO (ação `defragRPO` do TDS-CLI) no fluxo versionado:
+   * o compila desfragmenta o RPO dele e o resultado é promovido como num
+   * deploy (pasta nova, histórico, rollback, reinício).
+   */
+  defragRpo?: boolean;
+  /**
    * Descrição livre do deploy (obrigatória via UI/API). Gravada no manifest
    * e exibida no histórico de deploys.
    */
@@ -4765,6 +4771,14 @@ export class RpoDeployService {
           .filter(Boolean)
       : [];
     const removeMode = removeSources.length > 0;
+    const defragMode = options.defragRpo === true && !removeMode;
+    // Operações sem arquivo de patch (remover fonte, desfragmentar) seguem o fluxo do deploy.
+    const noPatchFiles = removeMode || defragMode;
+    const opLabel = removeMode
+      ? 'Remoção de fonte do RPO'
+      : defragMode
+        ? 'Desfragmentação de RPO'
+        : 'Aplicação de patch';
     // Stamp e helpers de log criados ANTES de qualquer validação — garante que
     // TODO motivo de falha gere um arquivo de log consultável via /api/rpo/log
     // e apareça na tela (requisito: nunca só no console).
@@ -4806,7 +4820,7 @@ export class RpoDeployService {
       await progress(`ERRO: ${msg}`);
       return { ok: false, error: msg, stamp };
     }
-    if (!removeMode && (!patchPaths || patchPaths.length === 0)) {
+    if (!noPatchFiles && (!patchPaths || patchPaths.length === 0)) {
       const msg =
         dictPaths.length > 0
           ? 'Dicionário não é aplicado sozinho — selecione ao menos um patch/fonte, ou use a página Dicionário de dados para apenas posicionar o pacote.'
@@ -4819,7 +4833,7 @@ export class RpoDeployService {
         stamp,
       };
     }
-    for (const p of removeMode ? [] : patchPaths) {
+    for (const p of noPatchFiles ? [] : patchPaths) {
       if (!existsSync(p)) {
         const msg = `Arquivo não encontrado: "${p}"`;
         await progress(`ERRO: ${msg}`);
@@ -4920,7 +4934,9 @@ export class RpoDeployService {
       await progress(
         removeMode
           ? `Remoção iniciada: ${removeSources.length} fonte(s) "${removeSources.join(', ')}", ambiente "${environmentId}".`
-          : `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
+          : defragMode
+            ? `Desfragmentação iniciada: ambiente "${environmentId}".`
+            : `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
       );
       const compila = await this.resolveCompila(cfg);
       const prod = await this.resolveProd(cfg);
@@ -5039,7 +5055,9 @@ export class RpoDeployService {
       const server = await this.resolveCompilaServer(cfg);
       const actions = removeMode
         ? { validate: 'deleteProg', apply: 'deleteProg' }
-        : this.resolvePatchActions(cfg, patchPaths);
+        : defragMode
+          ? { validate: 'defragRPO', apply: 'defragRPO' }
+          : this.resolvePatchActions(cfg, patchPaths);
       // Classificação patch/fonte/misto ANTES da autenticação: erro aqui
       // aborta como os demais bloqueios (progress + log + audit, sem throw).
       let normalized: {
@@ -5049,7 +5067,7 @@ export class RpoDeployService {
         sourceFiles: string[];
       };
       try {
-        normalized = removeMode
+        normalized = noPatchFiles
           ? { type: 'source', files: [], patchFiles: [], sourceFiles: [] }
           : this.normalizePatchFiles(patchPaths);
       } catch (e) {
@@ -5353,6 +5371,37 @@ ${removed.stderr}`;
         await progress('Fontes removidos do RPO do compila. Promovendo...');
         validate = { exitCode: 0, stdout: '', stderr: '' };
         applied = removed;
+      } else if (defragMode) {
+        await progress('Desfragmentando o RPO do compila (defragRPO)...');
+        const defragged = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          'defragRPO',
+          [],
+          live,
+        );
+        if (defragged.exitCode !== 0) {
+          const dOutput = `${defragged.stdout}\n${defragged.stderr}`;
+          let dMsg: string;
+          if (isTimeoutOutput(dOutput)) {
+            dMsg = `desfragmentação interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+          } else if (
+            isAllConnectionAttemptsFailed(dOutput) ||
+            (isConnectionFailureOutput(dOutput) &&
+              toSignedExitCode(defragged.exitCode) === -1)
+          ) {
+            dMsg = FRIENDLY_CONNECTION_MSG;
+          } else {
+            dMsg = `a desfragmentação falhou no compila (exit code ${formatExitCode(defragged.exitCode)}): ${this.firstErrorLine(dOutput) ?? 'verifique o log.'} Nada foi promovido.`;
+          }
+          await progress(`ERRO: ${dMsg}`);
+          await progress(dOutput.trim());
+          return { ok: false, error: dMsg, log: dOutput, check, stamp };
+        }
+        await progress('RPO do compila desfragmentado. Promovendo...');
+        validate = { exitCode: 0, stdout: '', stderr: '' };
+        applied = defragged;
       } else if (normalized.type === 'mixed') {
         await progress(
           `Deploy misto: ${normalized.patchFiles.length} patch(es) + ${normalized.sourceFiles.length} fonte(s)...`,
@@ -5802,6 +5851,9 @@ ${removed.stderr}`;
 
       const inis: RpoIniRewrite[] = [];
       const secondaryOverwrites: Array<{ ini: string; folder: string }> = [];
+      // Serviços de secundários que o PACA PAROU para liberar o RPO: precisam
+      // voltar mesmo num deploy "a quente" (sem reinício pedido).
+      const stoppedSecondaries = new Set<string>();
       // Para rollback de sobrescrita e para restart: coleta todos os serviços
       const allServicesToRestart = new Set<string>();
       // --- Atomic deploy: backup de secundários + limpeza de pastas fantasmas
@@ -6031,6 +6083,7 @@ ${removed.stderr}`;
           pEntry.ini,
           progress,
         );
+        if (secondarySvc) stoppedSecondaries.add(secondarySvc);
         for (const s of targets) {
           const norm = s.folder
             .replace(/\/+/g, '\\')
@@ -6160,6 +6213,26 @@ ${removed.stderr}`;
           );
         }
       } else {
+        if (stoppedSecondaries.size > 0) {
+          // Sem isto, um deploy pela API (ou agendado) com restart=false deixava
+          // os RPOs separados parados: a tela evita forçando o reinício, mas
+          // quem chama direto não.
+          const toBringBack = [...stoppedSecondaries];
+          await progress(
+            `Religando ${toBringBack.length} serviço(s) de RPO separado parados para a sobrescrita (principal segue a quente)...`,
+          );
+          const { failed } = await this.restartServicesParallel(
+            toBringBack,
+            progress,
+          );
+          if (failed.length) {
+            throw new Error(
+              `Falha ao religar ${failed.length} appserver(s) de RPO separado: ${failed
+                .map((f) => `"${f.service}" (${f.error})`)
+                .join('; ')}`,
+            );
+          }
+        }
         await progress(
           'Patch promovido. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico ("Reiniciar agora").',
         );
@@ -6171,7 +6244,7 @@ ${removed.stderr}`;
       // do upload-dir antes da limpeza (para .ptm, o hash do próprio .ptm).
       let appliedSources: RpoAppliedSource[] = [];
       try {
-        appliedSources = removeMode
+        appliedSources = noPatchFiles
           ? []
           : await this.collectAppliedSources(patchPaths);
       } catch {
@@ -6184,7 +6257,9 @@ ${removed.stderr}`;
         actor,
         patchPath: removeMode
           ? `Remoção do RPO: ${removeSources.join(', ')}`
-          : patchPaths.join(', '),
+          : defragMode
+            ? 'Desfragmentação do RPO'
+            : patchPaths.join(', '),
         compilaService: cfg.compilaService,
         compilaServer: server,
         validateExit: validate.exitCode,
@@ -6221,7 +6296,7 @@ ${removed.stderr}`;
       await this.saveManifest(manifest);
       this.audit.record({
         actor,
-        action: removeMode ? 'Remoção de fonte do RPO' : 'Aplicação de patch',
+        action: opLabel,
         target: environmentId,
         result: 'success',
         detail: {
@@ -6243,7 +6318,7 @@ ${removed.stderr}`;
       });
       await this.notify.notify(
         environmentId,
-        removeMode ? 'Remoção de fonte do RPO' : 'Aplicação de patch',
+        opLabel,
         true,
         `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
           restart ? ', reiniciados.' : ' — aplicado sem reinício (hot patch).'

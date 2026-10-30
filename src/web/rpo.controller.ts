@@ -311,7 +311,17 @@ export class RpoController {
   @Post('deploy')
   async deploy(@Body() body: DeployBody, @Req() req?: Request) {
     // `removeSources` só vale em /api/rpo/remove (admin): aqui é sempre ignorado.
-    return this.runDeploy(body, [], req);
+    return this.runDeploy(body, [], false, req);
+  }
+
+  /**
+   * Desfragmentar o RPO na página Patchs / Fontes: `defragRPO` no compila e
+   * promoção pelo fluxo do deploy (pasta nova, histórico, rollback, reinício).
+   * Operador ou admin, como o deploy.
+   */
+  @Post('defrag')
+  async defrag(@Body() body: DeployBody, @Req() req?: Request) {
+    return this.runDeploy(body, [], true, req);
   }
 
   /**
@@ -346,15 +356,16 @@ export class RpoController {
     if (invalid) {
       throw new BadRequestException(`Nome de fonte inválido: "${invalid}".`);
     }
-    return this.runDeploy(body, sources, req);
+    return this.runDeploy(body, sources, false, req);
   }
 
   private async runDeploy(
     body: DeployBody,
     removeSources: string[],
+    defragRpo: boolean,
     req?: Request,
   ) {
-    const removeMode = removeSources.length > 0;
+    const removeMode = removeSources.length > 0 || defragRpo;
     const environmentId = body.environmentId?.trim();
     // Support both patchPath (single string) and patchPaths (array) for backward compatibility
     const patchPaths: string[] =
@@ -533,6 +544,7 @@ export class RpoController {
             : undefined,
         dictPaths,
         removeSources,
+        defragRpo,
         description: description.slice(0, 500),
       },
     );
