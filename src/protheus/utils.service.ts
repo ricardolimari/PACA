@@ -14,6 +14,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { ProtheusDiscoveryService } from './discovery.service';
@@ -897,7 +898,7 @@ function dbToolLabel(type: DbmsType): string {
 }
 
 const INI_SECTION_HEADER_RE = /^\s*\[(.+)\]\s*$/;
-const INI_KEY_LINE_RE = /^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$/;
+const INI_KEY_LINE_RE = /^(\s*)([A-Za-z0-9_.-]+)(\s*=\s*)(.*)$/;
 
 /**
  * Reescrita cirúrgica de chaves numa seção de `.ini` (mesmo estilo de
@@ -1477,7 +1478,8 @@ export class UtilsService {
     if (!dbType) {
       return {
         status: 'ok',
-        detail: 'Tipo de banco não identificado — não foi possível verificar colocação.',
+        detail:
+          'Tipo de banco não identificado — não foi possível verificar colocação.',
         fixAction: null,
       };
     }
@@ -1500,7 +1502,9 @@ export class UtilsService {
     // Fallback: dbaccess.ini legado ([DBAccess] Server=) ou appserver.ini dos ambientes
     const principal = await this.principalDbHost().catch(() => null);
     let dbaccessHost = principal?.host?.trim();
-    let dbaccessSource = principal ? `appserver.ini do Principal (${principal.source})` : '';
+    let dbaccessSource = principal
+      ? `appserver.ini do Principal (${principal.source})`
+      : '';
 
     if (!dbaccessHost && dbaccessIni) {
       // Fallback: dbaccess.ini legado com [DBAccess] Server=
@@ -1513,7 +1517,8 @@ export class UtilsService {
     if (!dbaccessHost) {
       // Fallback: appserver.ini dos ambientes descobertos ([DBAccess] Server= ou [Ambiente] DBServer/DBMSSERVER)
       for (const env of envs) {
-        const fromEnv = env.getConfigValue('DBAccess', 'Server') ??
+        const fromEnv =
+          env.getConfigValue('DBAccess', 'Server') ??
           env.getConfigValue('DBAccess', 'DBMSSERVER') ??
           env.getConfigValue('General', 'DBServer') ??
           env.getConfigValue('General', 'DBMSSERVER');
@@ -1528,13 +1533,19 @@ export class UtilsService {
     if (!dbaccessHost) {
       return {
         status: 'ok',
-        detail: 'Não foi possível obter IP do DBACCESS (Principal não configurado, dbaccess.ini sem [DBAccess] Server=, ambientes sem DBServer/DBMSSERVER).',
+        detail:
+          'Não foi possível obter IP do DBACCESS (Principal não configurado, dbaccess.ini sem [DBAccess] Server=, ambientes sem DBServer/DBMSSERVER).',
         fixAction: null,
       };
     }
 
     // 4. Resolve ambos para IP e compara
-    return this.compareDbAndDbaccessHosts(dbHost, dbaccessHost, dbType, dbaccessSource);
+    return this.compareDbAndDbaccessHosts(
+      dbHost,
+      dbaccessHost,
+      dbType,
+      dbaccessSource,
+    );
   }
 
   /**
@@ -1555,7 +1566,8 @@ export class UtilsService {
       for (const secName of Object.keys(dbaccessIni.document)) {
         const upper = secName.trim().toUpperCase();
         if (upper.startsWith('MSSQL')) return 'mssql';
-        if (upper.startsWith('POSTGRES') || upper.startsWith('PPOSTGRES')) return 'postgres';
+        if (upper.startsWith('POSTGRES') || upper.startsWith('PPOSTGRES'))
+          return 'postgres';
         if (upper.startsWith('ORACLE')) return 'oracle';
       }
     }
@@ -1564,7 +1576,9 @@ export class UtilsService {
       const clientLib = env.getConfigValue('DBACCESS', 'CLIENTLIBRARY');
       const type = classifyDbmsType(clientLib);
       if (type) return type;
-      const dbmsType = env.getConfigValue('DBACCESS', 'TYPE') ?? env.getConfigValue('General', 'TYPE');
+      const dbmsType =
+        env.getConfigValue('DBACCESS', 'TYPE') ??
+        env.getConfigValue('General', 'TYPE');
       const type2 = classifyDbmsType(dbmsType);
       if (type2) return type2;
     }
@@ -1640,12 +1654,15 @@ export class UtilsService {
     if (!h) return [];
     const ips: string[] = [h.toLowerCase()]; // inclui o hostname original
     // Se já parece um IP (IPv4 ou IPv6), não tenta resolver DNS
-    const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || /^\[?[0-9a-f:]+\]?$/i.test(h);
+    const isIp =
+      /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || /^\[?[0-9a-f:]+\]?$/i.test(h);
     if (!isIp) {
       try {
         const looked = await Promise.race([
           dnsPromises.lookup(h, { all: true }),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000)),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('timeout')), 2000),
+          ),
         ]);
         for (const a of looked) {
           if (a.address) ips.push(a.address.toLowerCase());
@@ -2353,7 +2370,7 @@ export class UtilsService {
   private async listCleanupFiles(
     systemDir: string,
   ): Promise<CleanupFileInternal[]> {
-    let dirents;
+    let dirents: Dirent[];
     try {
       dirents = await readdir(systemDir, { withFileTypes: true });
     } catch {
@@ -4359,7 +4376,9 @@ export class UtilsService {
         lastError = error;
       }
     }
-    throw lastError ?? new Error('psql não encontrado no servidor do PACA.');
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('psql não encontrado no servidor do PACA.');
   }
 
   /**
@@ -4519,14 +4538,4 @@ function uniqueDriveLetters(paths: string[]): string[] {
     if (match) letters.add(`${match[1].toUpperCase()}:`);
   }
   return [...letters].sort();
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${bytes} bytes`;
 }

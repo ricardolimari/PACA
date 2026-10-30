@@ -19,7 +19,6 @@ import {
   validateDriveLetter,
   validateWindowsPathInput,
   HIGH_PERFORMANCE_GUID,
-  TOTVS_DOCS_URL,
   colocationVerdictFromDbAddress,
   detectDbTargetFromIni,
   validateMssqlIdentifier,
@@ -422,7 +421,10 @@ describe('UtilsService — checkup de performance', () => {
         lastDbaPath: dbaccessIni,
         'dbclone.host': hostname(),
         lastRpoEnv: 'PROD',
-        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
       },
     });
     installExec(scenarioExec());
@@ -560,7 +562,10 @@ describe('UtilsService — checkup de performance', () => {
         lastDbaPath: dbaccessIni,
         'pgclone.host': 'localhost',
         lastRpoEnv: 'PROD',
-        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
       },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
@@ -593,7 +598,10 @@ describe('UtilsService — checkup de performance', () => {
         lastDbaPath: dbaccessIni,
         'pgclone.host': '192.0.2.10', // IP do banco (diferente)
         lastRpoEnv: 'PROD',
-        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
       },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
@@ -625,7 +633,10 @@ describe('UtilsService — checkup de performance', () => {
         lastDbaPath: dbaccessIni,
         'pgclone.host': 'localhost',
         lastRpoEnv: 'PROD',
-        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
       },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
@@ -662,13 +673,25 @@ describe('UtilsService — checkup de performance', () => {
       type: 'appserver',
       config: {
         General: { App_Environment: 'PROD' },
-        PROD: { DBAlias: 'x', DBServer: 'db-srv', SourcePath: join(tmpRoot, 'rpo') },
+        PROD: {
+          DBAlias: 'x',
+          DBServer: 'db-srv',
+          SourcePath: join(tmpRoot, 'rpo'),
+        },
         DBACCESS: { TYPE: 'MSSQL2012' },
       },
     });
     const { service } = makeService({
       envs: [env],
-      settings: { lastDbaPath: dbaccessIni, 'dbclone.host': '192.0.2.20', lastRpoEnv: 'PROD', 'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }) },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'dbclone.host': '192.0.2.20',
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
+      },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
     installExec((file, argv) => {
@@ -701,7 +724,10 @@ describe('UtilsService — checkup de performance', () => {
         'pgclone.user': 'dba',
         'pgclone.password': 'pw-salva',
         lastRpoEnv: 'PROD',
-        'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }),
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
       },
     });
     const base = scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' });
@@ -737,7 +763,15 @@ describe('UtilsService — checkup de performance', () => {
       `[DBAccess]\r\nServer=10.20.1.204\r\n`,
     );
     const { service } = makeService({
-      settings: { lastDbaPath: dbaccessIni, 'oracleclone.host': '192.0.2.10', lastRpoEnv: 'PROD', 'rpo.PROD': JSON.stringify({ primaryProdIni: principalIni, prodInis: [principalIni] }) },
+      settings: {
+        lastDbaPath: dbaccessIni,
+        'oracleclone.host': '192.0.2.10',
+        lastRpoEnv: 'PROD',
+        'rpo.PROD': JSON.stringify({
+          primaryProdIni: principalIni,
+          prodInis: [principalIni],
+        }),
+      },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -784,7 +818,11 @@ describe('UtilsService — checkup de performance', () => {
     });
     const { service } = makeService({
       envs: [env],
-      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': 'localhost' },
+      settings: {
+        ...principalSettings(ini),
+        lastDbaPath: dbaccessIni,
+        'dbclone.host': 'localhost',
+      },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -818,7 +856,11 @@ describe('UtilsService — checkup de performance', () => {
     });
     const { service } = makeService({
       envs: [env],
-      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': '192.0.2.10' }, // IP do banco (diferente)
+      settings: {
+        ...principalSettings(ini),
+        lastDbaPath: dbaccessIni,
+        'dbclone.host': '192.0.2.10',
+      }, // IP do banco (diferente)
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -830,7 +872,7 @@ describe('UtilsService — checkup de performance', () => {
   });
 
   it('dbaccess-colocation: Principal vence dbaccess.ini legado divergente', async () => {
-    const dbaccessIni = writeCp1252Ini(
+    writeCp1252Ini(
       join(tmpRoot, 'dbaccess', 'dbaccess.ini'),
       `[DBAccess]\r\nTYPE=MSSQL2012\r\nServer=localhost\r\n`,
     );
@@ -855,7 +897,11 @@ describe('UtilsService — checkup de performance', () => {
     });
     const { service } = makeService({
       envs: [env],
-      settings: { ...principalSettings(ini), lastDbaPath: legacy, 'dbclone.host': 'localhost' },
+      settings: {
+        ...principalSettings(ini),
+        lastDbaPath: legacy,
+        'dbclone.host': 'localhost',
+      },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -883,12 +929,20 @@ describe('UtilsService — checkup de performance', () => {
       type: 'appserver',
       config: {
         General: { App_Environment: 'PROD' },
-        PROD: { DBAlias: 'x', DBServer: 'localhost', SourcePath: join(tmpRoot, 'rpo') },
+        PROD: {
+          DBAlias: 'x',
+          DBServer: 'localhost',
+          SourcePath: join(tmpRoot, 'rpo'),
+        },
       },
     });
     const { service } = makeService({
       envs: [env],
-      settings: { ...principalSettings(ini), lastDbaPath: dbaccessIni, 'dbclone.host': 'localhost' },
+      settings: {
+        ...principalSettings(ini),
+        lastDbaPath: dbaccessIni,
+        'dbclone.host': 'localhost',
+      },
     });
     installExec(scenarioExec({ power: POWER_HIGH_PT, indexing: 'False' }));
 
@@ -913,7 +967,11 @@ describe('UtilsService — checkup de performance', () => {
       type: 'appserver',
       config: {
         General: { App_Environment: 'PROD' },
-        PROD: { DBAlias: 'x', DBServer: 'db-srv', SourcePath: join(tmpRoot, 'rpo') },
+        PROD: {
+          DBAlias: 'x',
+          DBServer: 'db-srv',
+          SourcePath: join(tmpRoot, 'rpo'),
+        },
         DBACCESS: { TYPE: 'MSSQL2012' },
       },
     });
