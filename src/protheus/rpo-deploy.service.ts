@@ -214,6 +214,14 @@ export interface RpoDeployOptions {
    */
   dictPaths?: string[];
   /**
+   * Remoção de fontes do RPO (VS Code: "Excluir arquivo/recurso do RPO"): em
+   * vez de aplicar patch/fonte, o compila executa `deleteProg` com estes
+   * nomes e o resultado segue o fluxo normal (clone do compila, pasta nova
+   * versionada, reapontamento, histórico e rollback). Só o admin chega aqui
+   * (rota `/api/rpo/remove`).
+   */
+  removeSources?: string[];
+  /**
    * Descrição livre do deploy (obrigatória via UI/API). Gravada no manifest
    * e exibida no histórico de deploys.
    */
@@ -509,6 +517,9 @@ function splitSourceAndRpoFiles(
   if (customValue) push(customValue);
   return { folder: sourceValue, rpoFiles: files };
 }
+
+/** Nome de fonte/recurso removível do RPO: sem caminho, vírgula ou espaço (vai em `program=a,b`). */
+export const REMOVABLE_SOURCE_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
 @Injectable()
 export class RpoDeployService {
@@ -3900,6 +3911,17 @@ export class RpoDeployService {
         );
       }
       lines.push(...linesForCompile);
+    } else if (action === 'deleteProg') {
+      // Remoção de fontes do RPO: `patchPaths` carrega os NOMES (não arquivos).
+      const names = patchPaths.map((n) => n.trim()).filter(Boolean);
+      if (names.length === 0) {
+        throw new Error('Nenhum fonte informado para remoção.');
+      }
+      lines.push(
+        '[deleteProg]',
+        'action=deleteProg',
+        `program=${names.join(',')}`,
+      );
     } else if (action === 'defragRPO') {
       // Desfragmentação do RPO: sem parâmetros (só autenticação acima).
       lines.push('[defragRPO]', 'action=defragRPO');
@@ -4737,6 +4759,12 @@ export class RpoDeployService {
           (p) => typeof p === 'string' && p.trim() !== '',
         )
       : [];
+    const removeSources: string[] = Array.isArray(options.removeSources)
+      ? options.removeSources
+          .map((n) => (typeof n === 'string' ? n.trim() : ''))
+          .filter(Boolean)
+      : [];
+    const removeMode = removeSources.length > 0;
     // Stamp e helpers de log criados ANTES de qualquer validação — garante que
     // TODO motivo de falha gere um arquivo de log consultável via /api/rpo/log
     // e apareça na tela (requisito: nunca só no console).
@@ -4770,7 +4798,15 @@ export class RpoDeployService {
         'Opção "aplicar fontes/recursos mais antigos que o RPO" ATIVA neste deploy.',
       );
     }
-    if (!patchPaths || patchPaths.length === 0) {
+    const invalidRemoveName = removeSources.find(
+      (n) => !REMOVABLE_SOURCE_NAME_RE.test(n),
+    );
+    if (invalidRemoveName) {
+      const msg = `Nome de fonte inválido para remoção: "${invalidRemoveName}".`;
+      await progress(`ERRO: ${msg}`);
+      return { ok: false, error: msg, stamp };
+    }
+    if (!removeMode && (!patchPaths || patchPaths.length === 0)) {
       const msg =
         dictPaths.length > 0
           ? 'Dicionário não é aplicado sozinho — selecione ao menos um patch/fonte, ou use a página Dicionário de dados para apenas posicionar o pacote.'
@@ -4783,7 +4819,7 @@ export class RpoDeployService {
         stamp,
       };
     }
-    for (const p of patchPaths) {
+    for (const p of removeMode ? [] : patchPaths) {
       if (!existsSync(p)) {
         const msg = `Arquivo não encontrado: "${p}"`;
         await progress(`ERRO: ${msg}`);
@@ -4882,7 +4918,9 @@ export class RpoDeployService {
     let dictCopiedCount = 0;
     try {
       await progress(
-        `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
+        removeMode
+          ? `Remoção iniciada: ${removeSources.length} fonte(s) "${removeSources.join(', ')}", ambiente "${environmentId}".`
+          : `Deploy iniciado: patch "${patchPaths.join(', ')}", ambiente "${environmentId}".`,
       );
       const compila = await this.resolveCompila(cfg);
       const prod = await this.resolveProd(cfg);
@@ -4999,7 +5037,9 @@ export class RpoDeployService {
         )
       ).hash;
       const server = await this.resolveCompilaServer(cfg);
-      const actions = this.resolvePatchActions(cfg, patchPaths);
+      const actions = removeMode
+        ? { validate: 'deleteProg', apply: 'deleteProg' }
+        : this.resolvePatchActions(cfg, patchPaths);
       // Classificação patch/fonte/misto ANTES da autenticação: erro aqui
       // aborta como os demais bloqueios (progress + log + audit, sem throw).
       let normalized: {
@@ -5009,7 +5049,9 @@ export class RpoDeployService {
         sourceFiles: string[];
       };
       try {
-        normalized = this.normalizePatchFiles(patchPaths);
+        normalized = removeMode
+          ? { type: 'source', files: [], patchFiles: [], sourceFiles: [] }
+          : this.normalizePatchFiles(patchPaths);
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         await progress(`ERRO: ${message}`);
@@ -5277,7 +5319,41 @@ export class RpoDeployService {
       // final (fluxo puro) — o misto atribui os equivalentes ao concluir.
       let validate: { exitCode: number; stdout: string; stderr: string };
       let applied: { exitCode: number; stdout: string; stderr: string };
-      if (normalized.type === 'mixed') {
+      if (removeMode) {
+        await progress(
+          `Removendo ${removeSources.length} fonte(s) do RPO do compila (deleteProg)...`,
+        );
+        const removed = await this.runAdvplsWithCache(
+          cfg,
+          server,
+          compilaSection.sectionName,
+          'deleteProg',
+          removeSources,
+          live,
+        );
+        if (removed.exitCode !== 0) {
+          const removedOutput = `${removed.stdout}
+${removed.stderr}`;
+          let rMsg: string;
+          if (isTimeoutOutput(removedOutput)) {
+            rMsg = `remoção interrompida: processo interrompido por tempo limite (após ${Math.round(ADVPLS_TIMEOUT_MS / 60000)} min). Nada foi promovido.`;
+          } else if (
+            isAllConnectionAttemptsFailed(removedOutput) ||
+            (isConnectionFailureOutput(removedOutput) &&
+              toSignedExitCode(removed.exitCode) === -1)
+          ) {
+            rMsg = FRIENDLY_CONNECTION_MSG;
+          } else {
+            rMsg = `${failureReasonPrefix(removedOutput, cfg.includesDir)}a remoção falhou no compila (exit code ${formatExitCode(removed.exitCode)}). Nada foi promovido.`;
+          }
+          await progress(`ERRO: ${rMsg}`);
+          await progress(removedOutput.trim());
+          return { ok: false, error: rMsg, log: removedOutput, check, stamp };
+        }
+        await progress('Fontes removidos do RPO do compila. Promovendo...');
+        validate = { exitCode: 0, stdout: '', stderr: '' };
+        applied = removed;
+      } else if (normalized.type === 'mixed') {
         await progress(
           `Deploy misto: ${normalized.patchFiles.length} patch(es) + ${normalized.sourceFiles.length} fonte(s)...`,
         );
@@ -6095,7 +6171,9 @@ export class RpoDeployService {
       // do upload-dir antes da limpeza (para .ptm, o hash do próprio .ptm).
       let appliedSources: RpoAppliedSource[] = [];
       try {
-        appliedSources = await this.collectAppliedSources(patchPaths);
+        appliedSources = removeMode
+          ? []
+          : await this.collectAppliedSources(patchPaths);
       } catch {
         appliedSources = [];
       }
@@ -6104,7 +6182,9 @@ export class RpoDeployService {
         stamp,
         createdAt: new Date().toISOString(),
         actor,
-        patchPath: patchPaths.join(', '),
+        patchPath: removeMode
+          ? `Remoção do RPO: ${removeSources.join(', ')}`
+          : patchPaths.join(', '),
         compilaService: cfg.compilaService,
         compilaServer: server,
         validateExit: validate.exitCode,
@@ -6141,11 +6221,12 @@ export class RpoDeployService {
       await this.saveManifest(manifest);
       this.audit.record({
         actor,
-        action: 'Aplicação de patch',
+        action: removeMode ? 'Remoção de fonte do RPO' : 'Aplicação de patch',
         target: environmentId,
         result: 'success',
         detail: {
           stamp,
+          ...(removeMode ? { removedSources: removeSources } : {}),
           folder: newFolder,
           distinctPaths: distinctFolders.length,
           newFolders: newFolders.length,
@@ -6162,7 +6243,7 @@ export class RpoDeployService {
       });
       await this.notify.notify(
         environmentId,
-        'Aplicação de patch',
+        removeMode ? 'Remoção de fonte do RPO' : 'Aplicação de patch',
         true,
         `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
           restart ? ', reiniciados.' : ' — aplicado sem reinício (hot patch).'

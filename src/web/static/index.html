@@ -1371,7 +1371,9 @@
           <input type="search" id="obj-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" style="flex:1;min-width:200px;max-width:420px;" />
           <label class="obj-tres"><input type="checkbox" id="obj-tres" style="width:auto;" /> Incluir objetos TRES</label>
           <span id="obj-count" class="exec-updated" aria-live="polite"></span>
+          <button id="obj-remove" class="danger small" data-require="config.manage" disabled title="Remove do RPO os fontes marcados na lista (só administrador)">Remover do RPO…</button>
         </div>
+        <pre id="obj-remove-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:0 0 10px;white-space:pre-wrap;"></pre>
         <div id="obj-body"><div class="empty">Abra esta tela para listar o RPO do compila.</div></div>
       </section>
 
@@ -3670,7 +3672,7 @@
       }
       /* ---------- Inspetor de Objetos ---------- */
       const OBJ_MAX_ROWS = 300;
-      const objState = { env: '', tres: false, all: [], loading: false, loadedAt: '' };
+      const objState = { env: '', tres: false, all: [], loading: false, loadedAt: '', sel: new Set(), removing: false };
       async function objResolveEnv() {
         if (rpoEnv) return rpoEnv;
         try {
@@ -3697,8 +3699,9 @@
           return;
         }
         body.innerHTML =
-          '<table class="sched"><thead><tr><th>Programa</th><th>Data</th><th>Status</th><th>RPO</th></tr></thead><tbody>' +
+          '<table class="sched"><thead><tr>' + (isAdmin() ? '<th style="width:32px;"></th>' : '') + '<th>Programa</th><th>Data</th><th>Status</th><th>RPO</th></tr></thead><tbody>' +
           shown.map((o) => `<tr>
+            ${isAdmin() ? `<td data-label="Remover"><input type="checkbox" class="obj-pick" data-name="${escapeHtml(o.name)}" aria-label="Selecionar ${escapeHtml(o.name)}" style="width:auto;" ${objState.sel.has(o.name) ? 'checked' : ''} /></td>` : ''}
             <td data-label="Programa" style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(o.name)}</td>
             <td data-label="Data" style="font-family:var(--font-mono);">${escapeHtml(o.date)}</td>
             <td data-label="Status" style="font-family:var(--font-mono);">${escapeHtml(o.srcStatus)}</td>
@@ -3762,7 +3765,149 @@
         $('obj-tres').addEventListener('change', () => { void loadObjectsPage(); });
         $('obj-refresh').addEventListener('click', () => { void loadObjectsPage({ refresh: true }); });
         $('obj-export').addEventListener('click', objExportCsv);
+        $('obj-body').addEventListener('change', (ev) => {
+          const t = ev.target;
+          if (!t || !t.classList || !t.classList.contains('obj-pick')) return;
+          if (t.checked) objState.sel.add(t.dataset.name); else objState.sel.delete(t.dataset.name);
+          objSyncSel();
+        });
+        $('obj-remove').addEventListener('click', () => { void objRemoveFlow(); });
       })();
+
+      function objSyncSel() {
+        const n = objState.sel.size;
+        const btn = $('obj-remove');
+        btn.disabled = n === 0 || objState.removing;
+        btn.textContent = n ? `Remover ${n} do RPO…` : 'Remover do RPO…';
+      }
+
+      function objLog(text, replace) {
+        const el = $('obj-remove-log');
+        el.classList.remove('hidden');
+        el.textContent = replace ? text : el.textContent + text;
+        el.scrollTop = el.scrollHeight;
+      }
+
+      /* Remover fonte do RPO: mesmo fluxo do deploy (compila → pasta versionada → produção), só admin. */
+      async function objRemoveFlow() {
+        if (objState.removing || !objState.sel.size) return;
+        const names = Array.from(objState.sel);
+        const env = objState.env || (await objResolveEnv());
+        if (!env) return;
+        if (await isDeployBusy()) {
+          setStatus('Já existe uma operação de RPO em andamento. Aguarde ela terminar antes de remover.', 'error');
+          return;
+        }
+        if (!rpoConfig.prodInis || !rpoConfig.prodInis.length) {
+          try { await loadRpoConfig(env, { silent: true }); } catch {}
+        }
+        let needsClone = false;
+        try {
+          const cj = await fetch('/api/rpo/clone-preview?environmentId=' + encodeURIComponent(env)).then((r) => r.json());
+          if (cj && cj.preview && cj.preview.needsConfirmation) needsClone = true;
+        } catch {}
+        const dests = buildDeployDestinations();
+        const listHtml = '<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
+          names.slice(0, 15).map((n) => '<li>' + escapeHtml(n) + '</li>').join('') +
+          (names.length > 15 ? '<li>… e mais ' + (names.length - 15) + '</li>' : '') + '</ul>';
+        const destHtml = dests.length
+          ? '<table class="env-table sched" style="width:100%;margin-top:6px;"><thead><tr><th>Serviço</th><th>Ambiente</th></tr></thead><tbody>' +
+            dests.map((d) => '<tr><td>' + escapeHtml(d.service) + '</td><td>' + escapeHtml(d.ambiente) + '</td></tr>').join('') + '</tbody></table>'
+          : '<div style="color:var(--muted);font-size:11.5px;">Nenhum appserver de produção configurado — configure em Configurações.</div>';
+        const defaultDesc = 'Remoção do RPO: ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' e mais ' + (names.length - 5) : '');
+        const detailHtml =
+          '<div style="font-size:12.5px;line-height:1.45;">Será removido o fonte do RPO do compila e a produção receberá um RPO novo (com histórico e rollback) nestes ambientes:</div>' + destHtml +
+          '<div style="margin-top:10px;font-size:12.5px;"><strong>Fontes a remover (' + names.length + '):</strong></div>' + listHtml +
+          (needsClone ? '<div style="margin-top:8px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:6px;background:var(--warn-bg);font-size:11.5px;">⚠️ O RPO do compila está DIFERENTE do principal: antes de remover, o compila será atualizado com o RPO principal (isso para e reinicia o serviço do compila).</div>' : '') +
+          '<div style="margin-top:10px;font-size:11.5px;color:var(--critical);">Quem chama esses fontes deixa de funcionar. Desfazer só pelo rollback do histórico.</div>' +
+          '<label style="display:block;margin-top:10px;font-size:11.5px;">Descrição (aparece no histórico)<input type="text" id="obj-del-desc" value="' + escapeHtml(defaultDesc) + '" style="width:100%;margin-top:4px;" /></label>' +
+          '<label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;"><input type="checkbox" id="obj-del-restart" style="width:auto;" /> Reiniciar os appservers de produção depois</label>';
+        const ok = await confirmAction({
+          title: 'Remover ' + names.length + ' fonte(s) do RPO',
+          body: 'Os fontes serão removidos do RPO do compila e a produção será promovida para o RPO novo.',
+          detailHtml,
+          variant: 'error',
+          okLabel: 'Remover ' + names.length + ' fonte(s) do RPO',
+        });
+        if (!ok) { setStatus('Remoção cancelada.'); return; }
+        const descEl = $('obj-del-desc');
+        const description = ((descEl && descEl.value.trim()) || defaultDesc).slice(0, 500);
+        let restart = !!($('obj-del-restart') && $('obj-del-restart').checked);
+        const restartRequested = restart;
+        let restartScope = restart ? 'all' : 'hot';
+        if (!restart) {
+          const separate = await fetchSeparateRpos(env);
+          if (separate.length > 0) {
+            if (!(await confirmSeparateRpos(separate))) { setStatus('Remoção cancelada.'); return; }
+            restart = true;
+            restartScope = 'separates';
+          }
+        }
+        objState.removing = true;
+        objSyncSel();
+        objLog('Iniciando remoção…\n', true);
+        let seen = 0, stamp = null, finished = null;
+        const pollLog = async () => {
+          try {
+            const d = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(env)).then((r) => r.json());
+            if (d && d.ok && d.stamp) {
+              if (d.stamp !== stamp) { stamp = d.stamp; seen = 0; $('obj-remove-log').textContent = ''; }
+              if (d.lines && d.lines.length > seen) { objLog(d.lines.slice(seen)); seen = d.lines.length; }
+            }
+          } catch {}
+        };
+        try {
+          let confirmCloneCompila = needsClone, confirmDivergentOverwrite = false;
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const res = await fetch('/api/rpo/remove', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ environmentId: env, sources: names, description, restart, restartRequested, restartScope, confirmCloneCompila, confirmDivergentOverwrite }),
+            });
+            const data = await res.json().catch(() => ({ ok: false, error: 'Resposta inválida do servidor' }));
+            const rc = data.requireConfirmation;
+            if (rc && rc.type === 'cloneCompila') {
+              if (!(await confirmAction({ title: 'Atualizar o compila antes de remover?', body: 'O RPO do compila está DIFERENTE do principal.', detail: 'O compila precisa receber uma cópia do RPO principal antes — isso PARA e REINICIA o serviço do compila.', okLabel: 'Sim, atualizar o compila' }))) { finished = { ok: false, error: 'Remoção cancelada: compila não atualizado.' }; break; }
+              confirmCloneCompila = true; continue;
+            }
+            if (rc && rc.type === 'divergentRpo') {
+              const view = buildDivergenceConfirm(rc);
+              if (!(await confirmAction({ title: view.title, body: view.body, detailHtml: view.detailHtml, okLabel: view.okLabel }))) { finished = { ok: false, error: 'Remoção cancelada: sobrescrita de RPOs divergentes não autorizada.' }; break; }
+              confirmDivergentOverwrite = true; continue;
+            }
+            if (!res.ok || (!data.ok && !data.started)) { finished = { ok: false, error: data.message || data.error || ('Falha ' + res.status) }; break; }
+            if (data.started) {
+              for (let i = 0; i < 600; i++) {
+                await new Promise((r) => setTimeout(r, 1000));
+                await pollLog();
+                if (!(await isDeployBusy())) { await new Promise((r) => setTimeout(r, 1500)); await pollLog(); if (!(await isDeployBusy())) break; }
+              }
+              const lr = await fetch('/api/rpo/deploy/last-result?environmentId=' + encodeURIComponent(env)).then((r) => r.json()).catch(() => null);
+              const result = lr && lr.last && lr.last.result;
+              finished = result ? { ok: !!result.ok, error: result.error || '' } : { ok: false, error: 'Sem resultado do servidor — confira a Saída e o histórico em Patchs / Fontes.' };
+            } else {
+              finished = { ok: !!data.ok, error: data.error || '' };
+              await pollLog();
+            }
+            break;
+          }
+        } catch (e) {
+          finished = { ok: false, error: String(e.message || e) };
+        } finally {
+          objState.removing = false;
+        }
+        if (finished && finished.ok) {
+          objLog('\nRemoção concluída.\n');
+          setStatus('Fontes removidos do RPO. Atualizando a lista…', 'ok');
+          objState.sel.clear();
+          objState.all = [];
+          await loadObjectsPage({ refresh: true });
+        } else {
+          objLog('\nERRO: ' + ((finished && finished.error) || 'falha não especificada') + '\n');
+          setStatus('A remoção não foi concluída — veja a saída acima.', 'error');
+        }
+        objSyncSel();
+      }
 
       async function loadAudit() {
         const el = $('audit-body');

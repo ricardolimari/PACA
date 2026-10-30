@@ -61,6 +61,7 @@
  * - POST /api/settings
  * - POST /api/services/rpo
  * - POST /api/rpo/config
+ * - POST /api/rpo/remove (remover fonte do RPO)
  *
  * Administração (só admin, permissão "users.manage", reservada):
  * - /api/auth/users* (gestão de usuários, fase futura)
@@ -125,7 +126,9 @@ export function requiredPermFor(
   if (
     (verb === 'POST' && path === '/api/settings') ||
     (verb === 'POST' && path === '/api/services/rpo') ||
-    (verb === 'POST' && path === '/api/rpo/config')
+    (verb === 'POST' && path === '/api/rpo/config') ||
+    // Remover fonte do RPO (deleteProg): apaga código do RPO, só admin.
+    (verb === 'POST' && path === '/api/rpo/remove')
   ) {
     return PERM_CONFIG_MANAGE;
   }

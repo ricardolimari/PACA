@@ -1030,6 +1030,78 @@ describe('RpoDeployService', () => {
     });
   });
 
+  describe('remoção de fonte do RPO (deleteProg)', () => {
+    const removeScripts = (): string[] =>
+      scriptsSeen.map((b) => b.toString('latin1'));
+
+    it('executa deleteProg no compila e segue o fluxo versionado (pasta nova, histórico, auditoria)', async () => {
+      const result = await service.deploy('ENV1', [], 'admin', {
+        confirmCloneCompila: true,
+        removeSources: ['MATA010.PRW', 'zzteste.prw'],
+        description: 'tirar fontes de teste',
+      });
+      expect(result.ok).toBe(true);
+      expect(result.folder).toBeTruthy();
+      const script = removeScripts().find((sc) =>
+        sc.includes('action=deleteProg'),
+      );
+      expect(script).toContain('[deleteProg]');
+      expect(script).toContain('program=MATA010.PRW,zzteste.prw');
+      expect(removeScripts().some((sc) => sc.includes('patchApply'))).toBe(
+        false,
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'Remoção de fonte do RPO',
+          result: 'success',
+          detail: expect.objectContaining({
+            removedSources: ['MATA010.PRW', 'zzteste.prw'],
+          }) as unknown,
+        }),
+      );
+      const history = await service.listHistory('ENV1');
+      expect(JSON.stringify(history)).toContain(
+        'Remoção do RPO: MATA010.PRW, zzteste.prw',
+      );
+    });
+
+    it('recusa nome com caminho ou separador sem tocar no compila', async () => {
+      const result = await service.deploy('ENV1', [], 'admin', {
+        confirmCloneCompila: true,
+        removeSources: ['..\\evil.prw'],
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/Nome de fonte inválido/);
+      expect(
+        removeScripts().some((sc) => sc.includes('action=deleteProg')),
+      ).toBe(false);
+    });
+
+    it('falha do deleteProg aborta sem promover nenhuma pasta', async () => {
+      const runner = service.runner;
+      service.runner = (command, args) => {
+        const script = args
+          .map((a) => (existsSync(a) ? readFileSync(a).toString('latin1') : ''))
+          .join('');
+        if (script.includes('action=deleteProg')) {
+          return Promise.resolve({
+            exitCode: 1,
+            stdout: '[ERROR] program not found',
+            stderr: '',
+          });
+        }
+        return runner(command, args);
+      };
+      const result = await service.deploy('ENV1', [], 'admin', {
+        confirmCloneCompila: true,
+        removeSources: ['NAOEXISTE.PRW'],
+        description: 'x',
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/remoção falhou no compila/);
+    });
+  });
+
   it('falha de autenticação aborta SEM parar/subir nenhum serviço', async () => {
     const stops: string[] = [];
     const starts: string[] = [];

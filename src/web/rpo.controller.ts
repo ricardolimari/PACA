@@ -28,6 +28,7 @@ import {
 type MulterFile = Express.Multer.File;
 import {
   RpoDeployService,
+  REMOVABLE_SOURCE_NAME_RE,
   normalizeVersionsBase,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
@@ -35,6 +36,26 @@ import {
   UpddistrPipelineService,
   type UpddistrPhaseInput,
 } from '../protheus/upddistr-pipeline.service';
+
+const MAX_REMOVE_SOURCES = 200;
+
+interface DeployBody {
+  environmentId?: string;
+  patchPath?: string;
+  patchPaths?: string[];
+  dictPaths?: string[];
+  description?: string;
+  restart?: boolean;
+  restartRequested?: boolean;
+  restartScope?: 'all' | 'separates';
+  tdsUser?: string;
+  tdsPsw?: string;
+  saveCredentials?: boolean;
+  confirmCloneCompila?: boolean;
+  confirmDivergentOverwrite?: boolean;
+  applyOldProgram?: boolean;
+  upddistr?: UpddistrPhaseInput;
+}
 
 /** Configuração segura para respostas HTTP: sem `tdsPsw`, com `hasTdsPsw`. */
 export type SafeRpoConfig = Omit<RpoConfig, 'tdsPsw'> & {
@@ -288,27 +309,52 @@ export class RpoController {
   }
 
   @Post('deploy')
-  async deploy(
-    @Body()
-    body: {
-      environmentId?: string;
-      patchPath?: string;
-      patchPaths?: string[];
-      dictPaths?: string[];
-      description?: string;
-      restart?: boolean;
-      restartRequested?: boolean;
-      restartScope?: 'all' | 'separates';
-      tdsUser?: string;
-      tdsPsw?: string;
-      saveCredentials?: boolean;
-      confirmCloneCompila?: boolean;
-      confirmDivergentOverwrite?: boolean;
-      applyOldProgram?: boolean;
-      upddistr?: UpddistrPhaseInput;
-    },
+  async deploy(@Body() body: DeployBody, @Req() req?: Request) {
+    // `removeSources` só vale em /api/rpo/remove (admin): aqui é sempre ignorado.
+    return this.runDeploy(body, [], req);
+  }
+
+  /**
+   * Remover fonte(s) do RPO ("Excluir arquivo/recurso do RPO" do VS Code).
+   * Mesmo fluxo do deploy (clone do compila, pasta versionada, histórico,
+   * rollback, confirmações); só o passo de aplicar vira `deleteProg`. Só admin
+   * (matriz de permissões em `auth/roles.ts`).
+   */
+  @Post('remove')
+  async remove(
+    @Body() body: DeployBody & { sources?: string[] },
     @Req() req?: Request,
   ) {
+    const sources = Array.isArray(body.sources)
+      ? [
+          ...new Set(
+            body.sources.map((n) => (typeof n === 'string' ? n.trim() : '')),
+          ),
+        ].filter(Boolean)
+      : [];
+    if (sources.length === 0) {
+      throw new BadRequestException(
+        'Informe "sources" (fontes a remover do RPO).',
+      );
+    }
+    if (sources.length > MAX_REMOVE_SOURCES) {
+      throw new BadRequestException(
+        `Remova no máximo ${MAX_REMOVE_SOURCES} fontes por vez.`,
+      );
+    }
+    const invalid = sources.find((n) => !REMOVABLE_SOURCE_NAME_RE.test(n));
+    if (invalid) {
+      throw new BadRequestException(`Nome de fonte inválido: "${invalid}".`);
+    }
+    return this.runDeploy(body, sources, req);
+  }
+
+  private async runDeploy(
+    body: DeployBody,
+    removeSources: string[],
+    req?: Request,
+  ) {
+    const removeMode = removeSources.length > 0;
     const environmentId = body.environmentId?.trim();
     // Support both patchPath (single string) and patchPaths (array) for backward compatibility
     const patchPaths: string[] =
@@ -317,9 +363,10 @@ export class RpoController {
         : body.patchPath?.trim()
           ? [body.patchPath.trim()]
           : [];
-    const dictPaths: string[] = Array.isArray(body.dictPaths)
-      ? body.dictPaths.filter((p) => typeof p === 'string' && p.trim() !== '')
-      : [];
+    const dictPaths: string[] =
+      !removeMode && Array.isArray(body.dictPaths)
+        ? body.dictPaths.filter((p) => typeof p === 'string' && p.trim() !== '')
+        : [];
     if (!environmentId) {
       throw new BadRequestException('Informe "environmentId".');
     }
@@ -328,7 +375,7 @@ export class RpoController {
         'Dicionário não é aplicado sozinho — selecione ao menos um patch/fonte, ou use a página Dicionário de dados para apenas posicionar o pacote.',
       );
     }
-    if (patchPaths.length === 0) {
+    if (patchPaths.length === 0 && !removeMode) {
       throw new BadRequestException(
         'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
       );
@@ -344,11 +391,6 @@ export class RpoController {
     if (!description) {
       throw new BadRequestException(
         'Informe a "description" do deploy (obrigatória — aparece no histórico).',
-      );
-    }
-    if (patchPaths.length === 0) {
-      throw new BadRequestException(
-        'Informe \"patchPath\" ou \"patchPaths\" (arquivo(s) de patch/fonte).',
       );
     }
     // Trava concorrente global: se qualquer deploy em andamento, bloqueia
@@ -490,6 +532,7 @@ export class RpoController {
             ? body.applyOldProgram
             : undefined,
         dictPaths,
+        removeSources,
         description: description.slice(0, 500),
       },
     );

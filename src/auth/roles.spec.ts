@@ -51,6 +51,9 @@ describe('matriz de permissão (roles)', () => {
       PERM_CONFIG_MANAGE,
     );
     expect(requiredPermFor('POST', '/api/rpo/config')).toBe(PERM_CONFIG_MANAGE);
+    expect(requiredPermFor('POST', '/api/rpo/remove')).toBe(
+      PERM_CONFIG_MANAGE,
+    );
   });
 
   it('gestão de usuários exige "users.manage" (só admin)', () => {
