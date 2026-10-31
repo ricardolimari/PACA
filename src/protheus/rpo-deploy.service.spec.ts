@@ -753,6 +753,78 @@ describe('RpoDeployService', () => {
     );
   });
 
+  it('reaplicar no mesmo minuto depois de uma falha começa um log limpo (o painel não confunde o ERRO antigo com o deploy novo)', async () => {
+    jest.useFakeTimers({
+      now: new Date(2026, 9, 31, 14, 6, 30),
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'setInterval',
+        'clearTimeout',
+        'clearInterval',
+        'queueMicrotask',
+        'hrtime',
+        'performance',
+      ],
+    });
+    try {
+      const srcDir = join(base, 'protheus-test', 'src-mesmo-minuto');
+      mkdirSync(srcDir, { recursive: true });
+      const prw = join(srcDir, 'ZZMINUTO.PRW');
+      writeFileSync(prw, 'User Function ZZMINUTO()\r\nReturn\r\n');
+      const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+      cfgObj.validateAction = 'compile';
+      cfgObj.applyAction = 'compile';
+      settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+      service = new RpoDeployService(
+        fakeSc,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      pacaConfig.dataDir = join(base, 'data');
+      let fail = true;
+      service.runner = (command, args) => {
+        const script = readFileSync(
+          args.find((a) => a.endsWith('.ini')) ?? '',
+        ).toString('latin1');
+        if (fail && /action=(re)?compile/.test(script)) {
+          return Promise.resolve({
+            exitCode: 255,
+            stdout:
+              '[SERVER MESSAGE] APPRE41.PRW(2) Error C2090  File not found X.ch\n',
+            stderr: '',
+          });
+        }
+        return Promise.resolve({
+          exitCode: 0,
+          stdout: '[INFO] ok\n',
+          stderr: '',
+        });
+      };
+      const first = await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+        description: 'tentativa 1',
+      });
+      expect(first.ok).toBe(false);
+      expect((await service.deployLog('ENV1')).lines).toContain('ERRO:');
+
+      fail = false;
+      const second = await service.deploy('ENV1', prw, 'web-ui', {
+        confirmCloneCompila: true,
+        description: 'tentativa 2',
+      });
+      expect(second.ok).toBe(true);
+      const log = await service.deployLog('ENV1');
+      expect(log.stamp).toBe('2026-10-31_1406');
+      expect(log.lines).not.toContain('ERRO:');
+      expect(log.lines).not.toContain('X.ch');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   describe('upload após falha de compilação', () => {
     const INCLUDE_FAIL_OUTPUT =
       '[ERROR] File C:/x/ATFR072_CUSTOM.PRW has no valid content after precompiled.\n' +

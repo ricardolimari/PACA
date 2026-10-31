@@ -1350,6 +1350,25 @@ export class RpoDeployService {
     return next.catch(() => undefined);
   }
 
+  /**
+   * O carimbo (`AAAA-MM-DD_HHMM`) só distingue minutos: uma tentativa que falha (ex.: include
+   * ausente) e a reaplicação logo depois caem no MESMO arquivo, e o painel — que decide
+   * "deu certo?" lendo o log — via o ERRO da tentativa anterior e mostrava falha num deploy
+   * que funcionou. Cada deploy começa um log limpo.
+   */
+  private async startFreshDeployLog(
+    environmentId: string,
+    stamp: string,
+  ): Promise<void> {
+    try {
+      const path = this.deployLogPath(environmentId, stamp);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, '', 'utf8');
+    } catch (error) {
+      this.logger.warn(`Falha ao iniciar o log de deploy: ${String(error)}`);
+    }
+  }
+
   private async appendDeployLog(
     environmentId: string,
     stamp: string,
@@ -4723,6 +4742,7 @@ export class RpoDeployService {
     // TODO motivo de falha gere um arquivo de log consultável via /api/rpo/log
     // e apareça na tela (requisito: nunca só no console).
     const stamp = stampNow();
+    await this.startFreshDeployLog(environmentId, stamp);
     const capturedInis: RpoIniRewrite[] = [];
     const progress = (line: string) =>
       this.appendDeployLog(environmentId, stamp, line);

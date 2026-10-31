@@ -8630,6 +8630,12 @@
           let confirmCloneCompila = confirmCloneCompilaInitial;
           let confirmDivergentOverwrite = false;
           let deployStarted = false;
+          // Resultado que o servidor tinha ANTES desta tentativa: só um resultado novo vale como o desta tentativa.
+          let prevLastAt = '';
+          try {
+            const pj = await fetch('/api/rpo/deploy/last-result?environmentId=' + encodeURIComponent(rpoEnv)).then(r => r.json());
+            prevLastAt = (pj && pj.last && pj.last.at) || '';
+          } catch { /* best-effort */ }
           for (let attempt = 0; attempt < 4; attempt++) {
             let res;
             try {
@@ -8747,6 +8753,7 @@
               let lastResultError = '';
               let lastResultHasError = false;
               let lastResultFull = null;
+              let lastResultOk = false;
               try {
                 const lrRes = await fetch('/api/rpo/deploy/last-result?environmentId=' + encodeURIComponent(rpoEnv));
                 const lrData = await lrRes.json();
@@ -8754,11 +8761,14 @@
                   lastResultHasError = true;
                   lastResultError = lrData.last.result.error || '';
                   lastResultFull = lrData.last.result;
+                } else if (lrData && lrData.last && lrData.last.result && lrData.last.result.ok && lrData.last.at !== prevLastAt) {
+                  lastResultOk = true;
                 }
               } catch { /* best-effort */ }
+              // O resultado do servidor é a fonte da verdade: o log pode trazer o ERRO de uma tentativa anterior do mesmo minuto.
               const isLogError = logText.includes('ERRO') || logText.includes('Deploy falhou') || logText.includes('falhou');
-              const hasError = isLogError || lastResultHasError;
-              if ((logText.includes('Deploy concluído') || logText.includes('Patch aplicado com sucesso no compila')) && !hasError) {
+              const hasError = lastResultHasError || (!lastResultOk && isLogError);
+              if ((lastResultOk || DEPLOY_DONE_RE.test(logText) || logText.includes('Patch aplicado com sucesso no compila')) && !hasError) {
                 // Tenta confirmar via histórico — Resultado mostra só resumo, log completo fica em "Saída do deploy"
                 clearDeployErrorBanner();
                 try {
