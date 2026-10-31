@@ -60,6 +60,25 @@ export function backfillAuditActionLabels(db: Database.Database): void {
 }
 
 /**
+ * Backfill para limpar o campo `target` nas ações de RPO que não têm
+ * um "objeto" significativo (o alvo é o RPO do compila, não um serviço específico).
+ * Isso deixa o CSV de auditoria consistente com a exibição na UI (que mostra "-").
+ * Idempotente: só afeta linhas onde target não está vazio.
+ */
+export function backfillAuditTargetForRpoActions(db: Database.Database): void {
+  const actions = [
+    'Aplicação de patch',
+    'Rollback de RPO',
+    'Desfragmentação de RPO',
+  ];
+  for (const action of actions) {
+    db.prepare(
+      `UPDATE audit_log SET target = '' WHERE action = ? AND (target IS NOT NULL AND target <> '')`,
+    ).run(action);
+  }
+}
+
+/**
  * DDL da tabela de amostras dos utilitários (Fase 3: histórico de latência
  * TCP e memória dos serviços). Exportada para os specs montarem o mesmo
  * schema em banco de teste sem depender do DatabaseService real (que abre
@@ -199,6 +218,8 @@ export class DatabaseService implements OnModuleDestroy {
     // Backfill idempotente dos rótulos amigáveis da auditoria (histórico
     // com códigos técnicos → mesmos textos PT-BR das gravações novas).
     backfillAuditActionLabels(this.db);
+    // Backfill para limpar target nas ações de RPO que mostram "-" na UI.
+    backfillAuditTargetForRpoActions(this.db);
   }
 
   get instance(): Database.Database {

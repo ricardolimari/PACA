@@ -1350,15 +1350,29 @@
         </div>
         <div class="config-section" id="rpo-remove-card" data-require="config.manage">
           <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
-          <p class="field-hint">Remove fontes e recursos do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Liste os fontes do RPO, pesquise pelo nome e marque os que serão removidos.</p>
-          <div class="form-row">
-            <button id="rmv-refresh" class="ghost small" title="Lê o RPO do compila no AppServer">Listar fontes do RPO</button>
-            <input type="search" id="rmv-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar fonte no RPO" style="flex:1;min-width:200px;max-width:420px;" />
-            <span id="rmv-count" class="exec-updated" aria-live="polite"></span>
-            <button id="rmv-remove" class="danger small" disabled title="Remove do RPO os fontes marcados na lista">Remover do RPO…</button>
+          <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
+          <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="text" id="rmv-source-name" placeholder="Nome do fonte (ex.: MATA010.PRW)" autocomplete="off" spellcheck="false" aria-label="Nome do fonte a remover" style="flex:1;min-width:280px;max-width:420px;" />
+            <button id="rmv-remove" class="danger small" title="Remove o fonte do RPO do compila e promove para produção">Remover do RPO…</button>
           </div>
           <pre id="rmv-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:8px 0;white-space:pre-wrap;"></pre>
-          <div id="rmv-body"><div class="empty">Clique em "Listar fontes do RPO" para ler o RPO do compila.</div></div>
+          <div id="rmv-message" class="empty" aria-live="polite"></div>
+        </div>
+        <div class="config-section" id="rpo-inspector-card" data-require="operate">
+          <h3>Inspetor de Objetos <span class="h3-note">— operador ou admin</span></h3>
+          <p class="field-hint">Lista todos os objetos do RPO do compila (inclui fontes que nunca passaram pelo PACA). Cache de 5 min no servidor; "Atualizar lista" força nova leitura (~1,5s).</p>
+          <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+            <button id="insp-refresh" class="ghost small" title="Lê o RPO do compila no AppServer">Listar fontes do RPO</button>
+            <button id="insp-export" class="ghost small" disabled title="Exporta a lista atual para CSV">Exportar CSV</button>
+            <input type="search" id="insp-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" style="flex:1;min-width:200px;max-width:420px;" />
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-left:auto;">
+              <input type="checkbox" id="insp-tres" style="width:auto;" /> Incluir objetos TRES
+            </label>
+            <span id="insp-count" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="insp-body" style="max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--panel);">
+            <div class="empty">Clique em "Listar fontes do RPO" para ler o RPO do compila.</div>
+          </div>
         </div>
         <div class="config-section" id="rpo-defrag-card" data-require="operate">
           <h3>Desfragmentar RPO <span class="h3-note">— compila e produção</span></h3>
@@ -3309,7 +3323,11 @@
          não-serviço: caminho, banco, usuário), mostra o texto cru.
          Retorna HTML já escapado. */
       function auditTargetDisplay(action, target, detail) {
-        if (action === 'Aplicação de patch' || action === 'Rollback de RPO') {
+        if (
+          action === 'Aplicação de patch' ||
+          action === 'Rollback de RPO' ||
+          action === 'Desfragmentação de RPO'
+        ) {
           return '-';
         }
         // Remoção de fonte: o objeto da ação é o(s) fonte(s) removido(s), não o serviço do compila.
@@ -3692,14 +3710,14 @@
         const url = '/api/audit/export?format=csv' + (qs ? '&' + qs : '');
         window.open(url, '_blank', 'noopener');
       }
-      /* ---------- Lista de objetos do RPO ----------
-         Usada pelo card "Remover fonte do RPO" (Patchs / Fontes, só admin).
+      /* ---------- Inspetor de Objetos (RPO) ----------
+         Usado pelo card "Inspetor de Objetos" (Patchs / Fontes, operador/admin).
          Nada é listado sozinho: só quando o usuário clica no botão da tela. */
       const OBJ_MAX_ROWS = 300;
       function objMakeView(prefix, selectable) {
         return { p: prefix, selectable, env: '', tres: false, all: [], loading: false, sel: new Set(), removing: false };
       }
-      const objRemover = objMakeView('rmv', true);
+      const objInspector = objMakeView('insp', false);
       async function objResolveEnv() {
         if (rpoEnv) return rpoEnv;
         try {
@@ -3709,7 +3727,8 @@
         return '';
       }
       function objFiltered(v) {
-        const q = $(v.p + '-q').value.trim().toLowerCase();
+        const qEl = $(v.p + '-q');
+        const q = qEl ? qEl.value.trim().toLowerCase() : '';
         return q ? v.all.filter((o) => o.name.toLowerCase().includes(q)) : v.all;
       }
       function objSyncSel(v) {
@@ -3797,23 +3816,41 @@
       }
       function objLog(text, replace) { rpoOpLog($('rmv-log'), text, replace); }
       (function initObjectLists() {
-        for (const v of [objRemover]) {
-          let timer = null;
-          $(v.p + '-q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => objRender(v), 120); });
-          // Primeiro clique lê (cache do servidor vale 5 min); depois do primeiro, o botão é "Atualizar lista" e força nova leitura.
-          $(v.p + '-refresh').addEventListener('click', () => { void objLoad(v, { refresh: v.all.length > 0 }); });
-          const tres = $(v.p + '-tres');
-          if (tres) tres.addEventListener('change', () => { if (v.all.length) void objLoad(v, { refresh: true }); });
-          if (v.selectable) {
-            $(v.p + '-body').addEventListener('change', (ev) => {
-              const t = ev.target;
-              if (!t || !t.classList || !t.classList.contains('obj-pick')) return;
-              if (t.checked) v.sel.add(t.dataset.name); else v.sel.delete(t.dataset.name);
-              objSyncSel(v);
-            });
-            $(v.p + '-remove').addEventListener('click', () => { void objRemoveFlow(); });
-          }
-        }
+        // Remover fonte do RPO: input simples + botão
+        const rmvInput = $('rmv-source-name');
+        const rmvBtn = $('rmv-remove');
+        rmvInput.addEventListener('input', () => {
+          rmvBtn.disabled = !rmvInput.value.trim();
+        });
+        rmvBtn.addEventListener('click', () => { void objRemoveFlow(); });
+
+        // Inspetor de Objetos: listar + exportar CSV
+        const inspRefresh = $('insp-refresh');
+        const inspExport = $('insp-export');
+        const inspTres = $('insp-tres');
+        const inspQ = $('insp-q');
+        let inspTimer = null;
+        inspQ.addEventListener('input', () => { clearTimeout(inspTimer); inspTimer = setTimeout(() => objRender(objInspector), 120); });
+        inspRefresh.addEventListener('click', () => {
+          void objLoad(objInspector, { refresh: objInspector.all.length > 0 });
+          inspExport.disabled = false;
+        });
+        inspTres.addEventListener('change', () => {
+          if (objInspector.all.length) void objLoad(objInspector, { refresh: true });
+        });
+        inspExport.addEventListener('click', () => {
+          const rows = objInspector.all;
+          if (!rows.length) return;
+          const header = 'Programa,Data,Status,RPO\n';
+          const csv = rows.map(o => '"' + o.name + '","' + o.date + '","' + o.srcStatus + '","' + o.rpoStatus + '"').join('\n');
+          const blob = new Blob([header + csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'inspetor-rpo-' + new Date().toISOString().slice(0, 10) + '.csv';
+          a.click();
+          URL.revokeObjectURL(url);
+        });
       })();
 
       /* Operação de RPO "igual ao deploy" (remover fontes, desfragmentar): confirma em linguagem do operador,
@@ -3924,40 +3961,52 @@
         return finished || { ok: false, error: 'falha não especificada' };
       }
 
-      /* Remover fonte do RPO (card em Patchs / Fontes): só admin; seleção feita na lista do próprio card. */
+      /* Remover fonte do RPO (card em Patchs / Fontes): só admin; envio direto ao backend (sem validação local). */
       async function objRemoveFlow() {
-        const v = objRemover;
-        if (v.removing || !v.sel.size) return;
-        const names = Array.from(v.sel);
-        const env = v.env || (await objResolveEnv());
+        const input = $('rmv-source-name');
+        const msgEl = $('rmv-message');
+        const rmvBtn = $('rmv-remove');
+        const name = input.value.trim();
+        if (!name) { input.focus(); return; }
+        const env = rpoEnv || (await objResolveEnv());
         if (!env) return;
-        const listHtml = '<div style="margin-top:10px;font-size:12.5px;"><strong>Fontes a remover (' + names.length + '):</strong></div><ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
-          names.slice(0, 15).map((n) => '<li>' + escapeHtml(n) + '</li>').join('') +
-          (names.length > 15 ? '<li>… e mais ' + (names.length - 15) + '</li>' : '') + '</ul>';
-        const result = await rpoOpFlow({
-          env, noun: 'Remoção', verb: 'remover', verbGerund: 'remoção',
-          title: 'Remover ' + names.length + ' fonte(s) do RPO',
-          body: 'Os fontes serão removidos do RPO do compila e a produção será promovida para o RPO novo.',
-          okLabel: 'Remover ' + names.length + ' fonte(s) do RPO',
-          introHtml: 'Será removido o fonte do RPO do compila e a produção receberá um RPO novo (com histórico e rollback) nestes ambientes:',
-          extraHtml: listHtml,
-          warnHtml: 'Quem chama esses fontes deixa de funcionar. Desfazer só pelo rollback do histórico.',
-          defaultDesc: 'Remoção do RPO: ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' e mais ' + (names.length - 5) : ''),
-          endpoint: '/api/rpo/remove',
-          payload: { sources: names },
-          logEl: $('rmv-log'),
-          onStart: () => { v.removing = true; objSyncSel(v); },
-        });
-        v.removing = false;
-        if (result.cancelled) { v.sel.clear(); objRender(v); objSyncSel(v); return; }
-        if (result.ok) {
-          setStatus('Fontes removidos do RPO. Atualizando a lista…', 'ok');
-          v.all = [];
-          v.sel.clear();
-          await objLoad(v, { refresh: true });
-          try { await loadRpoHistory(); } catch {}
+
+        msgEl.textContent = '';
+        msgEl.className = 'empty';
+
+        // Desabilita durante a operação
+        input.disabled = true;
+        rmvBtn.disabled = true;
+
+        try {
+          const result = await rpoOpFlow({
+            env, noun: 'Remoção', verb: 'remover', verbGerund: 'remoção',
+            title: 'Remover fonte do RPO',
+            body: 'O fonte será removido do RPO do Compila e promovido para Produção.',
+            okLabel: 'Remover do RPO',
+            introHtml: '',
+            extraHtml: '<div style="margin-top:10px;font-size:12.5px;"><strong>Fonte a remover:</strong></div><ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;"><li>' + escapeHtml(name) + '</li></ul><div style="margin-top:10px;font-size:11.5px;color:var(--muted);">Desfazer só pelo rollback do histórico.</div>',
+            warnHtml: '',
+            defaultDesc: 'Remoção do RPO: ' + name,
+            endpoint: '/api/rpo/remove',
+            payload: { sources: [name] },
+            logEl: $('rmv-log'),
+          });
+
+          if (result.cancelled) return;
+          if (result.ok) {
+            setStatus('Fonte removido do RPO.', 'ok');
+            input.value = '';
+            try { await loadRpoHistory(); } catch {}
+          } else {
+            // Erro do backend (ex.: fonte não existe, falha no deleteProg)
+            msgEl.innerHTML = 'Fonte <strong style="font-family:var(--font-mono);">' + escapeHtml(name) + '</strong> não encontrado ou erro ao remover. Verifique o nome no <strong>Inspetor de Objetos</strong> abaixo.';
+            msgEl.className = 'empty error';
+          }
+        } finally {
+          input.disabled = false;
+          rmvBtn.disabled = !input.value.trim();
         }
-        objSyncSel(v);
       }
 
       /* Desfragmentar RPO (página Patchs / Fontes): defragRPO no compila + promoção pelo fluxo do deploy. */
