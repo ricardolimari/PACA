@@ -27,6 +27,27 @@ export interface ScQueryResult {
   already?: boolean;
 }
 
+/**
+ * Caminho do binário na saída do `sc qc`, SEM depender do idioma do Windows: os rótulos são
+ * traduzidos (`BINARY_PATH_NAME` no inglês, `NOME_DO_CAMINHO_BINÁRIO` no pt-BR...). Procura o
+ * rótulo conhecido e, não achando, a primeira linha "chave : valor" cujo valor aponta para um
+ * executável (a 1ª linha, o nome do serviço, é ignorada).
+ */
+export function parseScQcBinaryPath(stdout: string): string | null {
+  const pairs: Array<{ key: string; value: string }> = [];
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    const m = /^\s*([^:\s][^:]*?)\s*:\s*(.*?)\s*$/.exec(line);
+    if (m) pairs.push({ key: m[1], value: m[2] });
+  }
+  const plain = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const byLabel = pairs.find((p) =>
+    /BINARY_PATH|CAMINHO_BIN|RUTA_BIN|PATHNAME/i.test(plain(p.key)),
+  );
+  if (byLabel?.value) return byLabel.value;
+  const exe = pairs.slice(1).find((p) => /\.exe\b/i.test(p.value));
+  return exe?.value || null;
+}
+
 @Injectable()
 export class ScService {
   private readonly logger = new Logger(ScService.name);
@@ -132,14 +153,7 @@ export class ScService {
         'qc',
         normalized,
       ]);
-      for (const line of stdout.split(/\r?\n/)) {
-        const match = line.match(/BINARY_PATH_NAME\s*:\s*(.+)/i);
-        if (match) {
-          const value = match[1].trim();
-          return value || null;
-        }
-      }
-      return null;
+      return parseScQcBinaryPath(stdout);
     } catch (error) {
       this.logger.debug(`sc qc falhou para "${normalized}": ${String(error)}`);
       return null;

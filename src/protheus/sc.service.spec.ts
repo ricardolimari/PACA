@@ -1,4 +1,4 @@
-import { ScService } from './sc.service';
+import { ScService, parseScQcBinaryPath } from './sc.service';
 
 jest.mock('node:child_process', () => ({
   execFile: jest.fn(),
@@ -190,5 +190,54 @@ describe('ScService actions', () => {
     const result = await promise;
 
     expect(result).toEqual({ found: false, state: 'UNKNOWN' });
+  });
+});
+
+describe('parseScQcBinaryPath (independe do idioma do Windows)', () => {
+  const EN = [
+    '[SC] QueryServiceConfig SUCCESS',
+    '',
+    'SERVICE_NAME: dbaccess',
+    '        TYPE               : 10  WIN32_OWN_PROCESS',
+    '        START_TYPE         : 3   DEMAND_START',
+    '        ERROR_CONTROL      : 1   NORMAL',
+    '        BINARY_PATH_NAME   : C:/TOTVS/DBAccess/dbaccess64.exe',
+    '        DISPLAY_NAME       : 01 - TOTVS | DBAccess',
+  ].join('\r\n');
+  // saída real do Windows em pt-BR: rótulo traduzido
+  const PT = [
+    '[SC] QueryServiceConfig \u00CAXITO',
+    '',
+    'NOME_DO_SERVI\u00C7O: dbaccess',
+    '    TIPO                       : 10  WIN32_OWN_PROCESS',
+    '    TIPO_DE_IN\u00CDCIO             : 3   DEMAND_START',
+    '    CONTROLE_DE_ERRO           : 1   NORMAL',
+    '    NOME_DO_CAMINHO_BIN\u00C1RIO    : "C:/TOTVS/appserver/appserver.exe" -service',
+    '    GRUPO_DE_ORDEM_DE_CARREG.  : ',
+  ].join('\r\n');
+
+  it('inglês: rótulo BINARY_PATH_NAME', () => {
+    expect(parseScQcBinaryPath(EN)).toBe('C:/TOTVS/DBAccess/dbaccess64.exe');
+  });
+
+  it('pt-BR: NOME_DO_CAMINHO_BINÁRIO, com aspas e argumentos preservados para o extrator', () => {
+    expect(parseScQcBinaryPath(PT)).toBe(
+      '"C:/TOTVS/appserver/appserver.exe" -service',
+    );
+  });
+
+  it('rótulo desconhecido (outro idioma): usa a linha cujo valor é um executável', () => {
+    const out = [
+      '[SC] OK',
+      'NOM_SERVICE: x',
+      '  TYPE_X : 10',
+      '  CHEMIN_BINAIRE : C:/Apps/x/svc.exe',
+    ].join('\n');
+    expect(parseScQcBinaryPath(out)).toBe('C:/Apps/x/svc.exe');
+  });
+
+  it('serviço inexistente / saída vazia: null', () => {
+    expect(parseScQcBinaryPath('')).toBeNull();
+    expect(parseScQcBinaryPath('[SC] OpenService FAILED 1060')).toBeNull();
   });
 });
