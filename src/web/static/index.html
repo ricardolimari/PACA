@@ -4029,7 +4029,7 @@
         if (result.ok) {
           setStatus('RPO desfragmentado e promovido.', 'ok');
           try { await loadRpoHistory(); } catch {}
-          try { objReset(objRemover); } catch {}
+          try { objReset(objInspector); } catch {}
         }
       }
       (function initDefragCard() {
@@ -9254,7 +9254,6 @@
           if (!rows.length) {
             el.className = 'empty';
             el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(fetchEnv) + '.';
-            void loadCompareLast(fetchEnv);
             return;
           }
           el.className = '';
@@ -9277,7 +9276,6 @@
               })
               .join('') +
             '</tbody></table>';
-          void loadCompareLast(fetchEnv);
         } catch (e) {
           el.className = 'empty';
           el.innerHTML = 'Erro ao carregar histórico: ' + escapeHtml(e.message);
@@ -12772,7 +12770,7 @@ async function rpoRestart(...args) {
       async function utilsDefragRun() {
         const resultEl = $('utils-defrag-result');
         const btn = $('utils-defrag-run');
-        const env = await cmpResolveEnv();
+        const env = await objResolveEnv();
         if (!env) {
           setStatus('Selecione o AppServer de compilação antes de desfragmentar.', 'error');
           return;
@@ -12826,7 +12824,7 @@ async function rpoRestart(...args) {
       async function resumeDefragWatch() {
         if (resumeDefragTimer) return;
         try {
-          const env = await cmpResolveEnv();
+          const env = await objResolveEnv();
           if (!env) return;
           const st = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!st || !(st.busyKinds && st.busyKinds[env] === 'defrag')) return;
