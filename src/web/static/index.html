@@ -6581,6 +6581,13 @@
         const list = Array.isArray(files) ? files.filter(Boolean) : [];
         const els = rpoUploadReviewEls();
         if (rpoUploadBusy) return;
+        // Aviso de espaço no nome logo na escolha. "Remover seleção" descarta tudo (arquivo e input) para escolher de novo.
+        if (list.length > 0 && !(await rpoWarnSpaceNames(list))) {
+          const inputEl = $('rpo-patch-files');
+          if (inputEl) { try { inputEl.value = ''; } catch {} }
+          await uploadFilesNow([]);
+          return;
+        }
         // A limpeza é por diretório de upload: junta os paths de patch/fonte
         // com os de dicionário (subpasta _dicionario) para cobrir o upload
         // inteiro, inclusive ZIP só com dicionário.
@@ -6590,6 +6597,7 @@
           );
         };
         if (list.length === 0) {
+          rpoWarnedSpaceNames.clear();
           const cleanupPaths = cleanupPathsForBody();
           if (cleanupPaths.length > 0) {
             try {
@@ -8223,37 +8231,39 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
-      /* Fonte com espaço no nome (ex.: "OGX009 NF.PRW"): não é recomendável. Só fontes (.prw .prx .tlpp .ch .apo);
-         patches e ZIPs ficam de fora. Junta o que já subiu (rpoSelectedPaths) com o que está no seletor (upload pode estar em andamento). */
-      function rpoSourcesWithSpaces() {
-        const names = [];
-        const add = (n) => {
-          const b = String(n || '').split(/[\\/]/).pop().trim();
-          if (b && names.indexOf(b) < 0) names.push(b);
-        };
-        (rpoSelectedPaths || []).forEach(add);
-        const fi = $('rpo-patch-files');
-        if (fi && fi.files) Array.from(fi.files).forEach((f) => add(f.name));
-        return names.filter((n) => /\.(prw|prx|tlpp|ch|apo)$/i.test(n) && /\s/.test(n));
+      /* Fonte/Patch com espaço no nome (ex.: "OGX009 NF.PRW"): não é recomendável. O aviso aparece assim que o arquivo
+         é escolhido (uploadFilesNow), uma vez por nome. Vale para fontes (.prw .prx .tlpp .ch .apo) e patches (.ptm .upd .pak);
+         ZIP fica de fora (o que importa é o nome do que está dentro). */
+      const rpoWarnedSpaceNames = new Set();
+      function rpoNamesWithSpaces(names) {
+        return (names || [])
+          .map(function(n) { return String(n || '').split(/[\\/]/).pop().trim(); })
+          .filter(function(n, i, a) { return n && a.indexOf(n) === i && /\.(prw|prx|tlpp|ch|apo|ptm|upd|pak)$/i.test(n) && /\s/.test(n); });
       }
-      /* true = pode seguir. Só avisa: o operador escolhe "Aplicar mesmo assim" ou cancela para renomear. */
-      async function rpoConfirmSourceNames(verb) {
-        const bad = rpoSourcesWithSpaces();
+      /* true = mantém a seleção; false = o usuário preferiu remover para renomear e escolher de novo. */
+      async function rpoWarnSpaceNames(files) {
+        const bad = rpoNamesWithSpaces((files || []).map(function(f) { return f && f.name; }))
+          .filter(function(n) { return !rpoWarnedSpaceNames.has(n); });
         if (!bad.length) return true;
-        const listHtml = '<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
-          bad.slice(0, 10).map((n) => '<li>' + escapeHtml(n) + '</li>').join('') +
+        bad.forEach(function(n) { rpoWarnedSpaceNames.add(n); });
+        // Exemplo = o próprio arquivo do usuário, com os espaços trocados por "_".
+        const example = bad[0].replace(/\s+/g, '_');
+        const one = bad.length === 1;
+        const listHtml = one ? '' :
+          '<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
+          bad.slice(0, 10).map(function(n) { return '<li>' + escapeHtml(n) + ' → ' + escapeHtml(n.replace(/\s+/g, '_')) + '</li>'; }).join('') +
           (bad.length > 10 ? '<li>… e mais ' + (bad.length - 10) + '</li>' : '') + '</ul>';
-        const ok = await confirmAction({
-          title: bad.length === 1 ? 'Fonte com espaço no nome' : 'Fontes com espaço no nome',
-          body: (bad.length === 1 ? 'Este fonte tem espaço no nome.' : 'Estes fontes têm espaço no nome.') + ' Isso não é recomendável: renomeie o fonte (sem espaços, ex.: OGX009NF.PRW) antes de compilar.',
+        const keep = await confirmAction({
+          title: 'Fonte/Patch com espaço no nome',
+          body: (one ? 'Este fonte/patch tem espaço no nome.' : 'Estes fontes/patches têm espaço no nome.') +
+            ' Isso não é recomendável: renomeie o fonte (sem espaços, ex.: ' + example + ') antes de compilar.',
           detailHtml: listHtml,
           variant: 'warn',
-          okLabel: verb === 'agendar' ? 'Agendar mesmo assim' : 'Aplicar mesmo assim',
-          cancelLabel: 'Cancelar e renomear',
+          okLabel: 'Entendi',
+          cancelLabel: 'Remover seleção',
           okClass: '',
         });
-        if (!ok) setStatus((verb === 'agendar' ? 'Agendamento' : 'Aplicação') + ' cancelado: renomeie o(s) fonte(s) sem espaços e selecione de novo.', 'warn');
-        return ok;
+        return keep;
       }
       async function rpoDeploy(...args) {
         try {
@@ -8310,7 +8320,6 @@
             return;
           }
         } catch {}
-        if (!resume && !(await rpoConfirmSourceNames('aplicar'))) return;
         let restart = $('rpo-restart') ? $('rpo-restart').checked : false;
         // Valor pedido na caixinha ANTES do forçamento dos RPOs separados
         // (abaixo): o backend grava para o histórico distinguir "com reinício"
@@ -9010,7 +9019,6 @@
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
-        if (!(await rpoConfirmSourceNames('agendar'))) return;
         if (!rpoConfig.tdsUser || !rpoConfig.hasTdsPsw) {
           // Salvar as credenciais é gravar configuração (POST /api/rpo/config, só admin): ao operador o painel
           // avisa o que falta em vez de pedir a senha e falhar com 403 ao gravar.
