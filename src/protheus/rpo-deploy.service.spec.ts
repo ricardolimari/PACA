@@ -738,8 +738,9 @@ describe('RpoDeployService', () => {
     expect(result.ok).toBe(false);
     expect(result.error).toContain('include "ATFR072C.ch" não encontrado');
     // dados estruturados para o painel mostrar o arquivo e a pasta do servidor
+    // o rótulo "APPRE41.PRW" do servidor não é usado: sem o fonte para conferir a linha, a origem fica vazia
     expect(result.missingIncludes).toEqual([
-      { file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 },
+      { file: 'ATFR072C.ch', from: '', line: 2 },
     ]);
     expect(result.includesDir).toBe('');
     expect(result.error).toContain('Nada foi promovido');
