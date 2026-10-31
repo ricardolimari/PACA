@@ -396,6 +396,21 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em
     return fakeUploadFile(name, zipPath);
   }
 
+  it('fonte/patch com espaço no nome é recusado no upload e o que já foi gravado é descartado', async () => {
+    const { ctl } = makeController(null);
+    const p = join(uploadDir, 'OGX009 NF.PRW');
+    writeFileSync(p, 'User Function X()\r\nReturn\r\n');
+
+    const res = await ctl.upload({
+      files: [fakeUploadFile('OGX009 NF.PRW', p)],
+    });
+
+    expect(res.ok).toBe(false);
+    expect((res as { error?: string }).error).toContain('OGX009 NF.PRW');
+    expect((res as { error?: string }).error).toContain('OGX009_NF.PRW');
+    expect(existsSync(uploadDir)).toBe(false);
+  });
+
   it('ZIP com patch + dicionário: files só com o patch; dictFiles com país e path sob _dicionario', async () => {
     const { ctl } = makeController(null);
     const file = makeZip('pacote.zip', [

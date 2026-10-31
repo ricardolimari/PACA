@@ -16,8 +16,18 @@ import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { diskStorage, memoryStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { INCLUDE_MAX_BYTES } from '../protheus/include-upload';
-import { join } from 'path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  namesWithSpaces,
+  suggestNameWithoutSpaces,
+} from '../protheus/source-names';
+import { dirname, join } from 'path';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { pacaConfig } from '../config/paca.config';
 import AdmZip from 'adm-zip';
 import {
@@ -889,6 +899,34 @@ export class RpoController {
       }
       if (uploadedFiles.length === 0) {
         throw new BadRequestException('Nenhum arquivo enviado.');
+      }
+      // Fonte/patch com espaço no nome é bloqueado (o painel já barra ao escolher; aqui é a defesa para
+      // quem chama a API direto). Descarta o que o multer já gravou nesta requisição.
+      const withSpaces = namesWithSpaces(
+        uploadedFiles.map((f) => f.originalname),
+      );
+      if (withSpaces.length > 0) {
+        const dirs = new Set(
+          uploadedFiles.map((f) => (f.path ? dirname(f.path) : '')),
+        );
+        for (const d of dirs) {
+          if (d) {
+            try {
+              rmSync(d, { recursive: true, force: true });
+            } catch {
+              /* limpeza best-effort */
+            }
+          }
+        }
+        return {
+          ok: false as const,
+          files: [] as never[],
+          paths: [] as string[],
+          dictFiles: [] as never[],
+          error:
+            `Fonte/patch com espaço no nome não é permitido: ${withSpaces.join(', ')}. ` +
+            `Renomeie o arquivo sem espaços (ex.: ${suggestNameWithoutSpaces(withSpaces[0])}) e envie de novo.`,
+        };
       }
       const result: {
         entryName: string;
