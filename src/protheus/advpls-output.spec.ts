@@ -3,6 +3,8 @@ import {
   extractMissingIncludes,
   failureDetails,
   failureReasonPrefix,
+  resolveMissingIncludes,
+  type IncludeScanDeps,
 } from './advpls-output';
 
 // Saída real do advpls num deploy de fonte que falhou (SRV-BASE, 2026-10-29).
@@ -21,7 +23,7 @@ const REAL_OUTPUT = [
 describe('explainCompileFailure', () => {
   it('include ausente (C2090) vira mensagem do operador com a pasta de Includes', () => {
     expect(explainCompileFailure(REAL_OUTPUT, 'C:/INCLUDES')).toBe(
-      'include "ATFR072C.ch" não encontrado (APPRE41.PRW, linha 2) — coloque o arquivo na pasta de Includes (C:/INCLUDES)',
+      'include "ATFR072C.ch" não encontrado (linha 2) — coloque o arquivo na pasta de Includes (C:/INCLUDES)',
     );
   });
 
@@ -105,7 +107,7 @@ describe('includes ausentes (dados para o painel)', () => {
 
   it('failureDetails só preenche quando há include ausente; erro comum não polui', () => {
     expect(failureDetails(REAL_OUTPUT, ' C:\\INCLUDES ')).toEqual({
-      missingIncludes: [{ file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 }],
+      missingIncludes: [{ file: 'ATFR072C.ch', from: '', line: 2 }],
       includesDir: 'C:\\INCLUDES',
     });
     expect(failureDetails(REAL_OUTPUT, undefined).includesDir).toBe('');
@@ -115,5 +117,101 @@ describe('includes ausentes (dados para o painel)', () => {
         'C:/I',
       ),
     ).toEqual({});
+  });
+});
+
+describe('resolveMissingIncludes (origem real, OneDrive e includes irmãos)', () => {
+  const FONTE = [
+    '#Include "Protheus.ch"',
+    '#Include "ATFR072C.ch"',
+    '#INCLUDE "DBINFO.CH"',
+    '#include "sub\\relativo.ch"',
+    '// #include "comentado.ch"',
+  ];
+  const deps = (opts: {
+    dir: string[];
+    cloud?: string[];
+    sources?: Record<string, string[]>;
+  }): IncludeScanDeps => ({
+    listDir: () => opts.dir,
+    readLines: (p) => opts.sources?.[p] ?? null,
+    cloudOnly: (_dir, names) =>
+      new Set(
+        names
+          .map((n) => n.toLowerCase())
+          .filter((n) => (opts.cloud ?? []).includes(n)),
+      ),
+  });
+  const reported = [{ file: 'ATFR072C.ch', from: 'APPRE41.PRW', line: 2 }];
+
+  it('acha o fonte que referencia o include pela linha (o rótulo do servidor não vale)', () => {
+    const out = resolveMissingIncludes(
+      reported,
+      'C:/INC',
+      ['C:/up/ATFR072_CUSTOM.PRW'],
+      deps({
+        dir: ['protheus.ch'],
+        sources: { 'C:/up/ATFR072_CUSTOM.PRW': FONTE },
+      }),
+    );
+    expect(out[0]).toEqual({
+      file: 'ATFR072C.ch',
+      from: 'ATFR072_CUSTOM.PRW',
+      line: 2,
+    });
+  });
+
+  it('origem desconhecida (include dentro de outro include) fica vazia, não inventa', () => {
+    const out = resolveMissingIncludes(
+      [{ file: 'OUTRO.ch', from: 'APPRE41.PRW', line: 9 }],
+      'C:/INC',
+      ['C:/up/F.PRW'],
+      deps({ dir: [], sources: { 'C:/up/F.PRW': FONTE } }),
+    );
+    expect(out[0].from).toBe('');
+  });
+
+  it('lista também os outros #include diretos que não estão na pasta (sem caminho, sem comentário)', () => {
+    const out = resolveMissingIncludes(
+      reported,
+      'C:/INC',
+      ['C:/up/F.PRW'],
+      deps({ dir: ['protheus.ch'], sources: { 'C:/up/F.PRW': FONTE } }),
+    );
+    expect(out.map((m) => m.file)).toEqual(['ATFR072C.ch', 'DBINFO.CH']);
+    expect(out[1]).toEqual({ file: 'DBINFO.CH', from: 'F.PRW', line: 3 });
+  });
+
+  it('include que existe na pasta mas só na nuvem do OneDrive é marcado cloudOnly (reportado ou direto)', () => {
+    const out = resolveMissingIncludes(
+      [{ file: 'DBINFO.CH', from: 'APPRE41.PRW', line: 3 }],
+      'C:/INC',
+      ['C:/up/F.PRW'],
+      deps({
+        dir: ['protheus.ch', 'dbinfo.ch', 'ATFR072C.ch'],
+        cloud: ['dbinfo.ch', 'atfr072c.ch'],
+        sources: { 'C:/up/F.PRW': FONTE },
+      }),
+    );
+    expect(out).toEqual([
+      { file: 'DBINFO.CH', from: 'F.PRW', line: 3, cloudOnly: true },
+      { file: 'ATFR072C.ch', from: 'F.PRW', line: 2, cloudOnly: true },
+    ]);
+  });
+
+  it('sem pasta de Includes, só corrige a origem; patch (.ptm) não é lido', () => {
+    const out = resolveMissingIncludes(
+      reported,
+      '',
+      ['C:/up/F.PRW', 'C:/up/pacote.ptm'],
+      deps({
+        dir: [],
+        sources: {
+          'C:/up/F.PRW': FONTE,
+          'C:/up/pacote.ptm': ['#include "X.ch"'],
+        },
+      }),
+    );
+    expect(out).toEqual([{ file: 'ATFR072C.ch', from: 'F.PRW', line: 2 }]);
   });
 });

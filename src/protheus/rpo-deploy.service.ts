@@ -5102,14 +5102,18 @@ export class RpoDeployService {
           this.logger.warn(
             `Autenticação falhou com erro de conexão ${connFailures}x seguidas (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), abortando sem gastar as tentativas restantes...`,
           );
-          await progress(`Falha de conexão com o compila (${connFailures}x), abortando...`);
+          await progress(
+            `Falha de conexão com o compila (${connFailures}x), abortando...`,
+          );
           break;
         }
         const delayMs = 3000;
         this.logger.warn(
           `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), aguardando ${delayMs}ms antes de tentar novamente...`,
         );
-        await progress(`Falha de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`);
+        await progress(
+          `Falha de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`,
+        );
         await new Promise((r) => setTimeout(r, delayMs));
         await this.waitForCompilaReady(cfg, progress);
       }
@@ -5266,7 +5270,9 @@ export class RpoDeployService {
       let validate: { exitCode: number; stdout: string; stderr: string };
       let applied: { exitCode: number; stdout: string; stderr: string };
       if (removeMode) {
-        await progress(`Removendo ${removeSources.length} fonte(s) do RPO do compila...`);
+        await progress(
+          `Removendo ${removeSources.length} fonte(s) do RPO do compila...`,
+        );
         const removed = await this.runAdvplsWithCache(
           cfg,
           server,
@@ -5386,7 +5392,11 @@ ${removed.stderr}`;
             return {
               ok: false,
               error: `Patch: ${failureReasonPrefix(patchValidateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(patchValidate.exitCode)}). Nada foi promovido.`,
-              ...failureDetails(patchValidateOutput, cfg.includesDir),
+              ...failureDetails(
+                patchValidateOutput,
+                cfg.includesDir,
+                patchPaths,
+              ),
               log: patchValidateOutput,
               check,
               stamp,
@@ -5444,7 +5454,7 @@ ${removed.stderr}`;
           return {
             ok: false,
             error: `Patch: ${failureReasonPrefix(patchAppliedOutput, cfg.includesDir)}aplicação do patch falhou no compila (exit code ${formatExitCode(patchApplied.exitCode)}). Nada foi promovido.`,
-            ...failureDetails(patchAppliedOutput, cfg.includesDir),
+            ...failureDetails(patchAppliedOutput, cfg.includesDir, patchPaths),
             log: `${patchApplied.stdout}\n${patchApplied.stderr}`,
             check,
             stamp,
@@ -5499,7 +5509,7 @@ ${removed.stderr}`;
           return {
             ok: false,
             error: `Fontes: ${failureReasonPrefix(compiledOutput, cfg.includesDir)}${sourceAction} falhou (exit code ${formatExitCode(compiled.exitCode)}). Nada foi promovido.`,
-            ...failureDetails(compiledOutput, cfg.includesDir),
+            ...failureDetails(compiledOutput, cfg.includesDir, patchPaths),
             log: `${compiled.stdout}\n${compiled.stderr}`,
             check,
             stamp,
@@ -5577,7 +5587,7 @@ ${removed.stderr}`;
             return {
               ok: false,
               error: `${failureReasonPrefix(validateOutput, cfg.includesDir)}patchValidate falhou (exit code ${formatExitCode(validate.exitCode)}). Nada foi promovido.`,
-              ...failureDetails(validateOutput, cfg.includesDir),
+              ...failureDetails(validateOutput, cfg.includesDir, patchPaths),
               log: validateOutput,
               check,
               stamp,
@@ -5633,7 +5643,7 @@ ${removed.stderr}`;
           return {
             ok: false,
             error: `${failureReasonPrefix(appliedOutput, cfg.includesDir)}Aplicação do patch falhou no compila (exit code ${formatExitCode(applied.exitCode)}). Nada foi promovido.`,
-            ...failureDetails(appliedOutput, cfg.includesDir),
+            ...failureDetails(appliedOutput, cfg.includesDir, patchPaths),
             log: `${applied.stdout}\n${applied.stderr}`,
             check,
             stamp,
@@ -6138,7 +6148,9 @@ ${removed.stderr}`;
           // os RPOs separados parados: a tela evita forçando o reinício, mas
           // quem chama direto não.
           const toBringBack = [...stoppedSecondaries];
-          await progress(`Reiniciando ${toBringBack.length} serviço(s) atualizado(s)...`);
+          await progress(
+            `Reiniciando ${toBringBack.length} serviço(s) atualizado(s)...`,
+          );
           const { failed } = await this.restartServicesParallel(
             toBringBack,
             progress,
@@ -6151,7 +6163,9 @@ ${removed.stderr}`;
             );
           }
         }
-        await progress('Promovido para produção. Aplicado sem reinício — reinicie quando desejar.');
+        await progress(
+          'Promovido para produção. Aplicado sem reinício — reinicie quando desejar.',
+        );
       }
 
       // Leitura estática barata (só INI): sem netstat/conexões neste caminho.
@@ -6238,7 +6252,9 @@ ${removed.stderr}`;
         true,
         `Concluído: ${basename(newFolder)} — ${distinctFolders.length} ambiente(s) atualizado(s)${restart ? ', reiniciados.' : ', sem reinício.'}`,
       );
-      await progress(`Concluído: ${basename(newFolder)} — ${distinctFolders.length} ambiente(s) atualizado(s).`);
+      await progress(
+        `Concluído: ${basename(newFolder)} — ${distinctFolders.length} ambiente(s) atualizado(s).`,
+      );
       // Limpeza do backup temporário em caso de sucesso (não deve virar lixo em disco)
       if (atomicBackupBase) await this.cleanupBackupDir(atomicBackupBase);
       // Item 4 — retenção configurável de backups (só após sucesso, nunca em falha/revert)
@@ -6511,8 +6527,7 @@ ${removed.stderr}`;
             this.logger.log(
               `Retenção: pasta antiga removida ${folder} (stamp ${entry.stamp})`,
             );
-            if (progress)
-              await progress(`Limpeza: versão antiga removida.`);
+            if (progress) await progress(`Limpeza: versão antiga removida.`);
           }
         } catch (e) {
           this.logger.warn(`Retenção falha ao remover ${folder}: ${String(e)}`);

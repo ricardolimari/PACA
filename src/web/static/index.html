@@ -7574,10 +7574,31 @@
         if (key === _missingIncludesShownFor) return;
         _missingIncludesShownFor = key;
         const dir = String(result.includesDir || '').trim();
+        // Include que EXISTE na pasta mas só está na nuvem do OneDrive: o serviço do PACA (LocalSystem) não consegue
+        // abri-lo e o compilador diz "File not found". Enviar de novo não resolve (o arquivo já existe): orienta o OneDrive.
+        const cloud = list.filter((i) => i.cloudOnly);
+        if (cloud.length) {
+          const cloudNames = cloud.map((i) => i.file);
+          const others = list.filter((i) => !i.cloudOnly).map((i) => i.file);
+          void showSaveResult({
+            title: 'Include só na nuvem (OneDrive)',
+            body: (cloud.length === 1 ? 'O include "' + cloudNames[0] + '" EXISTE na pasta de Includes' : cloud.length + ' includes EXISTEM na pasta de Includes') +
+              ', mas ' + (cloud.length === 1 ? 'está' : 'estão') + ' somente na nuvem do OneDrive (ainda não baixado neste computador). O PACA roda como serviço do Windows e não consegue lê-' + (cloud.length === 1 ? 'lo' : 'los') +
+              ' — por isso o compilador diz "File not found". No Explorer, clique com o botão direito na pasta de Includes e escolha "Manter sempre neste dispositivo" ' +
+              '(ou use uma pasta fora do OneDrive, como C:\\Includes, e ajuste em Configurações). Depois aplique o fonte de novo. Nada foi promovido.',
+            detail: 'Pasta de Includes no servidor: ' + (dir || '(não configurada)') + '\nSó na nuvem: ' + cloudNames.join(', ') +
+              (others.length ? '\nTambém faltando na pasta: ' + others.join(', ') : ''),
+            variant: 'error',
+          });
+          return;
+        }
         const names = list.map((i) => i.file);
+        // O rótulo de arquivo que o servidor devolve (sempre "APPRE41.PRW") não presta: o PACA acha o fonte pela linha; sem ele, só a linha.
+        const refOf = (i) => ' (' + (i.from ? 'referenciado em ' + i.from + ', ' : '') + 'linha ' + i.line + ')';
         const what = list.length === 1
-          ? 'O compilador não encontrou o include "' + names[0] + '" (referenciado em ' + list[0].from + ', linha ' + list[0].line + ').'
-          : 'O compilador não encontrou ' + list.length + ' includes.';
+          ? 'O compilador não encontrou o include "' + names[0] + '"' + refOf(list[0]) + '.'
+          : 'O compilador não encontrou o include "' + names[0] + '"' + refOf(list[0]) + '. O fonte também usa mais ' + (list.length - 1) +
+            ' include(s) que não ' + (list.length - 1 === 1 ? 'está' : 'estão') + ' na pasta de Includes: ' + names.slice(1).join(', ') + '.';
         const more = '\nPode haver outros includes faltando: o compilador para no primeiro que não acha.';
         if (!dir) {
           void showSaveResult({
