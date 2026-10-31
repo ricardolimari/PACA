@@ -488,6 +488,19 @@
       html[data-theme='light'] input[type='text'], html[data-theme='light'] input[type='password'], html[data-theme='light'] input[type='datetime-local'], html[data-theme='light'] input[type='date'], html[data-theme='light'] input[type='number'], html[data-theme='light'] select { background: #ffffff; }
       input[type='text'], input[type='password'] { flex: 1; min-width: 240px; }
       .path-group { display: flex; gap: 6px; flex: 1; min-width: 300px; }
+      /* Campo de busca moderno (Inspetor de Objetos): pílula com lupa, foco com anel de acento */
+      .search-field { position: relative; display: flex; align-items: center; flex: 1; min-width: 220px; max-width: 460px; }
+      .search-field svg { position: absolute; left: 12px; width: 15px; height: 15px; color: var(--faint); pointer-events: none; }
+      .search-field input[type='search'] { width: 100%; -webkit-appearance: none; appearance: none; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 8px 12px 8px 34px; font-size: 12.5px; font-family: var(--font-ui); transition: border-color .15s ease, box-shadow .15s ease; }
+      .search-field input[type='search']::placeholder { color: var(--faint); }
+      .search-field input[type='search']:hover { border-color: var(--faint); }
+      .search-field input[type='search']:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+      .search-field input[type='search']::-webkit-search-cancel-button { cursor: pointer; opacity: 0.6; }
+      /* Descrição do deploy: obrigatória e fácil de esquecer — maior, com borda de acento e selo */
+      .desc-label { color: var(--text); font-size: 12.5px; }
+      .desc-label .req-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--warn); background: var(--warn-bg); border: 1px solid rgba(245,158,11,0.25); vertical-align: 1px; }
+      input[type='text'].desc-input { min-height: 42px; padding: 10px 12px; font-size: 13.5px; border-color: var(--accent); background: var(--panel); }
+      input[type='text'].desc-input::placeholder { color: var(--faint); }
       .path-group input[type='text'] { min-width: 0; }
       .path-row .path-group { min-width: 260px; }
       /* ============================================================
@@ -1291,9 +1304,9 @@
               <div id="rpo-upload-review-error" style="display:none;color:var(--critical);margin-top:8px;font-size:12px;"></div>
             </div>
             <div class="form-row" style="margin-top:8px;">
-              <label class="path-label" for="rpo-desc">Descrição do deploy</label>
+              <label class="path-label desc-label" for="rpo-desc">Descrição do deploy <span class="req-badge">obrigatória</span></label>
               <div class="path-group" style="flex:1;">
-                <input type="text" id="rpo-desc" maxlength="500" placeholder="Ex.: correção do cálculo de ICMS no FAT001.prw" aria-label="Descrição do deploy (obrigatória, aparece no histórico)" autocomplete="off" spellcheck="true" style="width:100%;" />
+                <input type="text" id="rpo-desc" class="desc-input" maxlength="500" placeholder="Ex.: Patch de correção referente ao chamado n° 1234" aria-label="Descrição do deploy (obrigatória, aparece no histórico)" autocomplete="off" spellcheck="true" style="width:100%;" />
               </div>
             </div>
             <p class="field-hint">Obrigatória — identifica o que foi aplicado no histórico de deploys.</p>
@@ -1326,28 +1339,6 @@
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
           <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
         </div>
-
-        <div class="config-section">
-          <h3>Comparador de fontes <span class="h3-note">— por hashes SHA-256 do último deploy</span></h3>
-          <p class="field-hint">Compare arquivos-fonte (.prw, .tlpp, .prx, .ch) com os aplicados no último deploy do ambiente ativo. Sem inspeção do binário .rpo — só hashes.</p>
-          <div id="cmp-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Arraste os fontes aqui ou clique para selecionar">
-            <input type="file" id="cmp-files" class="sr-file-input" multiple accept=".prw,.tlpp,.prx,.ch,.apo" title="Selecione um ou mais arquivos de fonte (.prw/.tlpp/.prx/.ch/.apo)" />
-            <div class="dropzone-content" aria-hidden="true">
-              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
-              <span class="dropzone-text">Arraste os fontes aqui ou clique para selecionar</span>
-              <span class="dropzone-hint" style="white-space:nowrap;">.prw .tlpp .prx .ch .apo</span>
-              <span class="dropzone-hint-sub">um ou vários fontes</span>
-            </div>
-          </div>
-          <div class="dropzone-selected">
-            <div id="cmp-files-name" class="dropzone-files is-empty" aria-live="polite">Nenhum arquivo selecionado</div>
-          </div>
-          <div class="form-row">
-            <button id="cmp-run" data-require="operate">Comparar fontes</button>
-            <button id="cmp-last" class="ghost">Ver último resumo</button>
-          </div>
-          <div id="cmp-result" class="empty" aria-live="polite">Nenhuma comparação executada. Selecione fontes e clique em Comparar.</div>
-        </div>
         <div class="config-section" id="rpo-remove-card" data-require="config.manage">
           <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
           <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
@@ -1364,7 +1355,10 @@
           <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
             <button id="insp-refresh" class="ghost small" title="Lê o RPO do compila no AppServer">Listar fontes do RPO</button>
             <button id="insp-export" class="ghost small" disabled title="Exporta a lista atual para CSV">Exportar CSV</button>
-            <input type="search" id="insp-q" placeholder="Digite o nome do fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" style="flex:1;min-width:200px;max-width:420px;" />
+            <div class="search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input type="search" id="insp-q" placeholder="Pesquisar fonte (ex.: MATA010)" autocomplete="off" spellcheck="false" aria-label="Pesquisar objeto no RPO" />
+            </div>
             <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-left:auto;">
               <input type="checkbox" id="insp-tres" style="width:auto;" /> Incluir objetos TRES
             </label>
@@ -3792,7 +3786,7 @@
         const btn = $(v.p + '-refresh');
         btn.disabled = true;
         $(v.p + '-count').textContent = '';
-        body.innerHTML = '<div class="empty">Lendo o RPO do compila… se o PACA acabou de iniciar, a primeira leitura pode levar até 40 segundos.</div>';
+        body.innerHTML = '<div class="empty" role="status" aria-label="Lendo o RPO do compila"><div class="progress-track" style="max-width:260px;margin:0 auto;"><div class="progress-fill indet"></div></div></div>';
         try {
           const res = await fetch('/api/rpo/objects', {
             method: 'POST',
@@ -7896,20 +7890,22 @@
          andamento no ambiente atual (manual ou agendado), reanexa log +
          progresso e conclui sozinho (histórico + botão). Sem operação,
          não faz nada. O kind vem de busyKinds (deploy/status). */
+      /* Fim do deploy no log: texto antigo ("Deploy concluído (...)") ou o atual ("Concluído: ..."). */
+      const DEPLOY_DONE_RE = /(Deploy concluído|Concluído: )/;
       let resumeDeployTimer = null;
       function resumeDeployProgress(kind, lines) {
         const text = String(lines || '');
         if (!text.trim()) { showResumeProgress(kind, 'Deploy em andamento...'); return; }
         const checks = [
           /Autenticando no compila/,
-          /(Clonando produção|Compila já sincronizado)/,
+          /(Clonando produção|Atualizando compila com a produção|Compila já sincronizado)/,
           /Validando\/compilando no compila/,
           /(Validação OK\.|AVISO: o patch contém)/,
           /Aplicando patch no compila/,
           /Patch aplicado com sucesso no compila/,
           /Criando pasta nova de RPO/,
-          /Patch promovido/,
-          /Deploy concluído/
+          /(Patch promovido|Promovendo para produção|Promovido para produção)/,
+          DEPLOY_DONE_RE
         ];
         let done = 0;
         for (const re of checks) if (re.test(text)) done++;
@@ -8226,6 +8222,38 @@
           await tick();
         } catch { /* nunca quebra a página */ }
       }
+      /* Fonte com espaço no nome (ex.: "OGX009 NF.PRW"): não é recomendável. Só fontes (.prw .prx .tlpp .ch .apo);
+         patches e ZIPs ficam de fora. Junta o que já subiu (rpoSelectedPaths) com o que está no seletor (upload pode estar em andamento). */
+      function rpoSourcesWithSpaces() {
+        const names = [];
+        const add = (n) => {
+          const b = String(n || '').split(/[\\/]/).pop().trim();
+          if (b && names.indexOf(b) < 0) names.push(b);
+        };
+        (rpoSelectedPaths || []).forEach(add);
+        const fi = $('rpo-patch-files');
+        if (fi && fi.files) Array.from(fi.files).forEach((f) => add(f.name));
+        return names.filter((n) => /\.(prw|prx|tlpp|ch|apo)$/i.test(n) && /\s/.test(n));
+      }
+      /* true = pode seguir. Só avisa: o operador escolhe "Aplicar mesmo assim" ou cancela para renomear. */
+      async function rpoConfirmSourceNames(verb) {
+        const bad = rpoSourcesWithSpaces();
+        if (!bad.length) return true;
+        const listHtml = '<ul style="margin:6px 0 0 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' +
+          bad.slice(0, 10).map((n) => '<li>' + escapeHtml(n) + '</li>').join('') +
+          (bad.length > 10 ? '<li>… e mais ' + (bad.length - 10) + '</li>' : '') + '</ul>';
+        const ok = await confirmAction({
+          title: bad.length === 1 ? 'Fonte com espaço no nome' : 'Fontes com espaço no nome',
+          body: (bad.length === 1 ? 'Este fonte tem espaço no nome.' : 'Estes fontes têm espaço no nome.') + ' Isso não é recomendável: renomeie o fonte (sem espaços, ex.: OGX009NF.PRW) antes de compilar.',
+          detailHtml: listHtml,
+          variant: 'warn',
+          okLabel: verb === 'agendar' ? 'Agendar mesmo assim' : 'Aplicar mesmo assim',
+          cancelLabel: 'Cancelar e renomear',
+          okClass: '',
+        });
+        if (!ok) setStatus((verb === 'agendar' ? 'Agendamento' : 'Aplicação') + ' cancelado: renomeie o(s) fonte(s) sem espaços e selecione de novo.', 'warn');
+        return ok;
+      }
       async function rpoDeploy(...args) {
         try {
           await rpoDeployCore(...args);
@@ -8281,6 +8309,7 @@
             return;
           }
         } catch {}
+        if (!resume && !(await rpoConfirmSourceNames('aplicar'))) return;
         let restart = $('rpo-restart') ? $('rpo-restart').checked : false;
         // Valor pedido na caixinha ANTES do forçamento dos RPOs separados
         // (abaixo): o backend grava para o histórico distinguir "com reinício"
@@ -8475,20 +8504,20 @@
           if (!progressTotal || progressTotal <= 0) { showProgress('Deploy em andamento...'); return; }
           const checks = [
             /Autenticando no compila/,
-            /(Clonando produção|Compila já sincronizado)/,
+            /(Clonando produção|Atualizando compila com a produção|Compila já sincronizado)/,
             /Validando\/compilando no compila/,
             /(Validação OK\.|AVISO: o patch contém)/,
             /Aplicando patch no compila/,
             /Patch aplicado com sucesso no compila/,
             /Criando pasta nova de RPO/,
-            /Patch promovido/,
-            /Deploy concluído/
+            /(Patch promovido|Promovendo para produção|Promovido para produção)/,
+            DEPLOY_DONE_RE
           ];
           let fixedDone = 0;
           for (const re of checks) if (re.test(text)) fixedDone++;
           let secondaryDone = 0;
           if (progressSecondaryCount > 0) {
-            const matches = text.match(/Sobrescrevendo RPO secundário/g);
+            const matches = text.match(/(Sobrescrevendo|Atualizando) RPO secundário/g);
             secondaryDone = matches ? Math.min(matches.length, progressSecondaryCount) : 0;
             if (text.includes('Sobrescrevendo RPO secundário')) {
               // conta pelo menos 1 se aparece
@@ -8499,11 +8528,11 @@
           }
           let done = fixedDone + secondaryDone;
           // Também conta "Produção reiniciada" como concluído se não tem Deploy concluído ainda
-          if (/Produção reiniciada/.test(text) && !/Deploy concluído/.test(text)) {
+          if (/(Produção reiniciada|Serviços reiniciados com o novo RPO)/.test(text) && !DEPLOY_DONE_RE.test(text)) {
             if (done < progressTotal) done = Math.min(progressTotal - 1, done + 1);
           }
           let pct = Math.round((done / progressTotal) * 100);
-          if (pct > 99 && !/Deploy concluído/.test(text)) pct = 99;
+          if (pct > 99 && !DEPLOY_DONE_RE.test(text)) pct = 99;
           if (pct < 0) pct = 0;
           if (pct > 100) pct = 100;
           const label = pct >= 100 ? 'Deploy concluído' : (pct > 0 ? 'Deploy em andamento — ' + pct + '%' : 'Deploy em andamento...');
@@ -8830,7 +8859,7 @@
           // garante barra em 100% se sucesso, ou mantém último estado com erro
           try {
             const t = logEl ? logEl.textContent : '';
-            if (/Deploy concluído/.test(t) && progressTotal) showProgress('Deploy concluído — 100%', 100);
+            if (DEPLOY_DONE_RE.test(t) && progressTotal) showProgress('Deploy concluído — 100%', 100);
           } catch {}
           setTimeout(function(){ try{ hideProgress(); }catch{} }, 4000);
           if (deployBtn) { deployBtn.disabled = false; deployBtn.textContent = 'Aplicar Agora'; }
@@ -8843,7 +8872,7 @@
         const lines = String(logText).split('\n');
         for (let i = lines.length - 1; i >= 0; i--) {
           const l = lines[i].trim();
-          if (l.includes('Deploy concluído')) return l;
+          if (DEPLOY_DONE_RE.test(l)) return l;
         }
         for (let i = lines.length - 1; i >= 0; i--) {
           const l = lines[i].trim();
@@ -8980,6 +9009,7 @@
           setStatus('Selecione o ambiente e o(s) arquivo(s) de patch/fonte.', 'error');
           return;
         }
+        if (!(await rpoConfirmSourceNames('agendar'))) return;
         if (!rpoConfig.tdsUser || !rpoConfig.hasTdsPsw) {
           // Salvar as credenciais é gravar configuração (POST /api/rpo/config, só admin): ao operador o painel
           // avisa o que falta em vez de pedir a senha e falhar com 403 ao gravar.
@@ -9254,140 +9284,7 @@
         }
       }
 
-      /* ---------- Comparador de fontes ----------
-         Rotas exatas do backend (src/web/compare.controller.ts):
-         POST /api/compare/sources (multipart, campos "files" + "environmentId"),
-         GET /api/compare/last?environmentId=. Comparação por SHA-256 contra o
-         appliedSources do último manifest; sem base anterior, tudo é "new".
-         401/403 via wrapper global; viewer só consulta (botão Comparar exige
-         operate, último resumo é leitura). Sem toast: resultado visível na
-         tabela, erro via setStatus. */
-      async function cmpResolveEnv(forcedEnv) {
-        if (forcedEnv) return forcedEnv;
-        if (rpoEnv) return rpoEnv;
-        try {
-          const s = await fetch('/api/settings').then(r=>r.json());
-          if (s.lastRpoEnv) { rpoEnv = s.lastRpoEnv; return rpoEnv; }
-        } catch {}
-        return '';
-      }
-      function cmpShortSha(sha) {
-        const full = String(sha || '');
-        return '<span style="font-family:var(--font-mono);font-size:11px;" title="' + escapeHtml(full) + '">' + escapeHtml(full.slice(0, 8) + '…') + '</span>';
-      }
-      function cmpSize(size) {
-        const n = Number(size);
-        if (!Number.isFinite(n) || n < 0) return '—';
-        return n.toLocaleString('pt-BR') + ' bytes';
-      }
-      function cmpGroupPill(group) {
-        if (group === 'modified') return '<span class="pill warn">Modificado</span>';
-        if (group === 'unchanged') return '<span class="pill ok">Inalterado</span>';
-        if (group === 'applied') return '<span class="pill neutral">Aplicado</span>';
-        return '<span class="pill neutral">Novo</span>';
-      }
-      function cmpRows(group, list) {
-        return (list || []).map(function(s) {
-          return '<tr><td>' + cmpGroupPill(group) + '</td>' +
-            '<td style="font-family:var(--font-mono);font-size:11.5px;" title="' + escapeHtml(s.name || '') + '">' + escapeHtml(s.name || '') + '</td>' +
-            '<td style="color:var(--muted);font-size:11px;white-space:nowrap;">' + escapeHtml(cmpSize(s.size)) + '</td>' +
-            '<td>' + cmpShortSha(s.sha256) + '</td></tr>';
-        }).join('');
-      }
-      function cmpTotalsPills(counts) {
-        return '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;" role="status" aria-live="polite">' +
-          '<span class="pill neutral">' + (counts.new || 0) + ' novo(s)</span>' +
-          '<span class="pill warn">' + (counts.modified || 0) + ' modificado(s)</span>' +
-          '<span class="pill ok">' + (counts.unchanged || 0) + ' inalterado(s)</span></div>';
-      }
-      function cmpTable(groups) {
-        const body = groups.map(function(g) { return cmpRows(g.key, g.list); }).join('');
-        if (!body) return '';
-        return '<table class="sched"><thead><tr><th>Grupo</th><th>Fonte</th><th>Tamanho</th><th>SHA-256</th></tr></thead><tbody>' + body + '</tbody></table>';
-      }
-      function renderCompareData(data) {
-        const el = $('cmp-result');
-        if (!el) return;
-        const counts = data.counts || { new: (data.new || []).length, modified: (data.modified || []).length, unchanged: (data.unchanged || []).length };
-        const warn = data.warning
-          ? '<div style="margin-bottom:8px;padding:8px 10px;border:1px solid rgba(251,191,36,0.22);border-radius:6px;background:var(--warn-bg);color:var(--text);font-size:11.5px;">' + escapeHtml(data.warning) + '</div>'
-          : '';
-        const table = cmpTable([
-          { key: 'new', list: data.new },
-          { key: 'modified', list: data.modified },
-          { key: 'unchanged', list: data.unchanged },
-        ]);
-        el.className = '';
-        el.innerHTML = warn + cmpTotalsPills(counts) + (table || '<div class="empty">Sem arquivos no resultado.</div>');
-      }
-      async function loadCompareLast(forcedEnv) {
-        const el = $('cmp-result');
-        const env = await cmpResolveEnv(forcedEnv);
-        if (!env) {
-          el.className = 'empty';
-          el.textContent = 'Escanee ambientes e selecione o AppServer de compilação para ver o último resumo.';
-          return;
-        }
-        // Última comparação feita (sobrevive ao F5) tem precedência sobre a base.
-        try {
-          const lr = await fetch('/api/compare/last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-          if (lr && lr.last && lr.last.result) {
-            renderCompareData(lr.last.result);
-            return;
-          }
-        } catch {}
-        try {
-          const res = await fetch('/api/compare/last?environmentId=' + encodeURIComponent(env));
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha ao carregar');
-          const list = data.appliedSources || [];
-          if (!list.length) {
-            el.className = 'empty';
-            el.textContent = data.stamp
-              ? 'Último deploy (' + data.stamp + ') não tem fontes registradas (deploy anterior ao comparador).'
-              : 'Nenhum deploy com fontes registradas para ' + env + '.';
-            return;
-          }
-          el.className = '';
-          el.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;" role="status" aria-live="polite">' +
-            '<span class="pill neutral">' + list.length + ' fonte(s) no último deploy (' + escapeHtml(data.stamp || '') + ')</span></div>' +
-            cmpTable([{ key: 'applied', list: list }]);
-        } catch (e) {
-          el.className = 'empty';
-          el.textContent = 'Erro ao carregar último resumo: ' + (e.message || String(e));
-        }
-      }
-      async function runCompare() {
-        const input = $('cmp-files');
-        const files = input && input.files ? Array.from(input.files) : [];
-        if (!files.length) {
-          setStatus('Selecione pelo menos um fonte para comparar.', 'error');
-          return;
-        }
-        const env = await cmpResolveEnv();
-        if (!env) {
-          setStatus('Escanee ambientes e selecione o AppServer de compilação antes de comparar.', 'error');
-          return;
-        }
-        const el = $('cmp-result');
-        el.className = 'empty';
-        el.textContent = 'Comparando ' + files.length + ' arquivo(s) com o último deploy de ' + env + '…';
-        try {
-          const form = new FormData();
-          form.append('environmentId', env);
-          files.forEach(function(f) { form.append('files', f, f.name); });
-          const res = await fetch('/api/compare/sources', { method: 'POST', body: form });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error((data && (data.message || data.error)) || 'falha na comparação');
-          renderCompareData(data);
-        } catch (e) {
-          el.className = 'empty';
-          el.textContent = 'Erro ao comparar: ' + (e.message || String(e));
-          setStatus('Erro ao comparar fontes: ' + (e.message || String(e)), 'error');
-        }
-      }
-
-      async function rpoRestart(...args) {
+async function rpoRestart(...args) {
         try {
           await rpoRestartCore(...args);
         } finally {
@@ -10006,68 +9903,6 @@
       { const el = $('rpo-discover'); if (el) el.addEventListener('click', () => void rpoDiscover()); }
       $('rpo-deploy').addEventListener('click', () => void rpoDeploy());
       $('rpo-schedule').addEventListener('click', () => void rpoSchedule());
-      $('cmp-run').addEventListener('click', () => void runCompare());
-      $('cmp-last').addEventListener('click', () => void loadCompareLast());
-      // Dropzone do comparador — mesmo visual do dropzone do patch (só lista nomes + contagem)
-      (() => {
-        const dz = $('cmp-dropzone');
-        const fileInput = $('cmp-files');
-        const nameEl = $('cmp-files-name');
-        function refreshName() {
-          if (!fileInput || !nameEl) return;
-          const files = Array.from(fileInput.files || []);
-          nameEl.textContent = '';
-          if (!files.length) {
-            nameEl.classList.add('is-empty');
-            nameEl.textContent = 'Nenhum arquivo selecionado';
-            if (dz) dz.classList.remove('has-files');
-            return;
-          }
-          nameEl.classList.remove('is-empty');
-          const count = document.createElement('span');
-          count.className = 'dropzone-count';
-          count.textContent = files.length === 1 ? '1 fonte selecionada' : files.length + ' fontes selecionadas';
-          nameEl.appendChild(count);
-          const ul = document.createElement('ul');
-          ul.className = 'dropzone-list';
-          files.forEach(function(f) {
-            const li = document.createElement('li');
-            li.className = 'dropzone-file';
-            const nm = document.createElement('span');
-            nm.className = 'fname';
-            nm.textContent = f.name;
-            nm.title = f.name;
-            li.appendChild(nm);
-            ul.appendChild(li);
-          });
-          nameEl.appendChild(ul);
-          if (dz) dz.classList.add('has-files');
-        }
-        if (fileInput) fileInput.addEventListener('change', refreshName);
-        if (!dz || !fileInput) return;
-        dz.addEventListener('click', function(e) {
-          if (e.target === fileInput) return;
-          fileInput.click();
-        });
-        dz.addEventListener('keydown', function(e) {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
-        });
-        ['dragenter','dragover'].forEach(function(evt){
-          dz.addEventListener(evt, function(e){ e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
-        });
-        dz.addEventListener('dragleave', function(e){ if (!dz.contains(e.relatedTarget)) dz.classList.remove('dragover'); });
-        dz.addEventListener('drop', function(e){
-          e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover');
-          const dt = e.dataTransfer;
-          if (!dt || !dt.files || !dt.files.length) return;
-          try {
-            const transfer = new DataTransfer();
-            for (let i=0;i<dt.files.length;i++) transfer.items.add(dt.files[i]);
-            fileInput.files = transfer.files;
-            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-          } catch { /* sem DataTransfer: mantém seleção atual */ }
-        });
-      })();
 
       // Sincroniza checkbox de ação Patch (per-deploy) com config persistida - ambos desmarcados por padrão
       const actionApplyOld = $('rpo-apply-old-action');

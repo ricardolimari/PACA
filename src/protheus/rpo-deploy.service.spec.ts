@@ -1270,7 +1270,7 @@ describe('RpoDeployService', () => {
     expect(log.ok).toBe(true);
     expect(log.stamp).toBe(deployed.stamp);
     expect(log.lines).toContain('Deploy iniciado');
-    expect(log.lines).toContain('Deploy concluído');
+    expect(log.lines).toContain('Concluído');
   });
 
   it('cria a pasta nova AO LADO (mesmo nível) quando o RPO atual já é pasta de deploy', async () => {
@@ -3179,91 +3179,6 @@ describe('RpoDeployService', () => {
     expect(manifest?.appliedSources?.[0].sha256).toBe(
       createHash('sha256').update('dummy-patch-compare').digest('hex'),
     );
-  });
-
-  it('compareSourceHashes classifica novos, modificados e inalterados', async () => {
-    const dir = join(base, 'data', 'rpo', 'ENV1');
-    mkdirSync(dir, { recursive: true });
-    const stamp = '2026-09-10_1010';
-    writeFileSync(
-      join(dir, `rpo_${stamp}.json`),
-      JSON.stringify({
-        environmentId: 'ENV1',
-        stamp,
-        rpoFolder: join(base, 'protheus-test', 'prod', 'rpo'),
-        newFolders: [],
-        inis: [],
-        appliedSources: [
-          {
-            name: 'IGUAL.prw',
-            sha256: createHash('sha256').update('mesmo').digest('hex'),
-            size: 5,
-          },
-          {
-            name: 'MUDOU.prw',
-            sha256: createHash('sha256').update('antigo').digest('hex'),
-            size: 6,
-          },
-        ],
-      }),
-    );
-
-    const compared = await service.compareSourceHashes('ENV1', [
-      {
-        name: 'igual.PRW',
-        sha256: createHash('sha256').update('mesmo').digest('hex'),
-        size: 5,
-      },
-      {
-        name: 'MUDOU.prw',
-        sha256: createHash('sha256').update('novo-conteudo').digest('hex'),
-        size: 13,
-      },
-      {
-        name: 'NOVO.prw',
-        sha256: createHash('sha256').update('novo').digest('hex'),
-        size: 4,
-      },
-    ]);
-
-    expect(compared.stamp).toBe(stamp);
-    expect(compared.hasBaseline).toBe(true);
-    expect(compared.unchanged.map((s) => s.name)).toEqual(['igual.PRW']);
-    expect(compared.modified.map((s) => s.name)).toEqual(['MUDOU.prw']);
-    expect(compared.new.map((s) => s.name)).toEqual(['NOVO.prw']);
-  });
-
-  it('compareSourceHashes sem base anterior classifica tudo como novo', async () => {
-    // Ambiente sem nenhum manifest
-    const fresh = await service.compareSourceHashes('ENVX', [
-      { name: 'A.prw', sha256: 'abc', size: 1 },
-    ]);
-    expect(fresh.stamp).toBeNull();
-    expect(fresh.hasBaseline).toBe(false);
-    expect(fresh.new).toHaveLength(1);
-    expect(fresh.modified).toHaveLength(0);
-    expect(fresh.unchanged).toHaveLength(0);
-
-    // Manifest antigo sem appliedSources: mesma tolerância
-    const dir = join(base, 'data', 'rpo', 'ENV1');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, 'rpo_2026-01-01_0000.json'),
-      JSON.stringify({
-        environmentId: 'ENV1',
-        stamp: '2026-01-01_0000',
-        rpoFolder: join(base, 'protheus-test', 'prod', 'rpo'),
-        newFolders: [],
-        inis: [],
-      }),
-    );
-    const manifest = await service.loadManifest('ENV1', '2026-01-01_0000');
-    expect(manifest?.appliedSources).toBeUndefined();
-    const legacy = await service.compareSourceHashes('ENV1', [
-      { name: 'A.prw', sha256: 'abc', size: 1 },
-    ]);
-    expect(legacy.hasBaseline).toBe(false);
-    expect(legacy.new).toHaveLength(1);
   });
 
   // Fixture local dos testes de deploy misto: reescreve o ini de produção

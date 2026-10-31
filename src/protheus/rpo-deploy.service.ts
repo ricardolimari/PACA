@@ -124,13 +124,6 @@ export interface RpoAppliedSource {
   size: number;
 }
 
-/** Resultado da comparação de fontes contra o último manifest do ambiente. */
-export interface RpoSourceComparison {
-  new: RpoAppliedSource[];
-  modified: RpoAppliedSource[];
-  unchanged: RpoAppliedSource[];
-}
-
 export interface RpoManifest {
   environmentId: string;
   stamp: string;
@@ -2069,59 +2062,6 @@ export class RpoDeployService {
       a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     );
     return out;
-  }
-
-  /**
-   * Fontes registrados no último manifest do ambiente (ordenação de
-   * listManifests: mais recente primeiro). Manifests antigos sem
-   * appliedSources devolvem lista vazia — o comparador trata como sem base.
-   */
-  async getLastAppliedSources(
-    environmentId: string,
-  ): Promise<{ stamp: string | null; appliedSources: RpoAppliedSource[] }> {
-    const manifests = await this.listManifests(environmentId);
-    const latest = manifests[0];
-    if (!latest) return { stamp: null, appliedSources: [] };
-    return {
-      stamp: latest.stamp,
-      appliedSources: [...(latest.manifest.appliedSources ?? [])],
-    };
-  }
-
-  /**
-   * Compara fontes recebidas contra o appliedSources do último manifest,
-   * por nome (case-insensitive) + SHA-256. Sem base anterior, tudo é "new".
-   */
-  async compareSourceHashes(
-    environmentId: string,
-    incoming: RpoAppliedSource[],
-  ): Promise<
-    RpoSourceComparison & { stamp: string | null; hasBaseline: boolean }
-  > {
-    const { stamp, appliedSources } =
-      await this.getLastAppliedSources(environmentId);
-    if (appliedSources.length === 0) {
-      return {
-        stamp,
-        hasBaseline: false,
-        new: [...incoming],
-        modified: [],
-        unchanged: [],
-      };
-    }
-    const base = new Map(appliedSources.map((s) => [s.name.toLowerCase(), s]));
-    const result: RpoSourceComparison & {
-      stamp: string | null;
-      hasBaseline: boolean;
-    } = { stamp, hasBaseline: true, new: [], modified: [], unchanged: [] };
-    for (const inc of incoming) {
-      const prev = base.get(inc.name.toLowerCase());
-      if (!prev) result.new.push(inc);
-      else if (prev.sha256.toLowerCase() !== inc.sha256.toLowerCase())
-        result.modified.push(inc);
-      else result.unchanged.push(inc);
-    }
-    return result;
   }
 
   private async hashFolder(folder: string): Promise<string> {
@@ -5100,7 +5040,7 @@ export class RpoDeployService {
       // (não tenta as 8 restantes). Entre a 1ª e a 2ª ainda há 3s +
       // waitForCompilaReady, então se o compila subir no meio do caminho o
       // fluxo normal com retry segue.
-      await progress('Autenticando no compila (TDS-CLI)...');
+      await progress('Autenticando no compila...');
       if (process.env.NODE_ENV !== 'test') {
         const compilaPort = await this.getCompilaPort(cfg);
         if (compilaPort) {
@@ -5162,18 +5102,14 @@ export class RpoDeployService {
           this.logger.warn(
             `Autenticação falhou com erro de conexão ${connFailures}x seguidas (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), abortando sem gastar as tentativas restantes...`,
           );
-          await progress(
-            `Autenticação falhou com erro de conexão ${connFailures}x seguidas, abortando...`,
-          );
+          await progress(`Falha de conexão com o compila (${connFailures}x), abortando...`);
           break;
         }
         const delayMs = 3000;
         this.logger.warn(
           `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}, exit ${formatExitCode(auth.exitCode)}), aguardando ${delayMs}ms antes de tentar novamente...`,
         );
-        await progress(
-          `Autenticação falhou com erro de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`,
-        );
+        await progress(`Falha de conexão (tentativa ${authAttempts}/${maxAuthAttempts}), aguardando ${delayMs / 1000}s...`);
         await new Promise((r) => setTimeout(r, delayMs));
         await this.waitForCompilaReady(cfg, progress);
       }
@@ -5264,9 +5200,7 @@ export class RpoDeployService {
       ).hash;
       const compilaSynced = compilaHash === productionHash;
       if (compilaSynced) {
-        await progress(
-          'Compila já sincronizado com a produção — pulando clonagem e reinício do compila.',
-        );
+        await progress('Compila já sincronizado com a produção.');
         this.logger.log(
           `Compila (${compilaSection.folder}) idêntico à produção (${prodPrimaryFolder}): clonagem dispensada.`,
         );
@@ -5295,18 +5229,14 @@ export class RpoDeployService {
         if (compilaServiceName) {
           const compilaState = await this.sc.query(compilaServiceName);
           if (compilaState.found && compilaState.state === 'RUNNING') {
-            await progress(
-              `Parando o compila "${compilaServiceName}" para liberar o RPO (clonagem)...`,
-            );
+            await progress('Preparando compila para atualização...');
             this.logger.log(
               `Parando o compila "${compilaServiceName}" para liberar o RPO durante a clonagem.`,
             );
             await this.sc.stop(compilaServiceName);
           }
         }
-        await progress(
-          `Clonando produção (${prodPrimaryFolder}) sobre o compila...`,
-        );
+        await progress('Atualizando compila com a produção...');
         this.logger.log(
           `Clonando produção (${prodPrimaryFolder}) sobre o compila (${compilaSection.folder}).`,
         );
@@ -5318,9 +5248,7 @@ export class RpoDeployService {
             : compilaSection.rpoFiles,
         );
         if (compilaServiceName) {
-          await progress(
-            `Subindo o compila "${compilaServiceName}" antes de aplicar o patch...`,
-          );
+          await progress('Iniciando compila...');
           this.logger.log(
             `Subindo o compila "${compilaServiceName}" antes de aplicar o patch.`,
           );
@@ -5338,9 +5266,7 @@ export class RpoDeployService {
       let validate: { exitCode: number; stdout: string; stderr: string };
       let applied: { exitCode: number; stdout: string; stderr: string };
       if (removeMode) {
-        await progress(
-          `Removendo ${removeSources.length} fonte(s) do RPO do compila (deleteProg)...`,
-        );
+        await progress(`Removendo ${removeSources.length} fonte(s) do RPO do compila...`);
         const removed = await this.runAdvplsWithCache(
           cfg,
           server,
@@ -5368,11 +5294,11 @@ ${removed.stderr}`;
           await progress(removedOutput.trim());
           return { ok: false, error: rMsg, log: removedOutput, check, stamp };
         }
-        await progress('Fontes removidos do RPO do compila. Promovendo...');
+        await progress('Fontes removidos. Promovendo para produção...');
         validate = { exitCode: 0, stdout: '', stderr: '' };
         applied = removed;
       } else if (defragMode) {
-        await progress('Desfragmentando o RPO do compila (defragRPO)...');
+        await progress('Desfragmentando o RPO do compila...');
         const defragged = await this.runAdvplsWithCache(
           cfg,
           server,
@@ -5399,7 +5325,7 @@ ${removed.stderr}`;
           await progress(dOutput.trim());
           return { ok: false, error: dMsg, log: dOutput, check, stamp };
         }
-        await progress('RPO do compila desfragmentado. Promovendo...');
+        await progress('RPO desfragmentado. Promovendo para produção...');
         validate = { exitCode: 0, stdout: '', stderr: '' };
         applied = defragged;
       } else if (normalized.type === 'mixed') {
@@ -6110,9 +6036,7 @@ ${removed.stderr}`;
             }
             secondaryBackups.set(norm, { orig: s.folder, backup: bkp });
           }
-          await progress(
-            `Sobrescrevendo RPO secundário "${pEntry.ini}" [${s.name}] (${s.folder}) com o conteúdo do principal...`,
-          );
+          await progress('Atualizando RPO secundário...');
           this.logger.log(
             `Sobrescrevendo secundário ${pEntry.ini} [${s.name}] ${s.folder} com ${compilaSection.folder}`,
           );
@@ -6191,8 +6115,8 @@ ${removed.stderr}`;
         } else {
           await progress(
             scope === 'separates'
-              ? `Patch promovido. Reiniciando ${toRestart.length} RPO(s) separado(s) em paralelo (principal segue a quente)...`
-              : `Patch promovido. Reiniciando ${toRestart.length || inis.length} appserver(s) de produção em paralelo...`,
+              ? `Promovendo para produção. Reiniciando ${toRestart.length} serviço(s)...`
+              : `Promovendo para produção. Reiniciando ${toRestart.length || inis.length} serviço(s)...`,
           );
           // Serviços independentes: Promise.allSettled (falha de um não aborta os demais)
           const { failed: restartFailed } = await this.restartServicesParallel(
@@ -6206,11 +6130,7 @@ ${removed.stderr}`;
                 .join('; ')}`,
             );
           }
-          await progress(
-            scope === 'separates'
-              ? 'RPOs separados reiniciados com o novo RPO (principal a quente).'
-              : 'Produção reiniciada com o novo RPO.',
-          );
+          await progress('Serviços reiniciados com o novo RPO.');
         }
       } else {
         if (stoppedSecondaries.size > 0) {
@@ -6218,9 +6138,7 @@ ${removed.stderr}`;
           // os RPOs separados parados: a tela evita forçando o reinício, mas
           // quem chama direto não.
           const toBringBack = [...stoppedSecondaries];
-          await progress(
-            `Religando ${toBringBack.length} serviço(s) de RPO separado parados para a sobrescrita (principal segue a quente)...`,
-          );
+          await progress(`Reiniciando ${toBringBack.length} serviço(s) atualizado(s)...`);
           const { failed } = await this.restartServicesParallel(
             toBringBack,
             progress,
@@ -6233,9 +6151,7 @@ ${removed.stderr}`;
             );
           }
         }
-        await progress(
-          'Patch promovido. Aplicado sem reinício (hot patch) — reinicie quando desejar pelo histórico ("Reiniciar agora").',
-        );
+        await progress('Promovido para produção. Aplicado sem reinício — reinicie quando desejar.');
       }
 
       // Leitura estática barata (só INI): sem netstat/conexões neste caminho.
@@ -6320,13 +6236,9 @@ ${removed.stderr}`;
         environmentId,
         opLabel,
         true,
-        `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s)${
-          restart ? ', reiniciados.' : ' — aplicado sem reinício (hot patch).'
-        }`,
+        `Concluído: ${basename(newFolder)} — ${distinctFolders.length} ambiente(s) atualizado(s)${restart ? ', reiniciados.' : ', sem reinício.'}`,
       );
-      await progress(
-        `Deploy concluído (${basename(newFolder)}): ${distinctFolders.length} caminho(s) distinto(s), ${inis.length} appserver(s) reapontado(s).`,
-      );
+      await progress(`Concluído: ${basename(newFolder)} — ${distinctFolders.length} ambiente(s) atualizado(s).`);
       // Limpeza do backup temporário em caso de sucesso (não deve virar lixo em disco)
       if (atomicBackupBase) await this.cleanupBackupDir(atomicBackupBase);
       // Item 4 — retenção configurável de backups (só após sucesso, nunca em falha/revert)
@@ -6600,7 +6512,7 @@ ${removed.stderr}`;
               `Retenção: pasta antiga removida ${folder} (stamp ${entry.stamp})`,
             );
             if (progress)
-              await progress(`Retenção: pasta antiga removida ${folder}`);
+              await progress(`Limpeza: versão antiga removida.`);
           }
         } catch (e) {
           this.logger.warn(`Retenção falha ao remover ${folder}: ${String(e)}`);
@@ -6623,7 +6535,7 @@ ${removed.stderr}`;
     );
     if (progress)
       await progress(
-        `Retenção: verificadas ${history.length} versões, limite ${limit}`,
+        `Limpeza automática: ${toDelete.length} versão(ões) antiga(s) removida(s).`,
       );
   }
 

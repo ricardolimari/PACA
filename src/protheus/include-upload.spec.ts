@@ -114,6 +114,20 @@ describe('saveIncludeFiles', () => {
     ]);
   });
 
+  it('o fonte que vai junto com o include NUNCA é gravado na pasta de Includes — só o include pedido', () => {
+    const result = saveIncludeFiles({
+      includesDir: dir,
+      expected: ['ZZINC.ch'],
+      files: [file('ZZINC.ch'), file('OGX009 NF.PRW'), file('OGX009.PRW')],
+    });
+    expect(result.saved.map((s) => s.file)).toEqual(['ZZINC.ch']);
+    expect(result.rejected.map((r) => r.file).sort()).toEqual([
+      'OGX009 NF.PRW',
+      'OGX009.PRW',
+    ]);
+    expect(readdirSync(dir)).toEqual(['ZZINC.ch']);
+  });
+
   it('rejeita arquivo acima do limite', () => {
     const big = Buffer.alloc(INCLUDE_MAX_BYTES + 1, 0x41);
     const result = saveIncludeFiles({
