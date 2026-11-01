@@ -200,9 +200,10 @@ export class ObjectInspectorService
 
   constructor(private readonly rpo: RpoDeployService) {
     // Depois de deploy/rollback a lista guardada não vale mais.
-    this.rpo.rpoChanged?.on('changed', (environmentId: string) =>
-      this.invalidate(environmentId),
-    );
+    this.rpo.rpoChanged?.on('changed', (environmentId: string) => {
+      this.invalidate(environmentId);
+      this.recycleSession();
+    });
   }
 
   /** advpls 2.1 embarcado na instalação (app\bin\advpls21\advpls.exe). */
@@ -282,6 +283,19 @@ export class ObjectInspectorService
     const entry: Cached = { at: Date.now(), list, includeTres };
     this.cache.set(key, entry);
     return this.toResult(environmentId, entry, false);
+  }
+
+  /**
+   * Depois de um deploy/rollback os appservers são reiniciados e a conexão que o advpls guardava com o
+   * compila cai: ele religa sozinho (autoReconnect), mas SEM autenticação — e pedir a lista nessa conexão
+   * dá "Connection is not authenticated". Descarta o advpls e sobe um novo, em segundo plano, quando o
+   * compila já deve estar de pé.
+   */
+  private recycleSession(): void {
+    if (process.env.JEST_WORKER_ID || !this.session) return;
+    this.shutdown();
+    const timer = setTimeout(() => void this.warm(), 20_000);
+    timer.unref();
   }
 
   /** Esquece o que foi listado (depois de apagar/compilar algo no RPO). */
@@ -492,7 +506,9 @@ export class ObjectInspectorService
         // caída, advpls morto) ganha uma segunda tentativa com sessão nova.
         if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
         this.logger.warn(`Inspetor de Objetos: ${message} — tentando de novo.`);
-        if (session.client.isClosed) this.shutdown();
+        // Conexão caída/sem autenticação (appserver reiniciado): refazer só o token não basta, o advpls
+        // segue com a conexão velha; recomeça com um advpls novo.
+        this.shutdown();
       }
     }
   }
