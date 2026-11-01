@@ -24,11 +24,25 @@ function makeController(
   metrics: Partial<MetricsService>,
   discovery: Partial<ProtheusDiscoveryService>,
   binPath: string | null,
+  extra: {
+    license?: string;
+    dba?: string[];
+    tss?: string[];
+  } = {},
 ) {
   return new MetricsController(
     metrics as MetricsService,
     discovery as ProtheusDiscoveryService,
-    { get: () => binPath } as unknown as SettingsRepository,
+    {
+      get: (key: string) =>
+        key === 'lastBinPath'
+          ? binPath
+          : key === 'lastLicensePath'
+            ? (extra.license ?? null)
+            : null,
+      dbaPaths: () => extra.dba ?? [],
+      tssPaths: () => extra.tss ?? [],
+    } as unknown as SettingsRepository,
   );
 }
 
@@ -55,6 +69,37 @@ describe('MetricsController', () => {
       { name: 'appserver1', state: 'RUNNING', found: true },
     ]);
     expect(typeof res.collectedAt).toBe('string');
+  });
+
+  it('conta bin + License + DBAccess + TSS, sem repetir serviço e sem cair se uma pasta falhar', async () => {
+    const byFolder: Record<string, () => Promise<ProtheusEnvironment[]>> = {
+      'C:\bin': () =>
+        Promise.resolve([
+          makeEnv('app1', 'RUNNING', true),
+          makeEnv('app2', 'RUNNING', true),
+        ]),
+      'C:\lic': () =>
+        Promise.resolve([makeEnv('LicenseVirtual', 'RUNNING', true)]),
+      'C:\dba': () =>
+        Promise.resolve([
+          makeEnv('dbaccess', 'RUNNING', true),
+          makeEnv('APP1', 'RUNNING', true),
+        ]),
+      'C:\tss': () => Promise.reject(new Error('sem acesso')),
+    };
+    const ctl = makeController(
+      { getSystemMetrics: () => Promise.resolve(sysMetrics) },
+      { discoverFolder: (p: string) => byFolder[p]() },
+      'C:\bin',
+      { license: 'C:\lic', dba: ['C:\dba'], tss: ['C:\tss'] },
+    );
+    const res = await ctl.overview();
+    expect(res.services.map((s) => s.name)).toEqual([
+      'app1',
+      'app2',
+      'LicenseVirtual',
+      'dbaccess',
+    ]);
   });
 
   it('sem pasta configurada devolve lista de serviços vazia (nunca 500)', async () => {

@@ -1139,7 +1139,7 @@
         <div class="stat-grid exec-grid" style="margin-top:16px;">
           <div class="stat-card ok"><div class="stat-num" id="exec-num-running" aria-live="polite">—</div><div class="stat-label">Serviços em execução</div></div>
           <div class="stat-card bad"><div class="stat-num" id="exec-num-stopped" aria-live="polite">—</div><div class="stat-label">Serviços parados</div></div>
-          <div class="stat-card" id="exec-disk-card"><div class="stat-num" id="exec-num-disk" aria-live="polite">—</div><div class="stat-label">Disco mais cheio</div><div class="exec-sub" id="exec-disk-label">—</div></div>
+          <div class="stat-card" id="exec-disk-card"><div class="stat-num" id="exec-num-disk" aria-live="polite">—</div><div class="stat-label">Disco Protheus</div><div class="exec-sub" id="exec-disk-label">—</div></div>
           <div class="stat-card"><div class="stat-num" id="exec-num-mem" aria-live="polite">—</div><div class="stat-label">Memória em uso</div><div class="exec-sub" id="exec-mem-label">—</div></div>
           <div class="stat-card"><div class="stat-num" id="exec-num-envs" aria-live="polite">—</div><div class="stat-label">Serviços</div></div>
         </div>
@@ -3274,7 +3274,14 @@
         $('exec-num-stopped').textContent = stopped;
         $('exec-num-envs').textContent = envList.length || svcs.length;
         const diskCard = $('exec-disk-card');
-        if (m.disks.length) {
+        // Usa disco do Protheus (via SourcePath) se disponível, senão fallback para o mais cheio
+        const pd = m.protheusDisk;
+        if (pd) {
+          $('exec-num-disk').textContent = pd.pct == null ? '—' : pd.pct + '%';
+          const letter = pd.letter || pd.label || 'Disco';
+          $('exec-disk-label').textContent = letter + ' — usado ' + execGb(pd.used) + ' de ' + execGb(pd.total) + (pd.pct != null && pd.pct >= 90 ? ' — alerta' : '');
+          if (diskCard) diskCard.className = 'stat-card ' + (pd.pct != null && pd.pct >= 90 ? 'bad' : pd.pct != null && pd.pct >= 80 ? 'warn' : '');
+        } else if (m.disks.length) {
           const full = m.disks.slice().sort((a, b) => (b.pct == null ? -1 : b.pct) - (a.pct == null ? -1 : a.pct))[0];
           $('exec-num-disk').textContent = full.pct == null ? '—' : full.pct + '%';
           $('exec-disk-label').textContent = full.label + ' — usado ' + execGb(full.used) + ' de ' + execGb(full.total) + (full.pct != null && full.pct >= 90 ? ' — alerta' : '');
