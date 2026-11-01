@@ -5784,6 +5784,7 @@
          if (btn) btn.disabled = true;
          showProgress('Salvando pastas…', 0);
          const details = [];
+         let binProblem = false; // bin inválida/vazia: a varredura geral não pode zerar a lista de serviços
          let attempted = 0;
          let succeeded = 0;
          const totalSteps = 5;
@@ -5805,8 +5806,10 @@
              if (data && Array.isArray(data.environments)) {
                if (data.ok === false) {
                  // Varredura falhou: mantém a lista que já estava (antes zerava e levava junto a config do compila).
+                 binProblem = true;
                  details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
                } else if (data.environments.length === 0) {
+                 binProblem = true;
                  details.push('Bin: nenhum appserver encontrado em "' + binPath + '" (procura appserver.ini com SourcePath). A lista de serviços foi mantida.');
                } else {
                  envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
@@ -5815,14 +5818,17 @@
                  succeeded++;
                }
              } else {
+               binProblem = true;
                details.push('Bin: resposta inesperada');
              }
            } catch (e) {
+             binProblem = true;
              details.push('Bin: erro — ' + (e.message || String(e)));
            }
          } else {
            step++;
            attempted++;
+           binProblem = true;
            details.push('Bin: pasta não informada — informe a pasta bin do Protheus (a configuração anterior foi mantida).');
          }
 
@@ -5942,7 +5948,7 @@
            } else {
              runPostSaveScan = true;
            }
-           if (runPostSaveScan) await scanAll();
+           if (runPostSaveScan) await scanAll({ skipBin: binProblem });
          } catch (e) {
            setStatus('Erro ao salvar pastas: ' + (e.message || String(e)), 'error');
            try { await showSaveResult({ title: 'Erro ao salvar', body: 'Ocorreu um erro ao salvar as pastas: ' + (e.message || String(e)), detail: '', variant: 'error' }); } catch {}
@@ -5953,12 +5959,12 @@
          }
         }
 
-       async function scanAll() {
+       async function scanAll(opts) {
         const _autoSilent = { silent: true };
         showProgress('Escaneando tudo…', 0);
         try {
           const _pathEl2 = $('path');
-          if (_pathEl2 && _pathEl2.value.trim()) await scan(_autoSilent);
+          if (!(opts && opts.skipBin) && _pathEl2 && _pathEl2.value.trim()) await scan(_autoSilent);
           await scanSpecial('dbaccess', _autoSilent);
           const _licEl2 = $('lic-path');
           if (_licEl2 && _licEl2.value.trim()) await scanSpecial('license', _autoSilent);
@@ -8119,7 +8125,8 @@
           okLabel: okLabelDeploy,
         });
         if (!ok) {
-          setStatus('Deploy cancelado.');
+          // Sessão que caiu fecha a confirmação sozinha: não foi o usuário que cancelou.
+          if (AuthSession) setStatus('Deploy cancelado.');
           return;
         }
         // UPDDISTR encadeado ("na hora" = emenda após o deploy, sem agendar):

@@ -28,6 +28,8 @@ describe('index.html — regressões de tela', () => {
     // varredura que falha ou volta vazia não zera a lista de serviços
     expect(save).toContain('A lista de serviços foi mantida');
     expect(save).toContain('pasta não informada');
+    // depois de um problema no bin, a varredura geral não rescaneia o bin (zeraria a lista)
+    expect(save).toContain('scanAll({ skipBin: binProblem })');
   });
 
   it('Salvar pastas dá um só feedback (popup), sem toast repetido', () => {
