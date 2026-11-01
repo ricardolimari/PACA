@@ -10432,6 +10432,7 @@ async function rpoRestart(...args) {
         }
         const btn = $('svclogs-cleanup');
         if (btn) btn.disabled = true;
+        showProgress(running ? 'Parando ' + svc + ', apagando os logs e religando o serviço…' : 'Apagando os logs de ' + svc + '…', null);
         try {
           const res = await fetch('/api/svc-logs/cleanup', {
             method: 'POST',
@@ -10444,7 +10445,7 @@ async function rpoRestart(...args) {
           box.innerHTML =
             '<div class="field-hint">Limpeza concluída: <strong>' + data.count +
             ' arquivo(s)</strong> removido(s) (<strong>' + escapeHtml(svcLogsFmt(data.bytes)) + '</strong>).' +
-            (data.restarted ? ' O serviço foi parado e religado.' : '') + '</div>' +
+            (data.restarted ? ' O serviço foi parado e religado — o appserver cria <code>console.log</code> e <code>webapp.log</code> de novo ao iniciar, por isso eles reaparecem na lista (novos, pequenos).' : '') + '</div>' +
             (data.restartError ? '<div class="field-hint" style="color:var(--danger);">O serviço não voltou sozinho: ' + escapeHtml(String(data.restartError)) + ' Inicie-o na página de serviços.</div>' : '') +
             (failed.length ? '<div class="field-hint" style="color:var(--warn);">Não foi possível apagar: ' +
               failed.map((f) => escapeHtml(String(f.name)) + ' (' + escapeHtml(String(f.error)) + ')').join('; ') + '</div>' : '');
@@ -10453,10 +10454,11 @@ async function rpoRestart(...args) {
               : failed.length ? 'Limpeza parcial: ' + data.count + ' removido(s), ' + failed.length + ' em uso.'
               : 'Limpeza concluída: ' + data.count + ' arquivo(s) removido(s).',
             data.restartError ? 'error' : failed.length ? 'warn' : 'ok');
-          void loadSvcLogs();
+          await loadSvcLogs();
         } catch (e) {
           setStatus((e && e.message) || 'Não foi possível concluir a limpeza.', 'error');
         } finally {
+          hideProgress();
           if (btn) btn.disabled = false;
         }
       }
