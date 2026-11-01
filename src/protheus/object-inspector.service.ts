@@ -150,8 +150,11 @@ export class LspPipeClient {
 
 const INITIALIZE_TIMEOUT_MS = 120_000; // o advpls leva ~30 s só para subir
 const REQUEST_TIMEOUT_MS = 120_000;
-const CACHE_TTL_MS = 5 * 60_000;
-const IDLE_MS = 30 * 60_000; // sem uso, o advpls aquecido é encerrado
+// A lista só fica velha quando o RPO muda — e aí o RpoDeployService avisa (rpoChanged) e o cache é
+// descartado; o prazo é só uma rede de segurança (mudança feita por fora do PACA).
+const CACHE_TTL_MS = 60 * 60_000;
+// O advpls aquecido custa ~34 MB e ~30 s para voltar: só é encerrado se ficar ociosíssimo.
+const IDLE_MS = 12 * 60 * 60_000;
 
 type Cached = { at: number; list: RpoObject[]; includeTres: boolean };
 
@@ -195,7 +198,12 @@ export class ObjectInspectorService
   ) => Promise<RpoObject[]> = (advpls, conn, tres) =>
     this.fetchViaAdvpls(advpls, conn, tres);
 
-  constructor(private readonly rpo: RpoDeployService) {}
+  constructor(private readonly rpo: RpoDeployService) {
+    // Depois de deploy/rollback a lista guardada não vale mais.
+    this.rpo.rpoChanged?.on('changed', (environmentId: string) =>
+      this.invalidate(environmentId),
+    );
+  }
 
   /** advpls 2.1 embarcado na instalação (app\bin\advpls21\advpls.exe). */
   advplsPath(): string {
@@ -221,7 +229,24 @@ export class ObjectInspectorService
     const advpls = this.advplsPath();
     if (!existsSync(advpls)) return;
     try {
-      await this.ensureSession(advpls).ready;
+      const session = this.ensureSession(advpls);
+      await session.ready;
+      // Já conecta e autentica no compila do último ambiente usado (sem listar nada): a 1ª listagem
+      // deixa de pagar os ~3-5 s de conexão. Falha (compila parado, sem configuração) é ignorada.
+      const environmentId = this.rpo.getLastRpoEnvironmentId();
+      if (environmentId) {
+        try {
+          const conn = await this.rpo.getCompilaConnection(environmentId);
+          await this.connectedToken(session, conn);
+          this.logger.log(
+            `advpls 2.1 já conectado ao compila de "${environmentId}".`,
+          );
+        } catch (e) {
+          this.logger.debug(
+            `Pré-conexão ao compila não concluída: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+      }
     } catch (e) {
       this.logger.warn(
         `Não consegui aquecer o advpls 2.1: ${e instanceof Error ? e.message : String(e)}`,
@@ -414,6 +439,19 @@ export class ObjectInspectorService
     return auth?.connectionToken || connected.connectionToken;
   }
 
+  /** Token da conexão autenticada ao compila, criada uma vez por servidor/ambiente/usuário. */
+  private connectedToken(session: WarmSession, conn: Conn): Promise<string> {
+    const key = `${conn.server}|${conn.environment}|${conn.user}`;
+    let tokenPromise = session.tokens.get(key);
+    if (!tokenPromise) {
+      tokenPromise = this.connect(session.client, conn);
+      session.tokens.set(key, tokenPromise);
+      // Falha não fica em cache: a próxima chamada tenta de novo.
+      tokenPromise.catch(() => session.tokens.delete(key));
+    }
+    return tokenPromise;
+  }
+
   private async fetchViaAdvpls(
     advpls: string,
     conn: Conn,
@@ -425,12 +463,7 @@ export class ObjectInspectorService
       const session = this.ensureSession(advpls);
       try {
         await session.ready;
-        let tokenPromise = session.tokens.get(key);
-        if (!tokenPromise) {
-          tokenPromise = this.connect(session.client, conn);
-          session.tokens.set(key, tokenPromise);
-        }
-        const token = await tokenPromise;
+        const token = await this.connectedToken(session, conn);
         const res = await session.client.request<{ objects?: string[] }>(
           '$totvsserver/inspectorObjects',
           {

@@ -14,6 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
@@ -4442,6 +4443,7 @@ export class RpoDeployService {
       return result;
     } finally {
       this.releaseLock(environmentId);
+      this.rpoChanged.emit('changed', environmentId);
       // Não limpar quando o deploy pausou apenas para pedir confirmação
       // de clonagem do compila (requireConfirmation). O arquivo precisa
       // continuar existindo até a segunda chamada com confirmCloneCompila=true.
@@ -6819,6 +6821,9 @@ ${removed.stderr}`;
 
   // -------------------------------------------------------------- rollback
 
+  /** Avisa quem guarda cópia do conteúdo do RPO (ex.: Inspetor de Objetos) que ele mudou. */
+  readonly rpoChanged = new EventEmitter();
+
   async rollback(
     environmentId: string,
     stamp: string,
@@ -6837,6 +6842,7 @@ ${removed.stderr}`;
       return result;
     } finally {
       this.releaseLock(environmentId);
+      this.rpoChanged.emit('changed', environmentId);
     }
   }
 

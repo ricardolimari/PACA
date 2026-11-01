@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import {
   ObjectInspectorService,
@@ -23,16 +24,14 @@ function makeService() {
     getCompilaConnection: jest.fn().mockResolvedValue(conn),
   } as unknown as RpoDeployService;
   const service = new ObjectInspectorService(rpo);
-  const fetchObjects = jest
-    .fn()
-    .mockResolvedValue([
-      {
-        name: 'MATA010.PRX',
-        date: '23/06/2026 13:45:09',
-        srcStatus: 'P',
-        rpoStatus: 'D',
-      },
-    ]);
+  const fetchObjects = jest.fn().mockResolvedValue([
+    {
+      name: 'MATA010.PRX',
+      date: '23/06/2026 13:45:09',
+      srcStatus: 'P',
+      rpoStatus: 'D',
+    },
+  ]);
   service.fetchObjects = fetchObjects;
   return { service, rpo, fetchObjects };
 }
@@ -91,6 +90,23 @@ describe('ObjectInspectorService', () => {
     expect(fetchObjects).toHaveBeenCalledTimes(2);
     service.invalidate('env1');
     await service.list('env1');
+    expect(fetchObjects).toHaveBeenCalledTimes(3);
+  });
+
+  it('deploy/rollback (rpoChanged) descarta a lista guardada daquele ambiente, e só dele', async () => {
+    const rpo = {
+      getCompilaConnection: jest.fn().mockResolvedValue(conn),
+      rpoChanged: new EventEmitter(),
+    } as unknown as RpoDeployService;
+    const service = new ObjectInspectorService(rpo);
+    const fetchObjects = jest.fn().mockResolvedValue([]);
+    service.fetchObjects = fetchObjects;
+    await service.list('env1');
+    await service.list('env2');
+    expect(fetchObjects).toHaveBeenCalledTimes(2);
+    rpo.rpoChanged.emit('changed', 'env1');
+    await service.list('env1');
+    await service.list('env2');
     expect(fetchObjects).toHaveBeenCalledTimes(3);
   });
 
