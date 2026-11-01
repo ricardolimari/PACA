@@ -7738,6 +7738,14 @@
                 else if (opKind === 'rollback') resumeRollbackProgress(opKind, log.lines);
               }
               const busy = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
+              if (!AuthSession || (busy && busy.statusCode === 401)) {
+                // Saiu do painel (ou a sessão expirou): a operação segue no servidor. Para o acompanhamento sem
+                // veredito; ao entrar de novo o intervalo global retoma e mostra o resultado de verdade.
+                clearInterval(resumeDeployTimer); resumeDeployTimer = null;
+                releaseProgress(opKind);
+                hideProgress();
+                return;
+              }
               if (!busy) {
                 // Sem resposta (sessão caída/rede): após ~10s desiste para
                 // não prender a barra para sempre.
@@ -8250,6 +8258,8 @@
         async function pollBusy() {
           try {
             const res = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(rpoEnv));
+            // Sem sessão (saiu do painel / expirou): não sabemos se o deploy terminou — null, não "livre".
+            if (res.status === 401 || !AuthSession) return null;
             const data = await res.json();
             return !!(data.busy || data.anyBusy);
           } catch { return false; }
@@ -8363,21 +8373,27 @@
               // Poll atéBusy liberar — inclui restarts de appservers
               let polls = 0;
               let lastBusy = true;
+              let sessionLost = false;
               while (polls < 600) { // até 10 min (600*1s)
                 await new Promise(r => setTimeout(r, 1000));
                 await pollDeployLog();
                 const busy = await pollBusy();
+                if (busy === null) { sessionLost = true; break; }
                 if (!busy && lastBusy) {
                   // espera 2s extras para garantir que manifest/log finalizaram
                   await new Promise(r => setTimeout(r, 2000));
                   await pollDeployLog();
                   const stillBusy = await pollBusy();
+                  if (stillBusy === null) { sessionLost = true; break; }
                   if (!stillBusy) break;
                 }
                 lastBusy = busy;
                 if (!busy) break;
                 polls++;
               }
+              // Saiu do painel durante o deploy: ele segue no servidor. Sem veredito aqui; ao entrar de novo o
+              // acompanhamento retoma sozinho (resumeDeployWatch) e mostra o resultado de verdade.
+              if (sessionLost) break;
               await pollDeployLog();
               // Infere sucesso/falha via log, last-result e histórico (auditoria completa)
               const logText = logEl ? logEl.textContent : '';
