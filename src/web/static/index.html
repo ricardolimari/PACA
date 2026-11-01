@@ -6016,6 +6016,8 @@
         }
 
         function updateDbaPathsSetting() {
+          // Gravar as pastas é configuração (só admin): a varredura do login do operador só LÊ (sem 403/toast).
+          if (!canPerm('config.manage')) return Promise.resolve();
           const paths = collectDbaPaths();
           // Salva a lista completa (master + slaves) no endpoint dedicado.
           // Retorna a promise — quem descobre DBAccess espera isso para não
@@ -6068,6 +6070,7 @@
         }
 
         function updateTssPathsSetting() {
+          if (!canPerm('config.manage')) return Promise.resolve();
           const paths = collectTssPaths();
           // Salva a lista completa de TSS no endpoint dedicado. Retorna a
           // promise — quem descobre TSS espera isso para não correr contra
