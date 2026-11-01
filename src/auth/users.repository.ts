@@ -8,6 +8,8 @@ export interface UserRow {
   password_hash: string;
   role: Role;
   active: number;
+  /** 1 = precisa definir uma nova senha antes de usar o painel. */
+  must_change_password: number;
   created_at: string;
 }
 
@@ -16,6 +18,8 @@ export interface PublicUser {
   username: string;
   role: Role;
   active: boolean;
+  /** Ainda não trocou a senha provisória (troca obrigatória no primeiro acesso). */
+  mustChangePassword: boolean;
   createdAt: string;
 }
 
@@ -24,6 +28,7 @@ function toPublic(row: {
   username: string;
   role: Role;
   active: number;
+  must_change_password: number;
   created_at: string;
 }): PublicUser {
   return {
@@ -31,6 +36,7 @@ function toPublic(row: {
     username: row.username,
     role: row.role,
     active: Number(row.active) !== 0,
+    mustChangePassword: Number(row.must_change_password) !== 0,
     createdAt: row.created_at,
   };
 }
@@ -60,14 +66,25 @@ export class UsersRepository {
       .get(id) as UserRow | undefined;
   }
 
-  create(username: string, passwordHash: string, role: Role): UserRow {
+  create(
+    username: string,
+    passwordHash: string,
+    role: Role,
+    mustChangePassword = false,
+  ): UserRow {
     const createdAt = new Date().toISOString();
     const result = this.db.instance
       .prepare(
-        `INSERT INTO users (username, password_hash, role, active, created_at)
-         VALUES (?, ?, ?, 1, ?)`,
+        `INSERT INTO users (username, password_hash, role, active, must_change_password, created_at)
+         VALUES (?, ?, ?, 1, ?, ?)`,
       )
-      .run(username.trim(), passwordHash, role, createdAt);
+      .run(
+        username.trim(),
+        passwordHash,
+        role,
+        mustChangePassword ? 1 : 0,
+        createdAt,
+      );
     const id = Number(result.lastInsertRowid);
     const row = this.findById(id);
     if (!row) {
@@ -79,13 +96,14 @@ export class UsersRepository {
   list(): PublicUser[] {
     const rows = this.db.instance
       .prepare(
-        `SELECT id, username, role, active, created_at FROM users ORDER BY id ASC`,
+        `SELECT id, username, role, active, must_change_password, created_at FROM users ORDER BY id ASC`,
       )
       .all() as Array<{
       id: number;
       username: string;
       role: Role;
       active: number;
+      must_change_password: number;
       created_at: string;
     }>;
     return rows.map(toPublic);
@@ -105,6 +123,14 @@ export class UsersRepository {
     this.db.instance
       .prepare(`UPDATE users SET role = ? WHERE id = ?`)
       .run(role, id);
+  }
+
+  setPassword(id: number, passwordHash: string, mustChange: boolean): void {
+    this.db.instance
+      .prepare(
+        `UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`,
+      )
+      .run(passwordHash, mustChange ? 1 : 0, id);
   }
 
   setActive(id: number, active: boolean): void {

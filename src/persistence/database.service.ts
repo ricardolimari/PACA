@@ -175,6 +175,12 @@ export class DatabaseService implements OnModuleDestroy {
         `ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`,
       );
     }
+    // Troca de senha obrigatória no primeiro acesso (admin marca ao criar o usuário).
+    if (!userCols.some((c) => c.name === 'must_change_password')) {
+      this.db.exec(
+        `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
     // Sessões: adicionar coluna last_activity para rastrear inatividade
     const sessionCols = this.db
       .prepare(`PRAGMA table_info(sessions)`)

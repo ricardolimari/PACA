@@ -237,11 +237,15 @@
       .auth-submit { width: 100%; margin-top: 16px; min-height: 44px; }
       .auth-error { margin-top: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical-border); border-radius: var(--radius-sm); }
       .users-error { margin-top: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--critical); background: var(--critical-bg); border: 1px solid var(--critical-border); border-radius: var(--radius-sm); }
-      /* RBAC: esconde por papel (viewer não vê mutação; operator não vê usuários nem config sensível) */
-      body[data-role="viewer"] [data-require] { display: none !important; }
-      body[data-role="operator"] [data-require="users.manage"],
-      body[data-role="operator"] [data-require="config.manage"],
-      body[data-role="operator"] [data-config-sensitive] { display: none !important; }
+      /* RBAC: o painel esconde [data-require="<funcionalidade>"] das que o perfil não tem — regras geradas em
+         applyPermissionStyle() (<style id="perm-style">) a partir de GET /api/auth/me (deniedPermissions). */
+      .perm-pill-pending { margin-left: 6px; }
+      .perm-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+      .perm-table th, .perm-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+      .perm-table th.perm-col, .perm-table td.perm-col { text-align: center; width: 120px; }
+      .perm-table tr.perm-group td { background: var(--panel-2); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+      .perm-table input[type="checkbox"] { width: auto; }
+      .perm-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
       /* Menu do usuário logado */
       .user-chip { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: 1 1 auto; }
       .user-chip.hidden { display: none; }
@@ -1009,6 +1013,17 @@
           <div id="auth-login-error" class="auth-error hidden" role="alert" aria-live="assertive"></div>
           <button type="submit" id="auth-login-btn" class="primary auth-submit">Entrar</button>
         </form>
+        <form id="auth-passchange-form" class="hidden" method="post" action="#">
+          <label class="auth-label" for="auth-pc-current">Senha atual (a provisória que recebeu)</label>
+          <input type="password" id="auth-pc-current" autocomplete="current-password" required />
+          <label class="auth-label" for="auth-pc-new">Nova senha (mínimo 8 caracteres)</label>
+          <input type="password" id="auth-pc-new" autocomplete="new-password" required minlength="8" />
+          <label class="auth-label" for="auth-pc-confirm">Confirmar nova senha</label>
+          <input type="password" id="auth-pc-confirm" autocomplete="new-password" required minlength="8" />
+          <div id="auth-pc-error" class="auth-error hidden" role="alert" aria-live="assertive"></div>
+          <button type="submit" id="auth-pc-btn" class="primary auth-submit">Salvar nova senha</button>
+          <button type="button" id="auth-pc-logout" class="ghost auth-submit" style="margin-top:8px;">Sair</button>
+        </form>
         <form id="auth-setup-form" class="hidden" method="post" action="/api/auth/setup">
           <label class="auth-label" for="auth-setup-user">Usuário administrador</label>
           <input type="text" id="auth-setup-user" name="username" autocomplete="username" required minlength="3" maxlength="64" spellcheck="false" />
@@ -1143,15 +1158,15 @@
           </div>
         </div>
         <div class="bulk-actions">
-          <button class="ghost bulk-svc" data-bulk="start" data-require="operate" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
-          <button class="ghost bulk-svc" data-bulk="stop" data-require="operate" title="Para todos os serviços Protheus">Parar tudo</button>
-          <button class="ghost bulk-svc" data-bulk="restart" data-require="operate" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
-          <button class="ghost bulk-svc" id="exclusive-btn" data-require="operate" title="Para tudo e deixa rodando: License + DBAccess + appserver exclusivo (ms config)">Modo Exclusivo</button>
+          <button class="ghost bulk-svc" data-bulk="start" data-require="services.control" title="Inicia todos os serviços Protheus">Iniciar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="stop" data-require="services.control" title="Para todos os serviços Protheus">Parar tudo</button>
+          <button class="ghost bulk-svc" data-bulk="restart" data-require="services.control" title="Reinicia todos os serviços Protheus">Reiniciar tudo</button>
+          <button class="ghost bulk-svc" id="exclusive-btn" data-require="services.control" title="Para tudo e deixa rodando: License + DBAccess + appserver exclusivo (ms config)">Modo Exclusivo</button>
         </div>
         <div id="env-body">
           <div class="empty" id="services-empty" data-empty="service" aria-live="polite">
             Nenhum serviço por aqui ainda — vamos escanear?
-            <div class="cta"><button id="serv-first-scan" class="small" data-require="operate">Escanear pasta bin do Protheus</button></div>
+            <div class="cta"><button id="serv-first-scan" class="small" data-require="services.control">Escanear pasta bin do Protheus</button></div>
           </div>
         </div>
       </section>
@@ -1173,7 +1188,7 @@
             <option value="restart">Reiniciar</option>
           </select>
           <input type="datetime-local" id="sched-when" aria-label="Data e hora do agendamento" />
-          <button id="sched-create" data-require="operate">Agendar</button>
+          <button id="sched-create" data-require="schedules.manage">Agendar</button>
         </div>
         <div id="sched-body" class="empty" data-empty="sched" aria-live="polite">Nenhum agendamento ainda — crie o primeiro e deixe o PACA cuidar do resto.</div>
       </section>
@@ -1220,8 +1235,8 @@
             </div>
             <p class="field-hint">Obrigatória — identifica o que foi aplicado no histórico de deploys.</p>
             <div class="form-row">
-              <button id="rpo-deploy" data-require="operate">Aplicar Agora</button>
-              <button id="rpo-schedule" class="ghost" data-require="operate">Agendar Aplicação</button>
+              <button id="rpo-deploy" data-require="rpo.deploy">Aplicar Agora</button>
+              <button id="rpo-schedule" class="ghost" data-require="rpo.deploy">Agendar Aplicação</button>
             </div>
             <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
@@ -1248,7 +1263,7 @@
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
           <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
         </div>
-        <div class="config-section" id="rpo-remove-card" data-require="config.manage">
+        <div class="config-section" id="rpo-remove-card" data-require="rpo.remove">
           <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
           <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
           <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
@@ -1258,7 +1273,7 @@
           <pre id="rmv-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:8px 0;white-space:pre-wrap;"></pre>
           <div id="rmv-message" class="empty" aria-live="polite"></div>
         </div>
-        <div class="config-section" id="rpo-inspector-card" data-require="operate">
+        <div class="config-section" id="rpo-inspector-card" data-require="rpo.objects">
           <h3>Inspetor de Objetos <span class="h3-note">— operador ou admin</span></h3>
           <p class="field-hint">Lista todos os objetos do RPO do compila (inclui fontes que nunca passaram pelo PACA). Cache de 5 min no servidor; "Atualizar lista" força nova leitura (~1,5s).</p>
           <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
@@ -1277,11 +1292,11 @@
             <div class="empty">Clique em "Listar fontes do RPO" para ler o RPO do compila.</div>
           </div>
         </div>
-        <div class="config-section" id="rpo-defrag-card" data-require="operate">
+        <div class="config-section" id="rpo-defrag-card" data-require="rpo.defrag">
           <h3>Desfragmentar RPO <span class="h3-note">— compila e produção</span></h3>
           <p class="field-hint">Desfragmenta o RPO do compila (ação <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Em RPOs grandes pode demorar.</p>
           <div class="form-row">
-            <button id="rpo-defrag-run" class="danger-ghost" data-require="operate">Desfragmentar RPO</button>
+            <button id="rpo-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO</button>
           </div>
           <pre id="rpo-defrag-log" class="hidden" aria-live="polite" style="font-family:var(--font-mono);font-size:11.5px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px;margin:8px 0 0;white-space:pre-wrap;"></pre>
         </div>
@@ -1326,7 +1341,7 @@
               </div>
             </div>
             <div class="form-row" style="margin-top:8px;">
-              <button id="ini-save" data-require="operate">Salvar</button>
+              <button id="ini-save" data-require="ini.edit">Salvar</button>
               <button id="ini-close" class="ghost">Fechar</button>
             </div>
           </div>
@@ -1364,7 +1379,7 @@
               <label for="ini-batch-value">Valor</label>
               <input type="text" id="ini-batch-value" placeholder="1" aria-label="Valor da chave" autocomplete="off" spellcheck="false" />
             </div>
-            <button id="ini-batch-apply" data-require="operate">Aplicar em lote</button>
+            <button id="ini-batch-apply" data-require="ini.edit">Aplicar em lote</button>
           </div>
           <div id="ini-batch-result" class="empty" style="margin-top:8px;" aria-live="polite">Nenhuma aplicação em lote executada.</div>
         </div>
@@ -1432,8 +1447,8 @@
             <input type="number" id="ini-guided-max-locks" min="0" placeholder="ex.: 100" />
           </div>
           <div class="form-row" style="margin-top:8px;">
-            <button id="ini-guided-save" class="danger-ghost" data-require="operate">Salvar alterações</button>
-            <button id="ini-guided-restart" class="ghost" data-require="operate">Reiniciar ambiente</button>
+            <button id="ini-guided-save" class="danger-ghost" data-require="ini.edit">Salvar alterações</button>
+            <button id="ini-guided-restart" class="ghost" data-require="services.control">Reiniciar ambiente</button>
           </div>
           <div id="ini-guided-result" class="empty" data-empty="ini-guided" aria-live="polite">Selecione um ambiente para ver e editar suas configurações.</div>
         </div>
@@ -1486,8 +1501,8 @@
               <input type="checkbox" id="svclogs-target-tsk" style="width:auto;" />
               TSK (*.TSK)
             </label>
-            <button id="svclogs-preview" class="ghost" data-require="operate">Prévia da limpeza</button>
-            <button id="svclogs-cleanup" class="danger-ghost" data-require="operate">Apagar</button>
+            <button id="svclogs-preview" class="ghost" data-require="utils.run">Prévia da limpeza</button>
+            <button id="svclogs-cleanup" class="danger-ghost" data-require="utils.run">Apagar</button>
           </div>
           <div id="svclogs-cleanup-result" class="empty" aria-live="polite">Nenhuma limpeza executada.</div>
         </div>
@@ -1512,7 +1527,7 @@
         <div class="config-section">
           <h3>2. Execução</h3>
           <div class="form-row">
-            <button id="dbclone-run" class="danger-ghost" data-require="operate">Clonar</button>
+            <button id="dbclone-run" class="danger-ghost" data-require="dbclone.run">Clonar</button>
           </div>
           <div id="dbclone-error" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin-bottom:10px; display:none;"></div>
             <div id="dbclone-result" class="empty hidden" aria-live="polite"></div>
@@ -1598,7 +1613,7 @@
           <div class="form-row">
             <label class="path-label" for="utils-sx6-variable" style="width:auto;">Parâmetro</label>
             <input type="text" id="utils-sx6-variable" placeholder="Ex.: MV_ESPECIE" aria-label="Nome do parâmetro SX6" autocomplete="off" spellcheck="false" style="flex:0 1 200px;" />
-            <button id="utils-sx6-run" data-require="operate">Consultar</button>
+            <button id="utils-sx6-run" data-require="utils.run">Consultar</button>
             <span id="utils-sx6-status" class="exec-updated" aria-live="polite"></span>
           </div>
           <div id="utils-sx6-result" class="empty" aria-live="polite">Informe o parâmetro e clique em Consultar.</div>
@@ -1608,7 +1623,7 @@
           <h3>Desfragmentar RPO <span class="h3-note">— RPO do compila (ação defragRPO)</span></h3>
           <p class="field-hint">Reorganiza o RPO do ambiente de compilação via ação oficial <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI. Pode demorar em RPOs grandes; o serviço do compila deve estar parado.</p>
           <div class="form-row">
-            <button id="utils-defrag-run" class="danger-ghost" data-require="operate">Desfragmentar RPO do compila</button>
+            <button id="utils-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO do compila</button>
           </div>
           <div id="utils-defrag-result" class="empty" aria-live="polite">Nenhuma desfragmentação executada.</div>
         </div>
@@ -1840,8 +1855,8 @@
             <input type="text" id="dbclone-user" placeholder="Usuário do banco…" aria-label="Usuário do banco" autocomplete="username" spellcheck="false" style="flex:0 1 220px;" />
             <label class="path-label" for="dbclone-password" style="width:auto;text-align:left;margin-left:8px;">Senha</label>
             <input type="password" id="dbclone-password" placeholder="Senha…" aria-label="Senha do banco (write-only, nunca exibida)" autocomplete="new-password" spellcheck="false" style="flex:0 1 220px;" />
-            <button id="dbclone-connect" data-require="operate" title="Testa a conexão listando os bancos e salva o acesso">Conectar</button>
-            <button id="dbclone-refresh" class="ghost" data-require="operate" title="Lista de novo (capta banco criado depois)">Atualizar</button>
+            <button id="dbclone-connect" data-require="dbclone.run" title="Testa a conexão listando os bancos e salva o acesso">Conectar</button>
+            <button id="dbclone-refresh" class="ghost" data-require="dbclone.run" title="Lista de novo (capta banco criado depois)">Atualizar</button>
             <span id="dbclone-conn-status" class="exec-updated" aria-live="polite"></span>
           </div>
           <div id="dbclone-conn-alert" class="confirm-detail error hidden" role="alert" aria-live="assertive" style="margin:8px 0 0; display:none;"></div>
@@ -1870,7 +1885,7 @@
             <label class="path-label" for="dbclone-staging" id="dbclone-staging-label">Pasta temporária do clone</label>
             <div class="path-group">
               <input type="text" id="dbclone-staging" placeholder="Vazio = padrão do servidor (dbclone-staging na pasta de dados do PACA)…" aria-label="Pasta de staging do backup no servidor" autocomplete="off" spellcheck="false" />
-              <button id="dbclone-browse" class="browse" data-require="operate" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
+              <button id="dbclone-browse" class="browse" data-require="dbclone.run" title="Selecionar pasta no servidor" aria-label="Selecionar pasta de staging no servidor">…</button>
             </div>
           </div>
           <div class="form-row">
@@ -1888,7 +1903,7 @@
         <div class="page-head">
           <div>
             <h2>Usuários</h2>
-            <p class="page-desc">Quem pode entrar no PACA e o que cada perfil pode fazer. Papéis: admin (tudo), operator (opera sem gerenciar usuários/configuração), viewer (só leitura).</p>
+            <p class="page-desc">Quem pode entrar no PACA e o que cada perfil pode fazer. O administrador faz tudo; o que o operador (operator) e o visualizador (viewer) podem fazer você escolhe na seção "Permissões por perfil" abaixo.</p>
           </div>
         </div>
         <div class="config-section">
@@ -1915,12 +1930,26 @@
                 <button type="submit" id="users-create-btn">Criar</button>
               </div>
             </div>
+            <label class="users-mustchange" style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;">
+              <input type="checkbox" id="users-new-mustchange" checked style="width:auto;" />
+              Exigir que o usuário troque a senha no primeiro acesso
+            </label>
           </form>
           <div id="users-error" class="users-error hidden" role="alert" aria-live="assertive"></div>
         </div>
         <div class="config-section">
           <h3>Usuários cadastrados</h3>
           <div id="users-body"><div class="empty">Carregando…</div></div>
+        </div>
+        <div class="config-section" id="perm-section">
+          <h3>Permissões por perfil <span class="h3-note">— o que cada categoria pode fazer</span></h3>
+          <p class="field-hint">Marque o que o <strong>operator</strong> e o <strong>viewer</strong> podem fazer. O administrador sempre faz tudo, e Configurações e Usuários são sempre só dele. Quem já está logado vê a mudança ao recarregar a página (o servidor já passa a valer na hora).</p>
+          <div id="perm-body"><div class="empty">Carregando…</div></div>
+          <div class="perm-actions">
+            <button id="perm-save" class="small">Salvar permissões</button>
+            <button id="perm-reset" class="small ghost" title="Volta ao padrão: operator faz tudo menos remover fonte; viewer só consulta">Restaurar padrão</button>
+            <span id="perm-msg" class="exec-updated" aria-live="polite"></span>
+          </div>
         </div>
       </section>
 
@@ -2146,15 +2175,19 @@
         const ov = $('auth-overlay');
         const already = !ov.classList.contains('hidden');
         const isSetup = mode === 'setup';
+        const isPassChange = mode === 'passchange';
         ov.classList.remove('hidden');
-        $('auth-login-form').classList.toggle('hidden', isSetup);
+        $('auth-login-form').classList.toggle('hidden', isSetup || isPassChange);
         $('auth-setup-form').classList.toggle('hidden', !isSetup);
-        $('auth-title').textContent = isSetup ? 'Criar administrador inicial' : 'Entrar no PACA';
+        $('auth-passchange-form').classList.toggle('hidden', !isPassChange);
+        $('auth-title').textContent = isSetup ? 'Criar administrador inicial' : isPassChange ? 'Defina uma nova senha' : 'Entrar no PACA';
         $('auth-desc').textContent = isSetup
           ? 'Primeiro acesso: crie o usuário administrador. Não há senha padrão.'
-          : 'Informe seu usuário e senha para acessar o painel.';
-        if (!already) {
-          setTimeout(() => { try { $(isSetup ? 'auth-setup-user' : 'auth-user').focus(); } catch (e) {} }, 50);
+          : isPassChange
+            ? 'Sua senha é provisória. Escolha uma nova senha para continuar usando o PACA.'
+            : 'Informe seu usuário e senha para acessar o painel.';
+        if (!already || isPassChange) {
+          setTimeout(() => { try { $(isSetup ? 'auth-setup-user' : isPassChange ? 'auth-pc-current' : 'auth-user').focus(); } catch (e) {} }, 50);
         }
       }
       function hideAuthOverlay() { $('auth-overlay').classList.add('hidden'); }
@@ -2169,7 +2202,18 @@
         try { applyRoleToUI(); } catch (e) {}
         if ($('auth-overlay').classList.contains('hidden')) showAuthOverlay('login');
       }
+      /* Esconde os controles de funcionalidades que o perfil não tem (regras por [data-require]). */
+      function applyPermissionStyle() {
+        let st = document.getElementById('perm-style');
+        if (!st) { st = document.createElement('style'); st.id = 'perm-style'; document.head.appendChild(st); }
+        const denied = AuthSession && Array.isArray(AuthSession.deniedPermissions) ? AuthSession.deniedPermissions : [];
+        let css = '';
+        if (denied.length) css += denied.map(function(k) { return '[data-require="' + k + '"]'; }).join(',\n') + ' { display: none !important; }\n';
+        if (denied.indexOf('config.manage') >= 0) css += '[data-config-sensitive] { display: none !important; }\n';
+        st.textContent = css;
+      }
       function applyRoleToUI() {
+        try { applyPermissionStyle(); } catch (e) {}
         const role = AuthSession ? AuthSession.role : '';
         if (role) document.body.dataset.role = role;
         else delete document.body.dataset.role;
@@ -2226,6 +2270,21 @@
         if (p) p.value = '';
         showAuthOverlay('login');
       }
+      /* Depois de autenticar (login, setup ou sessão que voltou): busca o perfil completo (permissões) e, se a senha
+         é provisória, segura o usuário na tela de troca antes de abrir o painel. */
+      async function afterAuth(user) {
+        let full = user;
+        try {
+          const r = await fetch('/api/auth/me');
+          const d = await authJson(r);
+          if (d && d.ok && d.user) full = d.user;
+        } catch (e) { /* mantém o que veio do login */ }
+        AuthSession = full;
+        applyRoleToUI();
+        if (full && full.mustChangePassword) { showAuthOverlay('passchange'); return; }
+        hideAuthOverlay();
+        await bootPanel().catch(() => {});
+      }
       async function bootPanel() {
         if (__authBooted) return;
         __authBooted = true;
@@ -2243,10 +2302,7 @@
           if (me.status === 401) { showAuthOverlay('login'); return; }
           const md = await authJson(me);
           if (md && md.ok && md.user) {
-            AuthSession = md.user;
-            applyRoleToUI();
-            hideAuthOverlay();
-            await bootPanel();
+            await afterAuth(md.user);
             return;
           }
         } catch (e) { /* sem sessão: tela de login */ }
@@ -2282,11 +2338,8 @@
           const btn = $('auth-login-btn');
           if (btn) btn.disabled = true;
           doLogin(u, p).then(async (user) => {
-            AuthSession = user;
-            applyRoleToUI();
-            hideAuthOverlay();
             if ($('auth-pass')) $('auth-pass').value = '';
-            await bootPanel().catch(() => {});
+            await afterAuth(user);
           }).catch((err) => {
             authFormError('auth-login-error', (err && err.message) || 'Usuário ou senha inválidos.');
             try {
@@ -2297,6 +2350,34 @@
           });
         });
 
+        const pcForm = $('auth-passchange-form');
+        if (pcForm) {
+          pcForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const cur = $('auth-pc-current').value;
+            const n1 = $('auth-pc-new').value;
+            const n2 = $('auth-pc-confirm').value;
+            if (!cur || !n1 || !n2) { authFormError('auth-pc-error', 'Preencha todos os campos.'); return; }
+            if (n1 !== n2) { authFormError('auth-pc-error', 'As senhas novas não coincidem.'); return; }
+            if (n1.length < 8) { authFormError('auth-pc-error', 'A nova senha deve ter ao menos 8 caracteres.'); return; }
+            authFormError('auth-pc-error', '');
+            const btn = $('auth-pc-btn');
+            if (btn) btn.disabled = true;
+            fetch('/api/auth/change-password', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ currentPassword: cur, newPassword: n1 }),
+            }).then(authJson).then(async (data) => {
+              if (!data || !data.ok) throw new Error((data && data.message) || 'Não foi possível trocar a senha.');
+              ['auth-pc-current', 'auth-pc-new', 'auth-pc-confirm'].forEach((id) => { if ($(id)) $(id).value = ''; });
+              await afterAuth(AuthSession);
+            }).catch((err) => {
+              authFormError('auth-pc-error', (err && err.message) || 'Não foi possível trocar a senha.');
+            }).finally(() => { if (btn) btn.disabled = false; });
+          });
+          const pcOut = $('auth-pc-logout');
+          if (pcOut) pcOut.addEventListener('click', () => void doLogout());
+        }
         if (setupForm) {
           setupForm.setAttribute('action', '/api/auth/setup');
           setupForm.setAttribute('method', 'post');
@@ -2317,10 +2398,7 @@
             const btn = $('auth-setup-btn');
             if (btn) btn.disabled = true;
             doSetup(u, p1).then(async (user) => {
-              AuthSession = user;
-              applyRoleToUI();
-              hideAuthOverlay();
-              await bootPanel().catch(() => {});
+              await afterAuth(user);
             }).catch((err) => {
               authFormError('auth-setup-error', (err && err.message) || 'Não foi possível criar o administrador.');
               try { if ($('auth-setup-pass')) $('auth-setup-pass').focus(); } catch (e2) {}
@@ -2378,7 +2456,8 @@
         const roleOpts = ['admin', 'operator', 'viewer']
           .map((r) => `<option value="${r}"${u.role === r ? ' selected' : ''}>${USER_ROLE_LABEL[r]}</option>`)
           .join('');
-        const statusPill = u.active ? '<span class="pill ok">ativo</span>' : '<span class="pill mute">desativado</span>';
+        const statusPill = (u.active ? '<span class="pill ok">ativo</span>' : '<span class="pill mute">desativado</span>') +
+          (u.mustChangePassword ? '<span class="pill warn perm-pill-pending" title="Ainda não trocou a senha provisória">troca de senha pendente</span>' : '');
         return `<tr>
           <td data-label="Usuário" style="font-weight:600;">${escapeHtml(String(u.username))}${self ? ' <span class="pill neutral">você</span>' : ''}</td>
           <td data-label="Papel"><select data-users-role="${u.id}" aria-label="Papel de ${escapeHtml(String(u.username))}"${dis}>${roleOpts}</select></td>
@@ -2405,6 +2484,65 @@
             '</tbody></table>';
         } catch (e) {
           el.innerHTML = `<div class="empty">Erro: ${escapeHtml(String((e && e.message) || e))}</div>`;
+        }
+        void loadPermissions();
+      }
+
+      /* ---------- Permissões por perfil (só admin) ---------- */
+      let permState = null; // { features: [{key,label,group}], roles: {operator:[], viewer:[]}, defaults }
+      function permMsg(text, kind) {
+        const el = $('perm-msg');
+        if (!el) return;
+        el.textContent = text || '';
+        el.style.color = kind === 'error' ? 'var(--critical)' : '';
+      }
+      function renderPermissions() {
+        const el = $('perm-body');
+        if (!permState) { el.innerHTML = '<div class="empty">Não foi possível carregar as permissões.</div>'; return; }
+        let group = '';
+        const rows = permState.features.map(function(f) {
+          let head = '';
+          if (f.group !== group) { group = f.group; head = '<tr class="perm-group"><td colspan="3">' + escapeHtml(group) + '</td></tr>'; }
+          const op = permState.roles.operator.indexOf(f.key) >= 0 ? ' checked' : '';
+          const vw = permState.roles.viewer.indexOf(f.key) >= 0 ? ' checked' : '';
+          return head + '<tr><td>' + escapeHtml(f.label) + '</td>' +
+            '<td class="perm-col"><input type="checkbox" data-perm-role="operator" data-perm-key="' + escapeHtml(f.key) + '" aria-label="operator: ' + escapeHtml(f.label) + '"' + op + ' /></td>' +
+            '<td class="perm-col"><input type="checkbox" data-perm-role="viewer" data-perm-key="' + escapeHtml(f.key) + '" aria-label="viewer: ' + escapeHtml(f.label) + '"' + vw + ' /></td></tr>';
+        }).join('');
+        el.innerHTML = '<table class="perm-table"><thead><tr><th>Funcionalidade</th><th class="perm-col">operator</th><th class="perm-col">viewer</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      }
+      async function loadPermissions() {
+        if (!isAdmin()) return;
+        try {
+          const res = await fetch('/api/auth/permissions');
+          const data = await authJson(res);
+          if (!res.ok || !data.ok) throw new Error(data.message || ('HTTP ' + res.status));
+          permState = { features: data.features || [], roles: data.roles || { operator: [], viewer: [] }, defaults: data.defaults || { operator: [], viewer: [] } };
+          permMsg('');
+          renderPermissions();
+        } catch (e) {
+          permState = null;
+          $('perm-body').innerHTML = '<div class="empty">Erro: ' + escapeHtml(String((e && e.message) || e)) + '</div>';
+        }
+      }
+      function collectPermissions() {
+        const out = { operator: [], viewer: [] };
+        document.querySelectorAll('#perm-body input[data-perm-role]').forEach(function(cb) {
+          if (cb.checked) out[cb.dataset.permRole].push(cb.dataset.permKey);
+        });
+        return out;
+      }
+      async function savePermissions(body) {
+        permMsg('Salvando…');
+        try {
+          const res = await fetch('/api/auth/permissions', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const data = await authJson(res);
+          if (!res.ok || !data.ok) throw new Error(data.message || ('HTTP ' + res.status));
+          permState.roles = data.roles;
+          renderPermissions();
+          permMsg('Permissões salvas.');
+        } catch (e) {
+          permMsg(String((e && e.message) || e), 'error');
         }
       }
       async function patchUser(id, body) {
@@ -2575,7 +2713,7 @@
               if (base) f.value = base;
             }
             const t = $('ini-text');
-            if (t) t.readOnly = !canPerm('operate');
+            if (t) t.readOnly = !canPerm('ini.edit');
             void iniLoadBackups();
           } catch {}
           try { loadIniGuidedEnvSelect(); } catch {}
@@ -3504,7 +3642,13 @@
           case 'Alteração de papel':
             return 'De ' + E(String(d.from || '—')) + ' para ' + E(String(d.to || '—'));
           case 'Criação de usuário':
-            return d.role ? 'Perfil ' + E(String(d.role)) : '';
+            return (d.role ? 'Perfil ' + E(String(d.role)) : '') + (d.mustChangePassword ? ' · troca de senha no 1º acesso' : '');
+          case 'Troca de senha':
+            return d.forced ? 'Troca obrigatória do primeiro acesso' : 'Trocou a própria senha';
+          case 'Alteração de permissões': {
+            const n = function(v) { return Array.isArray(v) ? v.length : 0; };
+            return 'operator: ' + n(d.operator) + ' funcionalidade(s) · viewer: ' + n(d.viewer);
+          }
           case 'Parada de todos os serviços':
           case 'Inicialização de todos os serviços':
           case 'Reinício de todos os serviços': {
@@ -3986,7 +4130,7 @@
         const running = env.state === 'RUNNING' || env.state === 'START_PENDING';
         const stopped = env.state === 'STOPPED' || env.state === 'STOP_PENDING';
         const btn = (action, label, cls) =>
-          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${action}" data-require="operate">${label}</button>`;
+          `<button class="small ${cls || ''}" data-service="${encodeURIComponent(env.serviceName)}" data-service-action="${action}" data-require="services.control">${label}</button>`;
         return `<div class="btn-group">${
           stopped ? btn('start', ACTION_LABEL.start) : ''
         }${
@@ -5256,7 +5400,7 @@
               <td data-label="Quando">${escapeHtml(new Date(String(r.scheduled_for)).toLocaleString('pt-BR'))}</td>
               <td data-label="Status">${statusPill(String(r.status))}</td>
               <td data-label="Resultado" style="color:var(--muted);font-size:11px;">${schedFriendlyResult(r.action, r.status, r.result)}</td>
-              <td data-label=""><button class="small ghost" data-sched-del="${r.id}" data-require="operate">Excluir</button></td>
+              <td data-label=""><button class="small ghost" data-sched-del="${r.id}" data-require="schedules.manage">Excluir</button></td>
             </tr>`,
               )
               .join('') +
@@ -8752,7 +8896,7 @@
                   <td style="color:var(--muted);font-size:11px;" title="${escapeHtml(r.patchPath)}">${escapeHtml((r.patchPath || '').split(',').map(s => s.trim().split(/[\\/]/).pop()).filter(Boolean).join(', ') || r.patchPath)}</td>
                   <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${desc}">${desc}</td>
                   <td style="color:var(--muted);font-size:11px;">${escapeHtml(r.rpoFolder)}</td>
-                  <td>${r.isActive ? '' : `<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="operate">Rollback</button>`}</td>
+                  <td>${r.isActive ? '' : `<button class="small danger-ghost" data-rpo-rollback="${escapeHtml(r.stamp)}" data-require="rpo.rollback">Rollback</button>`}</td>
                 </tr>`;
               })
               .join('') +
@@ -9378,13 +9522,14 @@ async function rpoRestart(...args) {
         const name = $('users-new-name').value.trim();
         const pass = $('users-new-pass').value;
         const role = $('users-new-role').value;
+        const mustChangePassword = !!($('users-new-mustchange') && $('users-new-mustchange').checked);
         usersError('');
         const btn = $('users-create-btn');
         btn.disabled = true;
         fetch('/api/auth/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: name, password: pass, role }),
+          body: JSON.stringify({ username: name, password: pass, role, mustChangePassword }),
         }).then(authJson).then(async (data) => {
           if (!data || !data.ok) throw new Error((data && data.message) || 'Não foi possível criar o usuário.');
           $('users-new-name').value = '';
@@ -9394,6 +9539,8 @@ async function rpoRestart(...args) {
           usersError((err && err.message) || 'Não foi possível criar o usuário.');
         }).finally(() => { btn.disabled = false; });
       });
+      $('perm-save').addEventListener('click', () => { if (isAdmin() && permState) void savePermissions(collectPermissions()); });
+      $('perm-reset').addEventListener('click', () => { if (isAdmin() && permState) void savePermissions(permState.defaults); });
       $('users-body').addEventListener('change', (e) => {
         const sel = e.target.closest('[data-users-role]');
         if (!sel || sel.disabled || !isAdmin()) return;
@@ -9612,7 +9759,7 @@ async function rpoRestart(...args) {
           iniSavedContent = String(data.content != null ? data.content : '');
           const ta = $('ini-text');
           ta.value = iniSavedContent;
-          ta.readOnly = !canPerm('operate');
+          ta.readOnly = !canPerm('ini.edit');
           $('ini-current').textContent = iniCurrentPath;
           $('ini-current').title = iniCurrentPath;
           $('ini-editor-empty').classList.add('hidden');
@@ -9897,7 +10044,7 @@ async function rpoRestart(...args) {
                 '<td data-label="Tamanho" style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(iniFmtSize(b && b.size)) + '</td>' +
                 '<td data-label="Origem">' + (origin ? '<div class="env-meta">' + escapeHtml(origin) + '</div>' : '<span class="pill neutral">desconhecida</span>') + '</td>' +
                 '<td data-label="Ações" style="white-space:nowrap;"><button class="small ghost" data-ini-bdiff="' + escapeHtml(bp) + '">Ver diff</button> ' +
-                '<button class="small danger-ghost" data-require="operate" data-ini-brestore="' + escapeHtml(bp) + '">Restaurar</button></td></tr>';
+                '<button class="small danger-ghost" data-require="ini.edit" data-ini-brestore="' + escapeHtml(bp) + '">Restaurar</button></td></tr>';
             }).join('') + '</tbody></table>';
         } catch (e) {
           box.innerHTML = '';
@@ -10988,7 +11135,7 @@ async function rpoRestart(...args) {
         await dbCloneInitEngine();
         await dbCloneLoadSettings(false);
         try {
-          const ro = !canPerm('operate');
+          const ro = !canPerm('dbclone.run');
           for (const id of ['dbclone-host', 'dbclone-port', 'dbclone-user', 'dbclone-staging', 'dbclone-staging-keep', 'dbclone-service', 'dbclone-service-kind', 'dbclone-dpdir']) {
             const el = $(id);
             if (el) el.readOnly = ro;
@@ -11129,7 +11276,7 @@ async function rpoRestart(...args) {
         const pill = UTILS_STATUS_PILL[cls] || 'neutral';
         let actions = '';
         if (item.fixAction) {
-          actions += '<button class="small ghost" data-require="operate" data-utils-fix="' + escapeHtml(item.fixAction) + '" data-utils-fix-id="' + escapeHtml(item.id || '') + '">' + escapeHtml(UTILS_FIX_LABEL[item.fixAction] || 'Corrigir') + '</button>';
+          actions += '<button class="small ghost" data-require="utils.run" data-utils-fix="' + escapeHtml(item.fixAction) + '" data-utils-fix-id="' + escapeHtml(item.id || '') + '">' + escapeHtml(UTILS_FIX_LABEL[item.fixAction] || 'Corrigir') + '</button>';
         }
         return '<div class="utils-item ' + cls + '">' +
           '<div class="utils-item-main">' +
@@ -11230,7 +11377,7 @@ async function rpoRestart(...args) {
       function utilsIniFixBtn(svc, finding) {
         const action = finding.fixAction || {};
         const label = finding.id === 'consolemaxsize' ? 'Limitar a 50MB' : 'Desativar';
-        return '<button class="small ghost" data-require="operate" data-ini-fix="1"' +
+        return '<button class="small ghost" data-require="ini.edit" data-ini-fix="1"' +
           ' data-svc="' + escapeHtml(svc) + '"' +
           ' data-section="' + escapeHtml(action.section || finding.section || '') + '"' +
           ' data-key="' + escapeHtml(action.key || finding.key || '') + '"' +
@@ -11259,7 +11406,7 @@ async function rpoRestart(...args) {
         }
         const hasWarn = findings.some(function(f){ return f.severity === 'warn'; });
         const restartBtn = utilsIniPendingRestart.has(svc)
-          ? '<button class="small danger-ghost" data-require="operate" data-ini-restart="' + escapeHtml(svc) + '">Reiniciar ' + escapeHtml(svc) + ' agora</button>'
+          ? '<button class="small danger-ghost" data-require="services.control" data-ini-restart="' + escapeHtml(svc) + '">Reiniciar ' + escapeHtml(svc) + ' agora</button>'
           : '';
         const rows = findings.map(function(f){
           const where = f.environment
@@ -11789,7 +11936,7 @@ async function rpoRestart(...args) {
           '</div>' +
           '<table class="utils-table"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Modificado</th><th>Padrão</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
           '<div class="form-row" style="margin-top:10px;">' +
-            '<button id="utils-cleanup-run" class="danger-ghost" data-require="operate">Excluir ' + d.totalFiles + ' arquivo(s) (' + escapeHtml(sizeLabel) + ')</button>' +
+            '<button id="utils-cleanup-run" class="danger-ghost" data-require="utils.run">Excluir ' + d.totalFiles + ' arquivo(s) (' + escapeHtml(sizeLabel) + ')</button>' +
           '</div>';
         const runBtn = $('utils-cleanup-run');
         if (runBtn) runBtn.addEventListener('click', () => void utilsRunCleanup());
@@ -11948,7 +12095,7 @@ async function rpoRestart(...args) {
           '</div>' +
           '<table class="utils-table"><thead><tr><th>Arquivo</th><th>Pasta</th><th>Tamanho</th><th>Modificado</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
           '<div class="form-row" style="margin-top:10px;">' +
-            '<button id="utils-tsk-run" class="danger-ghost" data-require="operate">Excluir ' + d.totalFiles + ' arquivo(s)</button>' +
+            '<button id="utils-tsk-run" class="danger-ghost" data-require="utils.run">Excluir ' + d.totalFiles + ' arquivo(s)</button>' +
           '</div>';
         const runBtn = $('utils-tsk-run');
         if (runBtn) runBtn.addEventListener('click', () => void utilsRunTskCleanup());
@@ -12095,8 +12242,8 @@ async function rpoRestart(...args) {
                     return '<option value="' + o.value + '"' + (o.value === cur.toLowerCase() && cur ? ' selected' : '') + '>' + escapeHtml(o.label) + '</option>';
                   }).join('') +
                 '</select></td>' +
-                '<td data-label=""><button class="small ghost" data-theme-apply="' + i + '" data-require="operate">Aplicar</button>' +
-                (it.serviceName ? ' <button class="small ghost" data-theme-restart="' + escapeHtml(it.serviceName) + '" data-require="operate" title="Reinicia o serviço para o tema valer">Reiniciar</button>' : '') +
+                '<td data-label=""><button class="small ghost" data-theme-apply="' + i + '" data-require="ini.edit">Aplicar</button>' +
+                (it.serviceName ? ' <button class="small ghost" data-theme-restart="' + escapeHtml(it.serviceName) + '" data-require="services.control" title="Reinicia o serviço para o tema valer">Reiniciar</button>' : '') +
               '</td></tr>';
             }).join('') + '</tbody></table>' +
             '<div class="field-hint">O tema vale após reiniciar o serviço do ambiente.</div>';

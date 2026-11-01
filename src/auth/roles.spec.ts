@@ -1,86 +1,168 @@
 import {
-  hasPerm,
-  permissionsFor,
-  requiredPermFor,
-  PERM_OPERATE,
+  FEATURE_KEYS,
+  FEATURES,
   PERM_CONFIG_MANAGE,
   PERM_USERS_MANAGE,
+  defaultRolePermissions,
+  deniedPermissions,
+  hasPerm,
+  normalizeRolePermissions,
+  permissionsFor,
+  requiredPermFor,
 } from './roles';
 
 describe('matriz de permissão (roles)', () => {
-  it('admin tem todas as permissões', () => {
-    expect(hasPerm('admin', PERM_OPERATE)).toBe(true);
-    expect(hasPerm('admin', PERM_CONFIG_MANAGE)).toBe(true);
-    expect(hasPerm('admin', PERM_USERS_MANAGE)).toBe(true);
+  it('admin tem tudo, inclusive configuração e usuários', () => {
+    for (const k of [...FEATURE_KEYS, PERM_CONFIG_MANAGE, PERM_USERS_MANAGE]) {
+      expect(hasPerm('admin', k)).toBe(true);
+    }
   });
 
-  it('operator opera, mas não gerencia usuários nem configuração', () => {
-    expect(hasPerm('operator', PERM_OPERATE)).toBe(true);
+  it('padrão do operador: tudo que é funcionalidade, menos remover fonte, configuração e usuários', () => {
+    expect(hasPerm('operator', 'rpo.deploy')).toBe(true);
+    expect(hasPerm('operator', 'services.control')).toBe(true);
+    expect(hasPerm('operator', 'rpo.objects')).toBe(true);
+    expect(hasPerm('operator', 'rpo.remove')).toBe(false);
     expect(hasPerm('operator', PERM_CONFIG_MANAGE)).toBe(false);
     expect(hasPerm('operator', PERM_USERS_MANAGE)).toBe(false);
   });
 
-  it('viewer não tem permissão de mutação (só leitura)', () => {
-    expect(hasPerm('viewer', PERM_OPERATE)).toBe(false);
-    expect(hasPerm('viewer', PERM_CONFIG_MANAGE)).toBe(false);
-    expect(hasPerm('viewer', PERM_USERS_MANAGE)).toBe(false);
+  it('padrão do viewer: nada', () => {
+    for (const k of [...FEATURE_KEYS, PERM_CONFIG_MANAGE, PERM_USERS_MANAGE]) {
+      expect(hasPerm('viewer', k)).toBe(false);
+    }
   });
 
-  it('leitura (GET) libera para viewer (só autenticação)', () => {
+  it('o admin pode conceder funcionalidades ao viewer e tirar do operator', () => {
+    const matrix = normalizeRolePermissions({
+      operator: ['rpo.deploy'],
+      viewer: ['rpo.objects', 'services.control'],
+    });
+    expect(hasPerm('operator', 'rpo.deploy', matrix)).toBe(true);
+    expect(hasPerm('operator', 'services.control', matrix)).toBe(false);
+    expect(hasPerm('viewer', 'rpo.objects', matrix)).toBe(true);
+    expect(hasPerm('viewer', 'rpo.deploy', matrix)).toBe(false);
+  });
+
+  it('configuração e usuários nunca são concedidos, nem se vierem na matriz', () => {
+    const matrix = normalizeRolePermissions({
+      operator: [PERM_CONFIG_MANAGE, PERM_USERS_MANAGE, 'rpo.deploy'],
+    });
+    expect(matrix.operator).toEqual(['rpo.deploy']);
+    expect(hasPerm('operator', PERM_CONFIG_MANAGE, matrix)).toBe(false);
+    expect(hasPerm('operator', PERM_USERS_MANAGE, matrix)).toBe(false);
+  });
+
+  it('normalize descarta chaves desconhecidas e repetidas, mantém a ordem de FEATURES e usa o padrão quando falta o papel', () => {
+    const matrix = normalizeRolePermissions({
+      viewer: ['utils.run', 'nada.disso', 'rpo.deploy', 'utils.run'],
+    });
+    expect(matrix.viewer).toEqual(['rpo.deploy', 'utils.run']);
+    expect(matrix.operator).toEqual(defaultRolePermissions().operator);
+    expect(normalizeRolePermissions(null)).toEqual(defaultRolePermissions());
+    expect(normalizeRolePermissions('lixo')).toEqual(defaultRolePermissions());
+  });
+
+  it('permissionsFor e deniedPermissions se complementam', () => {
+    const all = [...FEATURE_KEYS, PERM_CONFIG_MANAGE, PERM_USERS_MANAGE];
+    for (const role of ['admin', 'operator', 'viewer'] as const) {
+      const allowed = permissionsFor(role);
+      const denied = deniedPermissions(role);
+      expect([...allowed, ...denied].sort()).toEqual([...all].sort());
+    }
+    expect(permissionsFor('admin')).toContain(PERM_USERS_MANAGE);
+    expect(permissionsFor('viewer')).toEqual([]);
+  });
+
+  it('toda funcionalidade tem rótulo e grupo', () => {
+    for (const f of FEATURES) {
+      expect(f.label.length).toBeGreaterThan(5);
+      expect(f.group.length).toBeGreaterThan(2);
+    }
+  });
+});
+
+describe('requiredPermFor (método + caminho → funcionalidade)', () => {
+  it('leitura (GET) só exige autenticação', () => {
     expect(requiredPermFor('GET', '/api/services/scan')).toBeNull();
     expect(requiredPermFor('GET', '/api/rpo/history')).toBeNull();
     expect(requiredPermFor('GET', '/api/schedules')).toBeNull();
     expect(requiredPermFor('GET', '/api/audit')).toBeNull();
   });
 
-  it('mutação operacional exige "operate"', () => {
-    expect(requiredPermFor('POST', '/api/services/svc/start')).toBe(
-      PERM_OPERATE,
-    );
-    expect(requiredPermFor('POST', '/api/rpo/deploy')).toBe(PERM_OPERATE);
-    expect(requiredPermFor('POST', '/api/rpo/rollback')).toBe(PERM_OPERATE);
-    expect(requiredPermFor('POST', '/api/patch/apply')).toBe(PERM_OPERATE);
-    expect(requiredPermFor('POST', '/api/dictionary/run')).toBe(PERM_OPERATE);
-    expect(requiredPermFor('POST', '/api/schedules')).toBe(PERM_OPERATE);
-    expect(requiredPermFor('DELETE', '/api/schedules/1')).toBe(PERM_OPERATE);
+  it('cada mutação cai na sua funcionalidade', () => {
+    const cases: Array<[string, string, string]> = [
+      ['POST', '/api/services/svc/start', 'services.control'],
+      ['POST', '/api/services/bulk', 'services.control'],
+      ['POST', '/api/maintenance/exclusive', 'services.control'],
+      ['POST', '/api/schedules', 'schedules.manage'],
+      ['DELETE', '/api/schedules/1', 'schedules.manage'],
+      ['POST', '/api/rpo/deploy', 'rpo.deploy'],
+      ['POST', '/api/rpo/upload', 'rpo.deploy'],
+      ['POST', '/api/rpo/includes/upload', 'rpo.deploy'],
+      ['POST', '/api/git/pull', 'rpo.deploy'],
+      ['POST', '/api/rpo/rollback', 'rpo.rollback'],
+      ['POST', '/api/rpo/restart', 'rpo.rollback'],
+      ['POST', '/api/compile', 'rpo.compile'],
+      ['POST', '/api/rpo/objects', 'rpo.objects'],
+      ['POST', '/api/rpo/defrag', 'rpo.defrag'],
+      ['POST', '/api/compile/defrag', 'rpo.defrag'],
+      ['POST', '/api/rpo/remove', 'rpo.remove'],
+      ['PUT', '/api/ini/content', 'ini.edit'],
+      ['POST', '/api/ini/restore', 'ini.edit'],
+      ['POST', '/api/dictionary/run', 'dictionary.run'],
+      ['POST', '/api/dbclone/clone', 'dbclone.run'],
+      ['POST', '/api/dbclone/pg/clone', 'dbclone.run'],
+      ['POST', '/api/utils/system-cleanup', 'utils.run'],
+      ['POST', '/api/svc-logs/cleanup', 'utils.run'],
+    ];
+    for (const [method, path, perm] of cases) {
+      expect([method, path, requiredPermFor(method, path)]).toEqual([
+        method,
+        path,
+        perm,
+      ]);
+    }
   });
 
   it('configuração exige "config.manage" (só admin)', () => {
     expect(requiredPermFor('POST', '/api/settings')).toBe(PERM_CONFIG_MANAGE);
+    expect(requiredPermFor('POST', '/api/settings/dba-paths')).toBe(
+      PERM_CONFIG_MANAGE,
+    );
     expect(requiredPermFor('POST', '/api/services/rpo')).toBe(
       PERM_CONFIG_MANAGE,
     );
     expect(requiredPermFor('POST', '/api/rpo/config')).toBe(PERM_CONFIG_MANAGE);
-    expect(requiredPermFor('POST', '/api/rpo/remove')).toBe(
+    expect(requiredPermFor('POST', '/api/git/settings')).toBe(
       PERM_CONFIG_MANAGE,
     );
   });
 
-  it('gestão de usuários exige "users.manage" (só admin)', () => {
+  it('usuários e permissões exigem "users.manage" (só admin)', () => {
     expect(requiredPermFor('POST', '/api/auth/users')).toBe(PERM_USERS_MANAGE);
     expect(requiredPermFor('DELETE', '/api/auth/users/2')).toBe(
       PERM_USERS_MANAGE,
     );
+    expect(requiredPermFor('PUT', '/api/auth/permissions')).toBe(
+      PERM_USERS_MANAGE,
+    );
+    expect(requiredPermFor('GET', '/api/auth/permissions')).toBeNull();
   });
 
-  it('navegação e sessão exigem só autenticação', () => {
+  it('navegação, sair e trocar a própria senha só exigem autenticação', () => {
     expect(requiredPermFor('POST', '/api/browse')).toBeNull();
     expect(requiredPermFor('POST', '/api/auth/logout')).toBeNull();
+    expect(requiredPermFor('POST', '/api/auth/change-password')).toBeNull();
   });
 
-  it('permissionsFor espelha a matriz (para o GET /api/auth/me)', () => {
-    expect(permissionsFor('admin')).toEqual([
-      PERM_OPERATE,
+  it('mutação desconhecida sob /api cai em "config.manage" (fechada por padrão)', () => {
+    expect(requiredPermFor('POST', '/api/qualquer/coisa-nova')).toBe(
       PERM_CONFIG_MANAGE,
-      PERM_USERS_MANAGE,
-    ]);
-    expect(permissionsFor('operator')).toEqual([PERM_OPERATE]);
-    expect(permissionsFor('viewer')).toEqual([]);
+    );
   });
-});
 
-describe('pacote de diagnóstico (roles)', () => {
-  it('GET /api/support/bundle exige config.manage (só admin), apesar de ser GET', () => {
+  it('pacote de diagnóstico revela caminhos: só admin, mesmo no GET', () => {
     expect(requiredPermFor('GET', '/api/support/bundle')).toBe(
       PERM_CONFIG_MANAGE,
     );

@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Req,
   Res,
   UnauthorizedException,
@@ -15,7 +16,14 @@ import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { extractToken, AUTH_COOKIE_NAME } from './auth.guard';
 import { Public, RequirePerm } from './require-perm.decorator';
-import { PERM_USERS_MANAGE, permissionsFor } from './roles';
+import {
+  FEATURES,
+  PERM_USERS_MANAGE,
+  defaultRolePermissions,
+  deniedPermissions,
+  permissionsFor,
+} from './roles';
+import { RolePermissionsService } from './role-permissions.service';
 import type { RequestWithUser } from './current-user';
 import type { Role } from './roles';
 
@@ -36,7 +44,10 @@ function clearAuthCookie(res: Response): void {
 
 @Controller('api/auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly rolePermissions: RolePermissionsService,
+  ) {}
 
   @Public()
   @Get('status')
@@ -111,8 +122,62 @@ export class AuthController {
     }
     return {
       ok: true,
-      user: { ...req.user, permissions: permissionsFor(req.user.role) },
+      user: {
+        ...req.user,
+        permissions: permissionsFor(req.user.role, this.rolePermissions.get()),
+        // O painel esconde os controles marcados com estas chaves.
+        deniedPermissions: deniedPermissions(
+          req.user.role,
+          this.rolePermissions.get(),
+        ),
+      },
     };
+  }
+
+  /** Troca da própria senha (qualquer usuário logado; também a troca obrigatória do 1º acesso). */
+  @Post('change-password')
+  async changePassword(
+    @Req() req: RequestWithUser,
+    @Body() body: { currentPassword?: string; newPassword?: string },
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Sessão inválida ou expirada.');
+    }
+    await this.auth.changePassword(
+      req.user,
+      body.currentPassword ?? '',
+      body.newPassword ?? '',
+    );
+    return { ok: true };
+  }
+
+  /** Funcionalidades e o que cada perfil pode fazer (tela Usuários, só admin). */
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Get('permissions')
+  getPermissions() {
+    return {
+      ok: true,
+      features: FEATURES.map((f) => ({
+        key: f.key,
+        label: f.label,
+        group: f.group,
+      })),
+      roles: this.rolePermissions.get(),
+      defaults: defaultRolePermissions(),
+    };
+  }
+
+  @RequirePerm(PERM_USERS_MANAGE)
+  @Put('permissions')
+  setPermissions(
+    @Req() req: RequestWithUser,
+    @Body() body: { operator?: string[]; viewer?: string[] },
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Sessão inválida ou expirada.');
+    }
+    const saved = this.rolePermissions.set(req.user.username, body);
+    return { ok: true, roles: saved };
   }
 
   @RequirePerm(PERM_USERS_MANAGE)
@@ -125,7 +190,13 @@ export class AuthController {
   @Post('users')
   async createUser(
     @Req() req: RequestWithUser,
-    @Body() body: { username?: string; password?: string; role?: Role },
+    @Body()
+    body: {
+      username?: string;
+      password?: string;
+      role?: Role;
+      mustChangePassword?: boolean;
+    },
   ) {
     if (!req.user) {
       throw new UnauthorizedException('Sessão inválida ou expirada.');
@@ -135,6 +206,7 @@ export class AuthController {
       body.username ?? '',
       body.password ?? '',
       body.role as Role,
+      body.mustChangePassword === true,
     );
     return { ok: true, user };
   }

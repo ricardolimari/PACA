@@ -27,6 +27,8 @@ export interface AuthUser {
   id: number;
   username: string;
   role: Role;
+  /** Senha provisória: o painel só libera o resto depois da troca. */
+  mustChangePassword: boolean;
 }
 
 export interface AuthToken {
@@ -47,7 +49,12 @@ function sleep(ms: number): Promise<void> {
 }
 
 function toPublicUser(row: UserRow): AuthUser {
-  return { id: row.id, username: row.username, role: row.role };
+  return {
+    id: row.id,
+    username: row.username,
+    role: row.role,
+    mustChangePassword: Number(row.must_change_password) !== 0,
+  };
 }
 
 function sha256Hex(value: string): string {
@@ -185,6 +192,7 @@ export class AuthService {
     username: string,
     password: string,
     role: Role,
+    mustChangePassword = false,
   ): Promise<PublicUser> {
     const name = username.trim();
     this.validateCredentials(name, password);
@@ -204,21 +212,62 @@ export class AuthService {
     if (this.users.findByUsername(name)) {
       throw new ConflictException('Nome de usuário já existe.');
     }
-    const row = this.users.create(name, hashPassword(password), role);
+    const row = this.users.create(
+      name,
+      hashPassword(password),
+      role,
+      mustChangePassword,
+    );
     this.audit.record({
       actor: actor.username,
       action: 'Criação de usuário',
       target: row.username,
       result: 'success',
-      detail: { role },
+      detail: { role, mustChangePassword },
     });
     return {
       id: row.id,
       username: row.username,
       role: row.role,
       active: true,
+      mustChangePassword: Number(row.must_change_password) !== 0,
       createdAt: row.created_at,
     };
+  }
+
+  /**
+   * Troca da própria senha (qualquer usuário logado). Exige a senha atual e,
+   * dando certo, tira a marca de "troca obrigatória".
+   */
+  async changePassword(
+    user: AuthUser,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<void> {
+    const row = this.users.findById(user.id);
+    if (!row || !verifyPassword(currentPassword ?? '', row.password_hash)) {
+      await sleep(FAILED_LOGIN_DELAY_MS);
+      throw new UnauthorizedException('Senha atual incorreta.');
+    }
+    const next = String(newPassword ?? '');
+    if (next.length < 8) {
+      throw new BadRequestException(
+        'A nova senha deve ter ao menos 8 caracteres.',
+      );
+    }
+    if (next === currentPassword) {
+      throw new BadRequestException(
+        'A nova senha deve ser diferente da atual.',
+      );
+    }
+    this.users.setPassword(row.id, hashPassword(next), false);
+    this.audit.record({
+      actor: row.username,
+      action: 'Troca de senha',
+      target: row.username,
+      result: 'success',
+      detail: { forced: Number(row.must_change_password) !== 0 },
+    });
   }
 
   async updateUserRole(
@@ -306,6 +355,7 @@ export class AuthService {
       username: row.username,
       role: row.role,
       active: Number(row.active) !== 0,
+      mustChangePassword: Number(row.must_change_password) !== 0,
       createdAt: row.created_at,
     };
   }

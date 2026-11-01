@@ -10,6 +10,7 @@ import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import { IS_PUBLIC_KEY, REQUIRE_PERM_KEY } from './require-perm.decorator';
 import { hasPerm, requiredPermFor, type Permission } from './roles';
+import { RolePermissionsService } from './role-permissions.service';
 import type { RequestWithUser } from './current-user';
 
 export const AUTH_COOKIE_NAME = 'paca_token';
@@ -42,6 +43,14 @@ function normalizePath(raw: string): string {
   return trimmed || '/';
 }
 
+/** Com senha provisória só isto funciona: ver quem sou, sair e trocar a senha. */
+function isAllowedWhilePasswordPending(method: string, path: string): boolean {
+  if (method === 'GET' && path === '/api/auth/me') return true;
+  if (method === 'POST' && path === '/api/auth/logout') return true;
+  if (method === 'POST' && path === '/api/auth/change-password') return true;
+  return false;
+}
+
 function isPublicRoute(method: string, path: string): boolean {
   if (method === 'GET' && path === '/api/health') return true;
   if (method === 'GET' && path === '/api/auth/status') return true;
@@ -55,6 +64,7 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly auth: AuthService,
     private readonly reflector: Reflector,
+    private readonly rolePermissions: RolePermissionsService,
   ) {}
 
   canActivate(context: ExecutionContext): boolean {
@@ -87,13 +97,23 @@ export class AuthGuard implements CanActivate {
     }
     req.user = user;
 
+    if (
+      user.mustChangePassword &&
+      !isAllowedWhilePasswordPending(method, path)
+    ) {
+      throw new ForbiddenException({
+        message: 'Defina uma nova senha para continuar.',
+        code: 'PASSWORD_CHANGE_REQUIRED',
+      });
+    }
+
     const required =
       this.reflector.getAllAndOverride<Permission | undefined>(
         REQUIRE_PERM_KEY,
         [context.getHandler(), context.getClass()],
       ) ?? requiredPermFor(method, path);
     if (!required) return true;
-    if (!hasPerm(user.role, required)) {
+    if (!hasPerm(user.role, required, this.rolePermissions.get())) {
       throw new ForbiddenException(
         'Seu perfil não tem permissão para esta ação.',
       );

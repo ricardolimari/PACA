@@ -2,7 +2,13 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard, extractToken } from './auth.guard';
 import type { AuthService } from './auth.service';
-import type { Role } from './roles';
+import {
+  defaultRolePermissions,
+  normalizeRolePermissions,
+  type Role,
+  type RolePermissions,
+} from './roles';
+import type { RolePermissionsService } from './role-permissions.service';
 
 function buildCtx(method: string, path: string, token?: string) {
   const headers: Record<string, string> = {};
@@ -16,9 +22,25 @@ function buildCtx(method: string, path: string, token?: string) {
   } as never;
 }
 
-function buildGuard(user: { id: number; username: string; role: Role } | null) {
-  const auth = { verifyToken: jest.fn().mockReturnValue(user) };
-  const guard = new AuthGuard(auth as unknown as AuthService, new Reflector());
+type TestUser = {
+  id: number;
+  username: string;
+  role: Role;
+  mustChangePassword?: boolean;
+};
+
+function buildGuard(
+  user: TestUser | null,
+  matrix: RolePermissions = defaultRolePermissions(),
+) {
+  const full = user ? { mustChangePassword: false, ...user } : null;
+  const auth = { verifyToken: jest.fn().mockReturnValue(full) };
+  const rolePerms = { get: () => matrix } as unknown as RolePermissionsService;
+  const guard = new AuthGuard(
+    auth as unknown as AuthService,
+    new Reflector(),
+    rolePerms,
+  );
   return { guard, auth };
 }
 
@@ -79,6 +101,80 @@ describe('AuthGuard (401/403 e rotas públicas)', () => {
       true,
     );
     expect(guard.canActivate(buildCtx('GET', '/api/audit', 'abc'))).toBe(true);
+  });
+
+  it('permissões configuradas pelo admin valem: viewer com "rpo.deploy" aplica; operator sem "services.control" não reinicia serviço', () => {
+    const matrix = normalizeRolePermissions({
+      operator: ['rpo.deploy'],
+      viewer: ['rpo.deploy'],
+    });
+    const viewer = buildGuard(
+      { id: 1, username: 'ana', role: 'viewer' },
+      matrix,
+    ).guard;
+    expect(viewer.canActivate(buildCtx('POST', '/api/rpo/deploy', 'abc'))).toBe(
+      true,
+    );
+    expect(() =>
+      viewer.canActivate(buildCtx('POST', '/api/rpo/rollback', 'abc')),
+    ).toThrow(ForbiddenException);
+    const operator = buildGuard(
+      { id: 2, username: 'beto', role: 'operator' },
+      matrix,
+    ).guard;
+    expect(() =>
+      operator.canActivate(
+        buildCtx('POST', '/api/services/svc/restart', 'abc'),
+      ),
+    ).toThrow(ForbiddenException);
+  });
+
+  it('remover fonte é só do admin até o admin conceder', () => {
+    const op = buildGuard({ id: 2, username: 'beto', role: 'operator' }).guard;
+    expect(() =>
+      op.canActivate(buildCtx('POST', '/api/rpo/remove', 'abc')),
+    ).toThrow(ForbiddenException);
+    const granted = buildGuard(
+      { id: 2, username: 'beto', role: 'operator' },
+      normalizeRolePermissions({ operator: ['rpo.remove'] }),
+    ).guard;
+    expect(
+      granted.canActivate(buildCtx('POST', '/api/rpo/remove', 'abc')),
+    ).toBe(true);
+  });
+
+  it('senha provisória: só /me, sair e trocar a senha funcionam; o resto dá 403 PASSWORD_CHANGE_REQUIRED', () => {
+    const { guard } = buildGuard({
+      id: 4,
+      username: 'novo',
+      role: 'operator',
+      mustChangePassword: true,
+    });
+    expect(guard.canActivate(buildCtx('GET', '/api/auth/me', 'abc'))).toBe(
+      true,
+    );
+    expect(guard.canActivate(buildCtx('POST', '/api/auth/logout', 'abc'))).toBe(
+      true,
+    );
+    expect(
+      guard.canActivate(buildCtx('POST', '/api/auth/change-password', 'abc')),
+    ).toBe(true);
+    for (const [m, p] of [
+      ['GET', '/api/rpo/history'],
+      ['POST', '/api/rpo/deploy'],
+      ['GET', '/api/audit'],
+    ]) {
+      let err: unknown;
+      try {
+        guard.canActivate(buildCtx(m, p, 'abc'));
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ForbiddenException);
+      expect((err as ForbiddenException).getResponse()).toMatchObject({
+        code: 'PASSWORD_CHANGE_REQUIRED',
+      });
+    }
   });
 
   it('extrai token do cookie e do cabeçalho Bearer', () => {

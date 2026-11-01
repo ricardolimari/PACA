@@ -14,6 +14,7 @@ function makeAuth() {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE TABLE sessions (
@@ -188,6 +189,69 @@ describe('AuthService (setup/login/sessão)', () => {
     );
     const on = await service.setUserActive(root.user, created.id, true);
     expect(on.active).toBe(true);
+  });
+
+  it('usuário criado com "trocar a senha no primeiro acesso" entra marcado e só sai da marca trocando a senha', async () => {
+    const { service, auditSpy } = makeAuth();
+    const root = await service.setup('root', 'senha-secreta-123');
+    const created = await service.createUser(
+      root.user,
+      'novato',
+      'senha-provisoria-1',
+      'operator',
+      true,
+    );
+    expect(created.mustChangePassword).toBe(true);
+    expect(
+      service.listUsers().find((u) => u.username === 'novato')
+        ?.mustChangePassword,
+    ).toBe(true);
+    // sem a marca: padrão
+    const normal = await service.createUser(
+      root.user,
+      'normal',
+      'senha-normal-123',
+      'viewer',
+    );
+    expect(normal.mustChangePassword).toBe(false);
+
+    const logged = await service.login('novato', 'senha-provisoria-1');
+    expect(logged.user.mustChangePassword).toBe(true);
+    expect(service.verifyToken(logged.token)?.mustChangePassword).toBe(true);
+
+    await expect(
+      service.changePassword(logged.user, 'errada-errada', 'nova-senha-1234'),
+    ).rejects.toThrow('Senha atual incorreta');
+    await expect(
+      service.changePassword(logged.user, 'senha-provisoria-1', 'curta'),
+    ).rejects.toThrow('ao menos 8 caracteres');
+    await expect(
+      service.changePassword(
+        logged.user,
+        'senha-provisoria-1',
+        'senha-provisoria-1',
+      ),
+    ).rejects.toThrow('diferente da atual');
+
+    await service.changePassword(
+      logged.user,
+      'senha-provisoria-1',
+      'nova-senha-1234',
+    );
+    expect(service.verifyToken(logged.token)?.mustChangePassword).toBe(false);
+    expect(
+      service.listUsers().find((u) => u.username === 'novato')
+        ?.mustChangePassword,
+    ).toBe(false);
+    // a senha antiga deixa de valer; a nova entra sem marca
+    await expect(service.login('novato', 'senha-provisoria-1')).rejects.toThrow(
+      'inválidos',
+    );
+    const again = await service.login('novato', 'nova-senha-1234');
+    expect(again.user.mustChangePassword).toBe(false);
+    expect(auditSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'Troca de senha', actor: 'novato' }),
+    );
   });
 
   it('nunca remove o último admin ativo nem a si mesmo', async () => {

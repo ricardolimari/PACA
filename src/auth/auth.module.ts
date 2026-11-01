@@ -5,6 +5,7 @@ import { UsersRepository } from './users.repository';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
+import { RolePermissionsService } from './role-permissions.service';
 
 @Module({
   imports: [PersistenceModule],
@@ -12,8 +13,9 @@ import { AuthGuard } from './auth.guard';
   providers: [
     UsersRepository,
     AuthService,
+    RolePermissionsService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [UsersRepository, AuthService],
+  exports: [UsersRepository, AuthService, RolePermissionsService],
 })
 export class AuthModule {}
