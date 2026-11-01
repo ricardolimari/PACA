@@ -18,11 +18,23 @@ describe('matriz de permissão (roles)', () => {
     }
   });
 
-  it('padrão do operador: tudo que é funcionalidade, menos remover fonte, configuração e usuários', () => {
+  it('padrão do operador: serviços, agendamentos, aplicar/rollback, Inspetor, desfragmentar e dicionário', () => {
+    expect(defaultRolePermissions().operator).toEqual([
+      'services.control',
+      'schedules.manage',
+      'rpo.deploy',
+      'rpo.rollback',
+      'rpo.objects',
+      'rpo.defrag',
+      'dictionary.run',
+    ]);
     expect(hasPerm('operator', 'rpo.deploy')).toBe(true);
     expect(hasPerm('operator', 'services.control')).toBe(true);
     expect(hasPerm('operator', 'rpo.objects')).toBe(true);
-    expect(hasPerm('operator', 'rpo.remove')).toBe(false);
+    // fora do padrão (o admin pode conceder)
+    for (const k of ['rpo.remove', 'ini.edit', 'dbclone.run', 'utils.run']) {
+      expect(hasPerm('operator', k)).toBe(false);
+    }
     expect(hasPerm('operator', PERM_CONFIG_MANAGE)).toBe(false);
     expect(hasPerm('operator', PERM_USERS_MANAGE)).toBe(false);
   });
@@ -103,7 +115,6 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
       ['POST', '/api/git/pull', 'rpo.deploy'],
       ['POST', '/api/rpo/rollback', 'rpo.rollback'],
       ['POST', '/api/rpo/restart', 'rpo.rollback'],
-      ['POST', '/api/compile', 'rpo.compile'],
       ['POST', '/api/rpo/objects', 'rpo.objects'],
       ['POST', '/api/rpo/defrag', 'rpo.defrag'],
       ['POST', '/api/compile/defrag', 'rpo.defrag'],
@@ -154,6 +165,11 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
     expect(requiredPermFor('POST', '/api/browse')).toBeNull();
     expect(requiredPermFor('POST', '/api/auth/logout')).toBeNull();
     expect(requiredPermFor('POST', '/api/auth/change-password')).toBeNull();
+  });
+
+  it('compilar fonte avulso pela API (/api/compile) é só do admin: não há funcionalidade para isso', () => {
+    expect(requiredPermFor('POST', '/api/compile')).toBe(PERM_CONFIG_MANAGE);
+    expect(FEATURE_KEYS).not.toContain('rpo.compile');
   });
 
   it('mutação desconhecida sob /api cai em "config.manage" (fechada por padrão)', () => {

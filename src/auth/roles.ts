@@ -36,7 +36,7 @@ export interface FeatureDef {
   label: string;
   /** Agrupa na tela Usuários (mesma ordem do menu). */
   group: string;
-  /** Marcada por padrão para o operador (comportamento original do PACA). */
+  /** Marcada por padrão para o operador ("Restaurar padrão" volta a este conjunto). */
   operatorDefault: boolean;
 }
 
@@ -67,12 +67,6 @@ export const FEATURES: FeatureDef[] = [
     operatorDefault: true,
   },
   {
-    key: 'rpo.compile',
-    label: 'Compilar fontes (sem promover para produção)',
-    group: 'Patchs / Fontes',
-    operatorDefault: true,
-  },
-  {
     key: 'rpo.objects',
     label: 'Inspetor de Objetos (listar os fontes do RPO)',
     group: 'Patchs / Fontes',
@@ -95,7 +89,7 @@ export const FEATURES: FeatureDef[] = [
     label:
       'Editar arquivos .ini (inclui edição em lote e restauração de backup)',
     group: 'Arquivos .ini',
-    operatorDefault: true,
+    operatorDefault: false,
   },
   {
     key: 'dictionary.run',
@@ -107,13 +101,13 @@ export const FEATURES: FeatureDef[] = [
     key: 'dbclone.run',
     label: 'Réplica de Base (clonar banco)',
     group: 'Réplica de Base',
-    operatorDefault: true,
+    operatorDefault: false,
   },
   {
     key: 'utils.run',
     label: 'Utilitários e limpeza de logs / arquivos TSK',
     group: 'Utilitários',
-    operatorDefault: true,
+    operatorDefault: false,
   },
 ];
 
@@ -125,7 +119,11 @@ export function isRole(value: unknown): value is Role {
   return value === 'admin' || value === 'operator' || value === 'viewer';
 }
 
-/** Matriz original: operador faz tudo que é funcionalidade (menos remover fonte); leitor nada. */
+/**
+ * Padrão (também o de "Restaurar padrão"): operador com serviços, agendamentos, aplicar/rollback,
+ * Inspetor, desfragmentar e dicionário — sem .ini, Réplica de Base, utilitários nem remover fonte;
+ * leitor só consulta.
+ */
 export function defaultRolePermissions(): RolePermissions {
   return {
     operator: FEATURES.filter((f) => f.operatorDefault).map((f) => f.key),
@@ -246,7 +244,6 @@ export function requiredPermFor(
   if (path === '/api/rpo/defrag' || path === '/api/compile/defrag') {
     return 'rpo.defrag';
   }
-  if (path === '/api/compile') return 'rpo.compile';
   if (path === '/api/rpo/rollback' || path === '/api/rpo/restart') {
     return 'rpo.rollback';
   }
