@@ -3377,11 +3377,17 @@
       }
       function startExecPolling() {
         if (__execTimer) clearInterval(__execTimer);
+        let tick = 0;
         __execTimer = setInterval(() => {
-          if (execPageVisible()) void loadExecMetrics();
+          tick++;
+          if (execPageVisible()) {
+            void loadExecMetrics();
+            // "Servidor e PACA" também se recupera sozinho (antes só carregava ao abrir a página).
+            if (tick % 3 === 0) void loadExecSystem();
+          }
           try { paintHealthDots(); } catch (e) {}
         }, 10000);
-        if (execPageVisible()) void loadExecMetrics();
+        if (execPageVisible()) { void loadExecMetrics(); void loadExecSystem(); }
       }
       document.addEventListener('visibilitychange', () => {
         if (execPageVisible()) void loadExecMetrics();
@@ -5616,6 +5622,8 @@
         if (!box) return;
         try {
           const res = await fetch('/api/system');
+          // Sem sessão (ainda não logou / expirou): a tela de login já aparece; não deixa "Unauthorized" no card.
+          if (res.status === 401) return;
           const s = await res.json();
           if (!res.ok || s.ok === false) {
             box.innerHTML = '<div class="empty">Sistema indisponível: ' + escapeHtml((s && (s.error || s.message)) || ('HTTP ' + res.status)) + '</div>';
