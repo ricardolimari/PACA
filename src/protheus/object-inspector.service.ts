@@ -150,6 +150,9 @@ export class LspPipeClient {
 
 const INITIALIZE_TIMEOUT_MS = 120_000; // o advpls leva ~30 s só para subir
 const REQUEST_TIMEOUT_MS = 120_000;
+// Validar/conectar/autenticar no compila é rápido; se ele está parado (ex.: deploy reiniciando) o pedido
+// ficaria até 120 s por tentativa sem dizer nada.
+const CONNECT_TIMEOUT_MS = 25_000;
 // A lista só fica velha quando o RPO muda — e aí o RpoDeployService avisa (rpoChanged) e o cache é
 // descartado; o prazo é só uma rede de segurança (mudança feita por fora do PACA).
 const CACHE_TTL_MS = 60 * 60_000;
@@ -269,6 +272,12 @@ export class ObjectInspectorService
     if (!existsSync(advpls)) {
       throw new Error(
         'advpls 2.1 não encontrado na instalação (bin\\advpls21\\advpls.exe). Reinstale ou atualize o PACA.',
+      );
+    }
+    // Durante deploy/rollback/desfragmentação o compila é parado e religado: listar agora só penduraria.
+    if (this.rpo.isBusy?.(environmentId)) {
+      throw new Error(
+        'Há uma aplicação de patch/fonte (ou rollback/desfragmentação) em andamento. Aguarde terminar e liste de novo.',
       );
     }
     const conn = await this.rpo.getCompilaConnection(environmentId);
@@ -411,7 +420,7 @@ export class ObjectInspectorService
           serverType: 'totvs_server_protheus',
         },
       },
-      REQUEST_TIMEOUT_MS,
+      CONNECT_TIMEOUT_MS,
     );
     if (!validation?.build) {
       throw new Error(
@@ -434,7 +443,7 @@ export class ObjectInspectorService
           autoReconnect: true,
         },
       },
-      REQUEST_TIMEOUT_MS,
+      CONNECT_TIMEOUT_MS,
     );
     if (!connected?.connectionToken) {
       throw new Error(`Não consegui conectar ao AppServer ${conn.server}.`);
@@ -450,7 +459,7 @@ export class ObjectInspectorService
           encoding: 'CP1252',
         },
       },
-      REQUEST_TIMEOUT_MS,
+      CONNECT_TIMEOUT_MS,
     );
     return auth?.connectionToken || connected.connectionToken;
   }
