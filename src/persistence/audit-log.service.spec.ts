@@ -179,6 +179,29 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     expect(page.total).toBe(2);
   });
 
+  it('curingas do LIKE (% _) na busca são tratados como texto, não como "qualquer coisa"', () => {
+    const { service, insert } = makeService();
+    insert(
+      '2026-09-10T10:00:00.000Z',
+      'ana',
+      'X',
+      'ENV1',
+      'success',
+      '100% ok',
+    );
+    insert(
+      '2026-09-10T11:00:00.000Z',
+      'ana',
+      'X',
+      'ENV2',
+      'success',
+      'sem simbolo',
+    );
+    expect(service.listFiltered({ q: '%' }).total).toBe(1);
+    expect(service.listFiltered({ q: '_' }).total).toBe(0);
+    expect(service.listFiltered({ actor: '%' }).total).toBe(0);
+  });
+
   it('since/until com data pura cobrem o dia inteiro', () => {
     const { service, insert } = makeService();
     insert('2026-09-09T23:59:00.000Z', 'ana', 'a', null, 'success', null);

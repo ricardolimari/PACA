@@ -209,6 +209,10 @@ export function requiredPermFor(
   // Pacote de diagnóstico (revela caminhos/servidores/INIs): só admin, mesmo no GET.
   if (path === '/api/support/bundle') return PERM_CONFIG_MANAGE;
 
+  // Navegar pelas pastas do servidor (modal "Navegar no servidor") só para quem edita configuração/.ini:
+  // senão qualquer usuário logado, até o viewer, listaria o disco inteiro.
+  if (path === '/api/fs/list') return 'ini.edit';
+
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return null;
 
   // Navegação e sessão: sem mutação, basta autenticação.

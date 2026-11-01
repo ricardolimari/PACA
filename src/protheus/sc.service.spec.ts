@@ -241,3 +241,31 @@ describe('parseScQcBinaryPath (independe do idioma do Windows)', () => {
     expect(parseScQcBinaryPath('[SC] OpenService FAILED 1060')).toBeNull();
   });
 });
+
+describe('describeScFailure', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { describeScFailure } = require('./sc.service') as {
+    describeScFailure: (s: string, a: string, e: unknown) => string;
+  };
+
+  it('serviço inexistente (1060) vira frase do operador, sem "Command failed"', () => {
+    const msg = describeScFailure('XPTO', 'stop', {
+      code: 1060,
+      message: 'Command failed: sc.exe stop XPTO',
+    });
+    expect(msg).toContain('"XPTO" não existe');
+    expect(msg).not.toContain('Command failed');
+  });
+
+  it('acesso negado (5) e erro genérico', () => {
+    expect(describeScFailure('S', 'start', { code: 5 })).toContain(
+      'Acesso negado',
+    );
+    const generic = describeScFailure(
+      'S',
+      'start',
+      new Error('Error: algo\nlinha2'),
+    );
+    expect(generic).toBe('Não foi possível executar "start" em "S": algo');
+  });
+});

@@ -23,6 +23,45 @@ function makeController(
 }
 
 describe('IniController', () => {
+  describe('restrição de pasta para quem não é admin', () => {
+    const settings = {
+      get: (k: string) => (k === 'lastBinPath' ? 'C:\\TOTVS\\bin' : null),
+      dbaPaths: () => [] as string[],
+      tssPaths: () => [] as string[],
+    } as unknown as SettingsRepository;
+    const make = () =>
+      new IniController(
+        {
+          readContent: () => Promise.resolve({ path: 'x', content: '' }),
+        } as unknown as IniEditServiceType,
+        {
+          listIniFiles: () => Promise.resolve(['a.ini']),
+        } as unknown as ProtheusDiscoveryService,
+        settings,
+      );
+    const reqAs = (role: string) =>
+      ({ user: { id: 1, username: 'u', role } }) as never;
+
+    it('viewer/operador não leem .ini fora das pastas configuradas, mas leem dentro', async () => {
+      const ctl = make();
+      await expect(
+        ctl.content('C:\\Windows\\win.ini', reqAs('viewer')),
+      ).rejects.toThrow(/fora das pastas configuradas/);
+      await expect(
+        ctl.list('C:\\Users\\Ricardo', reqAs('operator')),
+      ).rejects.toThrow(/fora das pastas configuradas/);
+      await expect(
+        ctl.content('C:\\TOTVS\\bin\\app\\appserver.ini', reqAs('viewer')),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
+    it('admin lê qualquer pasta', async () => {
+      await expect(
+        make().content('C:\\Windows\\win.ini', reqAs('admin')),
+      ).resolves.toMatchObject({ ok: true });
+    });
+  });
+
   it('GET list exige path e devolve arquivos com contagem', async () => {
     const ctl = makeController(
       {},

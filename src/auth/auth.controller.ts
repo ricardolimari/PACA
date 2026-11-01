@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpException,
+  HttpStatus,
   Param,
   ParseIntPipe,
   Patch,
@@ -14,6 +16,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { LoginThrottle } from './login-throttle';
 import { extractToken, AUTH_COOKIE_NAME } from './auth.guard';
 import { Public, RequirePerm } from './require-perm.decorator';
 import {
@@ -44,6 +47,8 @@ function clearAuthCookie(res: Response): void {
 
 @Controller('api/auth')
 export class AuthController {
+  private readonly loginThrottle = new LoginThrottle();
+
   constructor(
     private readonly auth: AuthService,
     private readonly rolePermissions: RolePermissionsService,
@@ -74,11 +79,27 @@ export class AuthController {
   async login(
     @Body() body: { username?: string; password?: string },
     @Res({ passthrough: true }) res: Response,
+    @Req() req?: Request,
   ) {
-    const result = await this.auth.login(
-      body.username?.trim() ?? '',
-      body.password ?? '',
-    );
+    const username = body.username?.trim() ?? '';
+    const ip = String(req?.ip ?? req?.socket?.remoteAddress ?? '');
+    const wait = this.loginThrottle.retryAfterSeconds(username, ip);
+    if (wait > 0) {
+      throw new HttpException(
+        `Muitas tentativas de login. Aguarde ${Math.ceil(wait / 60)} min e tente de novo.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    let result: Awaited<ReturnType<AuthService['login']>>;
+    try {
+      result = await this.auth.login(username, body.password ?? '');
+    } catch (e) {
+      if (e instanceof UnauthorizedException) {
+        this.loginThrottle.recordFailure(username, ip);
+      }
+      throw e;
+    }
+    this.loginThrottle.recordSuccess(username, ip);
     setAuthCookie(res, result.token);
     return { ok: true, user: result.user, expiresAt: result.expiresAt };
   }

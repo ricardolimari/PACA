@@ -901,6 +901,20 @@
         #theme-toggle { align-self: flex-start; }
       }
       @media (max-width: 768px) { .env-table td[data-label]::before { content: attr(data-label); } }
+      /* Tabelas de dados (Auditoria, Atividade recente, listas) viram cartões empilhados no celular */
+      @media (max-width: 600px) {
+        table.sched, table.sched thead, table.sched tbody { display: block; width: 100%; }
+        table.sched thead { display: none; }
+        table.sched tr { display: block; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+        table.sched td { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); text-align: right; white-space: normal; overflow-wrap: anywhere; }
+        table.sched td:last-child { border-bottom: none; }
+        table.sched td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); text-align: left; font-size: 10.5px; flex: 0 0 auto; }
+      }
+      /* Toque: alvos de pelo menos 44x44 px em telas de toque / estreitas */
+      @media (pointer: coarse), (max-width: 768px) {
+        button, button.small, .nav-item, select { min-height: 44px; }
+        button.small, button.browse { min-width: 44px; }
+      }
       /* ============================================================
          Editor de .ini — textarea com números de linha + diff simples
          Só variáveis de tema, sem CDN (funciona offline).
@@ -1077,7 +1091,7 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 6v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6"/><path d="M8 10h8M8 14h5"/></svg>
             Logs
           </button>
-           <button class="nav-item" data-page="dbclone">
+           <button class="nav-item" data-page="dbclone" data-require="dbclone.run">
              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
              Réplica de Base
            </button>
@@ -1089,7 +1103,7 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
             Auditoria
           </button>
-          <button class="nav-item" data-page="config">
+          <button class="nav-item" data-page="config" data-require="config.manage">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
             Configurações
           </button>
@@ -1165,7 +1179,7 @@
             <p class="page-desc">Serviços Protheus descobertos nas pastas configuradas. Ações destrutivas exigem confirmação.</p>
           </div>
           <div class="actions">
-            <button class="ghost" data-goto="config">Configurar pastas</button>
+            <button class="ghost" data-goto="config" data-require="config.manage">Configurar pastas</button>
           </div>
         </div>
         <div class="bulk-actions">
@@ -1328,7 +1342,7 @@
             <label class="path-label" for="ini-folder">Pasta no servidor</label>
             <div class="path-group">
               <input type="text" id="ini-folder" placeholder="Ex.: C:\TOTVS\Protheus\bin\appserver…" aria-label="Pasta com arquivos .ini no servidor" autocomplete="off" spellcheck="false" />
-              <button id="ini-browse" class="browse" title="Selecionar pasta no servidor" aria-label="Selecionar pasta no servidor">…</button>
+              <button id="ini-browse" class="browse" data-require="ini.edit" title="Selecionar pasta no servidor" aria-label="Selecionar pasta no servidor">…</button>
               <button id="ini-list-btn" class="ghost">Listar .ini</button>
             </div>
           </div>
@@ -1516,7 +1530,7 @@
           <h3>1. Resumo</h3>
           <div id="dbclone-conn-summary" class="empty" aria-live="polite">Carregando acesso salvo…</div>
           <div class="form-row" style="margin-top:8px;">
-            <button class="ghost" data-goto="config" data-goto-anchor="cfg-banco">Ajustar em Configurações</button>
+            <button class="ghost" data-goto="config" data-goto-anchor="cfg-banco" data-require="config.manage">Ajustar em Configurações</button>
           </div>
         </div>
 
@@ -2162,6 +2176,7 @@
          ({ user: { id, username, role, permissions } }), gestão em
          /api/auth/users* (só admin). Sessão em cookie httpOnly same-origin. */
       let AuthSession = null;
+      let __lastAuthUser = '';
       let __authBooted = false;
       const NO_PERM_MSG = 'Sem permissão para esta ação.';
       let __last403ToastAt = 0;
@@ -2170,6 +2185,18 @@
         let url = '';
         try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
         const selfAuth = url.indexOf('/api/auth/login') >= 0 || url.indexOf('/api/auth/setup') >= 0 || url.indexOf('/api/auth/change-password') >= 0;
+        // Sem sessão (saiu, expirou) ou com senha provisória pendente, o painel não fica martelando a API:
+        // responde 401/403 local, sem rede (antes eram dezenas de pedidos por minuto, só barulho no log).
+        const isApi = url.indexOf('/api/') >= 0;
+        const isAuthEp = url.indexOf('/api/auth/') >= 0 || url.indexOf('/api/health') >= 0;
+        if (isApi && !isAuthEp) {
+          if (!AuthSession && __authBooted) {
+            return Promise.resolve(new Response(JSON.stringify({ message: 'Sessão expirada.', statusCode: 401 }), { status: 401, headers: { 'Content-Type': 'application/json' } }));
+          }
+          if (AuthSession && AuthSession.mustChangePassword) {
+            return Promise.resolve(new Response(JSON.stringify({ code: 'PASSWORD_CHANGE_REQUIRED', message: 'Troque a senha provisória.', statusCode: 403 }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+          }
+        }
         return __nativeFetch(input, initOpts).catch((err) => {
           // "Failed to fetch" não diz nada ao operador: normalmente o PACA está reiniciando ou a rede caiu.
           if (err && err.name !== 'AbortError' && /failed to fetch|networkerror|load failed/i.test(String(err.message || err))) {
@@ -2230,6 +2257,13 @@
       function handleSessionExpired() {
         AuthSession = null;
         try { applyRoleToUI(); } catch (e) {}
+        // Janela de confirmação aberta (ex.: "Aplicar patch") ficaria por baixo da tela de login e prenderia a ação.
+        try {
+          ['confirm-cancel', 'pastas-result-ok'].forEach(function(id) {
+            const b = $(id);
+            if (b && b.offsetParent !== null) b.click();
+          });
+        } catch (e) {}
         if ($('auth-overlay').classList.contains('hidden')) showAuthOverlay('login');
       }
       /* Esconde os controles de funcionalidades que o perfil não tem (regras por [data-require]). */
@@ -2310,6 +2344,11 @@
           if (d && d.ok && d.user) full = d.user;
         } catch (e) { /* mantém o que veio do login */ }
         AuthSession = full;
+        // Trocou de usuário na mesma aba: não herda arquivos escolhidos nem a descrição do deploy do anterior.
+        try {
+          if (__lastAuthUser && full && __lastAuthUser !== full.username) invalidateUploadReviewState();
+          if (full) __lastAuthUser = full.username;
+        } catch (e) {}
         applyRoleToUI();
         if (full && full.mustChangePassword) { showAuthOverlay('passchange'); return; }
         hideAuthOverlay();
@@ -2689,7 +2728,7 @@
       function initTheme() {
         let saved = null;
         try { saved = localStorage.getItem(THEME_KEY); } catch { /* storage indisponível */ }
-        applyTheme(saved === 'dark' ? 'dark' : 'light');
+        applyTheme(saved === 'light' ? 'light' : 'dark');
       }
       $('theme-toggle').addEventListener('click', () => {
         const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -2704,6 +2743,8 @@
       function goTo(page) {
         if (!VALID_PAGES.has(page)) page = DEFAULT_PAGE;
         if (page === 'users' && !isAdmin()) page = DEFAULT_PAGE;
+        if (page === 'config' && !canPerm('config.manage')) page = DEFAULT_PAGE;
+        if (page === 'dbclone' && !canPerm('dbclone.run')) page = DEFAULT_PAGE;
         document.querySelectorAll('.nav-item').forEach((n) =>
           n.classList.toggle('active', n.dataset.page === page),
         );
@@ -5119,20 +5160,26 @@
          no backend. Nunca lança — os `finally` de ativar/liberar dependem
          dela (era chamada sem existir e abortava o refresh da página). */
       let exclusiveActive = false;
+      let exclusiveSince = '';
       async function refreshExclusiveStatus() {
         try {
           const res = await fetch('/api/maintenance/status');
           const data = await res.json().catch(() => null);
           exclusiveActive = !!(data && data.active);
+          exclusiveSince = exclusiveActive && data.snapshot && data.snapshot.startedAt ? String(data.snapshot.startedAt) : '';
         } catch {
           /* mantém último estado conhecido */
         }
         try {
           const btn = $('exclusive-btn');
           if (btn) {
+            // Modo exclusivo esquecido ligado (ex.: há semanas) não pode passar despercebido.
+            const since = exclusiveSince ? new Date(exclusiveSince) : null;
+            const old = since && !isNaN(since) && Date.now() - since.getTime() > 12 * 3600 * 1000;
             btn.textContent = exclusiveActive
-              ? 'Desativar Modo Exclusivo'
+              ? 'Desativar Modo Exclusivo' + (old ? ' (ativo desde ' + since.toLocaleDateString('pt-BR') + ')' : '')
               : 'Ativar Modo Exclusivo';
+            btn.title = old ? 'O modo exclusivo está ativo desde ' + since.toLocaleString('pt-BR') + '. Se os serviços já estão todos no ar, desative para limpar o estado.' : '';
           }
         } catch {}
       }
@@ -5756,12 +5803,15 @@
              const res = await fetch('/api/services/scan?path=' + encodeURIComponent(binPath));
              const data = await res.json().catch(() => ({}));
              if (data && Array.isArray(data.environments)) {
-               envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
-               renderEnvironments();
-               fillScheduleSelect();
-                 if (data.ok === false) {
+               if (data.ok === false) {
+                 // Varredura falhou: mantém a lista que já estava (antes zerava e levava junto a config do compila).
                  details.push('Bin: falha — ' + (data.error || 'falha na varredura'));
+               } else if (data.environments.length === 0) {
+                 details.push('Bin: nenhum appserver encontrado em "' + binPath + '" (procura appserver.ini com SourcePath). A lista de serviços foi mantida.');
                } else {
+                 envGroups.bin = data.environments.map((e) => ({ ...e, sourceLabel: GROUP_LABEL.bin }));
+                 renderEnvironments();
+                 fillScheduleSelect();
                  succeeded++;
                }
              } else {
@@ -5770,7 +5820,11 @@
            } catch (e) {
              details.push('Bin: erro — ' + (e.message || String(e)));
            }
-         } else { step++; }
+         } else {
+           step++;
+           attempted++;
+           details.push('Bin: pasta não informada — informe a pasta bin do Protheus (a configuração anterior foi mantida).');
+         }
 
          // 2. DBAccess (múltiplos: master + slaves — linhas dinâmicas)
          const dbaPaths = collectDbaPaths();
@@ -5847,14 +5901,21 @@
              if (!targetEnv) {
                details.push('Includes: falha — nenhum AppServer de compilação selecionado');
              } else {
-               collectRpoConfig();
-               rpoConfig.includesDir = incPath;
-               const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: rpoConfig }) });
+               // Só o caminho muda; o resto vem do que o servidor já guarda (ler os campos da tela depois de uma
+               // varredura que falhou gravava o compila e a produção em branco).
+               const curRes = await fetch('/api/rpo/config?environmentId=' + encodeURIComponent(targetEnv));
+               const curData = await curRes.json().catch(() => ({}));
+               const serverCfg = curData && curData.configured && curData.config ? curData.config : null;
+               if (!serverCfg) {
+                 details.push('Includes: falha — o ambiente "' + targetEnv + '" ainda não tem configuração de compila salva. Configure o compila primeiro.');
+                 throw new Error('__skip_includes__');
+               }
+               const res = await fetch('/api/rpo/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: targetEnv, config: { includesDir: incPath } }) });
                const data = await res.json();
                 if (!data.ok) details.push('Includes: falha — ' + (data.message || 'falha'));
                 else { succeeded++; Object.assign(rpoConfig, data.config || {}); try { paintTdsPswSaved(); } catch {} }
              }
-           } catch (e) { details.push('Includes: erro — ' + (e.message || String(e))); }
+           } catch (e) { if (!e || e.message !== '__skip_includes__') details.push('Includes: erro — ' + ((e && e.message) || String(e))); }
          } else { step++; }
 
            try { fillRpoEnvSelect(); } catch {}
@@ -5863,7 +5924,6 @@
            // conclusão do scanAll substitui o "Pastas salvas" (sem toast duplo).
            let runPostSaveScan = false;
            if (attempted === 0) {
-              setStatus('Nada a salvar: preencha pelo menos uma pasta.', 'warn');
               await showSaveResult({ title: 'Nada a salvar', body: 'Nenhum campo foi preenchido. Preencha pelo menos uma pasta (BIN, DBAccess, License, TSS ou Includes) antes de clicar em Salvar.', detail: '', variant: 'neutral' });
             } else if (succeeded === attempted) {
               runPostSaveScan = true;
@@ -5877,7 +5937,6 @@
                ? `Algumas pastas foram salvas (${succeeded} de ${attempted}), mas outras precisam de atenção.`
                : 'Nenhuma pasta foi salva. Verifique os caminhos informados.';
              const variant = succeeded > 0 ? 'warn' : 'error';
-             setStatus(body, variant === 'warn' ? 'warn' : 'error');
              await showSaveResult({ title, body, detail: detailText, variant });
              if (succeeded > 0) runPostSaveScan = true;
            } else {
@@ -7934,6 +7993,7 @@
         }
       }
       async function rpoDeployCore(opts) {
+        if (!AuthSession) { showAuthOverlay('login'); return; }
         // Retomada após enviar um include: mesmos arquivos e mesmas respostas do deploy anterior.
         const resume = !!(opts && opts.resume && _deployResumeCtx);
         const deployBtn = $('rpo-deploy');
@@ -8309,6 +8369,11 @@
             }
             let data;
             try { data = await res.json(); } catch { data = { ok: false, error: 'Resposta inválida do servidor' }; }
+            if (res.status === 401 || !AuthSession) {
+              // Sessão caiu no meio: nada falhou no deploy. A tela de login já aparece.
+              setStatus('Sua sessão expirou. Entre de novo e aplique outra vez — nada foi aplicado.', 'warn');
+              break;
+            }
             if (data.requireConfirmation && data.requireConfirmation.type === 'cloneCompila') {
               const yes = await confirmAction({
                 title: 'Atualizar o compila antes de aplicar?',
@@ -10356,7 +10421,7 @@ async function rpoRestart(...args) {
         const svc = sel ? sel.value : '';
         if (!svc || !file) return;
         svcLogCur = { service: svc, file: file };
-        $('svclog-title').textContent = file;
+        $('svclog-title').textContent = file + ' — ' + svc;
         $('svclog-status').textContent = '';
         $('svclog-view').textContent = 'Carregando…';
         $('svclog-modal').classList.remove('hidden');

@@ -280,3 +280,30 @@ export class ScService {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/**
+ * Mensagem do operador para uma falha do `sc.exe` (em vez do "Error: Command failed: sc.exe stop X" cru).
+ * O código de saída do sc.exe é independente do idioma do Windows.
+ */
+export function describeScFailure(
+  serviceName: string,
+  action: string,
+  error: unknown,
+): string {
+  const code = (error as { code?: string | number } | null)?.code;
+  if (code === 1060) {
+    return `O serviço "${serviceName}" não existe neste Windows (confira o nome em Serviços).`;
+  }
+  if (code === 5) {
+    return `Acesso negado ao ${action} "${serviceName}": o PACA precisa rodar como administrador/LocalSystem.`;
+  }
+  if (code === 1053) {
+    return `O serviço "${serviceName}" não respondeu ao pedido de ${action} a tempo.`;
+  }
+  const raw = error instanceof Error ? error.message : String(error);
+  const detail = raw
+    .replace(/^Error:\s*/i, '')
+    .split(/\r?\n/)[0]
+    .trim();
+  return `Não foi possível executar "${action}" em "${serviceName}"${detail ? `: ${detail}` : '.'}`;
+}

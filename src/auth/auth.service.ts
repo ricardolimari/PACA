@@ -118,17 +118,32 @@ export class AuthService {
     }
   }
 
+  /** Nome de usuário novo: 3 a 64 caracteres, sem espaços nem caracteres de controle. */
+  private validateNewUsername(name: string): void {
+    if (name.length < 3) {
+      throw new BadRequestException(
+        'O nome de usuário deve ter ao menos 3 caracteres.',
+      );
+    }
+    if (name.length > 64) {
+      throw new BadRequestException(
+        'O nome de usuário deve ter no máximo 64 caracteres.',
+      );
+    }
+    if (/[\s\u0000-\u001f]/.test(name)) {
+      throw new BadRequestException(
+        'O nome de usuário não pode ter espaços (use ponto ou underline).',
+      );
+    }
+  }
+
   async setup(
     username: string,
     password: string,
   ): Promise<{ user: AuthUser } & AuthToken> {
     const name = username.trim();
     this.validateCredentials(name, password);
-    if (name.length < 3) {
-      throw new BadRequestException(
-        'O nome de usuário deve ter ao menos 3 caracteres.',
-      );
-    }
+    this.validateNewUsername(name);
     if (password.length < 8) {
       throw new BadRequestException('A senha deve ter ao menos 8 caracteres.');
     }
@@ -196,11 +211,7 @@ export class AuthService {
   ): Promise<PublicUser> {
     const name = username.trim();
     this.validateCredentials(name, password);
-    if (name.length < 3) {
-      throw new BadRequestException(
-        'O nome de usuário deve ter ao menos 3 caracteres.',
-      );
-    }
+    this.validateNewUsername(name);
     if (password.length < 8) {
       throw new BadRequestException('A senha deve ter ao menos 8 caracteres.');
     }
@@ -244,6 +255,9 @@ export class AuthService {
     currentPassword: string,
     newPassword: string,
   ): Promise<void> {
+    if (!String(currentPassword ?? '') || !String(newPassword ?? '')) {
+      throw new BadRequestException('Informe a senha atual e a nova senha.');
+    }
     const row = this.users.findById(user.id);
     if (!row || !verifyPassword(currentPassword ?? '', row.password_hash)) {
       await sleep(FAILED_LOGIN_DELAY_MS);

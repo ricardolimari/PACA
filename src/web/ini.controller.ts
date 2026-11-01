@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Post,
   Put,
@@ -9,7 +10,9 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { actorFromRequest } from '../auth/current-user';
+import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
+import { SettingsRepository } from '../persistence';
+import { isAllowedIniPath } from './ini-path-policy';
 import {
   IniEditService,
   type IniGuidedSection,
@@ -31,25 +34,48 @@ export class IniController {
   constructor(
     private readonly iniEdit: IniEditService,
     private readonly discovery: ProtheusDiscoveryService,
+    private readonly settings?: SettingsRepository,
   ) {}
 
+  /**
+   * Quem não é admin só mexe em .ini dentro das pastas configuradas (bin, License, DBAccess, TSS);
+   * antes, qualquer usuário logado lia qualquer .ini do disco.
+   */
+  private assertIniPath(req: Request | undefined, target: string): void {
+    const user = (req as RequestWithUser | undefined)?.user;
+    if (!this.settings || !user || user.role === 'admin') return;
+    const roots = [
+      this.settings.get('lastBinPath') ?? '',
+      this.settings.get('lastLicensePath') ?? '',
+      ...this.settings.dbaPaths(),
+      ...this.settings.tssPaths(),
+    ];
+    if (!isAllowedIniPath(target, roots)) {
+      throw new ForbiddenException(
+        'Esta pasta/arquivo está fora das pastas configuradas do Protheus.',
+      );
+    }
+  }
+
   @Get('list')
-  async list(@Query('path') rawPath?: string) {
+  async list(@Query('path') rawPath?: string, @Req() req?: Request) {
     const dir = rawPath?.trim() ?? '';
     if (!dir) {
       throw new BadRequestException(
         'Informe o parâmetro "path" com a pasta a listar.',
       );
     }
+    this.assertIniPath(req, dir);
     const files = await this.discovery.listIniFiles(dir);
     return { ok: true, path: dir, count: files.length, files };
   }
 
   @Get('content')
-  async content(@Query('path') rawPath?: string) {
+  async content(@Query('path') rawPath?: string, @Req() req?: Request) {
     if (!rawPath?.trim()) {
       throw new BadRequestException('Informe o parâmetro "path".');
     }
+    this.assertIniPath(req, rawPath.trim());
     const result = await this.iniEdit.readContent(rawPath.trim());
     return { ok: true, ...result };
   }
@@ -59,6 +85,7 @@ export class IniController {
     @Body() body: { path?: string; content?: string },
     @Req() req?: Request,
   ) {
+    this.assertIniPath(req, body.path ?? '');
     return this.iniEdit.writeContent(
       body.path ?? '',
       body.content ?? '',
@@ -70,10 +97,12 @@ export class IniController {
   async sections(
     @Query('path') rawPath?: string,
     @Query('sections') rawSections?: string,
+    @Req() req?: Request,
   ) {
     if (!rawPath?.trim()) {
       throw new BadRequestException('Informe o parâmetro "path".');
     }
+    this.assertIniPath(req, rawPath.trim());
     const names = (rawSections ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -91,6 +120,7 @@ export class IniController {
     @Body() body: { path?: string; sections?: IniGuidedSection[] },
     @Req() req?: Request,
   ) {
+    this.assertIniPath(req, body.path ?? '');
     return this.iniEdit.writeGuidedKeys(
       body.path ?? '',
       body.sections ?? [],
@@ -100,6 +130,8 @@ export class IniController {
 
   @Put('batch')
   async batch(@Body() body: { files?: IniWriteItem[] }, @Req() req?: Request) {
+    for (const item of body.files ?? [])
+      this.assertIniPath(req, item?.path ?? '');
     return this.iniEdit.writeBatch(
       body.files ?? [],
       actorFromRequest(req ?? {}),

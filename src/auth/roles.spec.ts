@@ -136,6 +136,15 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
     }
   });
 
+  it('navegar pelas pastas do servidor exige "ini.edit" (viewer e operator padrão não listam o disco)', () => {
+    expect(requiredPermFor('GET', '/api/fs/list')).toBe('ini.edit');
+    expect(requiredPermFor('GET', '/api/fs/list?path=C%3A%5C')).toBe('ini.edit');
+    expect(hasPerm('viewer', 'ini.edit')).toBe(false);
+    expect(hasPerm('operator', 'ini.edit')).toBe(false);
+    expect(hasPerm('admin', 'ini.edit')).toBe(true);
+    expect(requiredPermFor('GET', '/api/fs/detect')).toBeNull();
+  });
+
   it('configuração exige "config.manage" (só admin)', () => {
     expect(requiredPermFor('POST', '/api/settings')).toBe(PERM_CONFIG_MANAGE);
     expect(requiredPermFor('POST', '/api/settings/dba-paths')).toBe(

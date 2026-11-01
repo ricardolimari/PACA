@@ -17,6 +17,7 @@ import { diskStorage, memoryStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { INCLUDE_MAX_BYTES } from '../protheus/include-upload';
 import {
+  disallowedUploadNames,
   namesWithSpaces,
   suggestNameWithoutSpaces,
 } from '../protheus/source-names';
@@ -128,6 +129,23 @@ export class RpoController {
       throw new BadRequestException('Informe \"environmentId\".');
     }
     const current = this.rpo.getConfig(environmentId);
+    // Salvar com o AppServer de compilação em branco apagaria a configuração que já funcionava (aconteceu
+    // quando a tela mandava os campos vazios depois de uma varredura que falhou): recusa em vez de gravar.
+    const blanked = (
+      ['compilaService', 'compilaEnvironment', 'compilaIni'] as const
+    ).filter((key) => {
+      const incoming = body.config?.[key];
+      return (
+        typeof incoming === 'string' && !incoming.trim() && !!current?.[key]
+      );
+    });
+    if (blanked.length > 0) {
+      throw new BadRequestException(
+        'A configuração do AppServer de compilação não pode ficar vazia (' +
+          blanked.join(', ') +
+          '). Nada foi salvo; selecione o compila de novo e salve.',
+      );
+    }
     const rawEnv = body.config?.compilaEnvironment;
     const merged: RpoConfig = {
       compilaService:
@@ -902,10 +920,7 @@ export class RpoController {
       }
       // Fonte/patch com espaço no nome é bloqueado (o painel já barra ao escolher; aqui é a defesa para
       // quem chama a API direto). Descarta o que o multer já gravou nesta requisição.
-      const withSpaces = namesWithSpaces(
-        uploadedFiles.map((f) => f.originalname),
-      );
-      if (withSpaces.length > 0) {
+      const reject = (error: string) => {
         const dirs = new Set(
           uploadedFiles.map((f) => (f.path ? dirname(f.path) : '')),
         );
@@ -923,10 +938,34 @@ export class RpoController {
           files: [] as never[],
           paths: [] as string[],
           dictFiles: [] as never[],
-          error:
-            `Fonte/patch com espaço no nome não é permitido: ${withSpaces.join(', ')}. ` +
-            `Renomeie o arquivo sem espaços (ex.: ${suggestNameWithoutSpaces(withSpaces[0])}) e envie de novo.`,
+          error,
         };
+      };
+      const withSpaces = namesWithSpaces(
+        uploadedFiles.map((f) => f.originalname),
+      );
+      if (withSpaces.length > 0) {
+        return reject(
+          `Fonte/patch com espaço no nome não é permitido: ${withSpaces.join(', ')}. ` +
+            `Renomeie o arquivo sem espaços (ex.: ${suggestNameWithoutSpaces(withSpaces[0])}) e envie de novo.`,
+        );
+      }
+      // Só patch, fonte, ZIP de pacote e dicionário; e nada de arquivo vazio.
+      const badType = disallowedUploadNames(
+        uploadedFiles.map((f) => f.originalname),
+      );
+      if (badType.length > 0) {
+        return reject(
+          `Tipo de arquivo não aceito: ${badType.join(', ')}. Envie patch (.ptm .upd .pak), fonte (.prw .prx .tlpp .ch .apo) ou ZIP.`,
+        );
+      }
+      const empty = uploadedFiles
+        .filter((f) => f.size === 0)
+        .map((f) => f.originalname);
+      if (empty.length > 0) {
+        return reject(
+          `Arquivo vazio: ${empty.join(', ')}. Confira o arquivo e envie de novo.`,
+        );
       }
       const result: {
         entryName: string;

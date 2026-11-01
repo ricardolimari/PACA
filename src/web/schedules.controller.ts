@@ -11,6 +11,10 @@ import {
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
 import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
+import { ScService } from '../protheus/sc.service';
+
+/** Tolerância para "agora" (relógio do navegador x servidor) ao recusar datas passadas. */
+const PAST_TOLERANCE_MS = 60_000;
 
 const ALLOWED_ACTIONS = [
   'start',
@@ -24,7 +28,10 @@ const ALLOWED_ACTIONS = [
 export class SchedulesController {
   private readonly logger = new Logger(SchedulesController.name);
 
-  constructor(private readonly schedules: ScheduleRepository) {}
+  constructor(
+    private readonly schedules: ScheduleRepository,
+    private readonly sc: ScService,
+  ) {}
 
   @Get()
   list() {
@@ -32,7 +39,7 @@ export class SchedulesController {
   }
 
   @Post()
-  create(
+  async create(
     @Body()
     body: {
       name?: string;
@@ -87,6 +94,20 @@ export class SchedulesController {
     }
     if (Number.isNaN(Date.parse(scheduledFor))) {
       throw new BadRequestException('Data inválida em "scheduledFor".');
+    }
+    if (Date.parse(scheduledFor) < Date.now() - PAST_TOLERANCE_MS) {
+      throw new BadRequestException(
+        'A data/hora do agendamento já passou. Escolha um horário futuro.',
+      );
+    }
+    // Iniciar/parar/reiniciar agendado para um serviço que não existe só falharia no dia.
+    if (['start', 'stop', 'restart'].includes(action)) {
+      const found = await this.sc.query(environmentId);
+      if (!found.found) {
+        throw new BadRequestException(
+          `O serviço "${environmentId}" não existe neste Windows. Confira o nome em Serviços.`,
+        );
+      }
     }
     if (
       action === 'rpoDeploy' &&

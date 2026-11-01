@@ -14,6 +14,9 @@ import { DictionaryService } from '../protheus/dictionary.service';
 import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
+import { purgeOldUploads } from '../protheus/uploads-cleanup';
+import { pacaConfig } from '../config/paca.config';
+import { join } from 'node:path';
 
 @Injectable()
 export class ResidentService implements OnApplicationShutdown {
@@ -22,6 +25,9 @@ export class ResidentService implements OnApplicationShutdown {
   private auditPurgeTimer: NodeJS.Timeout | undefined;
   private sampleTimer: NodeJS.Timeout | undefined;
   private samplePruneTimer: NodeJS.Timeout | undefined;
+  private uploadsTimer: NodeJS.Timeout | undefined;
+  /** Uploads esquecidos (aba fechada no meio do fluxo): apaga os de mais de 3 dias, 1x por dia. */
+  private readonly uploadsPurgeMs = 24 * 60 * 60 * 1000;
   private readonly tickMs = 30_000;
   private readonly auditPurgeMs = 24 * 60 * 60 * 1000;
   /** Amostras de latência/memória a cada 60s (timer próprio, fora do tick). */
@@ -58,6 +64,10 @@ export class ResidentService implements OnApplicationShutdown {
     this.auditPurgeTimer = setInterval(() => {
       this.purgeAudit();
     }, this.auditPurgeMs);
+    this.purgeUploads();
+    this.uploadsTimer = setInterval(() => {
+      this.purgeUploads();
+    }, this.uploadsPurgeMs);
     // Amostras dos utilitários (memória): no boot + a cada 60s, em
     // timer próprio para não pesar o tick de agendamentos. Falhas são
     // engolidas com warn — amostragem nunca derruba o daemon.
@@ -69,6 +79,25 @@ export class ResidentService implements OnApplicationShutdown {
     this.samplePruneTimer = setInterval(() => {
       this.pruneUtilSamples();
     }, this.samplePruneMs);
+  }
+
+  /** Apaga uploads com mais de 3 dias, exceto os de agendamentos pendentes (nunca lança). */
+  purgeUploads(): void {
+    try {
+      const pending = JSON.stringify(
+        this.schedules.list().filter((s) => s['status'] === 'pending'),
+      );
+      const removed = purgeOldUploads(
+        join(pacaConfig.dataDir, 'uploads'),
+        3 * 24 * 60 * 60 * 1000,
+        pending,
+      );
+      if (removed.length) {
+        this.logger.log(`Uploads antigos apagados: ${removed.length}.`);
+      }
+    } catch (error) {
+      this.logger.warn(`Falha ao limpar uploads antigos: ${String(error)}`);
+    }
   }
 
   /** Amostra silenciosa de memória (nunca lança). */
@@ -443,6 +472,9 @@ export class ResidentService implements OnApplicationShutdown {
     }
     if (this.samplePruneTimer) {
       clearInterval(this.samplePruneTimer);
+    }
+    if (this.uploadsTimer) {
+      clearInterval(this.uploadsTimer);
     }
     this.logger.log('Serviço residente parado.');
     this.oplog.info('daemon', 'residente parado');

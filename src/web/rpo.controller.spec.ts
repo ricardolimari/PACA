@@ -110,6 +110,31 @@ describe('RpoController.config (sem expor tdsPsw)', () => {
     expect(saved()?.tdsUser).toBe('outro');
   });
 
+  it('POST que esvazia o compila (service/ini/ambiente) é recusado e nada é gravado', () => {
+    const { ctl, saved } = makeController({
+      ...BASE,
+      compilaEnvironment: 'COMPILA',
+      prodServices: ['A', 'B'],
+    });
+    expect(() =>
+      ctl.saveConfig(undefined, {
+        environmentId: 'P12_COMPILA',
+        config: {
+          compilaService: '',
+          compilaEnvironment: '',
+          prodServices: [],
+        },
+      }),
+    ).toThrow(/não pode ficar vazia/);
+    expect(saved()).toBeNull();
+    // trocar por outro valor não vazio continua valendo
+    ctl.saveConfig(undefined, {
+      environmentId: 'P12_COMPILA',
+      config: { compilaService: 'OUTRO' },
+    });
+    expect(saved()?.compilaService).toBe('OUTRO');
+  });
+
   it('POST com "***" nunca apaga a salva', () => {
     const { ctl, saved } = makeController({ ...BASE, tdsPsw: 'mantida' });
     ctl.saveConfig(undefined, {
@@ -373,7 +398,7 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em
   function fakeUploadFile(
     originalname: string,
     path: string,
-    size = 0,
+    size = 1,
   ): Express.Multer.File {
     return {
       originalname,
@@ -408,6 +433,33 @@ describe('RpoController.upload — dicionário (sx*.txt/*.unq e sdf/<país>/) em
     expect(res.ok).toBe(false);
     expect((res as { error?: string }).error).toContain('OGX009 NF.PRW');
     expect((res as { error?: string }).error).toContain('OGX009_NF.PRW');
+    expect(existsSync(uploadDir)).toBe(false);
+  });
+
+  it('tipo de arquivo fora de patch/fonte/ZIP (ex.: .exe) é recusado e descartado', async () => {
+    const { ctl } = makeController(null);
+    const p = join(uploadDir, 'malware.exe');
+    writeFileSync(p, 'MZ');
+
+    const res = await ctl.upload({ files: [fakeUploadFile('malware.exe', p)] });
+
+    expect(res.ok).toBe(false);
+    expect((res as { error?: string }).error).toContain('malware.exe');
+    expect((res as { error?: string }).error).toContain('Tipo de arquivo');
+    expect(existsSync(uploadDir)).toBe(false);
+  });
+
+  it('arquivo vazio é recusado e descartado', async () => {
+    const { ctl } = makeController(null);
+    const p = join(uploadDir, 'vazio.prw');
+    writeFileSync(p, '');
+
+    const res = await ctl.upload({
+      files: [fakeUploadFile('vazio.prw', p, 0)],
+    });
+
+    expect(res.ok).toBe(false);
+    expect((res as { error?: string }).error).toContain('vazio');
     expect(existsSync(uploadDir)).toBe(false);
   });
 

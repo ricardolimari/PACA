@@ -25,3 +25,19 @@ export function namesWithSpaces(names: string[]): string[] {
 export function suggestNameWithoutSpaces(name: string): string {
   return leaf(name).replace(/\s+/g, '_');
 }
+
+/** Extensões aceitas no upload de Patchs/Fontes (patch, fonte, ZIP de pacote e dicionário .txt/.unq). */
+const UPLOAD_EXTENSIONS = /\.(ptm|upd|pak|prw|prx|tlpp|ch|apo|zip|txt|unq)$/i;
+
+/** Nomes enviados que não são patch, fonte, ZIP nem dicionário (ex.: `.exe`). */
+export function disallowedUploadNames(names: string[]): string[] {
+  return names
+    .map(
+      (n) =>
+        String(n ?? '')
+          .split(/[\/]/)
+          .pop()
+          ?.trim() ?? '',
+    )
+    .filter((n) => n && !UPLOAD_EXTENSIONS.test(n));
+}

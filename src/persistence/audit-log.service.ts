@@ -117,6 +117,11 @@ export function expandAuditBound(value: string, isEnd: boolean): string {
   return v;
 }
 
+/** Escapa %, _ e \ para o LIKE ... ESCAPE '\': a busca por "%" deixa de casar com tudo. */
+export function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
 function buildAuditWhere(filters: AuditFilters): {
   clause: string;
   params: unknown[];
@@ -125,13 +130,13 @@ function buildAuditWhere(filters: AuditFilters): {
   const params: unknown[] = [];
   const action = filters.action?.trim();
   if (action) {
-    conds.push(`LOWER(action) LIKE ?`);
-    params.push(`%${action.toLowerCase()}%`);
+    conds.push(`LOWER(action) LIKE ? ESCAPE '\\'`);
+    params.push(`%${escapeLike(action.toLowerCase())}%`);
   }
   const actor = filters.actor?.trim();
   if (actor) {
-    conds.push(`LOWER(actor) LIKE ?`);
-    params.push(`%${actor.toLowerCase()}%`);
+    conds.push(`LOWER(actor) LIKE ? ESCAPE '\\'`);
+    params.push(`%${escapeLike(actor.toLowerCase())}%`);
   }
   const excludeActor = filters.excludeActor?.trim();
   if (excludeActor) {
@@ -157,9 +162,9 @@ function buildAuditWhere(filters: AuditFilters): {
   const q = filters.q?.trim();
   if (q) {
     conds.push(
-      `(LOWER(COALESCE(target, '')) LIKE ? OR LOWER(COALESCE(detail, '')) LIKE ?)`,
+      `(LOWER(COALESCE(target, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(detail, '')) LIKE ? ESCAPE '\\')`,
     );
-    const like = `%${q.toLowerCase()}%`;
+    const like = `%${escapeLike(q.toLowerCase())}%`;
     params.push(like, like);
   }
   return {

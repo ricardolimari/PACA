@@ -16,7 +16,7 @@ import { constants } from 'node:fs';
 import { ProtheusDiscoveryService } from '../protheus/discovery.service';
 import type { SpecialKind } from '../protheus/discovery.service';
 import { ProtheusEnvironment } from '../protheus/protheus-environment';
-import { ScService } from '../protheus/sc.service';
+import { ScService, describeScFailure } from '../protheus/sc.service';
 import { EnvironmentCreateService } from '../protheus/environment-create.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 
@@ -325,7 +325,7 @@ export class EnvironmentsController {
         error: exec.ok ? undefined : exec.reason,
       };
     } catch (error) {
-      const msg = `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`;
+      const msg = describeScFailure(serviceName, action, error);
       this.logger.warn(msg);
       this.audit.record({
         actor,
@@ -429,7 +429,7 @@ export class EnvironmentsController {
             ok: false,
             state: 'UNKNOWN',
             found: false,
-            reason: `Falha ao executar "${action}" em "${serviceName}": ${String(error)}`,
+            reason: describeScFailure(serviceName, action, error),
           };
         } finally {
           job.done += 1;
