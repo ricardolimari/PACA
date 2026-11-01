@@ -274,12 +274,6 @@ export class ObjectInspectorService
         'advpls 2.1 não encontrado na instalação (bin\\advpls21\\advpls.exe). Reinstale ou atualize o PACA.',
       );
     }
-    // Durante deploy/rollback/desfragmentação o compila é parado e religado: listar agora só penduraria.
-    if (this.rpo.isBusy?.(environmentId)) {
-      throw new Error(
-        'Há uma aplicação de patch/fonte (ou rollback/desfragmentação) em andamento. Aguarde terminar e liste de novo.',
-      );
-    }
     const conn = await this.rpo.getCompilaConnection(environmentId);
     let pending = this.inflight.get(key);
     if (!pending) {
@@ -288,7 +282,19 @@ export class ObjectInspectorService
       );
       this.inflight.set(key, pending);
     }
-    const list = await pending;
+    let list: RpoObject[];
+    try {
+      list = await pending;
+    } catch (e) {
+      // O Inspetor funciona durante o deploy; só avisa quando o compila está reiniciando e não respondeu.
+      if (this.rpo.isBusy?.(environmentId)) {
+        const message = e instanceof Error ? e.message : String(e);
+        throw new Error(
+          `${message} Há uma aplicação em andamento: o compila pode estar reiniciando; tente de novo em instantes.`,
+        );
+      }
+      throw e;
+    }
     const entry: Cached = { at: Date.now(), list, includeTres };
     // Lista vazia = o appserver ainda carregando o RPO (logo depois de reiniciar): não guarda, senão ficaria
     // "0 objetos" por 60 min.

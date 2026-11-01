@@ -93,7 +93,7 @@ describe('ObjectInspectorService', () => {
     expect(fetchObjects).toHaveBeenCalledTimes(3);
   });
 
-  it('com deploy em andamento recusa listar (sem pendurar) e libera depois', async () => {
+  it('com deploy em andamento o Inspetor lista normalmente; se falhar, acrescenta a dica do reinício', async () => {
     const rpo = {
       getCompilaConnection: jest.fn().mockResolvedValue(conn),
       isBusy: jest.fn().mockReturnValue(true),
@@ -101,14 +101,15 @@ describe('ObjectInspectorService', () => {
     const service = new ObjectInspectorService(rpo);
     const fetchObjects = jest
       .fn()
-      .mockResolvedValue([
+      .mockResolvedValueOnce([
         { name: 'A.PRW', date: '', srcStatus: 'P', rpoStatus: 'D' },
-      ]);
+      ])
+      .mockRejectedValueOnce(new Error('advpls não respondeu a "x" a tempo.'));
     service.fetchObjects = fetchObjects;
-    await expect(service.list('env1')).rejects.toThrow(/em andamento/);
-    expect(fetchObjects).not.toHaveBeenCalled();
-    (rpo.isBusy as jest.Mock).mockReturnValue(false);
     await expect(service.list('env1')).resolves.toMatchObject({ total: 1 });
+    await expect(service.list('env1', { refresh: true })).rejects.toThrow(
+      /compila pode estar reiniciando/,
+    );
   });
 
   it('lista vazia (appserver ainda carregando o RPO) não fica em cache', async () => {
