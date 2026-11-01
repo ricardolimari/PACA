@@ -16,9 +16,7 @@ const ALLOWED_ACTIONS = [
   'start',
   'stop',
   'restart',
-  'patch',
   'rpoDeploy',
-  'binary',
   'dictionaryRun',
 ];
 
@@ -91,14 +89,6 @@ export class SchedulesController {
       throw new BadRequestException('Data inválida em "scheduledFor".');
     }
     if (
-      action === 'patch' &&
-      (!body.payload?.patchPath?.trim() || !body.payload?.targetPath?.trim())
-    ) {
-      throw new BadRequestException(
-        'Para a ação "patch" informe payload.patchPath e payload.targetPath.',
-      );
-    }
-    if (
       action === 'rpoDeploy' &&
       (!body.payload?.environmentId?.trim() ||
         (!body.payload?.patchPath?.trim() &&
@@ -165,10 +155,7 @@ export class SchedulesController {
       scheduledFor: new Date(scheduledFor).toISOString(),
       createdBy: actorFromRequest(req ?? {}),
       payload:
-        action === 'patch' ||
-        action === 'rpoDeploy' ||
-        action === 'binary' ||
-        action === 'dictionaryRun'
+        action === 'rpoDeploy' || action === 'dictionaryRun'
           ? body.payload
           : undefined,
     });

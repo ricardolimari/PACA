@@ -31,7 +31,6 @@
  * - GET /api/system
  * - GET /api/fs/detect, /api/fs/list
  * - POST /api/browse (navegação, sem mutação)
- * - GET /api/patch/inspect, /api/patch/backups
  * - GET /api/rpo/config, /detect, /impact, /check, /discover, /separate,
  *   /clone-preview, /deploy/status, /deploy/last-result, /log, /history
  * - GET /api/schedules
@@ -45,7 +44,6 @@
  * Mutação operacional (operator ou admin, permissão "operate"):
  * - POST /api/services/scan, POST /api/services/:serviço/start|stop|restart
  * - POST /api/services/bulk (ação em massa: um registro de auditoria)
- * - POST /api/patch/apply, POST /api/patch/restore
  * - POST /api/rpo/deploy, /restart, /rollback, /upload, /dry-run, /upload/cleanup
  * - POST /api/dictionary/upload, /upload/cleanup, /prepare, /job-config, /run
  * - POST /api/dbclone/clone

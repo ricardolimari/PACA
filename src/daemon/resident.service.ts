@@ -9,13 +9,10 @@ import {
   UtilSamplesRepository,
 } from '../persistence';
 import { ScService } from '../protheus/sc.service';
-import { PatchService } from '../protheus/patch.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
 import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
-import { BinariesService } from '../protheus/binaries.service';
-import type { BinaryPageRole } from '../protheus/binaries.service';
 import { OperationLogService } from '../logging/operation-log.service';
 
 @Injectable()
@@ -37,13 +34,11 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly audit: AuditLogService,
     private readonly settings: SettingsRepository,
     private readonly sc: ScService,
-    private readonly patch: PatchService,
     private readonly rpo: RpoDeployService,
     private readonly dictionary: DictionaryService,
     private readonly upddistr: UpddistrPipelineService,
     private readonly oplog: OperationLogService,
     private readonly utils: UtilsService,
-    private readonly binaries: BinariesService,
     private readonly utilSamples: UtilSamplesRepository,
   ) {}
 
@@ -323,58 +318,13 @@ export class ResidentService implements OnApplicationShutdown {
                 outcome.detail.error = String(error);
               }
             }
-          } else if (action === 'patch') {
-            let payload: { patchPath?: string; targetPath?: string } = {};
-            try {
-              const raw =
-                typeof schedule.payload === 'string' ? schedule.payload : '{}';
-              payload = JSON.parse(raw) as {
-                patchPath?: string;
-                targetPath?: string;
-              };
-            } catch {
-              /* payload inválido: aplica com vazio, o serviço reporta erro */
-            }
-            const result = await this.patch.apply(
-              payload.patchPath ?? '',
-              payload.targetPath ?? '',
-            );
+          } else if (action === 'patch' || action === 'binary') {
+            // Agendamentos antigos da página Binários (removida): não há mais o que executar.
             outcome = {
-              ok: result.ok,
+              ok: false,
               detail: {
-                backupPath: result.backupPath,
-                copied: result.copied?.length ?? 0,
-                replaced: result.replaced?.length ?? 0,
-                failed: result.failed,
-              },
-            };
-          } else if (action === 'binary') {
-            // Atualização de binários agendada (página Binários): o payload
-            // traz o papel (appserver/dbaccess/lib) e o ZIP já enviado.
-            let payload: { role?: string; zipPath?: string } = {};
-            try {
-              const raw =
-                typeof schedule.payload === 'string' ? schedule.payload : '{}';
-              payload = JSON.parse(raw) as { role?: string; zipPath?: string };
-            } catch {
-              /* payload inválido: aplica com vazio, o serviço reporta erro */
-            }
-            const result = await this.binaries.update(
-              (payload.role as BinaryPageRole) ?? 'appserver',
-              payload.zipPath ?? '',
-              scheduleActor,
-            );
-            outcome = {
-              ok: result.ok,
-              detail: {
-                role: result.role,
-                zipName: result.zipName,
-                targets: result.results.map((r) => ({
-                  id: r.id,
-                  ok: r.ok,
-                  error: r.error,
-                })),
-                error: result.error,
+                error:
+                  'A atualização de binários foi removida do PACA; este agendamento não pode ser executado.',
               },
             };
           } else if (action === 'dictionaryRun') {

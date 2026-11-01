@@ -41,7 +41,7 @@ npm run build:installer      # build + sync + makensis
 ## Architecture
 
 - `src/web/` — REST controllers (`web.module.ts`), all Nest modules listed there.
-- `src/protheus/` — domain: `discovery.service.ts` (finds INIs), `ini-file.ts` (CP1252 parse), `sc.service.ts` (service control), `rpo-deploy.service.ts` (the biggest god-node: deploy/rollback/manifests/compila/principal-secundario — cresceu bastante, candidato a refatoração futura via skill `improve-codebase-architecture` se ficar difícil de manter), `patch.service.ts`, `notify.service.ts`.
+- `src/protheus/` — domain: `discovery.service.ts` (finds INIs), `ini-file.ts` (CP1252 parse), `sc.service.ts` (service control), `rpo-deploy.service.ts` (the biggest god-node: deploy/rollback/manifests/compila/principal-secundario — cresceu bastante, candidato a refatoração futura via skill `improve-codebase-architecture` se ficar difícil de manter), `notify.service.ts`.
 - `src/persistence/` — `database.service.ts` (SQLite + migration), `audit-log.service.ts`, `schedule.repository.ts`, `settings.repository.ts`.
 - `src/daemon/resident.service.ts` — polls due schedules every 30s and executes `rpoDeploy` / `patch` / `start` / `stop` / `restart`.
 - Runtime deps: `better-sqlite3`, `iconv-lite`, `ini`, `systeminformation`, `uuid`, Nest core. Don't add heavy deps casually — e quando adicionar, ver seção "Dependências" abaixo, elas não chegam na instalação real só por copiar `dist/`.

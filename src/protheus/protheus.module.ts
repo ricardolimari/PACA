@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { ScService } from './sc.service';
-import { PatchService } from './patch.service';
-import { BinaryUpdateService } from './binary-update.service';
 import { NativePickerService } from './native-picker.service';
 import { RpoDeployService } from './rpo-deploy.service';
 import { DictionaryService } from './dictionary.service';
@@ -18,7 +16,6 @@ import { SvcLogsService } from './svc-logs.service';
 import { DbCloneService } from './db-clone.service';
 import { PgCloneService } from './pg-clone.service';
 import { OracleCloneService } from './oracle-clone.service';
-import { BinariesService } from './binaries.service';
 import { ObjectInspectorService } from './object-inspector.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
@@ -27,9 +24,6 @@ import { PersistenceModule } from '../persistence/persistence.module';
   providers: [
     ScService,
     ProtheusDiscoveryService,
-    PatchService,
-    BinaryUpdateService,
-    BinariesService,
     NativePickerService,
     RpoDeployService,
     DictionaryService,
@@ -50,8 +44,6 @@ import { PersistenceModule } from '../persistence/persistence.module';
   exports: [
     ScService,
     ProtheusDiscoveryService,
-    PatchService,
-    BinaryUpdateService,
     NativePickerService,
     RpoDeployService,
     DictionaryService,
@@ -67,7 +59,6 @@ import { PersistenceModule } from '../persistence/persistence.module';
     DbCloneService,
     PgCloneService,
     OracleCloneService,
-    BinariesService,
     ObjectInspectorService,
   ],
 })
