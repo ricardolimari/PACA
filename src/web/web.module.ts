@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
 import { EnvironmentsController } from './environments.controller';
 import { SchedulesController } from './schedules.controller';
 import { AuditController } from './audit.controller';
@@ -26,7 +27,7 @@ import { ProtheusModule } from '../protheus/protheus.module';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
-  imports: [ProtheusModule, PersistenceModule],
+  imports: [ProtheusModule, PersistenceModule, AuthModule],
   controllers: [
     EnvironmentsController,
     SchedulesController,

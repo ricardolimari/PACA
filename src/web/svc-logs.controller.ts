@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Logger,
   Post,
@@ -12,7 +13,9 @@ import {
 import type { Request, Response } from 'express';
 import { createReadStream, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { actorFromRequest } from '../auth/current-user';
+import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
+import { RolePermissionsService } from '../auth/role-permissions.service';
+import { hasPerm } from '../auth/roles';
 import { SvcLogsService } from '../protheus/svc-logs.service';
 
 /**
@@ -34,7 +37,10 @@ import { SvcLogsService } from '../protheus/svc-logs.service';
 export class SvcLogsController {
   private readonly logger = new Logger(SvcLogsController.name);
 
-  constructor(private readonly svcLogs: SvcLogsService) {}
+  constructor(
+    private readonly svcLogs: SvcLogsService,
+    private readonly rolePermissions: RolePermissionsService,
+  ) {}
 
   @Get()
   async list(@Query('service') service?: string) {
@@ -99,7 +105,14 @@ export class SvcLogsController {
 
   @Post('cleanup')
   async cleanup(
-    @Body() body: { service?: string; alvos?: unknown; dryRun?: boolean },
+    @Body()
+    body: {
+      service?: string;
+      alvos?: unknown;
+      dryRun?: boolean;
+      files?: unknown;
+      restart?: boolean;
+    },
     @Req() req?: Request,
   ) {
     const service = body.service?.trim();
@@ -118,7 +131,26 @@ export class SvcLogsController {
         bytes: preview.bytes,
         count: preview.count,
         folder: preview.folder,
+        serviceRunning: preview.serviceRunning,
       };
+    }
+    const files = Array.isArray(body.files)
+      ? body.files.map((f) => String(f ?? '')).filter((f) => f.trim() !== '')
+      : undefined;
+    if (files && files.length === 0) {
+      throw new BadRequestException('Marque ao menos um arquivo para apagar.');
+    }
+    const restart = body.restart === true;
+    // Parar/religar o serviço é ação de serviços: quem só tem "Utilitários" não pode por este caminho.
+    const user = (req as RequestWithUser | undefined)?.user;
+    if (
+      restart &&
+      user &&
+      !hasPerm(user.role, 'services.control', this.rolePermissions.get())
+    ) {
+      throw new ForbiddenException(
+        'Reiniciar o serviço exige a permissão "Iniciar, parar e reiniciar serviços".',
+      );
     }
     this.logger.log(
       `Limpeza de logs solicitada: serviço="${service}" alvos="${targets.join(',')}".`,
@@ -127,6 +159,7 @@ export class SvcLogsController {
       service,
       targets,
       actorFromRequest(req ?? {}),
+      { files, restart },
     );
     return {
       ok: true,
@@ -137,6 +170,9 @@ export class SvcLogsController {
       count: result.count,
       bytes: result.bytes,
       folder: result.folder,
+      failed: result.failed,
+      restarted: result.restarted,
+      restartError: result.restartError,
     };
   }
 }

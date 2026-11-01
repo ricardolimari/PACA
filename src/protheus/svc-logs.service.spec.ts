@@ -10,15 +10,33 @@ import {
 import { ScService } from './sc.service';
 import { AuditLogService } from '../persistence';
 
-function makeService(binaryPathName: string | null) {
+function makeService(
+  binaryPathName: string | null,
+  state: 'RUNNING' | 'STOPPED' = 'STOPPED',
+) {
+  const calls: string[] = [];
   const sc = {
     binaryPathName: jest.fn().mockResolvedValue(binaryPathName),
-  } as unknown as ScService & { binaryPathName: jest.Mock };
+    query: jest.fn().mockResolvedValue({ found: true, state }),
+    stop: jest.fn().mockImplementation(() => {
+      calls.push('stop');
+      return Promise.resolve({ found: true, state: 'STOPPED' });
+    }),
+    start: jest.fn().mockImplementation(() => {
+      calls.push('start');
+      return Promise.resolve({ found: true, state: 'RUNNING' });
+    }),
+  } as unknown as ScService & {
+    binaryPathName: jest.Mock;
+    query: jest.Mock;
+    stop: jest.Mock;
+    start: jest.Mock;
+  };
   const audit = { record: jest.fn() } as unknown as AuditLogService & {
     record: jest.Mock;
   };
   const service = new SvcLogsService(sc, audit);
-  return { service, sc, audit };
+  return { service, sc, audit, calls };
 }
 
 function makeFolder(files: Record<string, string>): string {
@@ -193,6 +211,100 @@ describe('SvcLogsService', () => {
     expect(existsSync(join(dir, 'a.LOG'))).toBe(true);
     expect(existsSync(join(dir, 'j.TSK'))).toBe(false);
     expect(existsSync(join(dir, 'k.tsk'))).toBe(false);
+  });
+
+  it('prévia informa se o serviço está rodando (os logs só saem com ele parado)', async () => {
+    const dir = makeFolder({ 'a.LOG': '1' });
+    const run = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'RUNNING',
+    );
+    expect((await run.service.preview('SVC', ['logs'])).serviceRunning).toBe(
+      true,
+    );
+    const stopped = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'STOPPED',
+    );
+    expect(
+      (await stopped.service.preview('SVC', ['logs'])).serviceRunning,
+    ).toBe(false);
+  });
+
+  it('cleanup só dos arquivos escolhidos (sem diferenciar maiúsculas); os demais ficam', async () => {
+    const dir = makeFolder({
+      'console.log': 'aaa',
+      'webapp.log': 'bb',
+      'appserver.LOG': 'c',
+    });
+    const { service } = makeService(`"${join(dir, 'appserver.exe')}" -service`);
+    const result = await service.cleanup('SVC', ['logs'], 'tester', {
+      files: ['WEBAPP.LOG', 'nao-existe.log'],
+    });
+    expect(result.removed).toEqual(['webapp.log']);
+    expect(result.count).toBe(1);
+    expect(existsSync(join(dir, 'webapp.log'))).toBe(false);
+    expect(existsSync(join(dir, 'console.log'))).toBe(true);
+    expect(existsSync(join(dir, 'appserver.LOG'))).toBe(true);
+  });
+
+  it('com restart e serviço rodando: PARA antes de apagar e RELIGA depois', async () => {
+    const dir = makeFolder({ 'console.log': 'aaa' });
+    const { service, sc, calls } = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'RUNNING',
+    );
+    const result = await service.cleanup('SVC', ['logs'], 'tester', {
+      restart: true,
+    });
+    expect(calls).toEqual(['stop', 'start']);
+    expect(sc.stop).toHaveBeenCalledWith('SVC');
+    expect(result.restarted).toBe(true);
+    expect(result.count).toBe(1);
+    expect(existsSync(join(dir, 'console.log'))).toBe(false);
+  });
+
+  it('com restart mas serviço já parado: não mexe no serviço', async () => {
+    const dir = makeFolder({ 'console.log': 'aaa' });
+    const { service, calls } = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'STOPPED',
+    );
+    const result = await service.cleanup('SVC', ['logs'], 'tester', {
+      restart: true,
+    });
+    expect(calls).toEqual([]);
+    expect(result.restarted).toBe(false);
+    expect(result.count).toBe(1);
+  });
+
+  it('sem restart nunca para nem religa o serviço', async () => {
+    const dir = makeFolder({ 'console.log': 'aaa' });
+    const { service, calls } = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'RUNNING',
+    );
+    await service.cleanup('SVC', ['logs'], 'tester');
+    expect(calls).toEqual([]);
+  });
+
+  it('se religar falhar, o resultado diz (e a auditoria também)', async () => {
+    const dir = makeFolder({ 'console.log': 'aaa' });
+    const { service, sc, audit } = makeService(
+      `"${join(dir, 'appserver.exe')}" -service`,
+      'RUNNING',
+    );
+    sc.start.mockRejectedValueOnce(new Error('acesso negado'));
+    const result = await service.cleanup('SVC', ['logs'], 'tester', {
+      restart: true,
+    });
+    expect(result.restarted).toBe(false);
+    expect(result.restartError).toContain('acesso negado');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: expect.objectContaining({ serviceRestarted: false }) as unknown,
+      }),
+    );
   });
 
   it('validateTargets rejeita alvos vazios/inválidos', () => {

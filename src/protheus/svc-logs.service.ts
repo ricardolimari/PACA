@@ -30,6 +30,26 @@ export interface SvcLogPreview {
   bytes: number;
 }
 
+export interface SvcLogCleanupOptions {
+  /** Só estes arquivos (nomes) entre os dos alvos; ausente = todos. */
+  files?: string[];
+  /**
+   * Parar o serviço antes de apagar e religá-lo depois. O appserver mantém `console.log` e `*.log`
+   * abertos e o Windows não deixa apagar arquivo em uso (EBUSY): sem parar, a limpeza não funciona.
+   */
+  restart?: boolean;
+}
+
+export interface SvcLogCleanupResult extends SvcLogPreview {
+  folder: string;
+  removed: string[];
+  /** Arquivos que não foi possível apagar (ex.: em uso) e o motivo. */
+  failed: Array<{ name: string; error: string }>;
+  /** O serviço foi parado e religado pela limpeza. */
+  restarted: boolean;
+  restartError?: string;
+}
+
 const VALID_TARGETS: SvcLogTarget[] = ['logs', 'tsk'];
 
 function isLogName(name: string): boolean {
@@ -290,8 +310,10 @@ export class SvcLogsService {
   async preview(
     service: string,
     targets: SvcLogTarget[],
-  ): Promise<SvcLogPreview & { folder: string }> {
+  ): Promise<SvcLogPreview & { folder: string; serviceRunning: boolean }> {
     const { folder, folders } = await this.candidateFolders(service);
+    const query = await this.sc.query(String(service ?? '').trim());
+    const serviceRunning = query.found && query.state === 'RUNNING';
     const files: SvcLogFile[] = [];
     for (const dir of folders) {
       let entries: string[];
@@ -325,6 +347,7 @@ export class SvcLogsService {
       files,
       count: files.length,
       bytes: files.reduce((sum, f) => sum + f.size, 0),
+      serviceRunning,
     };
   }
 
@@ -336,41 +359,84 @@ export class SvcLogsService {
     service: string,
     targets: SvcLogTarget[],
     actor = 'web-ui',
-  ): Promise<SvcLogPreview & { folder: string; removed: string[] }> {
+    opts: SvcLogCleanupOptions = {},
+  ): Promise<SvcLogCleanupResult> {
     const name = String(service ?? '').trim();
     const { folder, folders } = await this.candidateFolders(name);
     const removed: SvcLogFile[] = [];
+    const failed: Array<{ name: string; error: string }> = [];
     let bytes = 0;
-    for (const dir of folders) {
-      let entries: string[];
-      try {
-        entries = await readdir(dir);
-      } catch {
-        continue;
+    const wanted = Array.isArray(opts.files)
+      ? new Set(
+          opts.files
+            .map((f) =>
+              String(f ?? '')
+                .trim()
+                .toLowerCase(),
+            )
+            .filter(Boolean),
+        )
+      : null;
+    // Serviço rodando segura os logs abertos: para antes de apagar e religa no fim (mesmo se algo falhar).
+    let stoppedByUs = false;
+    if (opts.restart) {
+      const query = await this.sc.query(name);
+      if (query.found && query.state === 'RUNNING') {
+        await this.sc.stop(name);
+        stoppedByUs = true;
       }
-      for (const entry of entries) {
-        if (!matchesTargets(entry, targets)) {
-          continue;
-        }
-        const abs = resolve(dir, entry);
-        const base = resolve(dir);
-        if (abs === base || !abs.startsWith(base + sep)) {
-          continue;
-        }
+    }
+    let restartError: string | undefined;
+    try {
+      for (const dir of folders) {
+        let entries: string[];
         try {
-          const info = await stat(abs);
-          if (!info.isFile()) {
+          entries = await readdir(dir);
+        } catch {
+          continue;
+        }
+        for (const entry of entries) {
+          if (!matchesTargets(entry, targets)) {
             continue;
           }
-          await unlink(abs);
-          removed.push({
-            name: entry,
-            size: info.size,
-            mtime: info.mtime.toISOString(),
-          });
-          bytes += info.size;
+          if (wanted && !wanted.has(entry.toLowerCase())) {
+            continue;
+          }
+          const abs = resolve(dir, entry);
+          const base = resolve(dir);
+          if (abs === base || !abs.startsWith(base + sep)) {
+            continue;
+          }
+          try {
+            const info = await stat(abs);
+            if (!info.isFile()) {
+              continue;
+            }
+            await unlink(abs);
+            removed.push({
+              name: entry,
+              size: info.size,
+              mtime: info.mtime.toISOString(),
+            });
+            bytes += info.size;
+          } catch (error) {
+            this.logger.warn(`Falha ao apagar "${abs}": ${String(error)}`);
+            failed.push({
+              name: entry,
+              error: /EBUSY|EPERM|EACCES/i.test(String(error))
+                ? 'arquivo em uso (o serviço está rodando)'
+                : String(error instanceof Error ? error.message : error),
+            });
+          }
+        }
+      }
+    } finally {
+      if (stoppedByUs) {
+        try {
+          await this.sc.start(name);
         } catch (error) {
-          this.logger.warn(`Falha ao apagar "${abs}": ${String(error)}`);
+          restartError = String(error instanceof Error ? error.message : error);
+          this.logger.error(`Não consegui religar "${name}": ${restartError}`);
         }
       }
     }
@@ -388,6 +454,8 @@ export class SvcLogsService {
         removed: removed.map((f) => f.name),
         count: removed.length,
         bytes,
+        ...(failed.length ? { failed } : {}),
+        ...(stoppedByUs ? { serviceRestarted: !restartError } : {}),
       },
     });
     return {
@@ -396,6 +464,9 @@ export class SvcLogsService {
       count: removed.length,
       bytes,
       removed: removed.map((f) => f.name),
+      failed,
+      restarted: stoppedByUs && !restartError,
+      ...(restartError ? { restartError } : {}),
     };
   }
 }

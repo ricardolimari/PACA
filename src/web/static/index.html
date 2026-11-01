@@ -725,7 +725,18 @@
         #rpo-schedule-modal .sched-dt-field, #rpo-schedule-modal .sched-dt-date, #rpo-schedule-modal .sched-dt-time { flex: 1 1 auto; min-width: 0; width: 100%; }
       }
       #confirm-modal .modal-box { width: min(440px, 92vw); overflow-y: auto; } /* conteúdo alto rola (antes cortava o Cancelar no celular) */
-      #confirm-modal #confirm-body { white-space: pre-line; }
+      #confirm-modal #confirm-body, #pastas-result-body { white-space: pre-line; }
+      #svclog-modal .modal-box { width: min(980px, 96vw); height: min(86vh, 760px); max-height: 92vh; }
+      #svclog-modal .svclog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      #svclog-modal .svclog-head h2 { font-family: var(--font-mono); overflow-wrap: anywhere; }
+      #svclog-modal .svclog-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; }
+      #svclog-modal .svclog-bar label { display: flex; align-items: center; gap: 6px; }
+      #svclog-modal .svclog-live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+      #svclog-modal .svclog-live-dot.on { background: var(--ok); }
+      #svclog-view { flex: 1 1 auto; min-height: 160px; max-height: none; margin: 0; overflow: auto; }
+      .svclog-pick-list { max-height: 36vh; overflow-y: auto; }
+      .svclog-pick-list label { display: flex; align-items: center; gap: 8px; padding: 6px 0; min-height: 32px; font-family: var(--font-mono); font-size: 12.5px; }
+      .svclog-pick-list input { width: auto; }
       #captcha-modal .modal-box { width: min(440px, 92vw); }
       #captcha-modal #captcha-body { white-space: pre-line; }
       .captcha-code { font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: 0.35em; text-align: center; padding: 10px 0 10px 0.35em; margin: 8px 0; border: 1px dashed var(--border-2); border-radius: 8px; background: var(--panel-2); color: var(--text); user-select: none; }
@@ -1475,23 +1486,8 @@
         </div>
 
         <div class="config-section">
-          <h3>2. Visualização <span class="h3-note">— últimas N linhas</span></h3>
-          <div class="form-row">
-            <label class="path-label" for="svclogs-lines">Linhas</label>
-            <select id="svclogs-lines" aria-label="Quantidade de linhas">
-              <option value="100">100</option>
-              <option value="200" selected>200</option>
-              <option value="500">500</option>
-              <option value="1000">1000</option>
-            </select>
-            <span id="svclogs-viewing" class="file-name" aria-live="polite"></span>
-          </div>
-          <pre id="svclogs-view" class="log deploy-log" aria-live="polite">(nenhum arquivo selecionado)</pre>
-        </div>
-
-        <div class="config-section">
-          <h3>3. Limpeza <span class="h3-note">— ação destrutiva, com confirmação</span></h3>
-          <p class="field-hint">Apaga <code>*.LOG</code> (+ <code>console.log</code>) e/ou <code>*.TSK</code> (padrão DeskFlow) só dentro da pasta do serviço. A prévia mostra quantidade e tamanho antes de confirmar.</p>
+          <h3>2. Limpeza <span class="h3-note">— ação destrutiva, com confirmação</span></h3>
+          <p class="field-hint">Apaga <code>*.LOG</code> (+ <code>console.log</code>) e/ou <code>*.TSK</code> só dentro da pasta do serviço. Na confirmação você escolhe quais arquivos apagar. Com o appserver rodando, os logs ficam em uso: o PACA para o serviço, apaga e religa.</p>
           <div class="form-row" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
             <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
               <input type="checkbox" id="svclogs-target-logs" style="width:auto;" checked />
@@ -2116,6 +2112,28 @@
         </div>
       </div>
 
+      <div id="svclog-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="svclog-title">
+        <div class="modal-box">
+          <div class="svclog-head">
+            <h2 id="svclog-title">Log</h2>
+            <button type="button" id="svclog-close" class="ghost small" aria-label="Fechar visualização do log" title="Fechar (Esc)">✕ Fechar</button>
+          </div>
+          <div class="svclog-bar">
+            <label for="svclog-lines">Linhas
+              <select id="svclog-lines" aria-label="Quantidade de linhas">
+                <option value="100">100</option>
+                <option value="200" selected>200</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+              </select>
+            </label>
+            <label><input type="checkbox" id="svclog-live" style="width:auto;" /> Tempo real <span id="svclog-live-dot" class="svclog-live-dot" aria-hidden="true"></span></label>
+            <span id="svclog-status" class="field-hint" aria-live="polite"></span>
+          </div>
+          <pre id="svclog-view" class="log deploy-log" aria-live="off">(carregando…)</pre>
+        </div>
+      </div>
+
      <script>
       const $ = (id) => document.getElementById(id);
       const ACTION_LABEL = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', patch: 'Aplicar patch', rpoDeploy: 'Patch', dictionaryRun: 'Dicionário (UPDDISTR)' };
@@ -2149,10 +2167,22 @@
       let __last403ToastAt = 0;
       const __nativeFetch = window.fetch.bind(window);
       window.fetch = function pacaFetch(input, initOpts) {
-        return __nativeFetch(input, initOpts).then((res) => {
-          let url = '';
-          try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
-          const selfAuth = url.indexOf('/api/auth/login') >= 0 || url.indexOf('/api/auth/setup') >= 0;
+        let url = '';
+        try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
+        const selfAuth = url.indexOf('/api/auth/login') >= 0 || url.indexOf('/api/auth/setup') >= 0 || url.indexOf('/api/auth/change-password') >= 0;
+        return __nativeFetch(input, initOpts).catch((err) => {
+          // "Failed to fetch" não diz nada ao operador: normalmente o PACA está reiniciando ou a rede caiu.
+          if (err && err.name !== 'AbortError' && /failed to fetch|networkerror|load failed/i.test(String(err.message || err))) {
+            throw new Error('Sem conexão com o PACA (o serviço pode estar reiniciando). Aguarde alguns segundos e tente de novo.');
+          }
+          throw err;
+        }).then((res) => {
+          const pending = !!(AuthSession && AuthSession.mustChangePassword);
+          if (pending && !selfAuth && res.status === 403) {
+            // Senha provisória: o servidor só libera trocar a senha. Mantém a tela de troca e não enche de toast.
+            try { showAuthOverlay('passchange'); } catch (e) {}
+            return res;
+          }
           if (!selfAuth && res.status === 401) {
             try { handleSessionExpired(); } catch (e) {}
           } else if (!selfAuth && res.status === 403) {
@@ -6293,8 +6323,7 @@
         if (list.length > 0) {
           const accepted = await rpoBlockSpaceNames(list);
           if (accepted.length !== list.length) {
-            const inputEl = $('rpo-patch-files');
-            if (inputEl) { try { inputEl.value = ''; } catch {} }
+            if (typeof window.rpoDropzoneSet === 'function') window.rpoDropzoneSet(accepted);
             if (accepted.length === 0) { await uploadFilesNow([]); return; }
             list = accepted;
           }
@@ -7862,10 +7891,10 @@
         const example = bad[0].replace(/\s+/g, '_');
         const one = bad.length === 1;
         await showSaveResult({
-          title: 'Fonte/Patch com espaço no nome',
+          title: 'Fonte/Patch com espaço no nome!',
           body: (one ? 'Este fonte/patch tem espaço no nome.' : 'Estes fontes/patches têm espaço no nome.') +
-            ' Isso não é permitido: renomeie o fonte (sem espaços, ex.: ' + example + ') antes de compilar e escolha o arquivo de novo.' +
-            (one ? ' O arquivo não foi adicionado.' : ' Os arquivos não foram adicionados.'),
+            ' Isso não é permitido.\nRenomeie o fonte (sem espaços, ex.: ' + example + ') antes de compilar e escolha o arquivo de novo.\n' +
+            (one ? 'O arquivo não foi adicionado.' : 'Os arquivos não foram adicionados.'),
           detail: one ? '' : bad.slice(0, 10).map(function(n) { return n + ' → ' + n.replace(/\s+/g, '_'); }).join('\n') + (bad.length > 10 ? '\n… e mais ' + (bad.length - 10) : ''),
           variant: 'error',
         });
@@ -9336,6 +9365,18 @@ async function rpoRestart(...args) {
             nameEl.appendChild(ul);
             if (dz) dz.classList.add('has-files');
           }
+          // Tira da lista (e do input) os arquivos recusados, sem disparar novo envio.
+          window.rpoDropzoneSet = function(list) {
+            selectedFiles = list.slice();
+            syncingInput = true;
+            try {
+              const transfer = new DataTransfer();
+              selectedFiles.forEach(function(f) { transfer.items.add(f); });
+              if (fileInput) fileInput.files = transfer.files;
+            } catch { /* sem DataTransfer: selectedFiles segue como fonte da verdade */ }
+            finally { syncingInput = false; }
+            renderFiles(selectedFiles);
+          };
           if (fileInput) fileInput.addEventListener('change', function() {
             if (syncingInput) return;
             const incoming = Array.from(fileInput.files || []);
@@ -10216,6 +10257,7 @@ async function rpoRestart(...args) {
                 <td data-label="Modificado">${escapeHtml(new Date(String(f.mtime)).toLocaleString('pt-BR'))}</td>
                 <td data-label="Ações"><div class="btn-group">
                   <button class="small ghost" data-svclog-view="${escapeHtml(String(f.name))}">Ver</button>
+                  <button class="small ghost" data-svclog-live="${escapeHtml(String(f.name))}" title="Acompanhar em tempo real" aria-label="Acompanhar ${escapeHtml(String(f.name))} em tempo real">👁</button>
                   <button class="small ghost" data-svclog-dl="${escapeHtml(String(f.name))}">Baixar</button>
                 </div></td>
               </tr>`)
@@ -10226,28 +10268,68 @@ async function rpoRestart(...args) {
           setStatus((e && e.message) || 'Não foi possível listar os logs.', 'error');
         }
       }
-      async function svcLogsView(file) {
-        const sel = $('svclogs-service');
-        const svc = sel ? sel.value : '';
-        if (!svc || !file) return;
-        const lines = $('svclogs-lines') ? $('svclogs-lines').value : '200';
-        const pre = $('svclogs-view');
-        const label = $('svclogs-viewing');
-        if (label) label.textContent = file;
-        pre.textContent = 'Carregando…';
+      let svcLogCur = { service: '', file: '' };
+      let svcLogTimer = null;
+      let svcLogBusy = false;
+      function svcLogsStopLive() {
+        if (svcLogTimer) { clearInterval(svcLogTimer); svcLogTimer = null; }
+        const dot = $('svclog-live-dot');
+        if (dot) dot.classList.remove('on');
+      }
+      function svcLogsClose() {
+        svcLogsStopLive();
+        const live = $('svclog-live');
+        if (live) live.checked = false;
+        $('svclog-modal').classList.add('hidden');
+      }
+      async function svcLogsFetch(silent) {
+        if (svcLogBusy || !svcLogCur.file) return;
+        svcLogBusy = true;
+        const pre = $('svclog-view');
+        const lines = $('svclog-lines').value;
         try {
           const res = await fetch(
-            '/api/svc-logs/view?service=' + encodeURIComponent(svc) +
-            '&file=' + encodeURIComponent(file) + '&lines=' + encodeURIComponent(lines),
+            '/api/svc-logs/view?service=' + encodeURIComponent(svcLogCur.service) +
+            '&file=' + encodeURIComponent(svcLogCur.file) + '&lines=' + encodeURIComponent(lines),
           );
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.message || data.error || 'Não foi possível ler o arquivo.');
           const arr = Array.isArray(data.lines) ? data.lines : [];
-          pre.textContent = arr.length ? arr.join('\n') : '(arquivo vazio)';
+          const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+          const text = arr.length ? arr.join('\n') : '(arquivo vazio)';
+          if (pre.textContent !== text) {
+            pre.textContent = text;
+            if (stick || !silent) pre.scrollTop = pre.scrollHeight;
+          }
+          $('svclog-status').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
         } catch (e) {
-          pre.textContent = '(erro ao ler o arquivo)';
-          setStatus((e && e.message) || 'Não foi possível ler o arquivo.', 'error');
+          if (!silent) pre.textContent = '(erro ao ler o arquivo)';
+          $('svclog-status').textContent = (e && e.message) || 'Não foi possível ler o arquivo.';
+        } finally {
+          svcLogBusy = false;
         }
+      }
+      function svcLogsSetLive(on) {
+        svcLogsStopLive();
+        const live = $('svclog-live');
+        if (live) live.checked = !!on;
+        if (!on) return;
+        $('svclog-live-dot').classList.add('on');
+        svcLogTimer = setInterval(() => void svcLogsFetch(true), 2000);
+      }
+      async function svcLogsView(file, live) {
+        const sel = $('svclogs-service');
+        const svc = sel ? sel.value : '';
+        if (!svc || !file) return;
+        svcLogCur = { service: svc, file: file };
+        $('svclog-title').textContent = file;
+        $('svclog-status').textContent = '';
+        $('svclog-view').textContent = 'Carregando…';
+        $('svclog-modal').classList.remove('hidden');
+        svcLogsSetLive(false);
+        await svcLogsFetch(false);
+        if (live) svcLogsSetLive(true);
+        try { $('svclog-close').focus(); } catch (e) {}
       }
       function svcLogsDownload(file) {
         const sel = $('svclogs-service');
@@ -10315,42 +10397,62 @@ async function rpoRestart(...args) {
         if (!preview) return;
         if (!preview.count) return;
         const targetLabel = targets.map((t) => (t === 'logs' ? '*.LOG + console.log' : '*.TSK')).join(' e ');
+        const running = !!preview.serviceRunning;
+        if (running && !canPerm('services.control')) {
+          setStatus('Este serviço está rodando e mantém os logs em uso. Apagar exige parar e religar o serviço, e seu perfil não tem a permissão "Iniciar, parar e reiniciar serviços".', 'error');
+          return;
+        }
         const detailHtml =
-          '<div class="field-hint">Serão removidos <strong>' + preview.count +
-          ' arquivo(s)</strong> (<strong>' + escapeHtml(svcLogsFmt(preview.bytes)) +
-          '</strong>) da pasta <span style="font-family:var(--font-mono);">' +
-          escapeHtml(String(preview.folder || '')) + '</span>, alvos: ' + escapeHtml(targetLabel) + '.</div>' +
-          '<table class="sched"><thead><tr><th>Arquivo</th><th>Tamanho</th></tr></thead><tbody>' +
+          '<div class="field-hint">Pasta <span style="font-family:var(--font-mono);">' + escapeHtml(String(preview.folder || '')) +
+          '</span>, alvos: ' + escapeHtml(targetLabel) + '. Desmarque o que quiser manter.</div>' +
+          '<div class="svclog-pick-list" id="svclog-pick-list">' +
           preview.arquivos
-            .map((f) => `<tr>
-              <td data-label="Arquivo" style="font-family:var(--font-mono);">${escapeHtml(String(f.name))}</td>
-              <td data-label="Tamanho" style="font-family:var(--font-mono);">${escapeHtml(svcLogsFmt(f.size))}</td>
-            </tr>`)
+            .map((f, i) => '<label for="svclog-pick-' + i + '"><input type="checkbox" class="svclog-pick" id="svclog-pick-' + i +
+              '" data-name="' + escapeHtml(String(f.name)) + '" checked /> ' + escapeHtml(String(f.name)) +
+              ' <span class="field-hint">(' + escapeHtml(svcLogsFmt(f.size)) + ')</span></label>')
             .join('') +
-          '</tbody></table>';
+          '</div>';
         const ok = await confirmAction({
-          title: 'Apagar logs do serviço ' + svc + '?',
-          body: 'Esta ação apaga os arquivos listados abaixo e não pode ser desfeita.',
+          title: running ? 'Reiniciar o appserver para apagar os logs?' : 'Apagar logs do serviço ' + svc + '?',
+          body: running
+            ? 'O serviço ' + svc + ' está rodando e mantém os logs abertos. Para apagar, será necessário PARAR e religar esse appserver (os usuários conectados serão desconectados). Deseja continuar?'
+            : 'Esta ação apaga os arquivos marcados abaixo e não pode ser desfeita.',
           detailHtml: detailHtml,
           variant: 'danger',
-          okLabel: 'Apagar',
-          cancelLabel: 'Cancelar',
+          okLabel: running ? 'Sim, reiniciar e apagar' : 'Apagar',
+          cancelLabel: running ? 'Não' : 'Cancelar',
         });
+        const picked = Array.from(document.querySelectorAll('#svclog-pick-list .svclog-pick'))
+          .filter((c) => c.checked)
+          .map((c) => c.getAttribute('data-name'));
         if (!ok) return;
+        if (!picked.length) {
+          setStatus('Nenhum arquivo marcado: nada foi apagado.', 'warn');
+          return;
+        }
         const btn = $('svclogs-cleanup');
         if (btn) btn.disabled = true;
         try {
           const res = await fetch('/api/svc-logs/cleanup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ service: svc, alvos: targets }),
+            body: JSON.stringify({ service: svc, alvos: targets, files: picked, restart: running }),
           });
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.message || data.error || 'Não foi possível concluir a limpeza.');
+          const failed = Array.isArray(data.failed) ? data.failed : [];
           box.innerHTML =
             '<div class="field-hint">Limpeza concluída: <strong>' + data.count +
-            ' arquivo(s)</strong> removido(s) (<strong>' + escapeHtml(svcLogsFmt(data.bytes)) + '</strong>).</div>';
-          setStatus('Limpeza concluída: ' + data.count + ' arquivo(s) removido(s).', 'ok');
+            ' arquivo(s)</strong> removido(s) (<strong>' + escapeHtml(svcLogsFmt(data.bytes)) + '</strong>).' +
+            (data.restarted ? ' O serviço foi parado e religado.' : '') + '</div>' +
+            (data.restartError ? '<div class="field-hint" style="color:var(--danger);">O serviço não voltou sozinho: ' + escapeHtml(String(data.restartError)) + ' Inicie-o na página de serviços.</div>' : '') +
+            (failed.length ? '<div class="field-hint" style="color:var(--warn);">Não foi possível apagar: ' +
+              failed.map((f) => escapeHtml(String(f.name)) + ' (' + escapeHtml(String(f.error)) + ')').join('; ') + '</div>' : '');
+          setStatus(
+            data.restartError ? 'Logs apagados, mas o serviço não religou. Inicie-o manualmente.'
+              : failed.length ? 'Limpeza parcial: ' + data.count + ' removido(s), ' + failed.length + ' em uso.'
+              : 'Limpeza concluída: ' + data.count + ' arquivo(s) removido(s).',
+            data.restartError ? 'error' : failed.length ? 'warn' : 'ok');
           void loadSvcLogs();
         } catch (e) {
           setStatus((e && e.message) || 'Não foi possível concluir a limpeza.', 'error');
@@ -11144,14 +11246,18 @@ async function rpoRestart(...args) {
       }
       $('svclogs-refresh').addEventListener('click', () => void loadSvcLogs());
       $('svclogs-service').addEventListener('change', () => void loadSvcLogs());
-      $('svclogs-lines').addEventListener('change', () => {
-        const label = $('svclogs-viewing');
-        if (label && label.textContent) void svcLogsView(label.textContent);
+      $('svclog-lines').addEventListener('change', () => void svcLogsFetch(false));
+      $('svclog-live').addEventListener('change', () => svcLogsSetLive($('svclog-live').checked));
+      $('svclog-close').addEventListener('click', svcLogsClose);
+      $('svclog-modal').addEventListener('click', (e) => { if (e.target === $('svclog-modal')) svcLogsClose(); });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !$('svclog-modal').classList.contains('hidden')) svcLogsClose();
       });
       $('svclogs-list').addEventListener('click', (e) => {
-        const t = e.target.closest ? e.target.closest('[data-svclog-view],[data-svclog-dl]') : null;
+        const t = e.target.closest ? e.target.closest('[data-svclog-view],[data-svclog-live],[data-svclog-dl]') : null;
         if (!t) return;
-        if (t.hasAttribute('data-svclog-view')) void svcLogsView(t.getAttribute('data-svclog-view'));
+        if (t.hasAttribute('data-svclog-view')) void svcLogsView(t.getAttribute('data-svclog-view'), false);
+        else if (t.hasAttribute('data-svclog-live')) void svcLogsView(t.getAttribute('data-svclog-live'), true);
         else if (t.hasAttribute('data-svclog-dl')) svcLogsDownload(t.getAttribute('data-svclog-dl'));
       });
       $('svclogs-preview').addEventListener('click', () => void svcLogsDryRun());
