@@ -21,7 +21,7 @@ describe('index.html — regressões de tela', () => {
   it('Salvar pastas não relê a tela para gravar o RPO (apagava o compila quando a varredura falhava)', () => {
     const save = between(
       'async function savePastasUnificado()',
-      'async function scanAll()',
+      'async function scanAll(opts)',
     );
     expect(save).not.toContain('collectRpoConfig()');
     expect(save).toContain('config: { includesDir: incPath }');
@@ -35,7 +35,7 @@ describe('index.html — regressões de tela', () => {
   it('Salvar pastas dá um só feedback (popup), sem toast repetido', () => {
     const save = between(
       'async function savePastasUnificado()',
-      'async function scanAll()',
+      'async function scanAll(opts)',
     );
     expect(save).not.toContain("setStatus(body, variant === 'warn'");
     expect(save).not.toContain("setStatus('Nada a salvar");
