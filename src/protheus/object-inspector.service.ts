@@ -281,7 +281,9 @@ export class ObjectInspectorService
     }
     const list = await pending;
     const entry: Cached = { at: Date.now(), list, includeTres };
-    this.cache.set(key, entry);
+    // Lista vazia = o appserver ainda carregando o RPO (logo depois de reiniciar): não guarda, senão ficaria
+    // "0 objetos" por 60 min.
+    if (list.length > 0) this.cache.set(key, entry);
     return this.toResult(environmentId, entry, false);
   }
 

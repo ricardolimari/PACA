@@ -93,13 +93,25 @@ describe('ObjectInspectorService', () => {
     expect(fetchObjects).toHaveBeenCalledTimes(3);
   });
 
+  it('lista vazia (appserver ainda carregando o RPO) não fica em cache', async () => {
+    const { service, fetchObjects } = makeService();
+    fetchObjects.mockResolvedValue([]);
+    await service.list('env1');
+    await service.list('env1');
+    expect(fetchObjects).toHaveBeenCalledTimes(2);
+  });
+
   it('deploy/rollback (rpoChanged) descarta a lista guardada daquele ambiente, e só dele', async () => {
     const rpo = {
       getCompilaConnection: jest.fn().mockResolvedValue(conn),
       rpoChanged: new EventEmitter(),
     } as unknown as RpoDeployService;
     const service = new ObjectInspectorService(rpo);
-    const fetchObjects = jest.fn().mockResolvedValue([]);
+    const fetchObjects = jest
+      .fn()
+      .mockResolvedValue([
+        { name: 'A.PRW', date: '', srcStatus: 'P', rpoStatus: 'D' },
+      ]);
     service.fetchObjects = fetchObjects;
     await service.list('env1');
     await service.list('env2');
