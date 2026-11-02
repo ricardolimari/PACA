@@ -16,6 +16,7 @@ import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { diskStorage, memoryStorage } from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { INCLUDE_MAX_BYTES } from '../protheus/include-upload';
+import { stuckDecisions } from '../protheus/stuck-decisions';
 import {
   disallowedUploadNames,
   namesWithSpaces,
@@ -294,10 +295,16 @@ export class RpoController {
         anyBusy: this.rpo.isAnyBusy(),
         busyEnvironments: this.rpo.getBusyEnvironments(),
         busyKinds: this.rpo.getBusyKinds(),
+        pendingStuck: stuckDecisions.list(),
       };
     }
     const s = this.rpo.getDeployStatus(environmentId);
-    return { ok: true, environmentId, ...s };
+    return {
+      ok: true,
+      environmentId,
+      ...s,
+      pendingStuck: stuckDecisions.list(),
+    };
   }
 
   @Get('deploy/last-result')

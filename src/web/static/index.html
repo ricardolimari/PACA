@@ -4818,6 +4818,11 @@
             try { fillExclusiveServiceSelect(); } catch {}
             try { renderEnvironments(); } catch {}
             }
+          } else if (data && data.stuck) {
+            // O Windows não parou o serviço: o alerta (e não um toast de erro) é o feedback
+            hideProgress();
+            await refreshStates();
+            await offerForceKill([{ service: decodeURIComponent(serviceName), pid: data.pid || 0 }], action);
           } else {
             setStatus(`${label} ${decodeURIComponent(serviceName)} falhou: ` + (data.error || 'falha desconhecida'), 'error');
           }
@@ -4828,6 +4833,79 @@
         await refreshStates();
       }
 
+      /* ---------- Serviço que o Windows não consegue parar ("Parando…" para sempre) ----------
+         O PACA espera 60 s; passado isso o processo está preso. Quem pediu a parada decide: o alerta culpa o
+         Windows (não o PACA) e só encerra o processo à força com o OK do usuário. Agendamento mata sozinho (servidor). */
+      function stuckServiceName(service) {
+        const env = envCache.find((e) => e.serviceName === service);
+        return env ? serviceDisplay(env) : service;
+      }
+      async function confirmForceKill(items, during) {
+        const names = items.map((i) => '"' + stuckServiceName(i.service) + '"');
+        const one = items.length === 1;
+        return confirmAction({
+          title: 'O Windows não encerrou o serviço',
+          body: 'O Windows não conseguiu encerrar ' + (one ? 'o serviço ' : 'os serviços ') + names.join(', ') +
+            ' em 60 segundos: ' + (one ? 'ele está travado' : 'eles estão travados') + ' em "Parando…". Deseja matar ' +
+            (one ? 'o processo' : 'os processos') + ' à força agora?',
+          detail: items.map((i) => stuckServiceName(i.service) + (i.pid ? ' — processo (PID) ' + i.pid : '')).join('\n') +
+            '\n\nMatar o processo derruba na hora as sessões ativas. Use só quando o Windows não consegue parar o serviço sozinho.' +
+            (during ? '\nA operação em andamento continua depois disso.' : ''),
+          variant: 'danger',
+          okLabel: 'Sim, encerrar à força',
+          cancelLabel: 'Não, aguardar',
+        });
+      }
+      /* Parada/reinício pedido na tela Serviços (individual ou em massa) que travou: pergunta e, se o usuário
+         aceitar, encerra o processo (e religa quando era um reinício). */
+      async function offerForceKill(items, action) {
+        if (!items.length) return;
+        const yes = await confirmForceKill(items, false);
+        if (!yes) {
+          setStatus('Serviço mantido em "Parando…". Você pode tentar de novo mais tarde.', 'warn');
+          return;
+        }
+        showProgress('Encerrando o processo à força…', null);
+        const done = [];
+        const failed = [];
+        for (const it of items) {
+          try {
+            const res = await fetch('/api/services/' + encodeURIComponent(it.service) + '/force-kill', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ thenStart: action === 'restart' }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data && data.ok) done.push(stuckServiceName(it.service) + (data.started ? ' (religado)' : ''));
+            else failed.push(stuckServiceName(it.service) + ': ' + ((data && (data.error || data.message)) || 'falha'));
+          } catch (e) {
+            failed.push(stuckServiceName(it.service) + ': ' + ((e && e.message) || String(e)));
+          }
+        }
+        hideProgress();
+        if (failed.length) setStatus('Encerramento forçado falhou — ' + failed.join('; '), 'error');
+        else setStatus('Processo encerrado à força: ' + done.join(', ') + '.', 'ok');
+        try { await refreshStates(); } catch (e) {}
+      }
+      /* Serviço travado DURANTE um deploy/rollback/reinício em andamento: o servidor espera a decisão (até 5 min). */
+      const __stuckAsked = new Set();
+      async function handlePendingStuck(list) {
+        if (!canPerm('services.control')) return;
+        for (const item of list) {
+          if (__stuckAsked.has(item.service)) continue;
+          __stuckAsked.add(item.service);
+          try {
+            const yes = await confirmForceKill([item], true);
+            await fetch('/api/services/' + encodeURIComponent(item.service) + '/force-kill-decision', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ kill: !!yes }),
+            });
+          } catch (e) { /* sem resposta: o servidor desiste sozinho em 5 min */ }
+          finally { __stuckAsked.delete(item.service); }
+        }
+      }
+
       /* ---------- Ações em massa (todos os serviços) ---------- */
       function renderBulkResults(action, list, results) {
         const label = ACTION_LABEL[action] || action;
@@ -4835,10 +4913,20 @@
         const bySvc = new Map(
           (Array.isArray(results) ? results : []).map((r) => [r && r.service, r]),
         );
+        const stuckList = [];
         const outcomes = list.map((env) => {
           const svc = encodeURIComponent(env.serviceName);
           const name = serviceDisplay(env);
           const r = bySvc.get(env.serviceName);
+          if (r && r.stuck) {
+            if (r.state) {
+              env.state = r.state;
+              const pill = $('#state-' + svc);
+              if (pill) pill.innerHTML = pillFor(r.state);
+            }
+            stuckList.push({ service: env.serviceName, pid: r.pid || 0 });
+            return { status: 'fulfilled', value: { ok: true, name, stuck: true } };
+          }
           if (r && r.ok) {
             if (r.state) {
               env.state = r.state;
@@ -4869,8 +4957,9 @@
         const msg = failed
           ? `${label}: ${failed} de ${total} falharam: ${failedDetails.join('; ')}.`
           : `${label} concluído: ${total} serviço(s).`;
-        setStatus(msg, failed ? 'error' : 'ok');
+        if (failed || !stuckList.length) setStatus(msg, failed ? 'error' : 'ok');
         hideProgress();
+        if (stuckList.length) void offerForceKill(stuckList, action);
       }
       /* Retomada de bulk após F5: se há ação em massa em andamento, reanexa
          progresso (concluídos/total) e renderiza a matriz ao terminar. */
@@ -7179,6 +7268,7 @@
           let kind = 'deploy';
           try {
             const st = await fetch('/api/rpo/deploy/status').then(r=>r.json()).catch(()=>null);
+            if (st && Array.isArray(st.pendingStuck) && st.pendingStuck.length) void handlePendingStuck(st.pendingStuck);
             const envs = (st && st.busyEnvironments) || [];
             if (st && st.busyKinds && envs.length) kind = st.busyKinds[envs[0]] || 'deploy';
           } catch {}

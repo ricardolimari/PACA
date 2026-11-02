@@ -143,3 +143,98 @@ describe('EnvironmentsController.bulkServiceAction', () => {
     expect(last.last!.results).toHaveLength(2);
   });
 });
+
+describe('EnvironmentsController — serviço travado em "Parando…"', () => {
+  it('stop travado: ok:false, stuck:true com o PID e a culpa no Windows (o painel pergunta se mata)', async () => {
+    const { ctl } = makeController({
+      stop: () =>
+        Promise.resolve({
+          found: true,
+          state: 'STOP_PENDING' as const,
+          stuck: { pid: 28716, waitedMs: 60_000 },
+        }),
+    });
+    const res = await ctl.stopService('appserver_scdl');
+    expect(res).toMatchObject({ ok: false, stuck: true, pid: 28716 });
+    expect(String(res.error)).toContain('O Windows não conseguiu parar');
+  });
+
+  it('em massa: o serviço travado vem marcado no resultado', async () => {
+    const { ctl } = makeController({
+      restart: (name: string) =>
+        Promise.resolve(
+          name === 'a'
+            ? { found: true, state: 'RUNNING' as const }
+            : {
+                found: true,
+                state: 'STOP_PENDING' as const,
+                stuck: { pid: 9, waitedMs: 60_000 },
+              },
+        ),
+    });
+    const res = await ctl.bulkServiceAction({
+      action: 'restart',
+      serviceNames: ['a', 'b'],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.results.find((r) => r.service === 'b')).toMatchObject({
+      stuck: true,
+      pid: 9,
+    });
+    expect(res.results.find((r) => r.service === 'a')).not.toHaveProperty(
+      'stuck',
+    );
+  });
+
+  it('force-kill: encerra, religa quando pedido e audita com o usuário', async () => {
+    const forceKill = jest.fn(() =>
+      Promise.resolve({ found: true, state: 'STOPPED' as const }),
+    );
+    const start = jest.fn(() =>
+      Promise.resolve({ found: true, state: 'RUNNING' as const }),
+    );
+    const { ctl, audit } = makeController({
+      getServiceProcess: () =>
+        Promise.resolve({
+          pid: 28716,
+          ownProcess: true,
+          state: 'STOP_PENDING' as const,
+        }),
+      forceKill,
+      start,
+    });
+    const res = await ctl.forceKillService(
+      'appserver_scdl',
+      { thenStart: true },
+      { user: { username: 'ricardo' } } as never,
+    );
+    expect(res).toMatchObject({ ok: true, pid: 28716, started: true });
+    expect(forceKill).toHaveBeenCalledWith('appserver_scdl');
+    expect(start).toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'ricardo',
+        action: 'Encerramento forçado de serviço',
+        result: 'success',
+        detail: expect.objectContaining({
+          pid: 28716,
+          origin: 'usuário',
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('force-kill recusado pelo núcleo (ex.: já não está travado) devolve o motivo e audita a falha', async () => {
+    const { ctl, audit } = makeController({
+      getServiceProcess: () => Promise.resolve(null),
+      forceKill: () =>
+        Promise.reject(new Error('não está mais travado em "Parando…"')),
+    });
+    const res = await ctl.forceKillService('x', {});
+    expect(res).toMatchObject({ ok: false });
+    expect(String(res.error)).toContain('não está mais travado');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ result: 'failure' }),
+    );
+  });
+});

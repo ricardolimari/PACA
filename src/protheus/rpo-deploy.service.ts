@@ -36,7 +36,8 @@ import {
   type IncludeUploadFile,
   type IncludeUploadResult,
 } from './include-upload';
-import { ScService } from './sc.service';
+import { ScService, StuckServiceError, stuckContext } from './sc.service';
+import { stuckDecisions } from './stuck-decisions';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
@@ -638,6 +639,40 @@ export class RpoDeployService {
   private releaseLock(environmentId: string): void {
     this.busyEnvironments.delete(environmentId);
     this.busyKind.delete(environmentId);
+  }
+
+  /**
+   * Serviço que o Windows não consegue parar (fica em "Parando…") durante deploy/rollback/reinício/desfragmentação:
+   * agendamento já traz o contexto de auto-kill (resident.service); quando é um usuário quem iniciou, a decisão de
+   * matar o processo é dele — fica pendente em stuckDecisions e o painel mostra o alerta (pendingStuck no status).
+   */
+  private withStuckPolicy<T>(
+    environmentId: string,
+    actor: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (stuckContext.getStore()) return fn();
+    return stuckContext.run(
+      {
+        onStuck: (info) => stuckDecisions.ask(environmentId, info),
+        onForcedKill: (info) => {
+          this.audit.record({
+            actor,
+            action: 'Encerramento forçado de serviço',
+            target: info.service,
+            result: 'success',
+            detail: {
+              pid: info.pid,
+              waitedMs: info.waitedMs,
+              origin: 'usuário',
+              environmentId,
+              reason: 'O Windows não conseguiu parar o serviço em 60 s.',
+            },
+          });
+        },
+      },
+      fn,
+    );
   }
 
   isBusy(environmentId?: string): boolean {
@@ -1618,9 +1653,15 @@ export class RpoDeployService {
     return { ok: true, stamp, lines };
   }
 
-  async defragRpo(
+  defragRpo(environmentId: string, actor = 'web-ui'): Promise<DefragResult> {
+    return this.withStuckPolicy(String(environmentId ?? '').trim(), actor, () =>
+      this.defragRpoInner(environmentId, actor),
+    );
+  }
+
+  private async defragRpoInner(
     environmentId: string,
-    actor = 'web-ui',
+    actor: string,
   ): Promise<DefragResult> {
     const envId = String(environmentId ?? '').trim();
     if (!envId) {
@@ -4384,11 +4425,8 @@ export class RpoDeployService {
     let result: RpoDeployResult | undefined;
     let lockStamp: string | null = null;
     try {
-      result = await this.deployLocked(
-        environmentId,
-        normalizedPaths,
-        actor,
-        options,
+      result = await this.withStuckPolicy(environmentId, actor, () =>
+        this.deployLocked(environmentId, normalizedPaths, actor, options),
       );
       // deployLocked já definiu stamp interno quando possível; para casos de
       // falha antes de criar stamp, lockStamp permanece null — ainda armazena.
@@ -5259,7 +5297,13 @@ export class RpoDeployService {
             this.logger.log(
               `Parando o compila "${compilaServiceName}" para liberar o RPO durante a clonagem.`,
             );
-            await this.sc.stop(compilaServiceName);
+            const stopped = await this.sc.stop(compilaServiceName);
+            if (stopped.stuck) {
+              throw new StuckServiceError(
+                compilaServiceName,
+                stopped.stuck.pid,
+              );
+            }
           }
         }
         await progress('Atualizando compila com a produção...');
@@ -6579,6 +6623,9 @@ ${removed.stderr}`;
   private async restartService(serviceName: string): Promise<void> {
     this.logger.log(`Reiniciando produção: "${serviceName}".`);
     const result = await this.sc.restart(serviceName);
+    if (result.stuck) {
+      throw new StuckServiceError(serviceName, result.stuck.pid);
+    }
     if (!result.found || result.state === 'UNKNOWN') {
       throw new Error(
         `Falha ao reiniciar "${serviceName}" (estado ${result.state}).`,
@@ -6677,7 +6724,8 @@ ${removed.stderr}`;
         this.logger.log(
           `Parando ${label} "${svc}" para liberar RPO antes de sobrescrever ${iniPath}`,
         );
-        await this.sc.stop(svc);
+        const stopped = await this.sc.stop(svc);
+        if (stopped.stuck) throw new StuckServiceError(svc, stopped.stuck.pid);
       } else if (st.found) {
         this.logger.log(
           `Serviço ${label} "${svc}" já está ${st.state}, prosseguindo com sobrescrita.`,
@@ -6688,6 +6736,8 @@ ${removed.stderr}`;
         );
       }
     } catch (e) {
+      // Serviço preso em "Parando…": sobrescrever o RPO em uso só falharia adiante, com erro pior
+      if (e instanceof StuckServiceError) throw e;
       this.logger.warn(
         `Falha ao parar serviço ${label} "${svc}": ${String(e)} — tentando sobrescrever mesmo assim.`,
       );
@@ -6837,7 +6887,9 @@ ${removed.stderr}`;
     }
     const opStamp = stampNow();
     try {
-      const result = await this.rollbackLocked(environmentId, stamp, actor);
+      const result = await this.withStuckPolicy(environmentId, actor, () =>
+        this.rollbackLocked(environmentId, stamp, actor),
+      );
       await this.recordRollbackResult(environmentId, opStamp, result);
       return result;
     } finally {
@@ -7215,10 +7267,20 @@ ${removed.stderr}`;
    * (restartPending = hot patch). Reinicia os serviços que o manifest registrou e
    * atualiza o manifest marcando o reinício como concluído. Linguagem neutra: não é pendência.
    */
-  async restartNow(
+  restartNow(
     environmentId: string,
     stamp: string,
     actor = 'web-ui',
+  ): Promise<RpoRestartResult> {
+    return this.withStuckPolicy(environmentId, actor, () =>
+      this.restartNowInner(environmentId, stamp, actor),
+    );
+  }
+
+  private async restartNowInner(
+    environmentId: string,
+    stamp: string,
+    actor: string,
   ): Promise<RpoRestartResult> {
     if (!this.acquireLock(environmentId, 'restart')) {
       return {

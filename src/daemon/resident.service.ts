@@ -8,7 +8,7 @@ import {
   UTIL_SAMPLES_RETENTION_DAYS,
   UtilSamplesRepository,
 } from '../persistence';
-import { ScService } from '../protheus/sc.service';
+import { ScService, stuckContext } from '../protheus/sc.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
 import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
@@ -147,7 +147,38 @@ export class ResidentService implements OnApplicationShutdown {
     }
   }
 
-  private async tick(): Promise<void> {
+  /**
+   * Agendamento roda sem ninguém olhando: serviço que o Windows não consegue parar em 60 s ("Parando…"
+   * para sempre) tem o processo encerrado à força, em vez de falhar o agendamento (e, num deploy, desfazê-lo).
+   * Toda morte forçada vai para a auditoria.
+   */
+  private tick(): Promise<void> {
+    return stuckContext.run(
+      {
+        onStuck: () => Promise.resolve('kill'),
+        onForcedKill: (info) => {
+          this.audit.record({
+            actor: 'resident-service',
+            action: 'Encerramento forçado de serviço',
+            target: info.service,
+            result: 'success',
+            detail: {
+              pid: info.pid,
+              waitedMs: info.waitedMs,
+              origin: 'agendamento',
+              reason: 'O Windows não conseguiu parar o serviço em 60 s.',
+            },
+          });
+          this.logger.warn(
+            `Agendamento: serviço "${info.service}" travado em "Parando…"; processo ${info.pid} encerrado à força.`,
+          );
+        },
+      },
+      () => this.runDueSchedules(),
+    );
+  }
+
+  private async runDueSchedules(): Promise<void> {
     try {
       const now = new Date().toISOString();
       const due = this.schedules.pendingDue(now);
@@ -403,11 +434,23 @@ export class ResidentService implements OnApplicationShutdown {
                   ? await this.sc.stop(serviceName)
                   : await this.sc.restart(serviceName);
             outcome = {
-              ok: result.found && result.state !== 'UNKNOWN',
+              ok:
+                result.found &&
+                result.state !== 'UNKNOWN' &&
+                !(action === 'stop' && result.state === 'STOP_PENDING') &&
+                !result.stuck,
               detail: {
                 state: result.state,
                 found: result.found,
                 ...(result.already ? { already: true } : {}),
+                ...(result.forcedKill ? { forcedKill: result.forcedKill } : {}),
+                ...(result.stuck
+                  ? {
+                      stuck: result.stuck,
+                      error:
+                        'O Windows não conseguiu parar o serviço (continua em "Parando…").',
+                    }
+                  : {}),
               },
             };
           }

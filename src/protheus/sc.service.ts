@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Injectable, Logger } from '@nestjs/common';
@@ -16,9 +17,60 @@ const STATE_MAP: Record<string, ServiceStateEnum> = {
   '6': 'PAUSE_PENDING',
 };
 
+/** O Windows não conseguiu parar o serviço (ficou em "Parando…") e ninguém mandou encerrar o processo. */
+export class StuckServiceError extends Error {
+  constructor(
+    readonly service: string,
+    readonly pid: number,
+  ) {
+    super(
+      `O Windows não conseguiu parar o serviço "${service}" (continua em "Parando…"${pid ? `, processo ${pid}` : ''}). Encerre o processo à força e tente de novo.`,
+    );
+    this.name = 'StuckServiceError';
+  }
+}
+
+/** Quanto esperar o serviço sair de "Parando…" antes de considerá-lo travado no Windows. */
+export const STOP_STUCK_MS = 60_000;
+
+export interface ScStuckInfo {
+  service: string;
+  /** PID do processo preso (0 = o Windows não informou). */
+  pid: number;
+  waitedMs: number;
+}
+
+/** 'kill' = encerrar o processo à força; 'leave' = deixar como está (só relatar). */
+export type ScStuckDecision = 'kill' | 'leave';
+
+/**
+ * Política de "serviço travado" que vale para tudo o que roda dentro de `stuckContext.run(...)` (um deploy,
+ * um agendamento...): evita passar o handler por dezenas de funções. Agendamento manda matar sozinho;
+ * deploy iniciado por usuário pergunta a ele (stuck-decisions.ts). Fora de um contexto, só relata `stuck`.
+ */
+export interface ScStuckContext {
+  onStuck: (info: ScStuckInfo) => Promise<ScStuckDecision>;
+  /** Chamado depois de um processo ter sido encerrado à força (para a auditoria de quem iniciou a operação). */
+  onForcedKill?: (info: ScStuckInfo) => void;
+}
+
+export const stuckContext = new AsyncLocalStorage<ScStuckContext>();
+
+export interface ScStopOptions {
+  /**
+   * Chamado quando o serviço continua em STOP_PENDING depois de STOP_STUCK_MS. Sem isto o `stop` só
+   * devolve `stuck`; agendamento passa um handler que manda matar, o painel mostra o alerta ao usuário.
+   */
+  onStuck?: (info: ScStuckInfo) => Promise<ScStuckDecision>;
+}
+
 export interface ScQueryResult {
   found: boolean;
   state: ServiceStateEnum;
+  /** Continuou em "Parando…" depois de STOP_STUCK_MS e ninguém mandou matar. */
+  stuck?: { pid: number; waitedMs: number };
+  /** O processo foi encerrado à força (taskkill) porque o Windows não conseguiu parar o serviço. */
+  forcedKill?: { pid: number; waitedMs: number };
   /**
    * true quando o sc.exe devolveu 1056 (start com serviço já em execução)
    * ou 1062 (stop com serviço já parado): nada mudou, sucesso por no-op.
@@ -46,6 +98,28 @@ export function parseScQcBinaryPath(stdout: string): string | null {
   if (byLabel?.value) return byLabel.value;
   const exe = pairs.slice(1).find((p) => /\.exe\b/i.test(p.value));
   return exe?.value || null;
+}
+
+/**
+ * Lê a saída do `sc queryex` sem depender do idioma do Windows: PID, tipo (`WIN32_OWN_PROCESS` = processo
+ * só do serviço; `WIN32_SHARE_PROCESS` = svchost compartilhado, que nunca se mata) e estado.
+ */
+export function parseScQueryEx(stdout: string): {
+  pid: number;
+  ownProcess: boolean;
+  state: ServiceStateEnum;
+} {
+  const text = String(stdout ?? '');
+  const pidMatch = /^\s*PID\s*:\s*(\d+)/im.exec(text);
+  const stateMatch =
+    /:\s*\d+\s+(RUNNING|STOPPED|START_PENDING|STOP_PENDING|PAUSED|CONTINUE_PENDING|PAUSE_PENDING)/.exec(
+      text,
+    );
+  return {
+    pid: pidMatch ? Number(pidMatch[1]) : 0,
+    ownProcess: /WIN32_OWN_PROCESS/.test(text),
+    state: (stateMatch?.[1] as ServiceStateEnum | undefined) ?? 'UNKNOWN',
+  };
 }
 
 @Injectable()
@@ -234,19 +308,37 @@ export class ScService {
     return already && started.found ? { ...started, already: true } : started;
   }
 
-  async stop(serviceName: string, timeoutMs = 45_000): Promise<ScQueryResult> {
+  async stop(
+    serviceName: string,
+    timeoutMs = STOP_STUCK_MS,
+    opts: ScStopOptions = {},
+  ): Promise<ScQueryResult> {
     let already = false;
+    const startedAt = Date.now();
     try {
       await execFileAsync(pacaConfig.scExecutable, ['stop', serviceName]);
     } catch (error) {
       const code = (error as { code?: string | number })?.code;
-      if (typeof code !== 'number' || code !== 1062) {
+      if (code === 1061) {
+        // 1061 = o serviço não aceita comando agora (já está em "Parando…"): só aguarda
+        const now = await this.query(serviceName);
+        if (!now.found || now.state !== 'STOP_PENDING') throw error;
+      } else if (typeof code !== 'number' || code !== 1062) {
         throw error;
+      } else {
+        // 1062 = serviço já estava parado: segue para aguardar STOPPED
+        already = true;
       }
-      // 1062 = serviço já estava parado: segue para aguardar STOPPED
-      already = true;
     }
     const stopped = await this.waitForState(serviceName, 'STOPPED', timeoutMs);
+    if (stopped.found && stopped.state === 'STOP_PENDING') {
+      return this.handleStuckStop(
+        serviceName,
+        stopped,
+        Date.now() - startedAt,
+        opts,
+      );
+    }
     // already só vale com found: sem o serviço, 1062 inicial não significa nada
     return already && stopped.found ? { ...stopped, already: true } : stopped;
   }
@@ -254,9 +346,106 @@ export class ScService {
   async restart(
     serviceName: string,
     timeoutMs = 90_000,
+    opts: ScStopOptions = {},
   ): Promise<ScQueryResult> {
-    await this.stop(serviceName, timeoutMs / 2);
-    return this.start(serviceName, timeoutMs / 2);
+    const stopped = await this.stop(
+      serviceName,
+      Math.max(timeoutMs / 2, STOP_STUCK_MS),
+      opts,
+    );
+    // Travado e ninguém mandou matar: não religa por cima de um processo preso
+    if (stopped.stuck) return stopped;
+    const started = await this.start(serviceName, timeoutMs / 2);
+    return stopped.forcedKill
+      ? { ...started, forcedKill: stopped.forcedKill }
+      : started;
+  }
+
+  /** PID, tipo e estado do serviço (`sc queryex`), ou null se não existe/não deu para consultar. */
+  async getServiceProcess(
+    serviceName: string,
+  ): Promise<ReturnType<typeof parseScQueryEx> | null> {
+    const normalized = String(serviceName ?? '').trim();
+    if (!normalized) return null;
+    try {
+      const { stdout } = await execFileAsync(pacaConfig.scExecutable, [
+        'queryex',
+        normalized,
+      ]);
+      return parseScQueryEx(stdout);
+    } catch (error) {
+      this.logger.debug(
+        `sc queryex falhou para "${normalized}": ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Encerra à força o processo de um serviço que o Windows não conseguiu parar. Só age se o serviço AINDA
+   * está em "Parando…", tem processo próprio e o Windows informou o PID; mata esse PID e mais nada.
+   */
+  async forceKill(
+    serviceName: string,
+    waitStoppedMs = 20_000,
+  ): Promise<ScQueryResult> {
+    const proc = await this.getServiceProcess(serviceName);
+    if (!proc) {
+      throw new Error(`O serviço "${serviceName}" não existe neste Windows.`);
+    }
+    if (proc.state !== 'STOP_PENDING') {
+      throw new Error(
+        `O serviço "${serviceName}" não está mais travado em "Parando…" (estado ${proc.state}); nada foi encerrado.`,
+      );
+    }
+    if (!proc.pid) {
+      throw new Error(
+        `O Windows não informou o processo do serviço "${serviceName}"; não dá para encerrá-lo à força.`,
+      );
+    }
+    if (!proc.ownProcess) {
+      throw new Error(
+        `O serviço "${serviceName}" divide o processo com outros serviços do Windows; por segurança o PACA não o encerra à força.`,
+      );
+    }
+    this.logger.warn(
+      `Encerrando à força o processo ${proc.pid} do serviço "${serviceName}" (travado em "Parando…").`,
+    );
+    try {
+      await execFileAsync('taskkill.exe', ['/PID', String(proc.pid), '/F']);
+    } catch (error) {
+      throw new Error(
+        describeScFailure(serviceName, 'encerrar à força', error),
+      );
+    }
+    return this.waitForState(serviceName, 'STOPPED', waitStoppedMs);
+  }
+
+  private async handleStuckStop(
+    serviceName: string,
+    last: ScQueryResult,
+    waitedMs: number,
+    opts: ScStopOptions,
+  ): Promise<ScQueryResult> {
+    const proc = await this.getServiceProcess(serviceName);
+    const pid = proc?.pid ?? 0;
+    this.logger.warn(
+      `Serviço "${serviceName}" continua em "Parando…" depois de ${Math.round(waitedMs / 1000)} s (PID ${pid}).`,
+    );
+    const ctx = stuckContext.getStore();
+    const handler = opts.onStuck ?? ctx?.onStuck;
+    const info = { service: serviceName, pid, waitedMs };
+    const decision = handler ? await handler(info) : 'leave';
+    if (decision !== 'kill') {
+      return { ...last, stuck: { pid, waitedMs } };
+    }
+    const after = await this.forceKill(serviceName);
+    try {
+      ctx?.onForcedKill?.(info);
+    } catch {
+      /* auditoria nunca derruba a operação */
+    }
+    return { ...after, forcedKill: { pid, waitedMs } };
   }
 
   private async waitForState(

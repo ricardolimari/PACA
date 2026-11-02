@@ -17,6 +17,7 @@ import { ProtheusDiscoveryService } from '../protheus/discovery.service';
 import type { SpecialKind } from '../protheus/discovery.service';
 import { ProtheusEnvironment } from '../protheus/protheus-environment';
 import { ScService, describeScFailure } from '../protheus/sc.service';
+import { stuckDecisions } from '../protheus/stuck-decisions';
 import { EnvironmentCreateService } from '../protheus/environment-create.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 
@@ -279,6 +280,78 @@ export class EnvironmentsController {
     );
   }
 
+  /**
+   * Encerra à força o processo de um serviço que o Windows não conseguiu parar (ficou em "Parando…"). Só o
+   * usuário aciona isto, depois de confirmar o alerta; `thenStart` religa o serviço em seguida (caso "Reiniciar").
+   */
+  @Post(':serviceName/force-kill')
+  async forceKillService(
+    @Param('serviceName') serviceName: string,
+    @Body() body: { thenStart?: boolean } = {},
+    @Req() req?: Request,
+  ) {
+    const actor = actorFromRequest(req ?? {});
+    const proc = await this.sc.getServiceProcess(serviceName);
+    const pid = proc?.pid ?? 0;
+    try {
+      const stopped = await this.sc.forceKill(serviceName);
+      let state = stopped.state;
+      let started = false;
+      if (stopped.state === 'STOPPED' && body?.thenStart === true) {
+        const up = await this.sc.start(serviceName);
+        state = up.state;
+        started = up.state === 'RUNNING';
+      }
+      this.audit.record({
+        actor,
+        action: 'Encerramento forçado de serviço',
+        target: serviceName,
+        result: stopped.state === 'STOPPED' ? 'success' : 'failure',
+        detail: {
+          pid,
+          origin: 'usuário',
+          reason: 'O Windows não conseguiu parar o serviço.',
+          state,
+          ...(body?.thenStart === true ? { restarted: started } : {}),
+        },
+      });
+      return {
+        ok: stopped.state === 'STOPPED',
+        serviceName,
+        pid,
+        state,
+        started,
+        error:
+          stopped.state === 'STOPPED'
+            ? undefined
+            : `O processo ${pid} foi encerrado, mas o serviço "${serviceName}" ainda aparece como ${stopped.state}.`,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.audit.record({
+        actor,
+        action: 'Encerramento forçado de serviço',
+        target: serviceName,
+        result: 'failure',
+        detail: { pid, origin: 'usuário', reason: msg },
+      });
+      return { ok: false, serviceName, pid, error: msg };
+    }
+  }
+
+  /**
+   * Resposta do usuário ao alerta de serviço travado DURANTE um deploy/rollback/reinício em andamento
+   * (a operação espera a decisão; sem resposta em 5 min ela falha como antes).
+   */
+  @Post(':serviceName/force-kill-decision')
+  forceKillDecision(
+    @Param('serviceName') serviceName: string,
+    @Body() body: { kill?: boolean } = {},
+  ) {
+    const decided = stuckDecisions.decide(serviceName, body?.kill === true);
+    return { ok: decided, serviceName, killed: decided && body?.kill === true };
+  }
+
   @Post(':serviceName/restart')
   async restartService(
     @Param('serviceName') serviceName: string,
@@ -314,6 +387,7 @@ export class EnvironmentsController {
           found: exec.found,
           desired: exec.desired,
           ...(exec.reason ? { reason: exec.reason } : {}),
+          ...(exec.stuck ? { stuck: exec.stuck } : {}),
         },
       });
       return {
@@ -323,6 +397,8 @@ export class EnvironmentsController {
         state: exec.state,
         found: exec.found,
         error: exec.ok ? undefined : exec.reason,
+        // O Windows não parou o serviço: o painel pergunta ao usuário se encerra o processo à força
+        ...(exec.stuck ? { stuck: true, pid: exec.stuck.pid } : {}),
       };
     } catch (error) {
       const msg = describeScFailure(serviceName, action, error);
@@ -351,6 +427,7 @@ export class EnvironmentsController {
     found: boolean;
     desired: string;
     reason?: string;
+    stuck?: { pid: number };
   }> {
     const result =
       action === 'start'
@@ -367,10 +444,19 @@ export class EnvironmentsController {
     const ok = result.found && result.state === desired;
     const reason = !result.found
       ? `Serviço "${serviceName}" não encontrado.`
-      : result.state === desired
-        ? undefined
-        : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
-    return { ok, state: result.state, found: result.found, desired, reason };
+      : result.stuck
+        ? `O Windows não conseguiu parar o serviço "${serviceName}": ele continua em "Parando…" há mais de 60 s (processo ${result.stuck.pid || 'desconhecido'}).`
+        : result.state === desired
+          ? undefined
+          : `Ação "${action}" em "${serviceName}" não atingiu o estado desejado (${desired}) em ${timeoutLabel} — estado final: ${result.state}.`;
+    return {
+      ok,
+      state: result.state,
+      found: result.found,
+      desired,
+      reason,
+      ...(result.stuck ? { stuck: { pid: result.stuck.pid } } : {}),
+    };
   }
 
   /**
@@ -422,6 +508,7 @@ export class EnvironmentsController {
             state: exec.state,
             found: exec.found,
             reason: exec.reason,
+            ...(exec.stuck ? { stuck: true, pid: exec.stuck.pid } : {}),
           };
         } catch (error) {
           return {

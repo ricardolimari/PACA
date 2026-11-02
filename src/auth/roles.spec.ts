@@ -105,6 +105,8 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
   it('cada mutação cai na sua funcionalidade', () => {
     const cases: Array<[string, string, string]> = [
       ['POST', '/api/services/svc/start', 'services.control'],
+      ['POST', '/api/services/svc/force-kill', 'services.control'],
+      ['POST', '/api/services/svc/force-kill-decision', 'services.control'],
       ['POST', '/api/services/bulk', 'services.control'],
       ['POST', '/api/maintenance/exclusive', 'services.control'],
       ['POST', '/api/schedules', 'schedules.manage'],
@@ -138,7 +140,9 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
 
   it('navegar pelas pastas do servidor exige "ini.edit" (viewer e operator padrão não listam o disco)', () => {
     expect(requiredPermFor('GET', '/api/fs/list')).toBe('ini.edit');
-    expect(requiredPermFor('GET', '/api/fs/list?path=C%3A%5C')).toBe('ini.edit');
+    expect(requiredPermFor('GET', '/api/fs/list?path=C%3A%5C')).toBe(
+      'ini.edit',
+    );
     expect(hasPerm('viewer', 'ini.edit')).toBe(false);
     expect(hasPerm('operator', 'ini.edit')).toBe(false);
     expect(hasPerm('admin', 'ini.edit')).toBe(true);

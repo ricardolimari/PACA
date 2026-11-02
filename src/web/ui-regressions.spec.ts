@@ -85,6 +85,18 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain('table.sched tr { display: block;');
   });
 
+  it('serviço que o Windows não para: alerta culpa o Windows, vale para parar/reiniciar/em massa e para deploy em andamento', () => {
+    expect(html).toContain('O Windows não encerrou o serviço');
+    expect(html).toContain('O Windows não conseguiu encerrar ');
+    expect(html).toContain("'Sim, encerrar à força'");
+    // individual, em massa e decisão pendente do deploy (status.pendingStuck)
+    expect(html).toContain('else if (data && data.stuck)');
+    expect(html).toContain('void offerForceKill(stuckList, action)');
+    expect(html).toContain('void handlePendingStuck(st.pendingStuck)');
+    expect(html).toContain('/force-kill-decision');
+    expect(html).toContain("thenStart: action === 'restart'");
+  });
+
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {
     expect(
       html.match(
