@@ -3238,6 +3238,8 @@
         try { await refreshAllServiceStates(); } catch {}
         try { renderEnvironments(); } catch {}
         try { refreshDash(); } catch {}
+        // o botão do Modo Exclusivo acompanha o estado real depois de qualquer ação de serviço
+        try { if (AuthSession) void refreshExclusiveStatus(); } catch {}
       }
 
       /* ---------- Página Inicial + dots de saúde (só leitura) ----------
@@ -5296,11 +5298,13 @@
          dela (era chamada sem existir e abortava o refresh da página). */
       let exclusiveActive = false;
       let exclusiveSince = '';
+      let exclusivePending = [];
       async function refreshExclusiveStatus() {
         try {
           const res = await fetch('/api/maintenance/status');
           const data = await res.json().catch(() => null);
           exclusiveActive = !!(data && data.active);
+          exclusivePending = exclusiveActive && data && Array.isArray(data.pendingStopped) ? data.pendingStopped : [];
           exclusiveSince = exclusiveActive && data.snapshot && data.snapshot.startedAt ? String(data.snapshot.startedAt) : '';
         } catch {
           /* mantém último estado conhecido */
@@ -5312,9 +5316,11 @@
             const since = exclusiveSince ? new Date(exclusiveSince) : null;
             const old = since && !isNaN(since) && Date.now() - since.getTime() > 12 * 3600 * 1000;
             btn.textContent = exclusiveActive
-              ? 'Desativar Modo Exclusivo' + (old ? ' (ativo desde ' + since.toLocaleDateString('pt-BR') + ')' : '')
+              ? 'Desativar Modo Exclusivo' + (exclusivePending.length ? ' (' + exclusivePending.length + ' parado(s))' : '') + (old ? ' (ativo desde ' + since.toLocaleDateString('pt-BR') + ')' : '')
               : 'Ativar Modo Exclusivo';
-            btn.title = old ? 'O modo exclusivo está ativo desde ' + since.toLocaleString('pt-BR') + '. Se os serviços já estão todos no ar, desative para limpar o estado.' : '';
+            btn.title = exclusiveActive
+              ? 'Parados pelo modo exclusivo: ' + (exclusivePending.join(', ') || '—') + (old ? '. Ativo desde ' + since.toLocaleString('pt-BR') + '.' : '.')
+              : '';
           }
         } catch {}
       }

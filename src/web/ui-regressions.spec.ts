@@ -152,6 +152,13 @@ describe('index.html — regressões de tela', () => {
     );
   });
 
+  it('botão do Modo Exclusivo segue o estado real (pendingStopped) e é atualizado após ações de serviço', () => {
+    expect(html).toContain('data.pendingStopped');
+    expect(html).toContain("' parado(s))'");
+    const states = between('async function refreshStates()', 'Página Inicial');
+    expect(states).toContain('refreshExclusiveStatus()');
+  });
+
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {
     expect(
       html.match(

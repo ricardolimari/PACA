@@ -26,7 +26,7 @@ describe('UpddistrPipelineService (UPDDISTR encadeado ao deploy)', () => {
     run: jest.Mock;
   };
   let maintenance: {
-    status: jest.Mock;
+    reconcile: jest.Mock;
     setExclusive: jest.Mock;
   };
   let rpo: {
@@ -56,7 +56,9 @@ describe('UpddistrPipelineService (UPDDISTR encadeado ao deploy)', () => {
       ),
     };
     maintenance = {
-      status: jest.fn(() => ({ active: false, snapshot: null })),
+      reconcile: jest.fn(() =>
+        Promise.resolve({ active: false, snapshot: null, pendingStopped: [] }),
+      ),
       setExclusive: jest.fn(() => Promise.resolve({ ok: true })),
     };
     rpo = {
@@ -140,7 +142,11 @@ describe('UpddistrPipelineService (UPDDISTR encadeado ao deploy)', () => {
   });
 
   it('runAfterDeploy: exclusivo já ativo — não ativa nem libera, só roda', async () => {
-    maintenance.status.mockReturnValue({ active: true, snapshot: {} });
+    maintenance.reconcile.mockResolvedValue({
+      active: true,
+      snapshot: {},
+      pendingStopped: [],
+    });
     settingsStore['maintenance.exclusiveService'] = 'EXCL_SVC';
     const uploadDir = join(base, 'uploads', 'u1');
     mkdirSync(uploadDir, { recursive: true });

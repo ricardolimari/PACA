@@ -162,6 +162,55 @@ describe('MaintenanceService (modo exclusivo)', () => {
     ]);
   });
 
+  it('reconcile: serviço excluído segue parado → continua ativo e lista quem falta', async () => {
+    const { service, sc, audit } = makeService({
+      licenseService: null,
+      dbaccessService: null,
+    });
+    await service.setExclusive(true, 'APP_KEEP', 'tester');
+    sc.query.mockImplementation((name: string) =>
+      Promise.resolve({
+        found: true,
+        state: name === 'APP_A' ? 'RUNNING' : 'STOPPED',
+      }),
+    );
+    audit.record.mockClear();
+    const r = await service.reconcile();
+    expect(r.active).toBe(true);
+    expect(r.pendingStopped).toEqual(['APP_B']);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('reconcile: todos os excluídos voltaram a rodar → encerra sozinho, audita e permite ativar de novo', async () => {
+    const { service, sc, audit } = makeService({
+      licenseService: null,
+      dbaccessService: null,
+    });
+    await service.setExclusive(true, 'APP_KEEP', 'tester');
+    sc.query.mockImplementation(() =>
+      Promise.resolve({ found: true, state: 'RUNNING' }),
+    );
+    audit.record.mockClear();
+    const r = await service.reconcile();
+    expect(r.active).toBe(false);
+    expect(r.pendingStopped).toEqual([]);
+    expect(service.status().active).toBe(false);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'Modo exclusivo encerrado automaticamente',
+      }),
+    );
+    const again = await service.setExclusive(true, 'APP_KEEP', 'tester');
+    expect(again.active).toBe(true);
+  });
+
+  it('reconcile sem modo ativo: não consulta nem audita', async () => {
+    const { service, sc } = makeService();
+    const r = await service.reconcile();
+    expect(r).toEqual({ active: false, snapshot: null, pendingStopped: [] });
+    expect(sc.query).not.toHaveBeenCalled();
+  });
+
   it('off sem modo ativo falha com erro amigável', async () => {
     const { service } = makeService();
     await expect(

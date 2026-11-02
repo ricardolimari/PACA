@@ -179,7 +179,7 @@ export class UpddistrPipelineService {
     let activatedByUs = false;
     let alreadyActive = false;
     try {
-      const status = this.maintenance.status();
+      const status = await this.maintenance.reconcile();
       alreadyActive = Boolean(status.active);
     } catch {
       alreadyActive = false;

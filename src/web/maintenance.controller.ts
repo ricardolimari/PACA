@@ -23,9 +23,10 @@ export class MaintenanceController {
    * quais estavam rodando, quais foram parados, quais falharam.
    */
   @Get('status')
-  status() {
-    const { active, snapshot } = this.maintenance.status();
-    return { ok: true, active, snapshot };
+  async status() {
+    const { active, snapshot, pendingStopped } =
+      await this.maintenance.reconcile();
+    return { ok: true, active, snapshot, pendingStopped };
   }
 
   /**

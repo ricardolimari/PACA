@@ -91,6 +91,59 @@ export class MaintenanceService {
     return { active: current?.active ?? false, snapshot: current };
   }
 
+  /**
+   * Estado real do modo exclusivo. A flag gravada é só intenção: se os serviços que o modo derrubou
+   * já voltaram a rodar (botão Iniciar, "Iniciar todos", agendamento, services.msc), nada está
+   * excluído e o modo é encerrado sozinho (auditado). Devolve também quem segue parado.
+   */
+  async reconcile(): Promise<{
+    active: boolean;
+    snapshot: ExclusiveSnapshot | null;
+    pendingStopped: string[];
+  }> {
+    const current = this.readSnapshot();
+    if (!current?.active) {
+      return { active: false, snapshot: current, pendingStopped: [] };
+    }
+    const excluded = [
+      ...new Set([...current.stopped, ...current.failed.map((f) => f.service)]),
+    ];
+    const states = await Promise.all(
+      excluded.map(async (service) => {
+        try {
+          const q = await this.sc.query(service);
+          return { service, running: q.found && q.state === 'RUNNING' };
+        } catch {
+          // sem resposta do SCM: não encerra por palpite
+          return { service, running: false };
+        }
+      }),
+    );
+    const pendingStopped = states
+      .filter((s) => !s.running)
+      .map((s) => s.service);
+    if (pendingStopped.length > 0) {
+      return { active: true, snapshot: current, pendingStopped };
+    }
+    const closed: ExclusiveSnapshot = { ...current, active: false };
+    this.writeSnapshot(closed);
+    this.audit.record({
+      actor: 'sistema',
+      action: 'Modo exclusivo encerrado automaticamente',
+      target: current.keepService || '(nenhum mantido)',
+      result: 'success',
+      detail: {
+        motivo:
+          'todos os serviços parados pelo modo exclusivo voltaram a rodar',
+        servicos: excluded,
+      },
+    });
+    this.logger.log(
+      'Modo exclusivo encerrado automaticamente: nenhum serviço excluído segue parado.',
+    );
+    return { active: false, snapshot: closed, pendingStopped: [] };
+  }
+
   async setExclusive(
     on: boolean,
     keepServiceRaw: string | undefined,
@@ -106,7 +159,7 @@ export class MaintenanceService {
     keepService: string,
     actor: string,
   ): Promise<ExclusiveResult> {
-    const current = this.readSnapshot();
+    const current = (await this.reconcile()).snapshot;
     if (current?.active) {
       throw new BadRequestException(
         `Modo exclusivo já ativo desde ${current.startedAt} (mantido: ${current.keepService || '—'}). Libere antes de ativar de novo.`,
