@@ -17,6 +17,7 @@ import { IniController } from './ini.controller';
 import { MaintenanceController } from './maintenance.controller';
 import { UtilsController } from './utils.controller';
 import { SvcLogsController } from './svc-logs.controller';
+import { ActivityController } from './activity.controller';
 import { DbcloneController } from './dbclone.controller';
 import { PgcloneController } from './pgclone.controller';
 import { OraclecloneController } from './oracleclone.controller';
@@ -45,6 +46,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     MaintenanceController,
     UtilsController,
     SvcLogsController,
+    ActivityController,
     DbcloneController,
     PgcloneController,
     OraclecloneController,

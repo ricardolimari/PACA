@@ -15,6 +15,7 @@ import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
 import { purgeOldUploads } from '../protheus/uploads-cleanup';
+import { ActivityService } from '../protheus/activity.service';
 import { pacaConfig } from '../config/paca.config';
 import { join } from 'node:path';
 
@@ -46,6 +47,7 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly oplog: OperationLogService,
     private readonly utils: UtilsService,
     private readonly utilSamples: UtilSamplesRepository,
+    private readonly activity?: ActivityService,
   ) {}
 
   start(): void {
@@ -196,10 +198,18 @@ export class ResidentService implements OnApplicationShutdown {
 
         // Trava concorrente global: se qualquer deploy/rpo/dicionário em
         // andamento, adia agendamento
-        if (this.rpo.isAnyBusy() || this.dictionary.isAnyBusy()) {
+        const otherTasks = this.activity?.current() ?? [];
+        if (
+          this.rpo.isAnyBusy() ||
+          this.dictionary.isAnyBusy() ||
+          otherTasks.length > 0
+        ) {
           const busy = [
             ...this.rpo.getBusyEnvironments(),
             ...this.dictionary.getBusyEnvironments(),
+            ...otherTasks
+              .filter((t) => t.kind !== 'deploy' && t.kind !== 'dictionary')
+              .map((t) => t.label),
           ];
           const newTime = new Date(Date.now() + 5 * 60 * 1000).toISOString();
           this.schedules.postpone(id, newTime);
@@ -227,6 +237,11 @@ export class ResidentService implements OnApplicationShutdown {
         }
 
         this.schedules.markRunning(id);
+        const endTrack = this.activity?.begin(
+          'schedule',
+          `Agendamento #${id}: ${action} em "${serviceName}"`,
+          serviceName,
+        );
         this.logger.log(
           `Executando agendamento #${id}: ${action} em "${serviceName}".`,
         );
@@ -492,6 +507,8 @@ export class ResidentService implements OnApplicationShutdown {
             result: 'failure',
             detail: { scheduleId: id, action, reason: String(error) },
           });
+        } finally {
+          endTrack?.();
         }
       }
     } catch (error) {

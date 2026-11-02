@@ -16,6 +16,7 @@ import { DbCloneService } from './db-clone.service';
 import { PgCloneService } from './pg-clone.service';
 import { OracleCloneService } from './oracle-clone.service';
 import { ObjectInspectorService } from './object-inspector.service';
+import { ActivityService } from './activity.service';
 import { PersistenceModule } from '../persistence/persistence.module';
 
 @Module({
@@ -38,6 +39,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     PgCloneService,
     OracleCloneService,
     ObjectInspectorService,
+    ActivityService,
   ],
   exports: [
     ScService,
@@ -57,6 +59,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     PgCloneService,
     OracleCloneService,
     ObjectInspectorService,
+    ActivityService,
   ],
 })
 export class ProtheusModule {}

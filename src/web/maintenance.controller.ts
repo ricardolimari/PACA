@@ -9,10 +9,14 @@ import {
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { MaintenanceService } from '../protheus/maintenance.service';
+import { ActivityService } from '../protheus/activity.service';
 
 @Controller('api/maintenance')
 export class MaintenanceController {
-  constructor(private readonly maintenance: MaintenanceService) {}
+  constructor(
+    private readonly maintenance: MaintenanceService,
+    private readonly activity?: ActivityService,
+  ) {}
 
   /**
    * Foto do modo exclusivo (para retomada manual se travar no meio):
@@ -41,10 +45,18 @@ export class MaintenanceController {
         'Informe "on" (true para ativar, false para liberar).',
       );
     }
-    return this.maintenance.setExclusive(
-      on,
-      body.keepService,
-      actorFromRequest(req ?? {}),
-    );
+    const run = () =>
+      this.maintenance.setExclusive(
+        on,
+        body.keepService,
+        actorFromRequest(req ?? {}),
+      );
+    return this.activity
+      ? this.activity.track(
+          'maintenance',
+          on ? 'Ativação do Modo Exclusivo' : 'Liberação do Modo Exclusivo',
+          run,
+        )
+      : run();
   }
 }

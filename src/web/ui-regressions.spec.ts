@@ -97,6 +97,61 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain("thenStart: action === 'restart'");
   });
 
+  it('include faltando: só o popup (sem caixa vermelha no Resultado, banner nem toast de falha)', () => {
+    expect(html).toContain('function hasMissingIncludes(result)');
+    // laço de acompanhamento, resposta síncrona e retomadas tratam missingIncludes antes de pintar a falha
+    expect(html).toContain('if (hasMissingIncludes(lastResultFull)) {');
+    expect(html).toContain('if (hasMissingIncludes(data)) {');
+    expect(html).toContain('} else if (hasMissingIncludes(last.result)) {');
+    expect(html).toContain('rok === false && hasMissingIncludes(last.result)');
+    // o ramo "com include faltando" não pinta falha: vai de clearDeployResult() direto ao popup
+    const branch = between(
+      'if (hasMissingIncludes(lastResultFull)) {',
+      '} else {',
+    );
+    expect(branch).toContain('clearDeployResult();');
+    expect(branch).not.toContain('renderResultSummary');
+    expect(branch).not.toContain('setStatus');
+  });
+
+  it('"Deploy concluído" não repete: a retomada fica quieta enquanto o deploy desta aba é acompanhado, e toast igual em 8 s vira um só', () => {
+    expect(html).toContain('let deployCoreRunning = false;');
+    expect(html).toContain('if (deployCoreRunning) return;');
+    // opResumeIdle e resumeDeployWatch
+    expect(
+      html.split('if (deployCoreRunning) return;').length - 1,
+    ).toBeGreaterThanOrEqual(2);
+    expect(html).toContain('Date.now() - __lastToast.at < 8000');
+  });
+
+  it('tarefa em andamento: alerta antes das confirmações e 409 do servidor vira o mesmo alerta', () => {
+    expect(html).toContain('async function guardIdle()');
+    expect(html).toContain("fetch('/api/activity')");
+    expect(html).toContain("d.code === 'TASK_IN_PROGRESS'");
+    expect(html).toContain('Há uma tarefa em andamento');
+    // pontos de entrada que dependem dos serviços
+    for (const fn of [
+      'async function runAction(serviceName, action) {',
+      'async function bulkActionCore(action) {',
+      'async function exclusiveToggle() {',
+      'async function rpoRestartCore(stamp) {',
+      'async function rpoRollbackCore(stamp) {',
+      'async function rpoDefragFlow() {',
+      'async function utilsDefragRun() {',
+      'async function objRemoveFlow() {',
+    ]) {
+      const i = html.indexOf(fn);
+      expect([fn, i]).not.toEqual([fn, -1]);
+      expect([fn, html.slice(i, i + 700).includes('guardIdle()')]).toEqual([
+        fn,
+        true,
+      ]);
+    }
+    expect(html).toContain(
+      'if (!(opts && opts.resume) && !(await guardIdle())) return;',
+    );
+  });
+
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {
     expect(
       html.match(

@@ -2204,6 +2204,11 @@
           }
           throw err;
         }).then((res) => {
+          if (res.status === 409 && !selfAuth) {
+            res.clone().json().then((d) => {
+              if (d && d.code === 'TASK_IN_PROGRESS') showBusyAlert(d.tasks || (d.task ? [d.task] : []));
+            }).catch(() => {});
+          }
           const pending = !!(AuthSession && AuthSession.mustChangePassword);
           if (pending && !selfAuth && res.status === 403) {
             // Senha provisória: o servidor só libera trocar a senha. Mantém a tela de troca e não enche de toast.
@@ -4097,6 +4102,7 @@
         const rmvBtn = $('rmv-remove');
         const name = input.value.trim();
         if (!name) { input.focus(); return; }
+        if (!(await guardIdle())) return;
         const env = rpoEnv || (await objResolveEnv());
         if (!env) return;
 
@@ -4142,6 +4148,7 @@
       let rpoDefragBusy = false;
       async function rpoDefragFlow() {
         if (rpoDefragBusy) return;
+        if (!(await guardIdle())) return;
         const env = rpoEnv || (await objResolveEnv());
         if (!env) { setStatus('Selecione o ambiente de compilação em Configurações.', 'error'); return; }
         const btn = $('rpo-defrag-run');
@@ -4299,12 +4306,49 @@
         return '<div class=\"env-tag-cell\"><select class=\"env-tag-select\" data-tag-service=\"' + escapeHtml(serviceName) + '\" data-require=\"config.manage\" aria-label=\"Ambiente de ' + escapeHtml(serviceName) + '\">' + opts + '</select><input type=\"text\" class=\"env-tag-custom' + showInput + '\" data-tag-custom=\"' + escapeHtml(serviceName) + '\" placeholder=\"Etiqueta\" value=\"' + inputVal + '\" maxlength=\"32\" aria-label=\"Etiqueta personalizada\" data-require=\"config.manage\" /><span class=\"env-tag-ro\">' + escapeHtml(cur || 'Não classificado') + '</span></div>';
       }
 
+      /* Tarefa em andamento (deploy, rollback, reinício, ação de serviço...): ações que dependem dos serviços não
+         podem rodar por cima. O servidor barra (409 TASK_IN_PROGRESS); o painel avisa ANTES de abrir a confirmação. */
+      let __busyAlertAt = 0;
+      function busyText(tasks) {
+        const t = tasks && tasks[0];
+        if (!t) return 'Há uma tarefa em andamento.';
+        let when = '';
+        try { if (t.since) when = ' desde ' + new Date(t.since).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+        return 'Não é possível agora: a tarefa "' + t.label + '" está em execução' + (t.environmentId ? ' em ' + t.environmentId : '') + when +
+          (tasks.length > 1 ? ' (e mais ' + (tasks.length - 1) + ' em andamento)' : '') + '. Aguarde terminar e tente de novo.';
+      }
+      function showBusyAlert(tasks) {
+        if (Date.now() - __busyAlertAt < 1500) return;
+        __busyAlertAt = Date.now();
+        try {
+          void showSaveResult({
+            title: 'Há uma tarefa em andamento',
+            body: busyText(tasks),
+            detail: (tasks || []).map(function(t) { return '• ' + t.label + (t.environmentId ? ' — ' + t.environmentId : ''); }).join('\n'),
+            variant: 'warn',
+          });
+        } catch (e) {}
+      }
+      async function guardIdle() {
+        try {
+          const res = await fetch('/api/activity');
+          const d = await res.json();
+          if (d && d.busy) { showBusyAlert(d.tasks); return false; }
+        } catch (e) { /* sem resposta: o servidor decide */ }
+        return true;
+      }
+      let __lastToast = { key: '', at: 0 };
       function setStatus(msg, cls, opts) {
         if (!msg) return;
         const silent = !!(opts && opts.silent);
         if (silent && cls !== 'error') return;
         const stack = $('toast-stack');
         if (!stack) return;
+        // Mesmo aviso repetido em poucos segundos (duas rotinas acompanhando a mesma operação) vira um só toast.
+        if ((cls === 'error' || cls === 'warn') && Date.now() - __busyAlertAt < 3000) return;
+        const toastKey = String(cls || '') + '|' + String(msg);
+        if (__lastToast.key === toastKey && Date.now() - __lastToast.at < 8000) return;
+        __lastToast = { key: toastKey, at: Date.now() };
         const variant = cls === 'ok' ? 'ok' : cls === 'error' ? 'error' : cls === 'warn' ? 'warn' : 'neutral';
         const toast = document.createElement('div');
         toast.className = 'toast toast-' + variant;
@@ -5029,6 +5073,7 @@
         }
       }
       async function bulkActionCore(action) {
+        if (!(await guardIdle())) return;
         const label = ACTION_LABEL[action] || action;
         const list = mergedEnvironments().filter((e) => e.serviceFound);
         if (!list.length) {
@@ -5077,6 +5122,7 @@
       /* Parar e Reiniciar são destrutivos: exigem confirmação explícita
          que repete, em linguagem do operador, o que vai acontecer. */
       async function runAction(serviceName, action) {
+        if (!(await guardIdle())) return;
         if (action !== 'start') {
           const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
           const name = env ? (serviceDisplay(env)) : decodeURIComponent(serviceName);
@@ -5273,6 +5319,7 @@
         } catch {}
       }
       async function exclusiveToggle() {
+        if (!(await guardIdle())) return;
         await refreshExclusiveStatus();
         if (exclusiveActive) await releaseExclusive();
         else await openExclusive();
@@ -7469,6 +7516,16 @@
       // PACA grava na pasta de Includes das Configurações). Um aviso por deploy (guarda pelo carimbo),
       // mesmo que o ciclo de polling passe de novo.
       let _missingIncludesShownFor = '';
+      /* Include faltando não é "falha" a mostrar em caixa vermelha + banner + toast: o fluxo está esperando a
+         resposta do usuário no popup ("Deseja enviar o include?"). Só o popup aparece; o log técnico fica na saída. */
+      function hasMissingIncludes(result) {
+        return !!(result && Array.isArray(result.missingIncludes) && result.missingIncludes.length);
+      }
+      function clearDeployResult() {
+        const rc = $('rpo-check-result');
+        if (rc) { rc.className = 'hidden'; rc.innerHTML = ''; rc.removeAttribute('data-full-error'); }
+        try { clearDeployErrorBanner(); } catch (e) {}
+      }
       function showMissingIncludesModal(result) {
         const list = result && Array.isArray(result.missingIncludes) ? result.missingIncludes : [];
         if (!list.length) return;
@@ -7722,6 +7779,9 @@
               if (last.result.ok) {
                 renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído.', note: 'Verifique o histórico abaixo.' });
                 setStatus('Deploy concluído.', 'ok');
+              } else if (hasMissingIncludes(last.result)) {
+                clearDeployResult();
+                showMissingIncludesModal(last.result);
               } else {
                 renderResultSummary({ ok: false, error: (last.result && last.result.error) || 'Deploy falhou — ver saída.' });
                 setStatus((last.result && last.result.error) || 'Deploy falhou — ver saída.', 'error');
@@ -7797,6 +7857,7 @@
          último resultado (o F5 veio depois do fim). Se ainda está ocupado,
          o watcher assume e o marcador fica. */
       async function opResumeIdle() {
+        if (deployCoreRunning) return;
         const pending = opPeek();
         if (!pending) return;
         try {
@@ -7847,6 +7908,7 @@
         showResumeProgress(kind, 'Rollback de RPO em andamento...', Math.round((done / 4) * 100));
       }
       async function resumeDeployWatch() {
+        if (deployCoreRunning) return;
         // Já acompanhando? Não duplica (o intervalo global também marca o
         // botão como "Aplicando..." — estado do botão NÃO serve de guarda).
         if (resumeDeployTimer) return;
@@ -7929,6 +7991,9 @@
                     if (rok) {
                       renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído (retomado após recarregar).', note: 'Verifique o histórico abaixo.' });
                       setStatus('Deploy concluído.', 'ok');
+                    } else if (rok === false && hasMissingIncludes(last.result)) {
+                      clearDeployResult();
+                      showMissingIncludesModal(last.result);
                     } else if (rok === false) {
                       const msg = (last.result && last.result.error) || 'Deploy falhou — ver saída.';
                       renderResultSummary({ ok: false, error: msg });
@@ -8081,15 +8146,21 @@
         });
         return all.filter(function(f) { return bad.indexOf(String(f.name || '').split(/[\\/]/).pop().trim()) < 0; });
       }
+      /* Enquanto o rpoDeployCore desta aba acompanha o deploy, as retomadas (F5/agendamento) ficam quietas:
+         cada uma dava o seu toast "Deploy concluído" para o MESMO deploy. */
+      let deployCoreRunning = false;
       async function rpoDeploy(...args) {
+        deployCoreRunning = true;
         try {
           await rpoDeployCore(...args);
         } finally {
+          deployCoreRunning = false;
           opUnmark();
         }
       }
       async function rpoDeployCore(opts) {
         if (!AuthSession) { showAuthOverlay('login'); return; }
+        if (!(opts && opts.resume) && !(await guardIdle())) return;
         // Retomada após enviar um include: mesmos arquivos e mesmas respostas do deploy anterior.
         const resume = !!(opts && opts.resume && _deployResumeCtx);
         const deployBtn = $('rpo-deploy');
@@ -8608,10 +8679,15 @@
                 const motivo = motivoLog || lastResultError || (logText.split('\n').find(l=>l.trim()) || '').trim() || 'falha não especificada';
                 const bannerMsg = 'Deploy falhou: ' + motivo + (hasRollback ? ' — rollback automático em execução.' : '');
                 const extra = hasRollback ? 'Rollback automático em execução — os appservers serão restaurados para o estado anterior.' : 'Se a falha ocorreu após a promoção, o rollback automático será executado.';
-                renderResultSummary({ ok: false, error: bannerMsg, note: extra });
-                showDeployErrorBanner(bannerMsg);
-                setStatus(DEPLOY_SHORT_TOAST, 'error');
-                showMissingIncludesModal(lastResultFull);
+                if (hasMissingIncludes(lastResultFull)) {
+                  clearDeployResult();
+                  showMissingIncludesModal(lastResultFull);
+                } else {
+                  renderResultSummary({ ok: false, error: bannerMsg, note: extra });
+                  showDeployErrorBanner(bannerMsg);
+                  setStatus(DEPLOY_SHORT_TOAST, 'error');
+                  showMissingIncludesModal(lastResultFull);
+                }
               } else {
                 // Fallback: verifica histórico para saber se manifest foi criado — Resultado sempre resumo curto
                 try {
@@ -8657,7 +8733,10 @@
               // log para o mesmo núcleo via deploySameText; demais linhas do log
               // seguem normais, vazio vira o placeholder). Outros erros mantêm
               // banner curto + resultado + log. Toast sempre curto (regra de toast).
-              if (isPreconditionBlockError(fullMsg)) {
+              if (hasMissingIncludes(data)) {
+                clearDeployResult();
+                showMissingIncludesModal(data);
+              } else if (isPreconditionBlockError(fullMsg)) {
                 suppressDeployLogCore = fullMsg;
                 if (resultEl) { resultEl.className = 'hidden'; resultEl.innerHTML = ''; resultEl.removeAttribute('data-full-error'); }
                 showDeployErrorBanner(fullMsg, { full: true });
@@ -9142,6 +9221,7 @@ async function rpoRestart(...args) {
         }
       }
       async function rpoRestartCore(stamp) {
+        if (!(await guardIdle())) return;
         const ok = await confirmAction({
           title: 'Reiniciar produção (' + stamp + ')',
           body: 'Isso reinicia os appservers de produção para que passem a rodar o novo RPO já aplicado (hot patch).',
@@ -9185,6 +9265,7 @@ async function rpoRestart(...args) {
         }
       }
       async function rpoRollbackCore(stamp) {
+        if (!(await guardIdle())) return;
         const ok = await confirmAction({
           title: 'Reverter para a versão ' + stamp,
           body: 'Isso vai reapontar os appservers de produção para a pasta de RPO da versão escolhida e reiniciá-los.',
@@ -10592,6 +10673,8 @@ async function rpoRestart(...args) {
         const preview = await svcLogsDryRun();
         if (!preview) return;
         if (!preview.count) return;
+        // Com o serviço rodando a limpeza para e religa o appserver: não dá durante deploy/reinício
+        if (preview.serviceRunning && !(await guardIdle())) return;
         const targetLabel = targets.map((t) => (t === 'logs' ? '*.LOG + console.log' : '*.TSK')).join(' e ');
         const running = !!preview.serviceRunning;
         if (running && !canPerm('services.control')) {
@@ -12653,6 +12736,7 @@ async function rpoRestart(...args) {
           '</div>' + logHtml;
       }
       async function utilsDefragRun() {
+        if (!(await guardIdle())) return;
         const resultEl = $('utils-defrag-result');
         const btn = $('utils-defrag-run');
         const env = await objResolveEnv();

@@ -16,6 +16,7 @@ import { basename } from 'node:path';
 import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
 import { RolePermissionsService } from '../auth/role-permissions.service';
 import { hasPerm } from '../auth/roles';
+import { ActivityService } from '../protheus/activity.service';
 import { SvcLogsService } from '../protheus/svc-logs.service';
 
 /**
@@ -40,6 +41,7 @@ export class SvcLogsController {
   constructor(
     private readonly svcLogs: SvcLogsService,
     private readonly rolePermissions: RolePermissionsService,
+    private readonly activity?: ActivityService,
   ) {}
 
   @Get()
@@ -155,12 +157,21 @@ export class SvcLogsController {
     this.logger.log(
       `Limpeza de logs solicitada: serviço="${service}" alvos="${targets.join(',')}".`,
     );
-    const result = await this.svcLogs.cleanup(
-      service,
-      targets,
-      actorFromRequest(req ?? {}),
-      { files, restart },
-    );
+    const doCleanup = () =>
+      this.svcLogs.cleanup(service, targets, actorFromRequest(req ?? {}), {
+        files,
+        restart,
+      });
+    const result = this.activity
+      ? await this.activity.track(
+          'logs',
+          restart
+            ? `Limpeza de logs com reinício do serviço "${service}"`
+            : `Limpeza de logs de "${service}"`,
+          doCleanup,
+          service,
+        )
+      : await doCleanup();
     return {
       ok: true,
       service,

@@ -18,6 +18,7 @@ import type { SpecialKind } from '../protheus/discovery.service';
 import { ProtheusEnvironment } from '../protheus/protheus-environment';
 import { ScService, describeScFailure } from '../protheus/sc.service';
 import { stuckDecisions } from '../protheus/stuck-decisions';
+import { ActivityService } from '../protheus/activity.service';
 import { EnvironmentCreateService } from '../protheus/environment-create.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 
@@ -59,7 +60,18 @@ export class EnvironmentsController {
     private readonly audit: AuditLogService,
     private readonly settings: SettingsRepository,
     private readonly envCreate: EnvironmentCreateService,
+    private readonly activity?: ActivityService,
   ) {}
+
+  private track<T>(
+    label: string,
+    fn: () => Promise<T>,
+    env?: string,
+  ): Promise<T> {
+    return this.activity
+      ? this.activity.track('service', label, fn, env)
+      : fn();
+  }
 
   @Get('scan')
   async scan(@Query('path') path?: string) {
@@ -376,7 +388,11 @@ export class EnvironmentsController {
     };
     this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
-      const exec = await this.execServiceAction(serviceName, action);
+      const exec = await this.track(
+        `${labels[action]} "${serviceName}"`,
+        () => this.execServiceAction(serviceName, action),
+        serviceName,
+      );
       this.audit.record({
         actor,
         action: labels[action],
@@ -498,30 +514,34 @@ export class EnvironmentsController {
     );
     const job = { action, total: names.length, done: 0 };
     this.bulkBusy = job;
-    const settled = await Promise.all(
-      names.map(async (serviceName) => {
-        try {
-          const exec = await this.execServiceAction(serviceName, action);
-          return {
-            service: serviceName,
-            ok: exec.ok,
-            state: exec.state,
-            found: exec.found,
-            reason: exec.reason,
-            ...(exec.stuck ? { stuck: true, pid: exec.stuck.pid } : {}),
-          };
-        } catch (error) {
-          return {
-            service: serviceName,
-            ok: false,
-            state: 'UNKNOWN',
-            found: false,
-            reason: describeScFailure(serviceName, action, error),
-          };
-        } finally {
-          job.done += 1;
-        }
-      }),
+    const settled = await this.track(
+      `${labels[action]} (${names.length} serviço(s))`,
+      () =>
+        Promise.all(
+          names.map(async (serviceName) => {
+            try {
+              const exec = await this.execServiceAction(serviceName, action);
+              return {
+                service: serviceName,
+                ok: exec.ok,
+                state: exec.state,
+                found: exec.found,
+                reason: exec.reason,
+                ...(exec.stuck ? { stuck: true, pid: exec.stuck.pid } : {}),
+              };
+            } catch (error) {
+              return {
+                service: serviceName,
+                ok: false,
+                state: 'UNKNOWN',
+                found: false,
+                reason: describeScFailure(serviceName, action, error),
+              };
+            } finally {
+              job.done += 1;
+            }
+          }),
+        ),
     );
     const failed = settled.filter((r) => !r.ok);
     try {

@@ -556,6 +556,7 @@ export class RpoDeployService {
   // Último resultado de rollback / restart por ambiente — alimenta
   // GET /api/rpo/rollback/last-result e /restart/last-result para retomada.
   private readonly busyKind = new Map<string, RpoOperationKind>();
+  private readonly busySince = new Map<string, string>();
   private readonly lastRollbackResult = new Map<
     string,
     { result: RpoRollbackResult; at: string; stamp: string | null }
@@ -633,12 +634,19 @@ export class RpoDeployService {
     }
     this.busyEnvironments.add(environmentId);
     this.busyKind.set(environmentId, kind);
+    this.busySince.set(environmentId, new Date().toISOString());
     return true;
   }
 
   private releaseLock(environmentId: string): void {
     this.busyEnvironments.delete(environmentId);
     this.busyKind.delete(environmentId);
+    this.busySince.delete(environmentId);
+  }
+
+  /** ISO de quando cada operação em andamento começou (por ambiente). */
+  getBusySince(): Record<string, string> {
+    return Object.fromEntries(this.busySince);
   }
 
   /**
