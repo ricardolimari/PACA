@@ -389,7 +389,7 @@ export class EnvironmentsController {
     this.logger.log(`Ação "${action}" no serviço "${serviceName}".`);
     try {
       const exec = await this.track(
-        `${labels[action]} "${serviceName}"`,
+        `${labels[action]} ${serviceName}`,
         () => this.execServiceAction(serviceName, action),
         serviceName,
       );

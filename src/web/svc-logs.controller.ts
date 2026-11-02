@@ -166,8 +166,8 @@ export class SvcLogsController {
       ? await this.activity.track(
           'logs',
           restart
-            ? `Limpeza de logs com reinício do serviço "${service}"`
-            : `Limpeza de logs de "${service}"`,
+            ? `Limpeza de logs com reinício do serviço ${service}`
+            : `Limpeza de logs de ${service}`,
           doCleanup,
           service,
         )
