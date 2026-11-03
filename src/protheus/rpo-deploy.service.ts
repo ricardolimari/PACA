@@ -15,7 +15,13 @@ import {
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  statfsSync,
+  statSync,
+  type Dirent,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import * as iconv from 'iconv-lite';
 import { IniFile, type IniDocument } from './ini-file';
@@ -2634,18 +2640,29 @@ export class RpoDeployService {
     return copied;
   }
 
-  private async freeBytesOn(folder: string): Promise<number | null> {
-    const drive = `${folder.split('\\')[0]}\\`;
+  /**
+   * Bytes livres no volume da pasta (sobe até achar uma pasta existente). Usa statfs: a versão anterior
+   * comparava "C:\" com o "C:" que o systeminformation devolve e nunca achava o disco (pré-cheque morto).
+   */
+  private freeBytesOn(folder: string): Promise<number | null> {
     try {
-      const si = await import('systeminformation');
-      const disks = await si.fsSize();
-      const disk = disks.find(
-        (d) => d.fs.toLowerCase() === drive.toLowerCase(),
-      );
-      return disk ? disk.available : null;
+      let current = (folder ?? '').trim();
+      while (current && !existsSync(current)) {
+        const parent = dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      if (!current || !existsSync(current)) return Promise.resolve(null);
+      const info = statfsSync(current);
+      return Promise.resolve(info.bavail * info.bsize);
     } catch {
-      return null;
+      return Promise.resolve(null);
     }
+  }
+
+  private driveOf(folder: string): string {
+    const m = /^[a-z]:/i.exec(folder.trim());
+    return m ? m[0].toUpperCase() : folder.split('\\')[0];
   }
 
   private async folderSize(folder: string): Promise<number> {
@@ -5889,6 +5906,29 @@ ${removed.stderr}`;
           await this.restoreSecondaryBackups(secondaryBackups, progress);
         await this.cleanupNewFolders(newFolders, progress);
         await this.cleanupBackupDir(backupBase);
+        // Serviços que o PACA parou para liberar o RPO de um secundário voltam mesmo com o deploy desfeito
+        // (antes ficavam parados: o appserver do RPO separado só voltava com deploy bem-sucedido).
+        if (stoppedSecondaries.size > 0) {
+          const toBringBack = [...stoppedSecondaries];
+          await progress(
+            `Religando ${toBringBack.length} serviço(s) parado(s) para o deploy...`,
+          );
+          try {
+            const { failed } = await this.restartServicesParallel(
+              toBringBack,
+              progress,
+            );
+            if (failed.length) {
+              await progress(
+                `ATENÇÃO: não foi possível religar ${failed.map((f) => `"${f.service}"`).join(', ')} — inicie manualmente em Serviços.`,
+              );
+            }
+          } catch (e) {
+            await progress(
+              `ATENÇÃO: falha ao religar os serviços parados: ${String(e)} — inicie manualmente em Serviços.`,
+            );
+          }
+        }
         await progress(
           `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
         );
@@ -6088,6 +6128,20 @@ ${removed.stderr}`;
             `Secundário "${s.name}" (${s.folder}) está DIVERGENTE do principal — sobrescrita confirmada, será sobreposto com backup para rollback.`,
           );
         }
+        // Espaço para o backup integral dos secundários, ANTES de parar qualquer serviço: o backup vai para
+        // <dataDir>\rpo-backup-tmp (muitas vezes o C:), não para o disco do RPO.
+        {
+          let needed = 50 * 1024 * 1024;
+          for (const s of targets) {
+            if (existsSync(s.folder)) needed += await this.folderSize(s.folder);
+          }
+          const free = await this.freeBytesOn(backupBase);
+          if (free !== null && free < needed) {
+            return await failAtomic(
+              `Espaço insuficiente em ${this.driveOf(backupBase)} para o backup do RPO secundário (precisa de cerca de ${Math.ceil(needed / 1048576)} MB, há ${Math.floor(free / 1048576)} MB livres). Libere espaço nesse disco (ou aponte PACA_DATA_DIR para outro disco) e aplique de novo. Nada foi alterado.`,
+            );
+          }
+        }
         await this.stopServiceForRpoOverwrite(
           secondarySvc,
           pEntry.ini,
@@ -6112,7 +6166,11 @@ ${removed.stderr}`;
                   `Backup de secundário criado: ${s.folder} -> ${bkp}`,
                 );
               } catch (e) {
-                const message = `Falha ao criar backup do secundário "${s.folder}": ${String(e)}`;
+                const code = (e as { code?: string })?.code;
+                const message =
+                  code === 'ENOSPC' || /ENOSPC/.test(String(e))
+                    ? `Disco ${this.driveOf(backupBase)} cheio ao criar o backup do secundário "${s.folder}" (a cópia vai para ${backupBase}). Libere espaço nesse disco e aplique de novo.`
+                    : `Falha ao criar backup do secundário "${s.folder}": ${String(e)}`;
                 return await failAtomic(message);
               }
             } else {

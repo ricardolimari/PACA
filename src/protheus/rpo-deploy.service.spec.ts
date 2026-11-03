@@ -3082,6 +3082,111 @@ describe('RpoDeployService', () => {
     );
   });
 
+  describe('disco cheio no backup do secundário', () => {
+    function setupSecondary(name: string) {
+      const root = join(base, name);
+      const compilaRpo = join(root, 'compila', 'rpo');
+      const prodRpo = join(root, 'prod', 'rpo');
+      const secRpo = join(root, 'sec', 'rpo');
+      for (const d of ['compila', 'prod', 'sec']) {
+        mkdirSync(join(root, d, 'BIN'), { recursive: true });
+      }
+      for (const d of [compilaRpo, prodRpo, secRpo]) {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'custom.rpo'), 'RPO-EFETIVO');
+      }
+      const ini = (dir: string, port: number, rpo: string, extra = '') =>
+        `[General]\r\nPort=${port}\r\n${extra}[ENV1]\r\nSourcePath=${rpo}\r\nRpoCustom=${join(rpo, 'custom.rpo')}\r\n`;
+      const compilaIni = join(root, 'compila', 'BIN', 'appserver.ini');
+      const prodIni = join(root, 'prod', 'BIN', 'appserver.ini');
+      const secIni = join(root, 'sec', 'BIN', 'appserver.ini');
+      writeFileSync(
+        compilaIni,
+        ini('compila', 9011, compilaRpo, '[TDS]\r\nAllowApplyPatch=*\r\n'),
+      );
+      writeFileSync(prodIni, ini('prod', 9012, prodRpo));
+      writeFileSync(secIni, ini('sec', 9013, secRpo));
+      const cfgObj = buildConfigObject(join(base, 'protheus-test'));
+      cfgObj.compilaIni = compilaIni;
+      cfgObj.prodInis = [prodIni, secIni];
+      cfgObj.prodServices = ['prodsvc', 'secsvcsvc'];
+      cfgObj.iniServices = { [prodIni]: 'prodsvc', [secIni]: 'secsvcsvc' };
+      const sc = {
+        ...(fakeSc as unknown as Record<string, unknown>),
+        stop: jest.fn(() =>
+          Promise.resolve({ found: true, state: 'STOPPED' as const }),
+        ),
+        restart: jest.fn(() =>
+          Promise.resolve({ found: true, state: 'RUNNING' as const }),
+        ),
+        start: jest.fn(() =>
+          Promise.resolve({ found: true, state: 'RUNNING' as const }),
+        ),
+      };
+      settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+      service = new RpoDeployService(
+        sc as unknown as ScService,
+        audit as unknown as AuditLogService,
+        settings,
+        notify as unknown as NotifyService,
+      );
+      pacaConfig.dataDir = join(base, 'data');
+      service.runner = () =>
+        Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
+      return { sc, secRpo };
+    }
+    type Priv = {
+      cloneFolder: (s: string, d: string) => Promise<void>;
+      freeBytesOn: (f: string) => Promise<number | null>;
+    };
+
+    it('ENOSPC no backup: mensagem diz o disco, reverte e religa o serviço do secundário que foi parado', async () => {
+      const { sc, secRpo } = setupSecondary('enospc-bkp');
+      const enospc = Object.assign(
+        new Error('ENOSPC: no space left on device, copyfile'),
+        { code: 'ENOSPC' },
+      );
+      const spy = jest
+        .spyOn(service as unknown as Priv, 'cloneFolder')
+        .mockRejectedValue(enospc);
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        { confirmCloneCompila: true },
+      );
+      spy.mockRestore();
+      expect(result.ok).toBe(false);
+      expect(result.rolledBack).toBe(true);
+      expect(result.error).toMatch(/Disco .* cheio ao criar o backup/);
+      expect(sc.stop).toHaveBeenCalledWith('secsvcsvc');
+      // o serviço parado para liberar o RPO volta mesmo com o deploy desfeito
+      expect(sc.restart.mock.calls.map((c) => c[0])).toContain('secsvcsvc');
+      expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
+        'RPO-EFETIVO',
+      );
+    });
+
+    it('pré-cheque: sem espaço para o backup, falha ANTES de parar o serviço do secundário', async () => {
+      const { sc } = setupSecondary('precheck-bkp');
+      const spy = jest
+        .spyOn(service as unknown as Priv, 'freeBytesOn')
+        .mockImplementation((f: string) =>
+          Promise.resolve(f.includes('rpo-backup-tmp') ? 1024 : 50_000_000_000),
+        );
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        { confirmCloneCompila: true },
+      );
+      spy.mockRestore();
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/Espaço insuficiente em .* backup/);
+      expect(sc.stop).not.toHaveBeenCalledWith('secsvcsvc');
+    });
+  });
+
   it('copyRpoFiles copia os resolvidos + irmãos *.rpo, ignora não-.rpo e loga a contagem', async () => {
     const src = join(base, 'sel-src');
     const dst = join(base, 'sel-dst');
