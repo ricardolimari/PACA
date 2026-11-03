@@ -528,6 +528,72 @@ describe('RpoDeployService', () => {
     expect(content).toMatch(/rpo_\d{4}-\d{2}-\d{2}_\d{4}/);
   });
 
+  it('vários .ptm: cada patch é validado e aplicado, na ordem (antes só o primeiro era aplicado)', async () => {
+    const patchDir = join(base, 'protheus-test', 'patch-multi');
+    mkdirSync(patchDir, { recursive: true });
+    const ptms = ['A_dserctr1.ptm', 'B_dsfin.ptm', 'C_dmanmat01.ptm'].map(
+      (n) => {
+        const f = join(patchDir, n);
+        writeFileSync(f, 'dummy-patch');
+        return f;
+      },
+    );
+
+    const result = await service.deploy('ENV1', ptms, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(true);
+    const scripts = scriptsSeen.map((b) => b.toString('latin1'));
+    const filesOf = (action: string) =>
+      scripts
+        .filter((sc) => sc.includes(`action=${action}`))
+        .map((sc) => /patchFile=(.+)/.exec(sc)?.[1]?.trim());
+    expect(filesOf('patchValidate')).toEqual(ptms);
+    expect(filesOf('patchApply')).toEqual(ptms);
+  });
+
+  it('vários .ptm: falha de um patch para os seguintes e nada é promovido', async () => {
+    const patchDir = join(base, 'protheus-test', 'patch-multi-fail');
+    mkdirSync(patchDir, { recursive: true });
+    const ptms = ['A_ok.ptm', 'B_ruim.ptm', 'C_nunca.ptm'].map((n) => {
+      const f = join(patchDir, n);
+      writeFileSync(f, 'dummy-patch');
+      return f;
+    });
+    const seen: string[] = [];
+    service.runner = (_cmd: string, args: string[]) => {
+      const scriptPath = args.find((a) => a.endsWith('.ini')) ?? '';
+      let text = '';
+      try {
+        text = readFileSync(scriptPath).toString('latin1');
+      } catch {
+        /* argumento sem script */
+      }
+      const m = /patchFile=(.+)/.exec(text);
+      if (m) {
+        const act = text.includes('[patchApply]')
+          ? 'patchApply'
+          : 'patchValidate';
+        seen.push(`${act}:${m[1].trim()}`);
+      }
+      const bad = m && m[1].includes('B_ruim');
+      return Promise.resolve({
+        exitCode: bad ? 7 : 0,
+        stdout: bad ? '[LOG] patch inválido\n' : 'ok',
+        stderr: '',
+      });
+    };
+
+    const result = await service.deploy('ENV1', ptms, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(seen.some((x) => x.includes('C_nunca'))).toBe(false);
+    expect(seen).toContain(`patchValidate:${ptms[1]}`);
+  });
+
   it('detecta o .ptm dentro da PASTA do pacote de correção (como MATA103)', async () => {
     // O usuário seleciona a pasta do pacote (ex.: "...\gse atualizações\MATA103")
     // que contém o .ptm dentro. O deploy deve usar patchValidate/patchApply
@@ -904,7 +970,7 @@ describe('RpoDeployService', () => {
       expect(second.ok).toBe(true);
     });
 
-    it('falha que NÃO é include ausente continua apagando o upload', async () => {
+    it('qualquer falha MANTÉM o upload (nova tentativa sem reenviar); só o descarte ou o sucesso apagam', async () => {
       const { uploadDir, prw } = setupSourceDeploy(
         () => '[SERVER MESSAGE] MATA010.PRW(10) Error C2001  Syntax error\n',
       );
@@ -915,7 +981,9 @@ describe('RpoDeployService', () => {
       await settle();
       expect(result.ok).toBe(false);
       expect(result.missingIncludes).toBeUndefined();
-      expect(existsSync(uploadDir)).toBe(false);
+      // o painel mantém a lista de arquivos e o operador clica em "Aplicar Agora" de novo
+      expect(existsSync(uploadDir)).toBe(true);
+      expect(existsSync(prw)).toBe(true);
     });
 
     it('cleanupPendingUpload (usado quando o operador desiste) apaga o upload mantido', async () => {
@@ -3162,6 +3230,8 @@ describe('RpoDeployService', () => {
       expect(sc.stop).toHaveBeenCalledWith('secsvcsvc');
       // o serviço parado para liberar o RPO volta mesmo com o deploy desfeito
       expect(sc.restart.mock.calls.map((c) => c[0])).toContain('secsvcsvc');
+      // a produção (principal) NÃO é reiniciada à toa na reversão: nenhum serviço principal foi reiniciado
+      expect(sc.restart.mock.calls.map((c) => c[0])).not.toContain('prodsvc');
       expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
         'RPO-EFETIVO',
       );
@@ -3172,7 +3242,11 @@ describe('RpoDeployService', () => {
       const spy = jest
         .spyOn(service as unknown as Priv, 'freeBytesOn')
         .mockImplementation((f: string) =>
-          Promise.resolve(f.includes('rpo-backup-tmp') ? 1024 : 50_000_000_000),
+          Promise.resolve(
+            f.includes('rpo-backup-tmp') || f.includes('.paca-rpo-backup-tmp')
+              ? 1024
+              : 50_000_000_000,
+          ),
         );
       const result = await service.deploy(
         'ENV1',
@@ -3182,7 +3256,7 @@ describe('RpoDeployService', () => {
       );
       spy.mockRestore();
       expect(result.ok).toBe(false);
-      expect(result.error).toMatch(/Espaço insuficiente em .* backup/);
+      expect(result.error).toMatch(/Espaço insuficiente para o backup/);
       expect(sc.stop).not.toHaveBeenCalledWith('secsvcsvc');
     });
   });

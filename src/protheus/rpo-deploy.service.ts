@@ -1600,8 +1600,9 @@ export class RpoDeployService {
       }
     } finally {
       this.releaseLock(envId);
-      this.cleanupUploadDirs(paths);
     }
+    // Falha mantém o upload para nova tentativa (mesmo motivo do deploy)
+    if (result.ok !== false) this.cleanupUploadDirs(paths);
     this.lastCompileResult.set(envId, {
       result,
       at: new Date().toISOString(),
@@ -4216,7 +4217,62 @@ export class RpoDeployService {
     this.settings.set(key, '');
   }
 
+  /**
+   * O TDS-CLI aplica/valida UM patch por chamada (`patchFile=`): com vários .ptm, só o primeiro era processado
+   * e o painel dizia "aplicado". Aqui cada patch roda em sequência, na ordem escolhida.
+   * Validação: patch "mais antigo que o RPO" não bloqueia (como antes); qualquer outra falha para na hora e
+   * devolve só a saída do patch que falhou (a classificação do erro não mistura saídas).
+   */
   private async runAdvplsWithCache(
+    cfg: RpoConfig,
+    server: string,
+    environmentName: string,
+    action: string,
+    patchPaths: string[],
+    onOutput?: (chunk: string) => void,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const isPatchAction = action === 'patchValidate' || action === 'patchApply';
+    if (!isPatchAction || patchPaths.length <= 1) {
+      return this.runAdvplsOnce(
+        cfg,
+        server,
+        environmentName,
+        action,
+        patchPaths,
+        onOutput,
+      );
+    }
+    const outdatedRe = /older than RPO|outdated sources/i;
+    let stdout = '';
+    let stderr = '';
+    let outdatedExit: number | null = null;
+    for (let i = 0; i < patchPaths.length; i++) {
+      const label = `[patch ${i + 1}/${patchPaths.length}] ${basename(patchPaths[i])}`;
+      onOutput?.(`\n=== ${label} (${action}) ===\n`);
+      const r = await this.runAdvplsOnce(
+        cfg,
+        server,
+        environmentName,
+        action,
+        [patchPaths[i]],
+        onOutput,
+      );
+      if (r.exitCode !== 0) {
+        const out = `${r.stdout}
+${r.stderr}`;
+        if (action === 'patchValidate' && outdatedRe.test(out)) {
+          outdatedExit ??= r.exitCode;
+        } else {
+          return r;
+        }
+      }
+      stdout += `\n=== ${label} ===\n${r.stdout}`;
+      stderr += r.stderr;
+    }
+    return { exitCode: outdatedExit ?? 0, stdout, stderr };
+  }
+
+  private async runAdvplsOnce(
     cfg: RpoConfig,
     server: string,
     environmentName: string,
@@ -4523,6 +4579,13 @@ export class RpoDeployService {
       } else if (waitingForInclude) {
         this.logger.log(
           `Include ausente — mantendo diretório temporário de upload para retomada: "${normalizedPaths.join(', ')}".`,
+        );
+      } else if (result?.ok === false) {
+        // Falhou: o painel mantém os arquivos escolhidos para "Aplicar Agora" de novo sem reenviar; apagar o
+        // upload aqui fazia a nova tentativa falhar com "Arquivo não encontrado". Sai no descarte (cleanup do
+        // painel), no sucesso ou na limpeza diária de uploads antigos.
+        this.logger.log(
+          `Deploy falhou — mantendo o upload para nova tentativa: "${normalizedPaths.join(', ')}".`,
         );
       } else {
         const dictPaths = Array.isArray(options.dictPaths)
@@ -5884,7 +5947,8 @@ ${removed.stderr}`;
       // Para rollback de sobrescrita e para restart: coleta todos os serviços
       const allServicesToRestart = new Set<string>();
       // --- Atomic deploy: backup de secundários + limpeza de pastas fantasmas
-      const backupBase = join(
+      // Pasta provisória do backup dos secundários; reescolhida (disco do RPO ou dados) antes de parar serviços.
+      let backupBase = join(
         pacaConfig.dataDir,
         'rpo-backup-tmp',
         `${environmentId}_${stamp}`,
@@ -5901,7 +5965,10 @@ ${removed.stderr}`;
       const failAtomic = async (message: string): Promise<RpoDeployResult> => {
         await progress(`ERRO: ${message} Revertendo (tudo ou nada)...`);
         this.logger.warn(`Falha atômica, revertendo: ${message}`);
-        if (capturedInis.length > 0) await this.autoRollback(cfg, capturedInis);
+        // Só INIs voltam: nesta fase nenhum serviço principal foi reiniciado, então reiniciá-los aqui só
+        // derrubava a produção à toa (~25 s por serviço, em sequência).
+        if (capturedInis.length > 0)
+          await this.autoRollback(cfg, capturedInis, false);
         if (secondaryBackups.size > 0)
           await this.restoreSecondaryBackups(secondaryBackups, progress);
         await this.cleanupNewFolders(newFolders, progress);
@@ -6089,8 +6156,9 @@ ${removed.stderr}`;
         }
       }
       // Segunda fase: sobrescrita de Secundários separados (com backup para rollback atômico)
+      // 2a: divergência de TODOS os secundários antes de parar qualquer serviço (falhou aqui, nada foi tocado).
       for (const pending of pendingSecondaries) {
-        const { entry: pEntry, targets, svc: secondarySvc } = pending;
+        const { targets } = pending;
         // Checagem de divergência antes de sobrescrever (só arquivos efetivos).
         // Com sobrescrita confirmada na UI (confirmDivergentOverwrite), a
         // divergência pré-existente é esperada: sobrepõe mesmo assim, com
@@ -6128,26 +6196,85 @@ ${removed.stderr}`;
             `Secundário "${s.name}" (${s.folder}) está DIVERGENTE do principal — sobrescrita confirmada, será sobreposto com backup para rollback.`,
           );
         }
-        // Espaço para o backup integral dos secundários, ANTES de parar qualquer serviço: o backup vai para
-        // <dataDir>\rpo-backup-tmp (muitas vezes o C:), não para o disco do RPO.
-        {
-          let needed = 50 * 1024 * 1024;
-          for (const s of targets) {
-            if (existsSync(s.folder)) needed += await this.folderSize(s.folder);
-          }
-          const free = await this.freeBytesOn(backupBase);
-          if (free !== null && free < needed) {
-            return await failAtomic(
-              `Espaço insuficiente em ${this.driveOf(backupBase)} para o backup do RPO secundário (precisa de cerca de ${Math.ceil(needed / 1048576)} MB, há ${Math.floor(free / 1048576)} MB livres). Libere espaço nesse disco (ou aponte PACA_DATA_DIR para outro disco) e aplique de novo. Nada foi alterado.`,
-            );
+      }
+      // 2b: espaço para o backup integral dos secundários, ANTES de parar qualquer serviço. O backup vai para o
+      // disco do próprio RPO (costuma ter mais espaço que o C:); sem espaço lá, tenta a pasta de dados do PACA.
+      if (pendingSecondaries.length > 0) {
+        const unique = new Map<string, string>();
+        for (const p of pendingSecondaries) {
+          for (const s of p.targets) {
+            if (existsSync(s.folder)) {
+              unique.set(
+                s.folder
+                  .replace(/\/+/g, '\\')
+                  .replace(/\\+$/, '')
+                  .toLowerCase(),
+                s.folder,
+              );
+            }
           }
         }
-        await this.stopServiceForRpoOverwrite(
-          secondarySvc,
-          pEntry.ini,
-          progress,
+        let needed = 50 * 1024 * 1024;
+        for (const folder of unique.values()) {
+          needed += await this.folderSize(folder);
+        }
+        const roots: string[] = [];
+        for (const folder of unique.values()) {
+          const root = join(
+            `${this.driveOf(folder)}\\`,
+            '.paca-rpo-backup-tmp',
+          );
+          if (!roots.includes(root)) roots.push(root);
+        }
+        roots.push(join(pacaConfig.dataDir, 'rpo-backup-tmp'));
+        let chosen: string | null = null;
+        const tried: string[] = [];
+        for (const root of roots) {
+          const free = await this.freeBytesOn(root);
+          if (free === null || free >= needed) {
+            chosen = root;
+            break;
+          }
+          const msg = `${this.driveOf(root)} (${Math.floor(free / 1048576)} MB livres)`;
+          if (!tried.includes(msg)) tried.push(msg);
+        }
+        if (!chosen) {
+          return await failAtomic(
+            `Espaço insuficiente para o backup do RPO secundário: precisa de cerca de ${Math.ceil(needed / 1048576)} MB e só há ${tried.join(', ')}. Libere espaço num desses discos e aplique de novo. Nada foi alterado.`,
+          );
+        }
+        backupBase = join(chosen, `${environmentId}_${stamp}`);
+        atomicBackupBase = backupBase;
+        // 2c: para os serviços dos secundários em paralelo (cada um tem RPO próprio; antes era um por vez).
+        const toStop = new Map<string, string>();
+        for (const p of pendingSecondaries) {
+          if (p.svc) toStop.set(p.svc, p.entry.ini);
+        }
+        for (const svc of toStop.keys()) stoppedSecondaries.add(svc);
+        const stopResults = await Promise.allSettled(
+          [...toStop].map(([svc, ini]) =>
+            this.stopServiceForRpoOverwrite(svc, ini, progress),
+          ),
         );
-        if (secondarySvc) stoppedSecondaries.add(secondarySvc);
+        const stopFailed = stopResults.find(
+          (r): r is PromiseRejectedResult => r.status === 'rejected',
+        );
+        if (stopFailed) {
+          // serviço preso: religa os que já foram parados antes de propagar o erro
+          try {
+            await this.restartServicesParallel(
+              [...stoppedSecondaries],
+              progress,
+            );
+          } catch {
+            /* best-effort */
+          }
+          throw stopFailed.reason;
+        }
+      }
+      // 2d: backup + sobrescrita de cada secundário
+      for (const pending of pendingSecondaries) {
+        const { entry: pEntry, targets, svc: secondarySvc } = pending;
         for (const s of targets) {
           const norm = s.folder
             .replace(/\/+/g, '\\')
@@ -6460,6 +6587,7 @@ ${removed.stderr}`;
   private async autoRollback(
     cfg: RpoConfig,
     inis: RpoIniRewrite[],
+    restartServices = true,
   ): Promise<void> {
     this.logger.warn(`Rollback automático do deploy (${inis.length} ini(s)).`);
     for (const iniState of inis) {
@@ -6481,7 +6609,7 @@ ${removed.stderr}`;
           `Falha no rollback de "${iniState.ini}": ${String(error)}`,
         );
       }
-      if (iniState.serviceName) {
+      if (restartServices && iniState.serviceName) {
         try {
           await this.restartService(iniState.serviceName);
         } catch (error) {
