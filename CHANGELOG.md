@@ -1,4 +1,5 @@
 ## [não lançado]
+- chore: instalador 0.4.64.
 - fix(rpo): **disco cheio no backup do secundário (ENOSPC, cliente GMS)** — (1) quando o deploy era desfeito depois de parar o serviço do RPO secundário, esse serviço ficava PARADO (só voltava em deploy bem-sucedido): agora é religado na reversão; (2) o pré-cheque de espaço em disco nunca funcionava no Windows (comparava "C:\\" com "C:"): agora usa statfs; (3) novo pré-cheque do espaço para o backup dos secundários (vai para `<dados>po-backup-tmp`, geralmente o C:) ANTES de parar qualquer serviço; (4) a mensagem diz qual disco encheu e o que fazer.
 - chore: instalador 0.4.63.
 - fix(servicos): **botão "Desativar Modo Exclusivo" com todos os serviços no ar** — o botão lia só uma flag gravada, que ficava presa se os serviços voltassem por outro caminho (Iniciar, "Iniciar todos", agendamento, services.msc). Agora o estado é reconciliado com o real: se nenhum serviço parado pelo modo segue parado, ele se encerra sozinho (auditado) e o botão volta a "Ativar"; enquanto ativo mostra quantos/quais seguem parados e acompanha as ações de serviço sem recarregar.
