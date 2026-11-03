@@ -3151,7 +3151,7 @@ describe('RpoDeployService', () => {
   });
 
   describe('disco cheio no backup do secundário', () => {
-    function setupSecondary(name: string) {
+    function setupSecondary(name: string, withSlave = false) {
       const root = join(base, name);
       const compilaRpo = join(root, 'compila', 'rpo');
       const prodRpo = join(root, 'prod', 'rpo');
@@ -3179,6 +3179,19 @@ describe('RpoDeployService', () => {
       cfgObj.prodInis = [prodIni, secIni];
       cfgObj.prodServices = ['prodsvc', 'secsvcsvc'];
       cfgObj.iniServices = { [prodIni]: 'prodsvc', [secIni]: 'secsvcsvc' };
+      if (withSlave) {
+        // slave: outro appserver PRINCIPAL (mesmo RPO do principal, INI reapontado junto)
+        const slaveIni = join(root, 'prod', 'BIN', 'slave', 'appserver.ini');
+        mkdirSync(join(root, 'prod', 'BIN', 'slave'), { recursive: true });
+        writeFileSync(slaveIni, ini('slave', 9014, prodRpo));
+        cfgObj.prodInis = [prodIni, slaveIni, secIni];
+        cfgObj.prodServices = ['prodsvc', 'slavesvc', 'secsvcsvc'];
+        cfgObj.iniServices = {
+          [prodIni]: 'prodsvc',
+          [slaveIni]: 'slavesvc',
+          [secIni]: 'secsvcsvc',
+        };
+      }
       const sc = {
         ...(fakeSc as unknown as Record<string, unknown>),
         stop: jest.fn(() =>
@@ -3235,6 +3248,47 @@ describe('RpoDeployService', () => {
       expect(readFileSync(join(secRpo, 'custom.rpo'), 'utf8')).toBe(
         'RPO-EFETIVO',
       );
+    });
+
+    it('restartScope "separates": reinicia só o secundário; nenhum principal (nem os slaves) reinicia', async () => {
+      const { sc } = setupSecondary('separates-scope', true);
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        {
+          confirmCloneCompila: true,
+          confirmDivergentOverwrite: true,
+          restart: true,
+          restartScope: 'separates',
+        },
+      );
+      expect(result.ok).toBe(true);
+      const restarted = sc.restart.mock.calls.map((c) => c[0]);
+      expect(restarted).toContain('secsvcsvc');
+      expect(restarted).not.toContain('prodsvc');
+      expect(restarted).not.toContain('slavesvc');
+    });
+
+    it('serviço do secundário travado ao parar: reversão não reinicia a produção e religa o secundário', async () => {
+      const { sc } = setupSecondary('stuck-stop');
+      sc.stop.mockImplementation(() =>
+        Promise.resolve({
+          found: true,
+          state: 'STOP_PENDING' as const,
+          stuck: { pid: 4321, state: 'STOP_PENDING' },
+        } as never),
+      );
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        { confirmCloneCompila: true },
+      );
+      expect(result.ok).toBe(false);
+      const restarted = sc.restart.mock.calls.map((c) => c[0]);
+      expect(restarted).not.toContain('prodsvc');
+      expect(restarted).toContain('secsvcsvc');
     });
 
     it('pré-cheque: sem espaço para o backup, falha ANTES de parar o serviço do secundário', async () => {

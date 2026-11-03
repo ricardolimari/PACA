@@ -5003,6 +5003,10 @@ ${r.stderr}`;
 
     // Estado atômico — visível no catch para limpeza de falha em qualquer fase de promoção
     let atomicBackupBase: string | null = null;
+    // Reinício dos serviços já começou? (se não, a reversão não precisa reiniciar nada de produção)
+    let atomicRestartStarted = false;
+    // Serviços de secundários que o PACA parou para liberar o RPO (precisam voltar se o deploy cair)
+    let atomicStoppedSecondaries: Set<string> | null = null;
     let atomicSecondaryBackups: Map<
       string,
       { orig: string; backup: string }
@@ -5959,6 +5963,7 @@ ${removed.stderr}`;
       >();
       let secondaryBackupIndex = 0;
       atomicBackupBase = backupBase;
+      atomicStoppedSecondaries = stoppedSecondaries;
       atomicSecondaryBackups = secondaryBackups;
       atomicNewFolders = newFolders;
       atomicCapturedInisRef = capturedInis;
@@ -6260,15 +6265,7 @@ ${removed.stderr}`;
           (r): r is PromiseRejectedResult => r.status === 'rejected',
         );
         if (stopFailed) {
-          // serviço preso: religa os que já foram parados antes de propagar o erro
-          try {
-            await this.restartServicesParallel(
-              [...stoppedSecondaries],
-              progress,
-            );
-          } catch {
-            /* best-effort */
-          }
+          // a reversão (catch do deploy) religa os serviços já parados
           throw stopFailed.reason;
         }
       }
@@ -6373,9 +6370,17 @@ ${removed.stderr}`;
             dedup.push(iniState.serviceName);
           }
         }
+        // 'separates': NENHUM serviço principal reinicia — não só o primeiro, mas todos os que tiveram o INI
+        // reapontado (Broker, slaves, Master...). Antes só `principalSvc` ficava de fora e os slaves reiniciavam.
+        const principalSvcs = new Set<string>(
+          [
+            principalSvc,
+            ...inis.map((i) => (i.serviceName ?? '').trim()),
+          ].filter(Boolean),
+        );
         const toRestart =
           scope === 'separates'
-            ? dedup.filter((s) => s !== principalSvc)
+            ? dedup.filter((s) => !principalSvcs.has(s))
             : dedup;
         if (!toRestart.length) {
           await progress(
@@ -6387,6 +6392,7 @@ ${removed.stderr}`;
               ? `Promovendo para produção. Reiniciando ${toRestart.length} serviço(s)...`
               : `Promovendo para produção. Reiniciando ${toRestart.length || inis.length} serviço(s)...`,
           );
+          atomicRestartStarted = true;
           // Serviços independentes: Promise.allSettled (falha de um não aborta os demais)
           const { failed: restartFailed } = await this.restartServicesParallel(
             toRestart,
@@ -6543,10 +6549,22 @@ ${removed.stderr}`;
       // Rollback atômico completo em erro inesperado (inclui restart failures)
       const inisToRollback = atomicCapturedInisRef ?? capturedInis;
       if (inisToRollback.length > 0) {
-        await this.autoRollback(cfg, inisToRollback);
+        // Só reinicia a produção se o reinício já tinha começado: antes disso os serviços seguem no RPO antigo.
+        await this.autoRollback(cfg, inisToRollback, atomicRestartStarted);
       }
       if (atomicSecondaryBackups && atomicSecondaryBackups.size > 0) {
         await this.restoreSecondaryBackups(atomicSecondaryBackups, progress);
+      }
+      // Serviços de secundários parados para o deploy voltam (o reinício geral, se ocorreu, já os religou)
+      if (!atomicRestartStarted && atomicStoppedSecondaries?.size) {
+        try {
+          await this.restartServicesParallel(
+            [...atomicStoppedSecondaries],
+            progress,
+          );
+        } catch {
+          /* best-effort: o painel mostra o estado dos serviços */
+        }
       }
       if (atomicNewFolders && atomicNewFolders.length > 0) {
         await this.cleanupNewFolders(atomicNewFolders, progress);

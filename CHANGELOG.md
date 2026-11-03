@@ -1,4 +1,6 @@
 ## [não lançado]
+- chore: instalador 0.4.66.
+- fix(rpo): **appservers marcados como Principal (slaves, Broker) eram reiniciados mesmo sem a caixinha "Reiniciar todos"** — no reinício "só dos separados" só o primeiro principal ficava de fora; agora nenhum serviço de INI reapontado (Broker, slaves, Master) reinicia. Também na reversão por erro inesperado/serviço travado: a produção só é reiniciada se o reinício já tinha começado, e os serviços de secundários parados voltam.
 - fix(rpo): **vários patches: só o primeiro era aplicado (grave)** — o TDS-CLI valida/aplica um `.ptm` por chamada e o PACA passava só o primeiro; com 5 patches, 4 ficavam de fora e o painel dizia "aplicado". Agora cada patch é validado e aplicado em sequência, na ordem escolhida; a falha de um para os seguintes e nada é promovido.
 - fix(rpo): **reversão de deploy não reinicia mais a produção à toa** — falha antes do reinício religava Broker/slaves/Master em sequência (~25 s cada, ~2,5 min com a produção caindo). Agora só os INIs voltam.
 - perf(rpo): **serviços dos RPOs secundários são parados em paralelo** (antes um por vez) e a divergência de todos os secundários é checada antes de parar qualquer serviço.
