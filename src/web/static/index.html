@@ -5496,6 +5496,9 @@
 
       function fillScheduleSelect() {
         const sel = $('sched-env');        sel.disabled = envCache.length === 0;
+        // Guarda a escolha do usuário: a lista é refeita a cada atualização de serviços
+        // e, sem isso, o seletor voltava sozinho para o primeiro item (License).
+        const prevSched = sel.value;
         sel.innerHTML = envCache.length
           ? envCache
               .map(
@@ -5504,6 +5507,7 @@
               )
               .join('')
           : '<option value="">Nenhum ambiente escaneado</option>';
+        if (prevSched && envCache.some((e) => e.serviceName === prevSched)) sel.value = prevSched;
         // Logs de serviço idem.
         try { fillSvcLogsSelect(); } catch {}
         // Serviço exclusivo (Configurações) acompanha os ambientes conhecidos.
