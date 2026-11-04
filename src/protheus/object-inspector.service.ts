@@ -361,7 +361,7 @@ export class ObjectInspectorService
       return this.session;
     }
     // O advpls exige uma pasta de trabalho real no `initialize`; `null` o derruba.
-    const workspace = join(pacaConfig.dataDir, 'lsp-workspace');
+    const workspace = join(pacaConfig.workDir, 'lsp-workspace');
     mkdirSync(workspace, { recursive: true });
     const rootUri = pathToFileURL(workspace).href;
     const child = spawn(advpls, ['language-server'], {

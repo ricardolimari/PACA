@@ -665,7 +665,7 @@ export class PgCloneService implements OnModuleInit {
     const stamp = stampNow();
     const stagingDir = (
       opts.stagingDir?.trim() ||
-      join(pacaConfig.dataDir, PG_CLONE_DEFAULT_STAGING_DIR)
+      join(pacaConfig.workDir, PG_CLONE_DEFAULT_STAGING_DIR)
     ).trim();
     const dumpPath = join(stagingDir, `${sanitizeId(sourceDb)}_${stamp}.dump`);
     const logDir = this.cloneLogDir(destDb);

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,7 +14,10 @@ import * as iconv from 'iconv-lite';
 import {
   backupGroupKey,
   dominantEol,
+  IniNotWritableError,
   IniVerifyError,
+  assertIniWritable,
+  renameWithRetry,
   pruneIniBackups,
   readIniBackupIndex,
   recordIniBackupIndex,
@@ -348,5 +352,61 @@ describe('ini-io (FS temporário)', () => {
         'legado',
       );
     });
+  });
+});
+
+describe('renameWithRetry / assertIniWritable (EPERM transitório do Windows)', () => {
+  const eperm = () =>
+    Object.assign(new Error('EPERM: rename'), { code: 'EPERM' });
+
+  it('falha 2x com EPERM e passa na terceira tentativa', async () => {
+    const renameFn = jest
+      .fn<Promise<void>, [string, string]>()
+      .mockRejectedValueOnce(eperm())
+      .mockRejectedValueOnce(eperm())
+      .mockResolvedValue(undefined);
+    await renameWithRetry('a', 'b', { baseDelayMs: 1, renameFn });
+    expect(renameFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('EPERM em todas as tentativas vira erro claro para o operador', async () => {
+    const renameFn = jest
+      .fn<Promise<void>, [string, string]>()
+      .mockRejectedValue(eperm());
+    await expect(
+      renameWithRetry('a', 'C:/x/appserver.ini', {
+        attempts: 3,
+        baseDelayMs: 1,
+        renameFn,
+      }),
+    ).rejects.toThrow(/O Windows não deixou gravar .*appserver\.ini.*EPERM/);
+    expect(renameFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('erro que não é de bloqueio (ENOENT) sobe na hora, sem tentar de novo', async () => {
+    const enoent = Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    const renameFn = jest
+      .fn<Promise<void>, [string, string]>()
+      .mockRejectedValue(enoent);
+    await expect(
+      renameWithRetry('a', 'b', { baseDelayMs: 1, renameFn }),
+    ).rejects.toBe(enoent);
+    expect(renameFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('assertIniWritable: .ini gravável passa; somente-leitura é barrado com IniNotWritableError', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'paca-ini-w-'));
+    const f = join(dir, 'appserver.ini');
+    writeFileSync(f, '[General]\r\n');
+    await expect(assertIniWritable(f)).resolves.toBeUndefined();
+    chmodSync(f, 0o444);
+    try {
+      await expect(assertIniWritable(f)).rejects.toBeInstanceOf(
+        IniNotWritableError,
+      );
+    } finally {
+      chmodSync(f, 0o666);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

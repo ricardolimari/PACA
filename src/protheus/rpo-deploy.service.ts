@@ -29,6 +29,7 @@ import {
   backupIniFile,
   dominantEol,
   withIniLock,
+  assertIniWritable,
   writeIniAtomic,
   type IniExpectedKey,
 } from './ini-io';
@@ -416,6 +417,11 @@ export type AdvplsRunner = (
 const DEFAULT_ADVPLS_ARGS = 'cli {script}';
 const SCRIPT_EXT = '.ini';
 const MANIFEST_DIR = 'rpo';
+/** Caminho comparável (barras iguais, sem barra final, minúsculas) — Windows não diferencia caixa. */
+function normalizeForCompare(p: string): string {
+  return p.replace(/\/+/g, '\\').replace(/\\+$/, '').toLowerCase();
+}
+
 const DEPLOY_LOG_DIR = 'rpo-logs';
 const COMPILE_LOG_DIR = 'compile-logs';
 const DEFRAG_LOG_DIR = 'defrag-logs';
@@ -574,7 +580,7 @@ export class RpoDeployService {
 
   // Diretório base para uploads temporários
   private get uploadsBaseDir(): string {
-    return join(pacaConfig.dataDir, 'uploads');
+    return join(pacaConfig.workDir, 'uploads');
   }
 
   // Limpeza de arquivos temporários de upload
@@ -5953,7 +5959,7 @@ ${removed.stderr}`;
       // --- Atomic deploy: backup de secundários + limpeza de pastas fantasmas
       // Pasta provisória do backup dos secundários; reescolhida (disco do RPO ou dados) antes de parar serviços.
       let backupBase = join(
-        pacaConfig.dataDir,
+        pacaConfig.workDir,
         'rpo-backup-tmp',
         `${environmentId}_${stamp}`,
       );
@@ -5972,11 +5978,18 @@ ${removed.stderr}`;
         this.logger.warn(`Falha atômica, revertendo: ${message}`);
         // Só INIs voltam: nesta fase nenhum serviço principal foi reiniciado, então reiniciá-los aqui só
         // derrubava a produção à toa (~25 s por serviço, em sequência).
-        if (capturedInis.length > 0)
-          await this.autoRollback(cfg, capturedInis, false);
+        const notReverted =
+          capturedInis.length > 0
+            ? await this.autoRollback(cfg, capturedInis, false)
+            : [];
+        const { keep: keepFolders, warning: keepWarning } = this.keepFoldersOf(
+          notReverted,
+          newFolders,
+        );
+        if (keepWarning) await progress(keepWarning);
         if (secondaryBackups.size > 0)
           await this.restoreSecondaryBackups(secondaryBackups, progress);
-        await this.cleanupNewFolders(newFolders, progress);
+        await this.cleanupNewFolders(newFolders, progress, keepFolders);
         await this.cleanupBackupDir(backupBase);
         // Serviços que o PACA parou para liberar o RPO de um secundário voltam mesmo com o deploy desfeito
         // (antes ficavam parados: o appserver do RPO separado só voltava com deploy bem-sucedido).
@@ -6002,25 +6015,36 @@ ${removed.stderr}`;
           }
         }
         await progress(
-          `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
+          keepWarning
+            ? `Reversão INCOMPLETA — veja o aviso acima. Nenhum histórico foi registrado.`
+            : `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
         );
+        const tail = keepWarning
+          ? ` ${keepWarning}`
+          : ' Reversão concluída (tudo ou nada).';
         this.audit.record({
           actor,
           action: 'Aplicação de patch',
           target: environmentId,
           result: 'failure',
-          detail: { reason: message, rolledBack: true },
+          detail: {
+            reason: message,
+            rolledBack: !keepWarning,
+            ...(notReverted.length
+              ? { inisNaoRevertidos: notReverted.map((i) => i.ini) }
+              : {}),
+          },
         });
         await this.notify.notify(
           environmentId,
           'Aplicação de patch',
           false,
-          `${message} Reversão concluída (tudo ou nada).`,
+          `${message}${tail}`,
         );
         return {
           ok: false,
-          error: `${message} Reversão concluída (tudo ou nada).`,
-          rolledBack: true,
+          error: `${message}${tail}`,
+          rolledBack: !keepWarning,
           check,
           stamp,
         };
@@ -6029,6 +6053,21 @@ ${removed.stderr}`;
       // Primeiro: cria pastas novas e reaponta os PRINCIPAIS (+ compartilhados)
       // Ordem atômica: todos os reapontamentos fáceis (Principais/shared) antes de qualquer sobrescrita destrutiva de Secundário.
       const primaryRawSet = new Set<string>(primaryEntries.filter(Boolean));
+      // Antes de criar pasta nova ou reapontar qualquer coisa: os .ini dos principais aceitam gravação?
+      // (falha aqui = "nada foi alterado", em vez de descobrir no meio, no slave03.)
+      for (const entry of prod) {
+        const isPrimary =
+          primaryRawSet.has(entry.ini) ||
+          primaryEntries.some((p) => parseProdIniEntry(p).ini === entry.ini);
+        if (!isPrimary) continue;
+        try {
+          await assertIniWritable(entry.ini);
+        } catch (error) {
+          return await failAtomic(
+            `${error instanceof Error ? error.message : String(error)} Nada foi alterado.`,
+          );
+        }
+      }
       const pendingSecondaries: Array<{
         entry: (typeof prod)[number];
         targets: RpoSectionRef[];
@@ -6231,7 +6270,7 @@ ${removed.stderr}`;
           );
           if (!roots.includes(root)) roots.push(root);
         }
-        roots.push(join(pacaConfig.dataDir, 'rpo-backup-tmp'));
+        roots.push(join(pacaConfig.workDir, 'rpo-backup-tmp'));
         let chosen: string | null = null;
         const tried: string[] = [];
         for (const root of roots) {
@@ -6548,10 +6587,20 @@ ${removed.stderr}`;
       if (stack) await progress(stack);
       // Rollback atômico completo em erro inesperado (inclui restart failures)
       const inisToRollback = atomicCapturedInisRef ?? capturedInis;
+      let notRevertedInis: RpoIniRewrite[] = [];
       if (inisToRollback.length > 0) {
         // Só reinicia a produção se o reinício já tinha começado: antes disso os serviços seguem no RPO antigo.
-        await this.autoRollback(cfg, inisToRollback, atomicRestartStarted);
+        notRevertedInis = await this.autoRollback(
+          cfg,
+          inisToRollback,
+          atomicRestartStarted,
+        );
       }
+      const keepInfo = this.keepFoldersOf(
+        notRevertedInis,
+        atomicNewFolders ?? [],
+      );
+      if (keepInfo.warning) await progress(keepInfo.warning);
       if (atomicSecondaryBackups && atomicSecondaryBackups.size > 0) {
         await this.restoreSecondaryBackups(atomicSecondaryBackups, progress);
       }
@@ -6567,12 +6616,17 @@ ${removed.stderr}`;
         }
       }
       if (atomicNewFolders && atomicNewFolders.length > 0) {
-        await this.cleanupNewFolders(atomicNewFolders, progress);
+        await this.cleanupNewFolders(atomicNewFolders, progress, keepInfo.keep);
       }
       if (atomicBackupBase) await this.cleanupBackupDir(atomicBackupBase);
       await progress(
-        `Reversão concluída (tudo ou nada) — nenhuma pasta fantasma permanece.`,
+        keepInfo.warning
+          ? `Reversão INCOMPLETA — veja o aviso acima.`
+          : `Reversão concluída (tudo ou nada) — nenhuma pasta fantasma permanece.`,
       );
+      const finalTail = keepInfo.warning
+        ? ` ${keepInfo.warning}`
+        : ' Reversão concluída (tudo ou nada).';
       this.audit.record({
         actor,
         action: 'Aplicação de patch',
@@ -6581,21 +6635,25 @@ ${removed.stderr}`;
         detail: {
           reason: message,
           rolledBack:
-            inisToRollback.length > 0 ||
-            (atomicSecondaryBackups?.size ?? 0) > 0 ||
-            (atomicNewFolders?.length ?? 0) > 0,
+            !keepInfo.warning &&
+            (inisToRollback.length > 0 ||
+              (atomicSecondaryBackups?.size ?? 0) > 0 ||
+              (atomicNewFolders?.length ?? 0) > 0),
+          ...(notRevertedInis.length
+            ? { inisNaoRevertidos: notRevertedInis.map((i) => i.ini) }
+            : {}),
         },
       });
       await this.notify.notify(
         environmentId,
         'Aplicação de patch',
         false,
-        `Falha no deploy: ${message} Reversão concluída (tudo ou nada).`,
+        `Falha no deploy: ${message}${finalTail}`,
       );
       return {
         ok: false,
-        error: `${message} Reversão concluída (tudo ou nada).`,
-        rolledBack: true,
+        error: `${message}${finalTail}`,
+        rolledBack: !keepInfo.warning,
         check,
         stamp,
       };
@@ -6606,8 +6664,10 @@ ${removed.stderr}`;
     cfg: RpoConfig,
     inis: RpoIniRewrite[],
     restartServices = true,
-  ): Promise<void> {
+  ): Promise<RpoIniRewrite[]> {
     this.logger.warn(`Rollback automático do deploy (${inis.length} ini(s)).`);
+    // INIs que NÃO voltaram ao RPO anterior (ainda apontam para a pasta nova): quem chama não pode apagá-la.
+    const notReverted: RpoIniRewrite[] = [];
     for (const iniState of inis) {
       try {
         const rewritten = await this.rewriteIniAtomic(
@@ -6618,11 +6678,13 @@ ${removed.stderr}`;
           })),
         );
         if (!rewritten) {
+          notReverted.push(iniState);
           this.logger.error(
             `Rollback automático não encontrou linha sourcepath= para reverter em "${iniState.ini}" — revise manualmente, o ambiente pode ter ficado apontando para a pasta nova.`,
           );
         }
       } catch (error) {
+        notReverted.push(iniState);
         this.logger.error(
           `Falha no rollback de "${iniState.ini}": ${String(error)}`,
         );
@@ -6637,6 +6699,31 @@ ${removed.stderr}`;
         }
       }
     }
+    return notReverted;
+  }
+
+  /**
+   * Pastas novas de RPO que NÃO podem ser apagadas na reversão: algum `.ini` que não voltou ainda aponta para
+   * elas (apagar deixaria o appserver sem RPO no próximo reinício). Devolve também o aviso para o operador.
+   */
+  private keepFoldersOf(
+    notReverted: RpoIniRewrite[],
+    folders: Array<{ oldFolder: string; newFolder: string }>,
+  ): { keep: Set<string>; warning: string } {
+    const keep = new Set<string>();
+    for (const st of notReverted) {
+      for (const sec of st.sections)
+        keep.add(normalizeForCompare(sec.newFolder));
+    }
+    const kept = folders.filter((f) =>
+      keep.has(normalizeForCompare(f.newFolder)),
+    );
+    const warning = notReverted.length
+      ? `ATENÇÃO: ${notReverted.length} arquivo(s) .ini não voltaram ao RPO anterior e continuam apontando para a pasta nova (${notReverted.map((i) => i.ini).join('; ')}). ` +
+        `A pasta nova foi MANTIDA${kept.length ? ` (${kept.map((f) => f.newFolder).join('; ')})` : ''}. ` +
+        `Restaure o SourcePath pelo backup em Arquivos .ini (Restaurar backup) antes de reiniciar esses serviços.`
+      : '';
+    return { keep, warning };
   }
 
   private async restoreSecondaryBackups(
@@ -6671,8 +6758,10 @@ ${removed.stderr}`;
   private async cleanupNewFolders(
     folders: Array<{ oldFolder: string; newFolder: string }>,
     progress?: (msg: string) => Promise<void>,
+    keep?: Set<string>,
   ): Promise<void> {
     for (const entry of folders) {
+      if (keep?.has(normalizeForCompare(entry.newFolder))) continue;
       try {
         if (existsSync(entry.newFolder)) {
           await rm(entry.newFolder, { recursive: true, force: true });

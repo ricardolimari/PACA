@@ -18,6 +18,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { join } from 'path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { pacaConfig } from '../config/paca.config';
+import { uploadSpaceError } from './upload-space';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 
 type MulterFile = Express.Multer.File;
@@ -156,8 +157,13 @@ export class CompileController {
         destination: (req: any, file, cb) => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           if (!req.uploadUuid) req.uploadUuid = uuidv4();
+          const spaceError = uploadSpaceError(req);
+          if (spaceError) {
+            cb(spaceError, '');
+            return;
+          }
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-          const uploadDir = join(pacaConfig.dataDir, 'uploads', req.uploadUuid);
+          const uploadDir = join(pacaConfig.workDir, 'uploads', req.uploadUuid);
           try {
             if (!existsSync(uploadDir))
               mkdirSync(uploadDir, { recursive: true });

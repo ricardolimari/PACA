@@ -346,7 +346,7 @@ export class DbCloneService {
     const stamp = stampNow();
     const stagingDir = (
       opts.stagingDir?.trim() ||
-      join(pacaConfig.dataDir, DB_CLONE_DEFAULT_STAGING_DIR)
+      join(pacaConfig.workDir, DB_CLONE_DEFAULT_STAGING_DIR)
     ).trim();
     const backupPath = join(stagingDir, `${sanitizeId(sourceDb)}_${stamp}.bak`);
     const logDir = this.cloneLogDir(destDb);

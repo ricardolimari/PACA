@@ -27,6 +27,7 @@ import { ScheduleRepository } from '../persistence/schedule.repository';
 import { SettingsRepository } from '../persistence/settings.repository';
 import { decodeIniBuffer } from '../protheus/ini-io';
 import { IniEditService } from '../protheus/ini-edit.service';
+import { collectDiskUsage } from '../protheus/disk-retention';
 
 const execFileAsync = promisify(execFile);
 
@@ -214,6 +215,15 @@ export class SupportBundleService {
     };
 
     const generatedAt = new Date().toISOString();
+
+    await section('uso-de-disco', () => {
+      // quanto o PACA ocupa em cada pasta de dados e quanto resta no disco (quem enche o C:?)
+      add(
+        'uso-de-disco.json',
+        JSON.stringify(collectDiskUsage(pacaConfig.dataDir), null, 2),
+      );
+      return Promise.resolve();
+    });
 
     await section('sistema', async () => {
       const [osInfo, mem, disks] = await Promise.all([

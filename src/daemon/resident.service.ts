@@ -15,9 +15,15 @@ import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
 import { purgeOldUploads } from '../protheus/uploads-cleanup';
+import {
+  findBackupTmpRoots,
+  purgeWorkFolders,
+} from '../protheus/disk-retention';
 import { ActivityService } from '../protheus/activity.service';
 import { pacaConfig } from '../config/paca.config';
 import { join } from 'node:path';
+
+type WorkFoldersReportLike = ReturnType<typeof purgeWorkFolders>;
 
 @Injectable()
 export class ResidentService implements OnApplicationShutdown {
@@ -67,8 +73,10 @@ export class ResidentService implements OnApplicationShutdown {
       this.purgeAudit();
     }, this.auditPurgeMs);
     this.purgeUploads();
+    this.purgeDiskFolders();
     this.uploadsTimer = setInterval(() => {
       this.purgeUploads();
+      this.purgeDiskFolders();
     }, this.uploadsPurgeMs);
     // Amostras dos utilitários (memória): no boot + a cada 60s, em
     // timer próprio para não pesar o tick de agendamentos. Falhas são
@@ -90,7 +98,7 @@ export class ResidentService implements OnApplicationShutdown {
         this.schedules.list().filter((s) => s['status'] === 'pending'),
       );
       const removed = purgeOldUploads(
-        join(pacaConfig.dataDir, 'uploads'),
+        join(pacaConfig.workDir, 'uploads'),
         3 * 24 * 60 * 60 * 1000,
         pending,
       );
@@ -99,6 +107,40 @@ export class ResidentService implements OnApplicationShutdown {
       }
     } catch (error) {
       this.logger.warn(`Falha ao limpar uploads antigos: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Retenção das pastas temporárias e de logs do PACA (sobras de backup de deploy, dumps antigos do clone, logs
+   * de operação, backups do dicionário). Registra na auditoria o que liberou (nunca lança).
+   */
+  purgeDiskFolders(): WorkFoldersReportLike | null {
+    try {
+      const report = purgeWorkFolders({
+        dataDir: pacaConfig.dataDir,
+        workDir: pacaConfig.workDir,
+        extraBackupTmpRoots: findBackupTmpRoots(),
+        busy: (this.activity?.current().length ?? 0) > 0,
+      });
+      if (report.totalRemoved > 0) {
+        const mb = Math.round(report.totalBytes / 1048576);
+        this.logger.log(
+          `Limpeza automática de disco: ${report.totalRemoved} item(ns), ${mb} MB liberados.`,
+        );
+        this.audit.record({
+          actor: 'sistema',
+          action: 'Limpeza automática de disco',
+          target: pacaConfig.dataDir,
+          result: 'success',
+          detail: { liberadoMB: mb, areas: report.areas },
+        });
+      }
+      return report;
+    } catch (error) {
+      this.logger.warn(
+        `Falha na limpeza automática de disco: ${String(error)}`,
+      );
+      return null;
     }
   }
 

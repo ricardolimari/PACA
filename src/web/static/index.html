@@ -726,6 +726,12 @@
       }
       #confirm-modal .modal-box { width: min(440px, 92vw); overflow-y: auto; } /* conteúdo alto rola (antes cortava o Cancelar no celular) */
       #confirm-modal #confirm-body, #pastas-result-body { white-space: pre-line; }
+      /* Confirmação com tabela larga (ex.: RPOs fora de sincronia): caixa mais larga e colunas de valor sem quebra no meio da palavra */
+      #confirm-modal.wide .modal-box { width: min(920px, 94vw); }
+      @media (min-width: 601px) {
+        #confirm-modal.wide table.sched th:nth-child(n+2), #confirm-modal.wide table.sched td:nth-child(n+2) { white-space: nowrap; }
+        #confirm-modal.wide table.sched td:first-child { word-break: break-word; overflow-wrap: anywhere; }
+      }
       #svclog-modal .modal-box { width: min(980px, 96vw); height: min(86vh, 760px); max-height: 92vh; }
       #svclog-modal .svclog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       #svclog-modal .svclog-head h2 { font-family: var(--font-mono); overflow-wrap: anywhere; }
@@ -1551,6 +1557,15 @@
             <h2>Utilitários</h2>
             <p class="page-desc">Ferramentas de diagnóstico e melhoria de performance baseadas nas recomendações TOTVS para o Protheus 12.</p>
           </div>
+        </div>
+
+        <div class="config-section" id="utils-disk-card">
+          <h3>Uso de disco do PACA <span class="h3-note">— espaço livre e o que o PACA guarda na pasta de dados</span></h3>
+          <div class="form-row">
+            <button id="utils-disk-refresh" class="ghost">Atualizar</button>
+            <span id="utils-disk-status" class="exec-updated" aria-live="polite"></span>
+          </div>
+          <div id="utils-disk-result" aria-live="polite"></div>
         </div>
 
         <div class="config-section">
@@ -2878,9 +2893,10 @@
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
-      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar', okClass }) {
+      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar', okClass, wide = false }) {
         return new Promise((resolve) => {
           const modal = $('confirm-modal');
+          modal.classList.toggle('wide', !!wide); // tabela larga: caixa mais larga, sem quebra de linha nas colunas
           $('confirm-title-text').textContent = title;
           $('confirm-body').textContent = body;
           const detailEl = $('confirm-detail');
@@ -4066,7 +4082,7 @@
             }
             if (rc && rc.type === 'divergentRpo') {
               const view = buildDivergenceConfirm(rc);
-              if (!(await confirmAction({ title: view.title, body: view.body, detailHtml: view.detailHtml, okLabel: view.okLabel }))) { finished = { ok: false, error: o.noun + ' cancelada: sobrescrita de RPOs divergentes não autorizada.' }; break; }
+              if (!(await confirmAction({ title: view.title, body: view.body, detailHtml: view.detailHtml, okLabel: view.okLabel, wide: view.wide }))) { finished = { ok: false, error: o.noun + ' cancelada: sobrescrita de RPOs divergentes não autorizada.' }; break; }
               confirmDivergentOverwrite = true; continue;
             }
             if (!res.ok || (!data.ok && !data.started)) { finished = { ok: false, error: data.message || data.error || ('Falha ' + res.status) }; break; }
@@ -7513,6 +7529,7 @@
           title: 'RPOs de produção fora de sincronia',
           body: body,
           detailHtml: wrap(table + stopLine + warn) + techHtml,
+          wide: true,
           okLabel: 'Sobrescrever ' + n + ' RPO' + (n === 1 ? '' : 's') + ' e aplicar',
         };
       }
@@ -8582,6 +8599,7 @@
                 body: view.body,
                 detailHtml: view.detailHtml,
                 okLabel: view.okLabel,
+                wide: view.wide,
               });
               if (!yes) {
                 setStatus('Deploy cancelado: sobrescrita de RPOs divergentes não autorizada.', 'warn');
@@ -11996,6 +12014,47 @@ async function rpoRestart(...args) {
 
       /* ---------- Banco de dados (Fase 4) ---------- */
 
+      /* Cartão "Uso de disco do PACA": GET /api/system/disk-usage. Âmbar >= 85%, vermelho >= 92% (nível vem do servidor). */
+      async function loadUtilsDisk(force) {
+        const out = $('utils-disk-result');
+        const statusEl = $('utils-disk-status');
+        const btn = $('utils-disk-refresh');
+        if (!out) return;
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/system/disk-usage' + (force ? '?refresh=1' : ''));
+          const d = await res.json();
+          if (!res.ok || !d || d.ok === false) throw new Error((d && (d.message || d.error)) || ('HTTP ' + res.status));
+          const gb = function(b) { return (b / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB'; };
+          const color = d.level === 'critical' ? 'var(--danger)' : d.level === 'warn' ? 'var(--warn)' : 'var(--ok)';
+          const drive = d.drive || 'o disco da pasta de dados';
+          let html = '';
+          if (d.totalBytes > 0) {
+            html += '<div style="margin:4px 0 6px;font-size:12.5px;">O disco <strong>' + escapeHtml(drive) + '</strong> está <strong style="color:' + color + ';">' + d.percentUsed + '% cheio</strong> — ' + gb(d.freeBytes) + ' livres de ' + gb(d.totalBytes) + '.</div>';
+            html += '<div role="progressbar" aria-valuenow="' + d.percentUsed + '" aria-valuemin="0" aria-valuemax="100" style="height:8px;border-radius:4px;background:var(--panel-2);overflow:hidden;margin-bottom:8px;"><div style="height:100%;width:' + Math.min(100, d.percentUsed) + '%;background:' + color + ';"></div></div>';
+            if (d.level === 'critical') html += '<div class="confirm-detail error" role="alert" style="margin-bottom:8px;">Pouco espaço em ' + escapeHtml(drive) + '. Com o disco cheio, deploy, backup e upload de patch falham. Libere espaço antes de aplicar patches.</div>';
+            else if (d.level === 'warn') html += '<div class="confirm-detail warn" style="margin-bottom:8px;">O disco ' + escapeHtml(drive) + ' está acima de 85%. Acompanhe e libere espaço antes que falte para um deploy.</div>';
+          }
+          html += '<div style="font-size:12.5px;margin:2px 0 6px;">O PACA guarda <strong>' + gb(d.pacaBytes) + '</strong> em <code style="font-family:var(--font-mono);">' + escapeHtml(d.dataDir) + '</code>. Sobras de backup, dumps e logs antigos são apagados sozinhos todo dia.</div>';
+          const rows = (d.folders || []).filter(function(f) { return f.bytes > 0; }).map(function(f) {
+            return '<tr><td style="font-family:var(--font-mono);">' + escapeHtml(f.name) + '</td><td style="white-space:nowrap;text-align:right;">' + fmtBytes(f.bytes) + '</td></tr>';
+          }).join('');
+          html += rows
+            ? '<table class="sched"><thead><tr><th>Pasta</th><th style="text-align:right;">Tamanho</th></tr></thead><tbody>' + rows + '</tbody></table>'
+            : '<div class="empty">Nenhum dado do PACA nessa pasta.</div>';
+          if (d.work && d.work.dataDir) {
+            const wcolor = d.work.level === 'critical' ? 'var(--danger)' : d.work.level === 'warn' ? 'var(--warn)' : 'var(--ok)';
+            html += '<div style="font-size:12.5px;margin:10px 0 2px;">Pasta de trabalho (uploads, dumps do clone, backup do deploy) em <code style="font-family:var(--font-mono);">' + escapeHtml(d.work.dataDir) + '</code>: disco <strong>' + escapeHtml(d.work.drive || '') + '</strong> <strong style="color:' + wcolor + ';">' + d.work.percentUsed + '% cheio</strong> — ' + gb(d.work.freeBytes) + ' livres; o PACA guarda ' + gb(d.work.pacaBytes) + ' ali.</div>';
+          }
+          out.innerHTML = html;
+          if (statusEl) statusEl.textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR') + '.';
+        } catch (e) {
+          out.innerHTML = '<div class="empty">Não foi possível medir o disco: ' + escapeHtml((e && e.message) ? e.message : String(e)) + '</div>';
+          if (statusEl) statusEl.textContent = '';
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
       async function loadUtilsPage() {
         if (!envCache.length) {
           try {
@@ -12013,6 +12072,7 @@ async function rpoRestart(...args) {
           } catch { /* melhor esforço: seletor fica com os ambientes já conhecidos */ }
         }
         utilsFillEnvSelect();
+        void loadUtilsDisk(false);
         void loadUtilsMemory();
         void utilsLoadThemes();
       }
@@ -12927,6 +12987,8 @@ async function rpoRestart(...args) {
       if (_utilsSx6Run) _utilsSx6Run.addEventListener('click', function(){ void utilsSx6Run(); });
       const _utilsDefragRun = $('utils-defrag-run');
       if (_utilsDefragRun) _utilsDefragRun.addEventListener('click', function(){ void utilsDefragRun(); });
+      const _utilsDiskRefresh = $('utils-disk-refresh');
+      if (_utilsDiskRefresh) _utilsDiskRefresh.addEventListener('click', function(){ void loadUtilsDisk(true); });
       const _utilsMemRefresh = $('utils-mem-refresh');
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');

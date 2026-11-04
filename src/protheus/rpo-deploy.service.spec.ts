@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -3268,6 +3269,81 @@ describe('RpoDeployService', () => {
       expect(restarted).toContain('secsvcsvc');
       expect(restarted).not.toContain('prodsvc');
       expect(restarted).not.toContain('slavesvc');
+    });
+
+    it('.ini do principal sem permissão de gravação: aborta ANTES de criar pasta ou parar serviço ("nada foi alterado")', async () => {
+      const { sc } = setupSecondary('ini-readonly');
+      const prodIni = join(
+        base,
+        'ini-readonly',
+        'prod',
+        'BIN',
+        'appserver.ini',
+      );
+      const before = readFileSync(prodIni, 'utf8');
+      chmodSync(prodIni, 0o444);
+      try {
+        const result = await service.deploy(
+          'ENV1',
+          join(base, 'protheus-test', 'patch'),
+          'web-ui',
+          { confirmCloneCompila: true },
+        );
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(
+          /O Windows não deixou gravar .*Nada foi alterado/,
+        );
+        expect(readFileSync(prodIni, 'utf8')).toBe(before);
+        expect(
+          readdirSync(join(base, 'ini-readonly', 'prod')).some((n) =>
+            n.startsWith('rpo_'),
+          ),
+        ).toBe(false);
+        expect(sc.stop).not.toHaveBeenCalledWith('secsvcsvc');
+      } finally {
+        chmodSync(prodIni, 0o666);
+      }
+    });
+
+    it('reversão que não consegue devolver um .ini MANTÉM a pasta nova e avisa qual .ini ficou apontando para ela', async () => {
+      setupSecondary('rollback-partial');
+      const enospc = Object.assign(new Error('ENOSPC: no space left'), {
+        code: 'ENOSPC',
+      });
+      const clone = jest
+        .spyOn(service as unknown as Priv, 'cloneFolder')
+        .mockImplementation((_s: string, d: string) =>
+          // só o backup do secundário falha; a pasta nova do principal é criada normalmente
+          d.includes('sec_') ? Promise.reject(enospc) : Promise.resolve(),
+        );
+      const priv = service as unknown as {
+        rewriteIniAtomic: (ini: string, t: unknown[]) => Promise<boolean>;
+      };
+      const original = priv.rewriteIniAtomic.bind(service);
+      let calls = 0;
+      const rw = jest
+        .spyOn(priv, 'rewriteIniAtomic')
+        .mockImplementation((ini: string, t: unknown[]) => {
+          calls++;
+          // 1ª chamada = reapontar o principal; as seguintes (reversão) batem em EPERM
+          return calls === 1
+            ? original(ini, t)
+            : Promise.reject(
+                Object.assign(new Error('EPERM: rename'), { code: 'EPERM' }),
+              );
+        });
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        { confirmCloneCompila: true },
+      );
+      clone.mockRestore();
+      rw.mockRestore();
+      expect(result.ok).toBe(false);
+      expect(result.rolledBack).toBe(false);
+      expect(result.error).toMatch(/continuam apontando para a pasta nova/);
+      expect(result.error).toMatch(/MANTIDA/);
     });
 
     it('serviço do secundário travado ao parar: reversão não reinicia a produção e religa o secundário', async () => {

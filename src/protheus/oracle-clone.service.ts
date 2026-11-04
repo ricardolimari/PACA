@@ -517,7 +517,7 @@ export class OracleCloneService {
     const stamp = stampNow();
     const stagingDir = (
       opts.stagingDir?.trim() ||
-      join(pacaConfig.dataDir, ORACLE_CLONE_DEFAULT_STAGING_DIR)
+      join(pacaConfig.workDir, ORACLE_CLONE_DEFAULT_STAGING_DIR)
     ).trim();
     const dumpFile = `${sanitizeId(sourceSchema)}_${stamp}.dmp`;
     const dumpPath = join(stagingDir, dumpFile);
@@ -710,11 +710,11 @@ export class OracleCloneService {
     statements: string,
   ): Promise<OracleCloneRunResult> {
     const scriptPath = join(
-      pacaConfig.dataDir,
+      pacaConfig.workDir,
       ORACLE_CLONE_DEFAULT_STAGING_DIR,
       `paca_sqlplus_${Date.now()}_${Math.floor(Math.random() * 1e6)}.sql`,
     );
-    await mkdir(join(pacaConfig.dataDir, ORACLE_CLONE_DEFAULT_STAGING_DIR), {
+    await mkdir(join(pacaConfig.workDir, ORACLE_CLONE_DEFAULT_STAGING_DIR), {
       recursive: true,
     });
     await writeFile(

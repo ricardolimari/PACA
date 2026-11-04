@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { pacaConfig } from '../config/paca.config';
+import { uploadSpaceError } from './upload-space';
 
 type MulterFile = Express.Multer.File;
 import {
@@ -44,8 +45,13 @@ export class DictionaryController {
         destination: (req: any, file, cb) => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           if (!req.uploadUuid) req.uploadUuid = uuidv4();
+          const spaceError = uploadSpaceError(req);
+          if (spaceError) {
+            cb(spaceError, '');
+            return;
+          }
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-          const uploadDir = join(pacaConfig.dataDir, 'uploads', req.uploadUuid);
+          const uploadDir = join(pacaConfig.workDir, 'uploads', req.uploadUuid);
           try {
             if (!existsSync(uploadDir))
               mkdirSync(uploadDir, { recursive: true });
@@ -86,7 +92,7 @@ export class DictionaryController {
     if (dirs.size === 0) {
       throw new BadRequestException('Informe "uploadDir".');
     }
-    const uploadsRoot = resolve(join(pacaConfig.dataDir, 'uploads'));
+    const uploadsRoot = resolve(join(pacaConfig.workDir, 'uploads'));
     for (const dir of dirs) {
       const resolved = resolve(dir);
       if (

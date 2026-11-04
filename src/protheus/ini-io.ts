@@ -164,6 +164,84 @@ async function safeUnlink(path: string): Promise<void> {
   }
 }
 
+/** Códigos do Windows para "arquivo em uso / sem permissão agora" — vale tentar de novo. */
+const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+/** O Windows não deixou gravar o `.ini` (em uso por outro programa ou sem permissão). */
+export class IniNotWritableError extends Error {
+  readonly code?: string;
+  constructor(fullPath: string, cause: unknown) {
+    const code = (cause as { code?: string } | null)?.code;
+    super(
+      `O Windows não deixou gravar "${fullPath}"${code ? ` (${code})` : ''}: o arquivo está em uso por outro programa ` +
+        `(antivírus, backup, indexador) ou a conta do PACA não tem permissão de escrita nele ou na pasta. ` +
+        `Tente de novo em instantes ou libere o arquivo.`,
+    );
+    this.name = 'IniNotWritableError';
+    this.code = code;
+  }
+}
+
+export interface RenameRetryOptions {
+  attempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  renameFn?: (from: string, to: string) => Promise<void>;
+}
+
+/**
+ * `rename` com recuo para EPERM/EBUSY/EACCES: no Windows a troca do `.ini` falha enquanto outro processo
+ * (antivírus, backup, o próprio appserver) o mantém aberto, e isso costuma passar em instantes.
+ * 8 tentativas, 250 ms dobrando até 2 s (~10 s no total). Outros erros sobem na hora.
+ */
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  opts: RenameRetryOptions = {},
+): Promise<void> {
+  const attempts = opts.attempts ?? 8;
+  const base = opts.baseDelayMs ?? 250;
+  const max = opts.maxDelayMs ?? 2000;
+  const doRename = opts.renameFn ?? rename;
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await doRename(from, to);
+      return;
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (!TRANSIENT_FS_CODES.has(code)) throw error;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, Math.min(max, base * 2 ** i)));
+      }
+    }
+  }
+  throw new IniNotWritableError(to, lastError);
+}
+
+/**
+ * Confere ANTES de mexer em qualquer coisa que dá para gravar no `.ini`: a pasta aceita arquivo novo e o
+ * arquivo abre para escrita. Não detecta todo bloqueio de troca (por isso a escrita também tenta de novo),
+ * mas pega permissão negada e somente-leitura cedo, com "nada foi alterado".
+ */
+export async function assertIniWritable(fullPath: string): Promise<void> {
+  const probe = uniqueTmpPath(fullPath);
+  try {
+    await writeFile(probe, 'x');
+  } catch (error) {
+    throw new IniNotWritableError(fullPath, error);
+  } finally {
+    await safeUnlink(probe);
+  }
+  try {
+    const handle = await open(fullPath, 'r+');
+    await handle.close();
+  } catch (error) {
+    throw new IniNotWritableError(fullPath, error);
+  }
+}
+
 /** Remove `.paca-*.tmp` (inclui o legado `.paca-tmp` fixo) com mtime > 24h. */
 async function sweepStaleTmps(
   fullPath: string,
@@ -230,7 +308,12 @@ async function writeBufferAtomic(
     await safeUnlink(tmp);
     throw error;
   }
-  await rename(tmp, fullPath);
+  try {
+    await renameWithRetry(tmp, fullPath);
+  } catch (error) {
+    await safeUnlink(tmp);
+    throw error;
+  }
 }
 
 function findIniValue(

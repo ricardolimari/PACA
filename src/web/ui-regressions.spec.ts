@@ -159,6 +159,25 @@ describe('index.html — regressões de tela', () => {
     expect(states).toContain('refreshExclusiveStatus()');
   });
 
+  it('modal de RPOs fora de sincronia é largo e as colunas de valor não quebram no meio da palavra', () => {
+    expect(html).toContain(
+      '#confirm-modal.wide .modal-box { width: min(920px, 94vw); }',
+    );
+    expect(html).toContain(
+      '#confirm-modal.wide table.sched th:nth-child(n+2), #confirm-modal.wide table.sched td:nth-child(n+2) { white-space: nowrap; }',
+    );
+    expect(html).toContain("modal.classList.toggle('wide', !!wide);");
+    expect(html).toContain('wide: true,');
+    // os dois pontos que abrem a confirmação repassam a opção
+    expect(html.split('wide: view.wide').length - 1).toBe(2);
+  });
+
+  it('cartão "Uso de disco do PACA" nos Utilitários usa /api/system/disk-usage', () => {
+    expect(html).toContain('id="utils-disk-card"');
+    expect(html).toContain("fetch('/api/system/disk-usage'");
+    expect(html).toContain('void loadUtilsDisk(false);');
+  });
+
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {
     expect(
       html.match(

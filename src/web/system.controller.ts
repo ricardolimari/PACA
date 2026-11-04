@@ -1,16 +1,54 @@
-import { Controller, Get, Logger } from '@nestjs/common';
+import { Controller, Get, Logger, Query } from '@nestjs/common';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import * as si from 'systeminformation';
 import { pacaConfig } from '../config/paca.config';
 import { ScService } from '../protheus/sc.service';
+import {
+  collectDiskUsage,
+  type DiskUsageReport,
+} from '../protheus/disk-retention';
 
 @Controller('api/system')
 export class SystemController {
   private readonly logger = new Logger(SystemController.name);
   private readonly startedAt = Date.now();
+  private diskCache: {
+    at: number;
+    report: DiskUsageReport;
+    work: DiskUsageReport | null;
+  } | null = null;
 
   constructor(private readonly sc: ScService) {}
+
+  /**
+   * Quanto o PACA ocupa na pasta de dados e quanto resta no disco dela (cartão "Uso de disco" dos Utilitários).
+   * A varredura das subpastas é cacheada por 60 s; `?refresh=1` força de novo.
+   */
+  @Get('disk-usage')
+  diskUsage(@Query('refresh') refresh?: string) {
+    const now = Date.now();
+    if (
+      !this.diskCache ||
+      refresh === '1' ||
+      now - this.diskCache.at > 60_000
+    ) {
+      this.diskCache = {
+        at: now,
+        report: collectDiskUsage(pacaConfig.dataDir),
+        // pasta de trabalho em outro lugar (PACA_WORK_DIR): mostra o disco dela também
+        work:
+          pacaConfig.workDir !== pacaConfig.dataDir
+            ? collectDiskUsage(pacaConfig.workDir)
+            : null,
+      };
+    }
+    return {
+      ok: true,
+      ...this.diskCache.report,
+      work: this.diskCache.work,
+    };
+  }
 
   @Get()
   async overview() {
