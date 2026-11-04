@@ -57,6 +57,7 @@ function buildConfigObject(basePath: string) {
     advplsArgs: '{script}',
     validateAction: 'patchValidate',
     applyAction: 'patchApply',
+    includesDir: join(basePath, 'includes'),
   };
 }
 
@@ -809,7 +810,7 @@ describe('RpoDeployService', () => {
     expect(result.missingIncludes).toEqual([
       { file: 'ATFR072C.ch', from: '', line: 2 },
     ]);
-    expect(result.includesDir).toBe('');
+    expect(result.includesDir).toBe(join(base, 'protheus-test', 'includes'));
     expect(result.error).toContain('Nada foi promovido');
     // a linha ERRO: do log de deploy também carrega o motivo (é de onde o painel o extrai)
     const logDir = join(base, 'data', 'rpo-logs', 'ENV1');
@@ -818,6 +819,39 @@ describe('RpoDeployService', () => {
     expect(logText).toMatch(
       /\[\d{2}:\d{2}:\d{2}\] ERRO: include "ATFR072C\.ch" não encontrado/,
     );
+  });
+
+  it('fonte sem pasta de Includes configurada é barrado antes de autenticar ou parar serviço (GMS, 03/11)', async () => {
+    const srcDir = join(base, 'protheus-test', 'src-sem-includes');
+    mkdirSync(srcDir, { recursive: true });
+    const prw = join(srcDir, 'PRODQUALT.PRW');
+    writeFileSync(prw, 'User Function PRODQUALT()\r\nReturn\r\n');
+    const cfgObj = {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      validateAction: 'compile',
+      applyAction: 'compile',
+      includesDir: '',
+    };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    const runner = jest.fn();
+    service.runner = runner;
+
+    const result = await service.deploy('ENV1', prw, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(
+      /^A pasta de Includes não está configurada .*Nada foi alterado\.$/,
+    );
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it('reaplicar no mesmo minuto depois de uma falha começa um log limpo (o painel não confunde o ERRO antigo com o deploy novo)', async () => {
@@ -3561,7 +3595,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3638,7 +3672,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3691,7 +3725,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3748,7 +3782,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });

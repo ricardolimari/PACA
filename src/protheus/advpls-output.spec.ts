@@ -55,6 +55,29 @@ describe('explainCompileFailure', () => {
     expect(failureReasonPrefix('[WARN] Build failed')).toBe('');
     expect(failureReasonPrefix(REAL_OUTPUT, 'C:/INCLUDES')).toMatch(/ — $/);
   });
+
+  // Saída real do GMS (03/11/2026): fonte compilado sem pasta de Includes configurada.
+  const GMS_NO_INCLUDES = [
+    '[ERROR] Parameter includes required not found.',
+    "[INFO] Starting connection to the server 'tdscli.serverName' (localhost@1234)",
+    '[INFO] User authenticated successfully.',
+    '[ERROR] Parameter includes required not found.',
+  ].join('\n');
+
+  it('"Parameter includes required not found" vira orientação para configurar a pasta de Includes', () => {
+    const reason = explainCompileFailure(GMS_NO_INCLUDES, '');
+    expect(reason).toMatch(/^a pasta de Includes não está configurada/);
+    expect(reason).toContain('Configurações');
+    expect(reason).not.toContain(' | '); // repetida no log, aparece uma vez
+  });
+
+  it('outros [ERROR] do TDS-CLI aparecem no motivo em vez de só o exit code', () => {
+    expect(
+      explainCompileFailure(
+        '[INFO] x\n[ERROR] Parameter program required not found.',
+      ),
+    ).toBe('erro do TDS-CLI: Parameter program required not found.');
+  });
 });
 
 describe('regex do motivo no painel (index.html)', () => {

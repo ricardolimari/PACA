@@ -35,6 +35,7 @@ import {
 } from './ini-io';
 import {
   failureDetails,
+  INCLUDES_NOT_CONFIGURED_MSG,
   failureReasonPrefix,
   type MissingInclude,
 } from './advpls-output';
@@ -5168,6 +5169,21 @@ ${r.stderr}`;
         normalized = noPatchFiles
           ? { type: 'source', files: [], patchFiles: [], sourceFiles: [] }
           : this.normalizePatchFiles(patchPaths);
+        // Fonte sem pasta de Includes: o TDS-CLI recusa ("Parameter includes
+        // required not found") e o operador via só "exit code -1" (GMS, 03/11).
+        // Barra antes de autenticar ou parar qualquer serviço.
+        const sourceCount =
+          normalized.type === 'mixed'
+            ? normalized.sourceFiles.length
+            : normalized.type === 'source'
+              ? normalized.files.length
+              : 0;
+        if (sourceCount > 0 && !cfg.includesDir?.trim()) {
+          const msg = INCLUDES_NOT_CONFIGURED_MSG;
+          throw new Error(
+            `${msg.charAt(0).toUpperCase()}${msg.slice(1)}. Nada foi alterado.`,
+          );
+        }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         await progress(`ERRO: ${message}`);

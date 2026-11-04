@@ -50,6 +50,44 @@ export function explainCompileFailure(
     reasons.push(reason);
     if (reasons.length >= MAX_REASONS) break;
   }
+  if (reasons.length > 0) return reasons.join(' | ');
+  return explainCliError(output, includesDir);
+}
+
+/** Pasta de Includes vazia: o TDS-CLI recusa compilar fonte sem ela. */
+export const INCLUDES_NOT_CONFIGURED_MSG =
+  'a pasta de Includes não está configurada — o compilador (TDS-CLI) exige essa pasta para compilar fontes (.prw/.tlpp). ' +
+  'Configure-a em Configurações › Definição de Pastas do Ambiente › Includes e aplique de novo';
+
+const CLI_ERROR_RE = /^\s*\[ERROR\]\s*(.+?)\s*$/i;
+
+/**
+ * Sem `[SERVER MESSAGE]`, a causa costuma estar numa linha `[ERROR] …` do
+ * próprio TDS-CLI (parâmetro faltando, autenticação, arquivo). Sem isso o
+ * operador via só "exit code -1".
+ */
+function explainCliError(
+  output: string,
+  includesDir?: string,
+): string | undefined {
+  const reasons: string[] = [];
+  const seen = new Set<string>();
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const m = CLI_ERROR_RE.exec(line);
+    if (!m) continue;
+    let reason = m[1];
+    if (/parameter\s+includes\s+required/i.test(reason)) {
+      reason = includesDir?.trim()
+        ? `o compilador não recebeu a pasta de Includes (${includesDir.trim()}) — confira se ela existe no servidor`
+        : INCLUDES_NOT_CONFIGURED_MSG;
+    } else {
+      reason = `erro do TDS-CLI: ${reason}`;
+    }
+    if (seen.has(reason)) continue;
+    seen.add(reason);
+    reasons.push(reason);
+    if (reasons.length >= MAX_REASONS) break;
+  }
   return reasons.length > 0 ? reasons.join(' | ') : undefined;
 }
 
