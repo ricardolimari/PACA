@@ -144,7 +144,7 @@ describe('ObjectInspectorService', () => {
   it('avisa quando o advpls 2.1 não está na instalação', async () => {
     (existsSync as jest.Mock).mockReturnValue(false);
     const { service, fetchObjects } = makeService();
-    await expect(service.list('env1')).rejects.toThrow(/advpls 2\.1/);
+    await expect(service.list('env1')).rejects.toThrow(/Compilador do Inspetor/);
     expect(fetchObjects).not.toHaveBeenCalled();
   });
 });

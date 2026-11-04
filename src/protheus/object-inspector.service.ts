@@ -55,7 +55,7 @@ export class LspPipeClient {
   constructor(private readonly child: ChildProcess) {
     child.stdout?.on('data', (d: Buffer) => this.onData(d));
     child.on('exit', (code) =>
-      this.fail(new Error(`advpls encerrou (código ${String(code)}).`)),
+      this.fail(new Error(`O compilador encerrou (código ${String(code)}).`)),
     );
     child.on('error', (e) => this.fail(e));
   }
@@ -105,7 +105,7 @@ export class LspPipeClient {
         if (!p) continue;
         this.pending.delete(msg.id);
         if (msg.error) {
-          p.reject(new Error(msg.error.message || 'Erro do advpls.'));
+          p.reject(new Error(msg.error.message || 'Erro do compilador.'));
         } else {
           p.resolve(msg.result);
         }
@@ -122,7 +122,7 @@ export class LspPipeClient {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`advpls não respondeu a "${method}" a tempo.`));
+        reject(new Error(`O compilador não respondeu a "${method}" a tempo.`));
       }, timeoutMs);
       this.pending.set(id, {
         resolve: (v) => {
@@ -271,7 +271,7 @@ export class ObjectInspectorService
     const advpls = this.advplsPath();
     if (!existsSync(advpls)) {
       throw new Error(
-        'advpls 2.1 não encontrado na instalação (bin\\advpls21\\advpls.exe). Reinstale ou atualize o PACA.',
+        'Compilador do Inspetor não encontrado na instalação (bin\\advpls21). Reinstale ou atualize o PACA.',
       );
     }
     const conn = await this.rpo.getCompilaConnection(environmentId);

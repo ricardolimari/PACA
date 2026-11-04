@@ -71,12 +71,12 @@ describe('explainCompileFailure', () => {
     expect(reason).not.toContain(' | '); // repetida no log, aparece uma vez
   });
 
-  it('outros [ERROR] do TDS-CLI aparecem no motivo em vez de só o exit code', () => {
+  it('outros [ERROR] do compilador aparecem no motivo em vez de só o exit code', () => {
     expect(
       explainCompileFailure(
         '[INFO] x\n[ERROR] Parameter program required not found.',
       ),
-    ).toBe('erro do TDS-CLI: Parameter program required not found.');
+    ).toBe('erro do compilador: Parameter program required not found.');
   });
 });
 

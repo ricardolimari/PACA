@@ -1300,7 +1300,7 @@
         </div>
         <div class="config-section" id="rpo-remove-card" data-require="rpo.remove">
           <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
-          <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
+          <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code>) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
           <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
             <input type="text" id="rmv-source-name" placeholder="Nome do fonte (ex.: MATA010.PRW)" autocomplete="off" spellcheck="false" aria-label="Nome do fonte a remover" style="flex:1;min-width:280px;max-width:420px;" />
             <button id="rmv-remove" class="danger small" title="Remove o fonte do RPO do compila e promove para produção">Remover do RPO…</button>
@@ -1329,7 +1329,7 @@
         </div>
         <div class="config-section" id="rpo-defrag-card" data-require="rpo.defrag">
           <h3>Desfragmentar RPO <span class="h3-note">— compila e produção</span></h3>
-          <p class="field-hint">Desfragmenta o RPO do compila (ação <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Em RPOs grandes pode demorar.</p>
+          <p class="field-hint">Desfragmenta o RPO do compila (ação <code style="font-family:var(--font-mono);">defragRPO</code>) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Em RPOs grandes pode demorar.</p>
           <div class="form-row">
             <button id="rpo-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO</button>
           </div>
@@ -1650,7 +1650,7 @@
 
         <div class="config-section" id="utils-defrag-card">
           <h3>Desfragmentar RPO <span class="h3-note">— RPO do compila (ação defragRPO)</span></h3>
-          <p class="field-hint">Reorganiza o RPO do ambiente de compilação via ação oficial <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI. Pode demorar em RPOs grandes; o serviço do compila deve estar parado.</p>
+          <p class="field-hint">Reorganiza o RPO do ambiente de compilação via ação oficial <code style="font-family:var(--font-mono);">defragRPO</code>. Pode demorar em RPOs grandes; o serviço do compila deve estar parado.</p>
           <div class="form-row">
             <button id="utils-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO do compila</button>
           </div>
@@ -2776,7 +2776,12 @@
           p.classList.toggle('hidden', p.id !== page),
         );
         try { localStorage.setItem(PAGE_KEY, page); } catch {}
-        if (location.hash !== '#' + page) {
+        // Página Inicial = URL limpa (sem #exec); as demais páginas mantêm #pagina
+        if (page === DEFAULT_PAGE) {
+          if (location.hash) {
+            try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+          }
+        } else if (location.hash !== '#' + page) {
           try { history.replaceState(null, '', '#' + page); } catch { location.hash = page; }
         }
         if (page === 'audit') loadAudit();
@@ -3179,7 +3184,7 @@
           'rpo.rollback': 'Reverteu RPO',
           'rpo.restart': 'Reiniciou produção',
           'rpo.config': 'Salvou configuração',
-          'rpo.detect': 'Detectou advpls',
+          'rpo.detect': 'Detectou compilador',
           'rpo.discover': 'Descobriu RPOs',
           'rpo.check': 'Verificou RPO',
           'rpo.impact': 'Verificou impacto',
@@ -3198,7 +3203,7 @@
         }
         if (action.startsWith('rpo.')) {
           const v = action.split('.')[1];
-          const m2 = { deploy: 'Aplicou RPO', rollback: 'Reverteu RPO', restart: 'Reiniciou produção', config: 'Salvou configuração', detect: 'Detectou advpls', discover: 'Descobriu RPOs', check: 'Verificou RPO', impact: 'Verificou impacto' };
+          const m2 = { deploy: 'Aplicou RPO', rollback: 'Reverteu RPO', restart: 'Reiniciou produção', config: 'Salvou configuração', detect: 'Detectou compilador', discover: 'Descobriu RPOs', check: 'Verificou RPO', impact: 'Verificou impacto' };
           if (m2[v]) return m2[v];
         }
         return action;
@@ -4181,7 +4186,7 @@
           body: 'O RPO do compila será desfragmentado e a produção será promovida para o RPO novo.',
           okLabel: 'Desfragmentar o RPO',
           variant: 'warn',
-          introHtml: 'O RPO do compila será desfragmentado (ação defragRPO do TDS-CLI) e replicado como uma versão nova, com histórico e rollback, para os ambientes abaixo. Em RPOs grandes pode demorar:',
+          introHtml: 'O RPO do compila será desfragmentado (ação defragRPO) e replicado como uma versão nova, com histórico e rollback, para os ambientes abaixo. Em RPOs grandes pode demorar:',
           warnHtml: '',
           defaultDesc: 'Desfragmentação do RPO',
           endpoint: '/api/rpo/defrag',
@@ -8335,7 +8340,7 @@
         } else {
           creds = await credsAction({
             title: `Credenciais TDS para ${rpoEnv}`,
-            body: 'Informe o usuário e a senha do Protheus para autenticar no AppServer de compilação (ação de autenticação do TDS-CLI).',
+            body: 'Informe o usuário e a senha do Protheus para autenticar no AppServer de compilação (autenticação no compilador).',
             detail: 'Usuário salvo na configuração: ' + (rpoConfig.tdsUser || '(nenhum)') +
               '\n\nDeixar "Salvar credenciais" marcado grava a senha na configuração — necessário para deploys agendados. Desmarcar usa a senha apenas nesta execução.',
             okLabel: 'Aplicar patch (deploy)',
@@ -9432,9 +9437,6 @@ async function rpoRestart(...args) {
            if (raw && VALID_PAGES.has(raw)) {
              goTo(raw);
            } else {
-             if (location.hash !== '#exec') {
-               try { history.replaceState(null, '', '#exec'); } catch {}
-             }
              goTo('exec');
            }
          } catch {}
@@ -12792,7 +12794,7 @@ async function rpoRestart(...args) {
 
       /* ---------- Desfragmentar RPO ----------
          Backend: POST /api/compile/defrag + GET defrag-log/last-result
-         (rpo-deploy.service.ts, ação oficial defragRPO do TDS-CLI). */
+         (rpo-deploy.service.ts, ação oficial defragRPO). */
       function renderDefragResult(data) {
         const resultEl = $('utils-defrag-result');
         if (!resultEl) return;
@@ -12820,7 +12822,7 @@ async function rpoRestart(...args) {
         const okToGo = await confirmAction({
           title: 'Desfragmentar RPO do compila',
           body: 'Isso vai reorganizar o RPO do ambiente de compilação (' + env + '). Pode demorar em RPOs grandes e o serviço do compila deve estar parado.',
-          detail: 'Ação oficial defragRPO do TDS-CLI, com backup e auditoria automáticos.',
+          detail: 'Ação oficial defragRPO, com backup e auditoria automáticos.',
           variant: 'error',
           okLabel: 'Desfragmentar agora',
         });
@@ -13015,12 +13017,8 @@ async function rpoRestart(...args) {
         const h = location.hash ? location.hash.slice(1) : '';
         if (h && VALID_PAGES.has(h)) goTo(h);
         // hash vazio (barra limpa) ou inválido → Página Inicial; replaceState não dispara hashchange (sem loop)
-        else if (location.hash !== '#exec') goTo('exec');
+        else goTo('exec');
       });
-      // Garante que ao carregar a URL base (sem hash) o PACA já abre a Página Inicial
-      if (!location.hash) {
-        try { history.replaceState(null, '', '#exec'); } catch { location.hash = '#exec'; }
-      }
 
 </script>
     </body>

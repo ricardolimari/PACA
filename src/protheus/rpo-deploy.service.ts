@@ -2855,18 +2855,18 @@ export class RpoDeployService {
       if (existsSync(embedded)) {
         items.push({
           level: 'ok',
-          message: `Usando o advpls embarcado na instalação (${embedded}).`,
+          message: `Usando o compilador embarcado na instalação (${embedded}).`,
         });
       } else {
         items.push({
           level: 'block',
-          message: 'Caminho do advpls (TDS-CLI) não definido.',
+          message: 'Caminho do compilador não definido.',
         });
       }
     } else if (!existsSync(cfg.advplsPath)) {
       items.push({
         level: 'block',
-        message: `advpls não encontrado em "${cfg.advplsPath}".`,
+        message: `Compilador não encontrado em "${cfg.advplsPath}".`,
       });
     }
     if (cfg.prodInis.length === 0) {
@@ -2900,7 +2900,7 @@ export class RpoDeployService {
         // outra checagem estática (evita diagnóstico enganoso).
         items.push({
           level: 'block',
-          message: `Serviço do compila "${cfg.compilaService}" está ${query.state} — inicie o serviço antes de aplicar (o advpls precisa do AppServer no ar).`,
+          message: `Serviço do compila "${cfg.compilaService}" está ${query.state} — inicie o serviço antes de aplicar (o compilador precisa do AppServer no ar).`,
         });
       } else {
         items.push({
