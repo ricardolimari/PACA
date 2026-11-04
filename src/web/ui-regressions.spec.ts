@@ -172,6 +172,13 @@ describe('index.html — regressões de tela', () => {
     expect(html.split('wide: view.wide').length - 1).toBe(2);
   });
 
+  it('confirmações com a tabela Serviço/Ambiente (aplicar patch e afins) usam a caixa larga', () => {
+    expect(html).toContain(
+      'wide: dests.length > 0, // tabela Serviço/Ambiente',
+    );
+    expect(html).toContain('okLabel: o.okLabel, wide: dests.length > 0 });');
+  });
+
   it('cartão "Uso de disco do PACA" nos Utilitários usa /api/system/disk-usage', () => {
     expect(html).toContain('id="utils-disk-card"');
     expect(html).toContain("fetch('/api/system/disk-usage'");

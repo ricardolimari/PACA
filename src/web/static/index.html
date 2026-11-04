@@ -4038,7 +4038,7 @@
           (o.warnHtml ? '<div style="margin-top:10px;font-size:11.5px;color:var(--critical);">' + o.warnHtml + '</div>' : '') +
           '<label style="display:block;margin-top:10px;font-size:11.5px;">Descrição (aparece no histórico)<input type="text" id="rpo-op-desc" value="' + escapeHtml(o.defaultDesc) + '" style="width:100%;margin-top:4px;" /></label>' +
           '<label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;"><input type="checkbox" id="rpo-op-restart" style="width:auto;" /> Reiniciar os appservers de produção depois</label>';
-        const ok = await confirmAction({ title: o.title, body: o.body, detailHtml, variant: o.variant || 'error', okLabel: o.okLabel });
+        const ok = await confirmAction({ title: o.title, body: o.body, detailHtml, variant: o.variant || 'error', okLabel: o.okLabel, wide: dests.length > 0 });
         if (!ok) { setStatus(o.noun + ' cancelada.'); return { cancelled: true }; }
         const descEl = $('rpo-op-desc');
         const description = ((descEl && descEl.value.trim()) || o.defaultDesc).slice(0, 500);
@@ -8307,6 +8307,7 @@
           detailHtml: detailHtml,
           variant: variant,
           okLabel: okLabelDeploy,
+          wide: dests.length > 0, // tabela Serviço/Ambiente: caixa larga, sem quebra de linha nos nomes
         });
         if (!ok) {
           // Sessão que caiu fecha a confirmação sozinha: não foi o usuário que cancelou.
