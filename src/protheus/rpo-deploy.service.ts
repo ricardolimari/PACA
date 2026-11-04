@@ -6208,13 +6208,22 @@ ${removed.stderr}`;
         // divergência pré-existente é esperada: sobrepõe mesmo assim, com
         // backup atômico logo abaixo para rollback.
         for (const s of targets) {
-          const currentHash = (
-            await this.hashEffectiveRpo(
-              s.folder,
-              s.rpoFiles ?? [],
-              `deploy/secundario-${s.name}`,
-            )
-          ).hash;
+          const current = await this.hashEffectiveRpo(
+            s.folder,
+            s.rpoFiles ?? [],
+            `deploy/secundario-${s.name}`,
+          );
+          if (current.fallback) {
+            // Sem RpoCustom declarado (ex.: `;RpoCustom=` comentado) ou arquivo efetivo inexistente: o hash cobre a
+            // pasta inteira (inclui o tttm120.rpo próprio) e NUNCA bate com o do principal. discover() já trata essa
+            // pasta como "conjunto próprio de RPO" (não participa da sincronia); aqui também — antes o deploy
+            // abortava com "fora de sincronia" mesmo com o preflight dizendo que estava tudo igual.
+            await progress(
+              `Secundário "${s.name}" (${s.folder}) não declara um arquivo de RPO efetivo (RpoCustom): sincronia não verificável — será sobreposto com backup para rollback.`,
+            );
+            continue;
+          }
+          const currentHash = current.hash;
           if (currentHash === productionHash) continue;
           if (options.confirmDivergentOverwrite !== true) {
             const detail = await this.describeRpoDivergence([

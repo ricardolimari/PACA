@@ -3152,7 +3152,11 @@ describe('RpoDeployService', () => {
   });
 
   describe('disco cheio no backup do secundário', () => {
-    function setupSecondary(name: string, withSlave = false) {
+    function setupSecondary(
+      name: string,
+      withSlave = false,
+      secNoCustom = false,
+    ) {
       const root = join(base, name);
       const compilaRpo = join(root, 'compila', 'rpo');
       const prodRpo = join(root, 'prod', 'rpo');
@@ -3174,7 +3178,15 @@ describe('RpoDeployService', () => {
         ini('compila', 9011, compilaRpo, '[TDS]\r\nAllowApplyPatch=*\r\n'),
       );
       writeFileSync(prodIni, ini('prod', 9012, prodRpo));
-      writeFileSync(secIni, ini('sec', 9013, secRpo));
+      writeFileSync(
+        secIni,
+        secNoCustom
+          ? ini('sec', 9013, secRpo).replace('RpoCustom=', ';RpoCustom=')
+          : ini('sec', 9013, secRpo),
+      );
+      // REST do cliente real: sem RpoCustom e com o tttm120.rpo próprio na pasta
+      if (secNoCustom)
+        writeFileSync(join(secRpo, 'tttm120.rpo'), 'RPO-PROPRIO');
       const cfgObj = buildConfigObject(join(base, 'protheus-test'));
       cfgObj.compilaIni = compilaIni;
       cfgObj.prodInis = [prodIni, secIni];
@@ -3269,6 +3281,18 @@ describe('RpoDeployService', () => {
       expect(restarted).toContain('secsvcsvc');
       expect(restarted).not.toContain('prodsvc');
       expect(restarted).not.toContain('slavesvc');
+    });
+
+    it('secundário sem RpoCustom (REST do cliente): não bloqueia com "fora de sincronia" — é sobreposto com backup', async () => {
+      setupSecondary('sec-no-custom', false, true);
+      const result = await service.deploy(
+        'ENV1',
+        join(base, 'protheus-test', 'patch'),
+        'web-ui',
+        { confirmCloneCompila: true },
+      );
+      expect(result.error ?? '').not.toMatch(/fora de sincronia/);
+      expect(result.ok).toBe(true);
     });
 
     it('.ini do principal sem permissão de gravação: aborta ANTES de criar pasta ou parar serviço ("nada foi alterado")', async () => {
