@@ -179,6 +179,16 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain('okLabel: o.okLabel, wide: dests.length > 0 });');
   });
 
+  it('"RPOs separados detectados": caixa larga e ambiente + serviço na mesma linha', () => {
+    expect(html).toContain('<span class="nowrap-line"><strong>');
+    expect(html).toContain(
+      'wide: true, // nome do ambiente + serviço numa linha só',
+    );
+    expect(html).toContain(
+      '#confirm-modal.wide .nowrap-line { white-space: nowrap; }',
+    );
+  });
+
   it('cartão "Uso de disco do PACA" nos Utilitários usa /api/system/disk-usage', () => {
     expect(html).toContain('id="utils-disk-card"');
     expect(html).toContain("fetch('/api/system/disk-usage'");

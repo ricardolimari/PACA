@@ -731,6 +731,7 @@
       @media (min-width: 601px) {
         #confirm-modal.wide table.sched th:nth-child(n+2), #confirm-modal.wide table.sched td:nth-child(n+2) { white-space: nowrap; }
         #confirm-modal.wide table.sched td:first-child { word-break: break-word; overflow-wrap: anywhere; }
+        #confirm-modal.wide .nowrap-line { white-space: nowrap; }
       }
       #svclog-modal .modal-box { width: min(980px, 96vw); height: min(86vh, 760px); max-height: 92vh; }
       #svclog-modal .svclog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -7304,7 +7305,7 @@
           const amb = s.environment || s.folder || '—';
           const envObj = envCache.find(function(e){ return (s.ini && e.iniPath === s.ini) || (s.service && e.serviceName === s.service); });
           const svc = envObj ? serviceDisplay(envObj) : (s.service || '—');
-          return '<li><strong>' + escapeHtml(amb) + '</strong> — ' + escapeHtml(svc) + '<br><span style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.folder || s.ini || '') + '</span></li>';
+          return '<li><span class="nowrap-line"><strong>' + escapeHtml(amb) + '</strong> — ' + escapeHtml(svc) + '</span><br><span style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.folder || s.ini || '') + '</span></li>';
         }).join('');
         return '<ul style="margin:6px 0 0 16px;padding:0;font-size:12px;">' + rows + '</ul>';
       }
@@ -7316,6 +7317,7 @@
           variant: 'warn',
           okLabel: 'SIM',
           cancelLabel: 'NÃO',
+          wide: true, // nome do ambiente + serviço numa linha só
         });
       }
 
