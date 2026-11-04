@@ -5989,7 +5989,11 @@ ${removed.stderr}`;
         if (keepWarning) await progress(keepWarning);
         if (secondaryBackups.size > 0)
           await this.restoreSecondaryBackups(secondaryBackups, progress);
-        await this.cleanupNewFolders(newFolders, progress, keepFolders);
+        const leftovers = await this.cleanupNewFolders(
+          newFolders,
+          progress,
+          keepFolders,
+        );
         await this.cleanupBackupDir(backupBase);
         // Serviços que o PACA parou para liberar o RPO de um secundário voltam mesmo com o deploy desfeito
         // (antes ficavam parados: o appserver do RPO separado só voltava com deploy bem-sucedido).
@@ -6017,11 +6021,17 @@ ${removed.stderr}`;
         await progress(
           keepWarning
             ? `Reversão INCOMPLETA — veja o aviso acima. Nenhum histórico foi registrado.`
-            : `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
+            : leftovers.length
+              ? `Reversão concluída (os .ini voltaram ao RPO anterior), mas ficou uma pasta temporária para apagar à mão — veja o aviso acima.`
+              : `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
         );
-        const tail = keepWarning
-          ? ` ${keepWarning}`
-          : ' Reversão concluída (tudo ou nada).';
+        const tail =
+          (keepWarning
+            ? ` ${keepWarning}`
+            : ' Reversão concluída (tudo ou nada).') +
+          (leftovers.length
+            ? ` Não consegui apagar a pasta temporária ${leftovers.map((f) => `"${f}"`).join(', ')}: apague manualmente (nenhum serviço usa essa pasta).`
+            : '');
         this.audit.record({
           actor,
           action: 'Aplicação de patch',
@@ -6768,12 +6778,21 @@ ${removed.stderr}`;
     folders: Array<{ oldFolder: string; newFolder: string }>,
     progress?: (msg: string) => Promise<void>,
     keep?: Set<string>,
-  ): Promise<void> {
+  ): Promise<string[]> {
+    // Pastas que NÃO foi possível apagar (arquivo em uso: antivírus/indexador logo após a cópia). Sem isso a pasta
+    // ficava no disco como "sem registro" no histórico e a falha da limpeza passava em branco.
+    const leftovers: string[] = [];
     for (const entry of folders) {
       if (keep?.has(normalizeForCompare(entry.newFolder))) continue;
       try {
         if (existsSync(entry.newFolder)) {
-          await rm(entry.newFolder, { recursive: true, force: true });
+          // maxRetries/retryDelay: o rm repete em EBUSY/EPERM/ENOTEMPTY (bloqueio passageiro logo após copiar ~1 GB)
+          await rm(entry.newFolder, {
+            recursive: true,
+            force: true,
+            maxRetries: 8,
+            retryDelay: 400,
+          });
           this.logger.log(
             `Pasta temporária de deploy removida (rollback): ${entry.newFolder}`,
           );
@@ -6783,11 +6802,19 @@ ${removed.stderr}`;
             );
         }
       } catch (e) {
+        leftovers.push(entry.newFolder);
         this.logger.warn(
           `Falha ao remover pasta temporária ${entry.newFolder}: ${String(e)}`,
         );
+        if (progress) {
+          await progress(
+            `ATENÇÃO: não consegui apagar a pasta temporária "${entry.newFolder}" (arquivo em uso por outro programa?). ` +
+              `Ela NÃO está em uso por nenhum serviço — apague manualmente; no histórico ela aparece como "sem registro".`,
+          );
+        }
       }
     }
+    return leftovers;
   }
 
   private async cleanupBackupDir(backupBase: string): Promise<void> {

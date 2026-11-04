@@ -3370,6 +3370,25 @@ describe('RpoDeployService', () => {
       expect(result.error).toMatch(/MANTIDA/);
     });
 
+    it('cleanupNewFolders apaga a pasta nova da tentativa desfeita e devolve vazio; pasta ausente não é erro', async () => {
+      setupSecondary('cleanup-new');
+      const dir = join(base, 'cleanup-new', 'prod', 'rpo_novo');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'custom.rpo'), 'x');
+      const priv = service as unknown as {
+        cleanupNewFolders: (
+          f: Array<{ oldFolder: string; newFolder: string }>,
+          p?: (m: string) => Promise<void>,
+        ) => Promise<string[]>;
+      };
+      const left = await priv.cleanupNewFolders([
+        { oldFolder: 'a', newFolder: dir },
+        { oldFolder: 'b', newFolder: join(base, 'nao-existe') },
+      ]);
+      expect(left).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    });
+
     it('serviço do secundário travado ao parar: reversão não reinicia a produção e religa o secundário', async () => {
       const { sc } = setupSecondary('stuck-stop');
       sc.stop.mockImplementation(() =>
