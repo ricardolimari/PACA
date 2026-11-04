@@ -1,4 +1,5 @@
 ## [não lançado]
+- chore: instalador 0.4.68.
 - fix(rpo): **"Secundário fora de sincronia" aparecia mesmo com tudo igual (REST do GMS)** — o preflight trata a pasta sem `RpoCustom` declarado (ex.: `;RpoCustom=` comentado) como conjunto próprio de RPO e não pede confirmação, mas o deploy comparava o hash da pasta inteira (com o `tttm120.rpo` próprio) com o do principal, que nunca bate, e abortava na promoção. Agora o deploy usa o mesmo critério: não bloqueia, avisa no log e sobrepõe com backup para rollback.
 - fix(ui): **"RPOs separados detectados" sem quebra de linha** — ambiente + serviço (ex.: `IMPORTADOR_XML — .08 TOTVS | Appserver 12 | Importador XML`) ficam numa linha só, na caixa larga.
 - fix(ui): **confirmação "Aplicar patch (deploy)" com a tabela Serviço/Ambiente larga** — a caixa de 440 px quebrava "P12_PROD_EXCLUSIVO" e ".08 TOTVS | Appserver 12 | Importador XML" em duas linhas; agora usa a caixa larga (`wide`), a mesma do modal de RPOs fora de sincronia.
