@@ -3967,6 +3967,10 @@
           v.tres = tres;
           v.all = data.objects || [];
           btn.textContent = 'Atualizar lista';
+          if (!v.all.length) {
+            // Logo depois de um deploy o AppServer do compila ainda está carregando o RPO e devolve lista vazia.
+            body.innerHTML = '<div class="empty">O compila devolveu o RPO sem nenhum objeto — o AppServer provavelmente ainda está carregando o RPO depois de reiniciar. Clique em "Atualizar lista" em alguns segundos.</div>';
+          }
           objRender(v);
         } catch (e) {
           v.all = [];

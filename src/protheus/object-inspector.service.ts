@@ -180,8 +180,11 @@ interface WarmSession {
  * O advpls leva ~30 s só para subir e mais alguns segundos para conectar e
  * autenticar; a leitura em si é ~2 s. Por isso, como o VS Code, o processo
  * fica **aquecido**: sobe em segundo plano quando o PACA inicia, guarda a
- * conexão autenticada e só é encerrado depois de 30 min sem uso. Resultado
- * também em cache por 5 min; pedidos simultâneos compartilham a mesma conexão.
+ * conexão autenticada e só é encerrado depois de 12 h sem uso. Além dele há
+ * um advpls **reserva**, já inicializado e sem conexão nenhuma: quando um
+ * deploy reinicia o compila (a conexão do principal fica inválida), a reserva
+ * assume na hora em vez de a próxima listagem esperar os 30 s de partida.
+ * Resultado em cache por 60 min; pedidos simultâneos compartilham a conexão.
  */
 @Injectable()
 export class ObjectInspectorService
@@ -191,7 +194,10 @@ export class ObjectInspectorService
   private readonly cache = new Map<string, Cached>();
   private readonly inflight = new Map<string, Promise<RpoObject[]>>();
   private session: WarmSession | null = null;
+  /** advpls já inicializado, sem conexão, pronto para substituir o principal. */
+  private spare: WarmSession | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private rewarmTimer: NodeJS.Timeout | null = null;
 
   /** Troca nos testes para não subir o advpls de verdade. */
   fetchObjects: (
@@ -305,14 +311,20 @@ export class ObjectInspectorService
   /**
    * Depois de um deploy/rollback os appservers são reiniciados e a conexão que o advpls guardava com o
    * compila cai: ele religa sozinho (autoReconnect), mas SEM autenticação — e pedir a lista nessa conexão
-   * dá "Connection is not authenticated". Descarta o advpls e sobe um novo, em segundo plano, quando o
-   * compila já deve estar de pé.
+   * dá "Connection is not authenticated". Descarta esse advpls e põe a reserva (já inicializada) no
+   * lugar na hora; a conexão ao compila é refeita em segundo plano, quando ele já deve estar de pé.
    */
   private recycleSession(): void {
-    if (process.env.JEST_WORKER_ID || !this.session) return;
-    this.shutdown();
-    const timer = setTimeout(() => void this.warm(), 20_000);
-    timer.unref();
+    if (!this.session) return;
+    this.dropSession();
+    const advpls = this.advplsPath();
+    if (existsSync(advpls)) this.ensureSession(advpls);
+    if (this.rewarmTimer) clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = setTimeout(() => {
+      this.rewarmTimer = null;
+      void this.warm();
+    }, 20_000);
+    this.rewarmTimer.unref();
   }
 
   /** Esquece o que foi listado (depois de apagar/compilar algo no RPO). */
@@ -337,9 +349,20 @@ export class ObjectInspectorService
     };
   }
 
+  /** Encerra tudo: o advpls principal e a reserva. */
   private shutdown(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    if (this.rewarmTimer) clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
+    this.dropSession();
+    const spare = this.spare;
+    this.spare = null;
+    spare?.client.dispose();
+  }
+
+  /** Descarta só o advpls principal (conexão inválida); a reserva continua. */
+  private dropSession(): void {
     const s = this.session;
     this.session = null;
     s?.client.dispose();
@@ -348,18 +371,61 @@ export class ObjectInspectorService
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      this.logger.log('advpls 2.1 sem uso há 30 min: encerrado.');
+      this.logger.log('advpls 2.1 sem uso há 12 h: encerrado.');
       this.shutdown();
     }, IDLE_MS);
     this.idleTimer.unref();
   }
 
-  /** Devolve o advpls aquecido, subindo um novo se não houver (ou se morreu). */
+  /**
+   * Devolve o advpls principal. Se não houver (ou se morreu), promove a reserva
+   * — sem os 30 s de partida — ou, sem reserva, sobe um novo. Depois que o
+   * principal fica pronto, garante uma reserva nova para a próxima troca.
+   */
   private ensureSession(advpls: string): WarmSession {
     if (this.session && !this.session.client.isClosed) {
       this.touchIdle();
       return this.session;
     }
+    const spare = this.spare;
+    this.spare = null;
+    const session =
+      spare && !spare.client.isClosed
+        ? spare
+        : this.spawnSession(advpls, 'principal');
+    if (session === spare) {
+      this.logger.log('advpls 2.1 reserva assumiu como principal.');
+    } else {
+      spare?.client.dispose();
+    }
+    // Falha ao subir: descarta, para a próxima chamada tentar de novo.
+    session.ready.then(
+      () => {
+        if (this.session === session) this.ensureSpare(advpls);
+      },
+      () => {
+        if (this.session === session) this.dropSession();
+        else session.client.dispose();
+      },
+    );
+    this.session = session;
+    this.touchIdle();
+    return session;
+  }
+
+  /** Sobe a reserva (só `initialize`, sem conectar a nada), se ainda não houver. */
+  private ensureSpare(advpls: string): void {
+    if (this.spare && !this.spare.client.isClosed) return;
+    const spare = this.spawnSession(advpls, 'reserva');
+    this.spare = spare;
+    spare.ready.catch(() => {
+      if (this.spare === spare) this.spare = null;
+      spare.client.dispose();
+    });
+  }
+
+  /** Inicia um advpls em modo language-server e faz o `initialize` (~30 s). */
+  private spawnSession(advpls: string, role: string): WarmSession {
     // O advpls exige uma pasta de trabalho real no `initialize`; `null` o derruba.
     const workspace = join(pacaConfig.workDir, 'lsp-workspace');
     mkdirSync(workspace, { recursive: true });
@@ -399,17 +465,10 @@ export class ObjectInspectorService
         .then(() => {
           client.notify('initialized', {});
           this.logger.log(
-            `advpls 2.1 aquecido em ${Math.round((Date.now() - started) / 1000)} s.`,
+            `advpls 2.1 (${role}) aquecido em ${Math.round((Date.now() - started) / 1000)} s.`,
           );
         }),
     };
-    // Falha ao subir: descarta, para a próxima chamada tentar de novo.
-    session.ready.catch(() => {
-      if (this.session === session) this.shutdown();
-      else client.dispose();
-    });
-    this.session = session;
-    this.touchIdle();
     return session;
   }
 
@@ -524,8 +583,8 @@ export class ObjectInspectorService
         if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
         this.logger.warn(`Inspetor de Objetos: ${message} — tentando de novo.`);
         // Conexão caída/sem autenticação (appserver reiniciado): refazer só o token não basta, o advpls
-        // segue com a conexão velha; recomeça com um advpls novo.
-        this.shutdown();
+        // segue com a conexão velha; recomeça com outro advpls (a reserva, se já houver).
+        this.dropSession();
       }
     }
   }
