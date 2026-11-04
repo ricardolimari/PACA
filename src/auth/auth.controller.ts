@@ -15,7 +15,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { AuthService } from './auth.service';
+import { AuthService, SESSION_TTL_MS } from './auth.service';
 import { LoginThrottle } from './login-throttle';
 import { extractToken, AUTH_COOKIE_NAME } from './auth.guard';
 import { Public, RequirePerm } from './require-perm.decorator';
@@ -30,7 +30,9 @@ import { RolePermissionsService } from './role-permissions.service';
 import type { RequestWithUser } from './current-user';
 import type { Role } from './roles';
 
-const COOKIE_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 horas
+// Igual ao teto da sessão (24 h): quem expira a sessão por ociosidade é o servidor, não o cookie (antes o cookie
+// morria 2 h após o login mesmo com o usuário trabalhando).
+const COOKIE_MAX_AGE_MS = SESSION_TTL_MS;
 
 function setAuthCookie(res: Response, token: string): void {
   res.cookie(AUTH_COOKIE_NAME, token, {

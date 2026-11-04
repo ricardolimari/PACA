@@ -76,6 +76,48 @@ describe('AuthService (setup/login/sessão)', () => {
     expect(service.verifyToken(logged.token)).toBeNull();
   });
 
+  it('sessão só expira por ociosidade: quem segue usando depois de 3 h do login continua logado', async () => {
+    const { service, mem } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const logged = await service.login('admin', 'senha-secreta-123');
+    const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    // login há 3 h, mas com requisição agora há pouco (usuário trabalhando)
+    mem
+      .prepare(`UPDATE sessions SET created_at = ?, last_activity = ?`)
+      .run(threeHoursAgo, new Date().toISOString());
+    expect(service.verifyToken(logged.token)?.username).toBe('admin');
+  });
+
+  it('sessão ociosa por mais de 2 h cai na próxima requisição (sem esperar a limpeza periódica)', async () => {
+    const { service, mem } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const logged = await service.login('admin', 'senha-secreta-123');
+    const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    mem.prepare(`UPDATE sessions SET last_activity = ?`).run(threeHoursAgo);
+    expect(service.verifyToken(logged.token)).toBeNull();
+    // a sessão foi apagada: nem repetindo volta
+    expect(service.verifyToken(logged.token)).toBeNull();
+  });
+
+  it('sessão sem atividade registrada usa a data do login como referência de ociosidade', async () => {
+    const { service, mem } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const logged = await service.login('admin', 'senha-secreta-123');
+    mem
+      .prepare(`UPDATE sessions SET last_activity = NULL, created_at = ?`)
+      .run(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
+    expect(service.verifyToken(logged.token)).toBeNull();
+  });
+
+  it('o teto absoluto da sessão é de 24 h (o token não morre mais aos 120 min)', async () => {
+    const { service } = makeAuth();
+    await service.setup('admin', 'senha-secreta-123');
+    const logged = await service.login('admin', 'senha-secreta-123');
+    const ms = Date.parse(logged.expiresAt) - Date.now();
+    expect(ms).toBeGreaterThan(23 * 3600 * 1000);
+    expect(ms).toBeLessThanOrEqual(24 * 3600 * 1000);
+  });
+
   it('fechar a aba só marca a sessão (logoff adiado) e a volta da página desfaz', async () => {
     const { service, mem } = makeAuth();
     await service.setup('admin', 'senha-secreta-123');

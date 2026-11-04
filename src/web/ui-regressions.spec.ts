@@ -179,13 +179,14 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain('okLabel: o.okLabel, wide: dests.length > 0 });');
   });
 
-  it('"RPOs separados detectados": caixa larga e ambiente + serviço na mesma linha', () => {
+  it('"RPOs separados detectados": caixa do tamanho da lista e ambiente + serviço na mesma linha', () => {
     expect(html).toContain('<span class="nowrap-line"><strong>');
+    expect(html).toContain('fit: true, // caixa do tamanho da lista');
     expect(html).toContain(
-      'wide: true, // nome do ambiente + serviço numa linha só',
+      '#confirm-modal.fit .modal-box { width: fit-content;',
     );
     expect(html).toContain(
-      '#confirm-modal.wide .nowrap-line { white-space: nowrap; }',
+      '#confirm-modal.wide .nowrap-line, #confirm-modal.fit .nowrap-line { white-space: nowrap; }',
     );
   });
 

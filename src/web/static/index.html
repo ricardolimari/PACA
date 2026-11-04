@@ -728,10 +728,13 @@
       #confirm-modal #confirm-body, #pastas-result-body { white-space: pre-line; }
       /* Confirmação com tabela larga (ex.: RPOs fora de sincronia): caixa mais larga e colunas de valor sem quebra no meio da palavra */
       #confirm-modal.wide .modal-box { width: min(920px, 94vw); }
+      /* Lista de linhas curtas: a caixa acompanha a linha mais longa (o texto do corpo é limitado para não alargar a caixa) */
+      #confirm-modal.fit .modal-box { width: fit-content; min-width: min(440px, 92vw); max-width: min(920px, 94vw); }
+      #confirm-modal.fit #confirm-body { max-width: 62ch; }
       @media (min-width: 601px) {
         #confirm-modal.wide table.sched th:nth-child(n+2), #confirm-modal.wide table.sched td:nth-child(n+2) { white-space: nowrap; }
         #confirm-modal.wide table.sched td:first-child { word-break: break-word; overflow-wrap: anywhere; }
-        #confirm-modal.wide .nowrap-line { white-space: nowrap; }
+        #confirm-modal.wide .nowrap-line, #confirm-modal.fit .nowrap-line { white-space: nowrap; }
       }
       #svclog-modal .modal-box { width: min(980px, 96vw); height: min(86vh, 760px); max-height: 92vh; }
       #svclog-modal .svclog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -2894,10 +2897,11 @@
       }
 
       /* ---------- Modal de confirmação (fricção) ---------- */
-      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar', okClass, wide = false }) {
+      function confirmAction({ title, body, detail = '', detailHtml = '', variant = '', okLabel = 'Confirmar', cancelLabel = 'Cancelar', okClass, wide = false, fit = false }) {
         return new Promise((resolve) => {
           const modal = $('confirm-modal');
           modal.classList.toggle('wide', !!wide); // tabela larga: caixa mais larga, sem quebra de linha nas colunas
+          modal.classList.toggle('fit', !!fit); // lista: caixa do tamanho do conteúdo (sem sobra), sem quebra nas linhas da lista
           $('confirm-title-text').textContent = title;
           $('confirm-body').textContent = body;
           const detailEl = $('confirm-detail');
@@ -7317,7 +7321,7 @@
           variant: 'warn',
           okLabel: 'SIM',
           cancelLabel: 'NÃO',
-          wide: true, // nome do ambiente + serviço numa linha só
+          fit: true, // caixa do tamanho da lista: nome do ambiente + serviço numa linha só, sem sobra amarela
         });
       }
 
