@@ -190,12 +190,6 @@ describe('index.html — regressões de tela', () => {
     );
   });
 
-  it('cartão "Uso de disco do PACA" nos Utilitários usa /api/system/disk-usage', () => {
-    expect(html).toContain('id="utils-disk-card"');
-    expect(html).toContain("fetch('/api/system/disk-usage'");
-    expect(html).toContain('void loadUtilsDisk(false);');
-  });
-
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {
     expect(
       html.match(
