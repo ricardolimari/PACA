@@ -60,20 +60,6 @@ export class SchedulesController {
         zipPath?: string;
         companies?: string[];
         jobService?: string;
-        upddistr?: {
-          jobService?: string;
-          companies?: string[];
-          environment?: string;
-          target?: {
-            systemLoadDir?: string;
-            systemDir?: string;
-            appserverDir?: string;
-            startPathDir?: string;
-            jobIniPath?: string;
-            jobService?: string;
-            jobLogPath?: string;
-          };
-        };
       };
     },
     @Req() req?: RequestWithUser,
@@ -146,27 +132,6 @@ export class SchedulesController {
       throw new BadRequestException(
         'Para a ação "dictionaryRun" informe payload.environmentId (empresas em payload.companies, serviço do job em payload.jobService).',
       );
-    }
-
-    // Fase UPDDISTR encadeada ao rpoDeploy: só com dicionário selecionado.
-    // O jobService é opcional (default = exclusivo da Config, resolvido na
-    // execução); target é todo opcional (auto-descoberto na execução).
-    if (action === 'rpoDeploy' && body.payload?.upddistr !== undefined) {
-      const up = body.payload.upddistr;
-      if (!up || typeof up !== 'object' || Array.isArray(up)) {
-        throw new BadRequestException(
-          'Bloco "upddistr" inválido: use { jobService?, companies?, environment?, target? }.',
-        );
-      }
-      const hasDict =
-        (Array.isArray(body.payload?.dictPaths) &&
-          body.payload.dictPaths.some((p) => p?.trim())) ||
-        false;
-      if (!hasDict) {
-        throw new BadRequestException(
-          'UPDDISTR encadeado exige dicionário selecionado (payload.dictPaths).',
-        );
-      }
     }
 
     const id = this.schedules.create({

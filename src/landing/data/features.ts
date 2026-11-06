@@ -107,10 +107,10 @@ export const features: Feature[] = [
     severity: 'neutral',
     icon: 'calendar',
     description:
-      'Agende start/stop/restart/patch/rpoDeploy/binary/dictionaryRun com payloads ricos (patchPaths, dictPaths, restartScope, upddistr encadeado). Daemon residente executa a cada 30s. Auditoria automática.',
+      'Agende start/stop/restart/patch/rpoDeploy/binary/dictionaryRun com payloads ricos (patchPaths, dictPaths, restartScope). Daemon residente executa a cada 30s. Auditoria automática.',
     items: [
       'Ações: start, stop, restart, patch, rpoDeploy, binary, dictionaryRun',
-      'Payloads tipados por ação (patchPaths, dictPaths, restartScope, upddistr)',
+      'Payloads tipados por ação (patchPaths, dictPaths, restartScope)',
       'Daemon residente: poll a cada 30s',
       'Auditoria automática de cada execução',
       'Lista, cria, remove via API REST',

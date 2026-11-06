@@ -39,7 +39,6 @@ function makeResident(
     sc as never,
     { isAnyBusy: () => false, getBusyEnvironments: () => [] } as never,
     { isAnyBusy: () => false, getBusyEnvironments: () => [] } as never,
-    {} as never,
     oplog as never,
     {} as never,
     {} as never,

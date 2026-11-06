@@ -11,7 +11,6 @@ import {
 import { ScService, stuckContext } from '../protheus/sc.service';
 import { RpoDeployService } from '../protheus/rpo-deploy.service';
 import { DictionaryService } from '../protheus/dictionary.service';
-import { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import { UtilsService } from '../protheus/utils.service';
 import { OperationLogService } from '../logging/operation-log.service';
 import { purgeOldUploads } from '../protheus/uploads-cleanup';
@@ -49,7 +48,6 @@ export class ResidentService implements OnApplicationShutdown {
     private readonly sc: ScService,
     private readonly rpo: RpoDeployService,
     private readonly dictionary: DictionaryService,
-    private readonly upddistr: UpddistrPipelineService,
     private readonly oplog: OperationLogService,
     private readonly utils: UtilsService,
     private readonly utilSamples: UtilSamplesRepository,
@@ -305,20 +303,8 @@ export class ResidentService implements OnApplicationShutdown {
               restart?: boolean;
               applyOldProgram?: boolean;
               restartScope?: 'all' | 'separates';
-              upddistr?: {
-                jobService?: string;
-                companies?: string[];
-                environment?: string;
-                target?: {
-                  systemLoadDir?: string;
-                  systemDir?: string;
-                  appserverDir?: string;
-                  startPathDir?: string;
-                  jobIniPath?: string;
-                  jobService?: string;
-                  jobLogPath?: string;
-                };
-              };
+              /** Legado: agendamentos antigos podem trazer; é ignorado. */
+              upddistr?: unknown;
             } = {};
             try {
               const raw =
@@ -332,20 +318,7 @@ export class ResidentService implements OnApplicationShutdown {
                 restart?: boolean;
                 applyOldProgram?: boolean;
                 restartScope?: 'all' | 'separates';
-                upddistr?: {
-                  jobService?: string;
-                  companies?: string[];
-                  environment?: string;
-                  target?: {
-                    systemLoadDir?: string;
-                    systemDir?: string;
-                    appserverDir?: string;
-                    startPathDir?: string;
-                    jobIniPath?: string;
-                    jobService?: string;
-                    jobLogPath?: string;
-                  };
-                };
+                upddistr?: unknown;
               };
             } catch {
               /* payload inválido: aplica com vazio, o serviço reporta erro */
@@ -395,45 +368,12 @@ export class ResidentService implements OnApplicationShutdown {
                 error: result.error,
               },
             };
-            // Fase UPDDISTR encadeada: só após deploy OK, na mesma execução
-            // (ordem garantida, sem segundo agendamento que possa correr fora
-            // de ordem). Falha do deploy pula a fase; falha da fase derruba
-            // o agendamento com o motivo no detail.
-            if (result.ok && payload.upddistr) {
-              try {
-                const phase = await this.upddistr.runAfterDeploy(
-                  payload.environmentId ?? serviceName,
-                  dictPaths,
-                  {
-                    jobService: payload.upddistr.jobService,
-                    companies: Array.isArray(payload.upddistr.companies)
-                      ? payload.upddistr.companies.map(String)
-                      : undefined,
-                    environment: payload.upddistr.environment,
-                    target: payload.upddistr.target,
-                  },
-                  'resident-service',
-                );
-                outcome.detail.upddistr = {
-                  ok: phase.ok,
-                  jobService: phase.jobService,
-                  backupDir: phase.backupDir,
-                  stamp: phase.runStamp ?? null,
-                  markers: phase.runMarkers ?? [],
-                  error: phase.error,
-                };
-                if (!phase.ok) {
-                  outcome.ok = false;
-                  outcome.detail.error = phase.error;
-                }
-              } catch (error) {
-                outcome.ok = false;
-                outcome.detail.upddistr = {
-                  ok: false,
-                  error: String(error),
-                };
-                outcome.detail.error = String(error);
-              }
+            // UPDDISTR foi retirado do PACA (por enquanto): agendamentos antigos
+            // com payload.upddistr rodam só o deploy + cópia do dicionário.
+            if (payload.upddistr) {
+              this.logger.warn(
+                `Agendamento #${schedule.id}: bloco "upddistr" ignorado (UPDDISTR não é mais executado pelo PACA).`,
+              );
             }
           } else if (action === 'patch' || action === 'binary') {
             // Agendamentos antigos da página Binários (removida): não há mais o que executar.

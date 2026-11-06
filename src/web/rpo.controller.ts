@@ -45,10 +45,6 @@ import {
   normalizeVersionsBase,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
-import {
-  UpddistrPipelineService,
-  type UpddistrPhaseInput,
-} from '../protheus/upddistr-pipeline.service';
 
 const MAX_REMOVE_SOURCES = 200;
 
@@ -67,7 +63,6 @@ interface DeployBody {
   confirmCloneCompila?: boolean;
   confirmDivergentOverwrite?: boolean;
   applyOldProgram?: boolean;
-  upddistr?: UpddistrPhaseInput;
 }
 
 /** Configuração segura para respostas HTTP: sem `tdsPsw`, com `hasTdsPsw`. */
@@ -102,10 +97,7 @@ function resolveTdsPsw(incoming: unknown, current: string | undefined): string {
 export class RpoController {
   private readonly logger = new Logger(RpoController.name);
 
-  constructor(
-    private readonly rpo: RpoDeployService,
-    private readonly upddistr: UpddistrPipelineService,
-  ) {}
+  constructor(private readonly rpo: RpoDeployService) {}
 
   @Get('config')
   config(@Query('environmentId') environmentId?: string) {
@@ -427,12 +419,6 @@ export class RpoController {
         'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
       );
     }
-    // Fase UPDDISTR encadeada só faz sentido com dicionário selecionado.
-    if (body.upddistr !== undefined && dictPaths.length === 0) {
-      throw new BadRequestException(
-        'UPDDISTR encadeado exige dicionário selecionado (dictPaths).',
-      );
-    }
     const description =
       typeof body.description === 'string' ? body.description.trim() : '';
     if (!description) {
@@ -527,40 +513,6 @@ export class RpoController {
     // e estar no `error` da resposta). Se não concluir em 8s, considera que o
     // deploy entrou em fase longa (clone, advpls, restart) e retorna started:true
     // para o frontend acompanhar via polling de log/last-result.
-    // Fase UPDDISTR "na hora" = emenda após o deploy na mesma requisição
-    // (sem segundo agendamento manual). Normaliza o bloco opcional.
-    const actor = actorFromRequest(req ?? {});
-    const wantUpddistr: UpddistrPhaseInput | undefined = body.upddistr
-      ? {
-          jobService: body.upddistr.jobService?.trim() || undefined,
-          companies: Array.isArray(body.upddistr.companies)
-            ? body.upddistr.companies.map(String).filter(Boolean)
-            : undefined,
-          environment: body.upddistr.environment?.trim() || undefined,
-          target: body.upddistr.target,
-          timeoutMs:
-            typeof body.upddistr.timeoutMs === 'number' &&
-            body.upddistr.timeoutMs > 0
-              ? body.upddistr.timeoutMs
-              : undefined,
-        }
-      : undefined;
-    const chainUpddistr = (deployStamp?: string): void => {
-      if (!wantUpddistr) return;
-      this.logger.log(
-        `UPDDISTR encadeado ao deploy de "${environmentId}" (deploy ${deployStamp ?? 'em andamento'}).`,
-      );
-      void this.upddistr
-        .runAfterDeploy(environmentId, dictPaths, wantUpddistr, actor)
-        .then((phase) => {
-          this.logger.log(
-            `UPDDISTR encadeado de "${environmentId}" concluído: ${phase.ok ? 'ok' : `falha: ${phase.error ?? ''}`}`,
-          );
-        })
-        .catch((e) =>
-          this.logger.error(`UPDDISTR encadeado falhou: ${String(e)}`),
-        );
-    };
     const deployPromise = this.rpo.deploy(
       environmentId,
       patchPaths,
@@ -594,25 +546,12 @@ export class RpoController {
     );
     const raced = await Promise.race([deployPromise, timeoutPromise]);
     if (raced && typeof raced === 'object' && 'timeout' in raced) {
-      // Deploy ainda em andamento após timeout → modo background. A fase
-      // UPDDISTR emenda sozinha quando o deploy terminar com sucesso.
-      if (wantUpddistr) {
-        void deployPromise.then((result) => {
-          if (result && result.ok && !result.requireConfirmation) {
-            chainUpddistr(result.stamp);
-          } else {
-            this.logger.warn(
-              `UPDDISTR encadeado de "${environmentId}" pulado: deploy não concluiu com sucesso.`,
-            );
-          }
-        });
-      }
+      // Deploy ainda em andamento após timeout → modo background.
       return {
         ok: true,
         started: true,
         environmentId,
         message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
-        ...(wantUpddistr ? { upddistrQueued: true } : {}),
       };
     }
     // Deploy terminou rapidamente (sucesso, falha de pré-condição, auth, etc.)
@@ -639,7 +578,6 @@ export class RpoController {
     }
     // Sucesso rápido (ex.: hot patch pequeno) — devolve ok direto para feedback imediato
     if (result && result.ok) {
-      if (wantUpddistr) chainUpddistr(result.stamp);
       return {
         ok: true,
         environmentId,
@@ -651,7 +589,6 @@ export class RpoController {
         ...(result.dictCopyError
           ? { dictCopyError: result.dictCopyError }
           : {}),
-        ...(wantUpddistr ? { upddistrStarted: true } : {}),
         message: 'Deploy concluído.',
       };
     }
@@ -682,33 +619,6 @@ export class RpoController {
       const message = e instanceof Error ? e.message : String(e);
       this.logger.warn(
         `dict-preview de "${environmentId}" não resolveu o principal: ${message}`,
-      );
-      return { ok: false, environmentId, error: message };
-    }
-  }
-
-  /**
-   * Defaults da fase UPDDISTR para a confirmação do deploy: job padrão
-   * (exclusivo da Config), systemload do principal e target auto-descoberto.
-   * Tudo best-effort — a UI mostra "não resolvido" e deixa confirmar mesmo
-   * assim; o erro real aparece na execução. Nunca 500.
-   */
-  @Post('upddistr-preview')
-  async upddistrPreview(@Body() body: { environmentId?: string }) {
-    const environmentId = body.environmentId?.trim();
-    if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
-    }
-    try {
-      const jobService = this.upddistr.defaultJobService();
-      const target = jobService
-        ? await this.upddistr.resolveTarget(environmentId, jobService)
-        : await this.upddistr.resolveTarget(environmentId, '');
-      return { ok: true, environmentId, jobService, target };
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(
-        `upddistr-preview de "${environmentId}" falhou: ${message}`,
       );
       return { ok: false, environmentId, error: message };
     }

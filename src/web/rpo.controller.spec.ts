@@ -3,7 +3,6 @@ import type {
   RpoDeployService,
   RpoConfig,
 } from '../protheus/rpo-deploy.service';
-import type { UpddistrPipelineService } from '../protheus/upddistr-pipeline.service';
 import {
   existsSync,
   mkdirSync,
@@ -44,13 +43,8 @@ function makeController(current: RpoConfig | null) {
       saved = cfg;
     }),
   } as unknown as RpoDeployService;
-  const upddistr = {
-    defaultJobService: jest.fn(() => ''),
-    resolveTarget: jest.fn(() => Promise.resolve({})),
-    runAfterDeploy: jest.fn(() => Promise.resolve({ ok: true })),
-  } as unknown as UpddistrPipelineService;
   return {
-    ctl: new RpoController(rpo, upddistr),
+    ctl: new RpoController(rpo),
     saved: () => saved,
   };
 }
@@ -188,12 +182,7 @@ describe('RpoController.deploy — confirmação de sobrescrita de RPOs divergen
           return Promise.resolve({ ok: true, folder: 'f', stamp: 's' });
         }),
     } as unknown as RpoDeployService;
-    const upddistr = {
-      defaultJobService: jest.fn(() => ''),
-      resolveTarget: jest.fn(() => Promise.resolve({})),
-      runAfterDeploy: jest.fn(() => Promise.resolve({ ok: true })),
-    } as unknown as UpddistrPipelineService;
-    return { ctl: new RpoController(rpo, upddistr), calls };
+    return { ctl: new RpoController(rpo), calls };
   }
 
   const validBody = {
