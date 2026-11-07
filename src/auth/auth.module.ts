@@ -8,9 +8,10 @@ import { AuthGuard } from './auth.guard';
 import { RolePermissionsService } from './role-permissions.service';
 import { ActivityGuard } from './activity.guard';
 import { ProtheusModule } from '../protheus/protheus.module';
+import { AgentModule } from '../agent/agent.module';
 
 @Module({
-  imports: [PersistenceModule, ProtheusModule],
+  imports: [PersistenceModule, ProtheusModule, AgentModule],
   controllers: [AuthController],
   providers: [
     UsersRepository,

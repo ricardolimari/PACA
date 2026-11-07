@@ -596,6 +596,8 @@
       html.env-ctx-on .nav-item.active { border-left-color: var(--env-color); }
       .env-theme-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
       .env-theme-row input[type='color'] { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
+      .env-banner-switch + .env-banner-switch { margin-left: 0; }
+      .env-banner.down { background: var(--critical-bg); border-color: var(--critical); color: var(--text); }
       @media (max-width: 768px) {
         .env-chip { min-height: 44px; padding: 6px 12px; }
         .env-banner-switch { margin-left: 0; width: 100%; }
@@ -1803,6 +1805,30 @@
           <div id="env-identity-list"></div>
         </div>
 
+        <div class="config-section" id="cfg-servidores">
+          <h3>Servidores Remotos (agentes)</h3>
+          <p class="field-hint">Para operar um ambiente que está em OUTRO servidor: instale o PACA nele em modo agente (variável <code>PACA_MODE=agent</code> no serviço), copie o token do arquivo <code>agent-token.txt</code> da pasta de dados dele e cadastre aqui. Depois é só alternar o servidor na faixa do topo — todas as telas passam a operar o servidor escolhido.</p>
+          <input type="hidden" id="agent-id" />
+          <div class="form-row">
+            <label class="path-label" for="agent-name">Nome do servidor</label>
+            <div class="path-group"><input type="text" id="agent-name" placeholder="Ex.: Homologação (SRV-HML)…" maxlength="60" autocomplete="off" spellcheck="false" /></div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="agent-url">Endereço do agente</label>
+            <div class="path-group"><input type="text" id="agent-url" placeholder="Ex.: http://192.168.0.20:1010…" autocomplete="off" spellcheck="false" /></div>
+          </div>
+          <div class="form-row">
+            <label class="path-label" for="agent-token">Token</label>
+            <div class="path-group"><input type="password" id="agent-token" placeholder="conteúdo do agent-token.txt do servidor remoto…" autocomplete="new-password" spellcheck="false" /></div>
+          </div>
+          <div id="agent-result" class="confirm-detail hidden" role="status" aria-live="polite"></div>
+          <div style="display:flex; gap:8px; margin:12px 0 14px;">
+            <button type="button" id="agent-save-btn" data-require="config.manage">Salvar e testar</button>
+            <button type="button" id="agent-cancel-btn" class="ghost hidden">Cancelar edição</button>
+          </div>
+          <div id="agent-list"></div>
+        </div>
+
         <div class="config-section" id="cfg-pipeline">
           <h3>Definições de Compilação</h3>
           <p class="field-hint">Definido uma única vez para esta instalação. Ao trocar o AppServer de compilação, a configuração salva é carregada automaticamente.</p>
@@ -2197,6 +2223,45 @@
       const SPECIAL_BTN = { dbaccess: 'scan-dba-btn', license: 'scan-lic-btn', tss: 'scan-tss-btn' };
       let envGroups = { bin: [], dbaccess: [], license: [], tss: [] };
       let envCache = [];
+
+      /* ---------- Servidor ativo: este PACA ou um agente remoto ----------
+         Com um agente selecionado, toda chamada /api/... da tela vai para /api/remote/<id>/... (o PACA principal
+         repassa ao agente com o token dele); a tela inteira passa a operar o servidor remoto. Ficam sempre locais:
+         login/usuários (/api/auth), cadastro de servidores (/api/agents), health e as cores do tema (envTheme.*,
+         iguais em todos os servidores). Trocar de servidor recarrega a página (estado limpo). */
+      const SERVER_KEY = 'paca-server';
+      let activeServerId = (function () { try { return localStorage.getItem(SERVER_KEY) || ''; } catch { return ''; } })();
+      let agentServers = [];
+      let remoteStatus = null; // { ok, message } do servidor remoto ativo (teste feito ao abrir a tela)
+      const LOCAL_ONLY_API = /^\/api\/(auth|agents|agent|remote|health)(\/|\?|$)/;
+      const _nativeFetch = window.fetch.bind(window);
+      function toRemote(url) {
+        if (!activeServerId || typeof url !== 'string' || url.indexOf('/api/') !== 0 || LOCAL_ONLY_API.test(url)) return url;
+        return '/api/remote/' + activeServerId + url.slice(4);
+      }
+      async function fetchSettingsMerged(url, init) {
+        const pair = await Promise.all([_nativeFetch(toRemote(url), init), _nativeFetch(url, init)]);
+        const remote = pair[0], local = pair[1];
+        if (!remote.ok || !local.ok) return remote;
+        const rs = await remote.json();
+        const ls = await local.json();
+        Object.keys(rs).forEach(function (k) { if (k.indexOf('envTheme.') === 0) delete rs[k]; });
+        Object.keys(ls).forEach(function (k) { if (k.indexOf('envTheme.') === 0) rs[k] = ls[k]; });
+        return new Response(JSON.stringify(rs), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      window.fetch = function (input, init) {
+        if (activeServerId && typeof input === 'string') {
+          if (input.split('?')[0] === '/api/settings') {
+            const method = String((init && init.method) || 'GET').toUpperCase();
+            if (method === 'GET') return fetchSettingsMerged(input, init);
+            if (method === 'POST' && init && typeof init.body === 'string' && /"key"\s*:\s*"envTheme\./.test(init.body)) {
+              return _nativeFetch(input, init);
+            }
+          }
+          return _nativeFetch(toRemote(input), init);
+        }
+        return _nativeFetch(input, init);
+      };
       function serviceDisplay(env) {
         if (env.serviceDisplayName) return env.serviceDisplayName;
         let name = String(env.serviceName || '');
@@ -2783,7 +2848,7 @@
         const root = document.documentElement;
         const counts = envCtxCounts();
         const types = ENV_TYPES.filter(function (t) { return counts[t.tag]; });
-        if (!types.length) {
+        if (!types.length && !agentServers.length) {
           bar.classList.add('hidden');
           root.classList.remove('env-ctx-on');
           root.style.removeProperty('--env-color');
@@ -2808,8 +2873,28 @@
           document.title = APP_TITLE;
         }
         const shown = cur ? counts[cur.tag] : types.reduce(function (s, t) { return s + counts[t.tag]; }, 0);
-        let html = '<span class="env-banner-label">' + escapeHtml(cur ? cur.label : 'Todos os ambientes') + '</span>' +
-          '<span class="env-banner-sub">' + shown + ' serviço(s) classificado(s)</span>';
+        const activeAgent = agentServers.find(function (a) { return a.id === activeServerId; }) || null;
+        const serverName = activeAgent ? activeAgent.name : 'Este servidor';
+        const down = !!(activeAgent && remoteStatus && !remoteStatus.ok);
+        bar.classList.toggle('down', down);
+        if (down) bar.classList.remove('has-ctx');
+        let label = cur ? cur.label : (types.length ? 'Todos os ambientes' : serverName);
+        if (agentServers.length && (cur || types.length)) label += ' · ' + serverName;
+        if (down) label = 'Sem conexão · ' + serverName;
+        let html = '<span class="env-banner-label">' + escapeHtml(label) + '</span>' +
+          '<span class="env-banner-sub">' + (down
+            ? remoteStatus.message
+            : types.length
+              ? shown + ' serviço(s) classificado(s)'
+              : 'nenhum serviço classificado — marque em Configurações › Identidade dos Ambientes') + '</span>';
+        if (agentServers.length) {
+          html += '<div class="env-banner-switch" role="group" aria-label="Alternar servidor"><span class="env-banner-sub" style="align-self:center;">Servidor:</span>' +
+            '<button type="button" class="env-chip' + (activeAgent ? '' : ' active') + '" data-server-id="" aria-pressed="' + (activeAgent ? 'false' : 'true') + '">Este servidor</button>' +
+            agentServers.map(function (a) {
+              const on = a.id === activeServerId;
+              return '<button type="button" class="env-chip' + (on ? ' active' : '') + '" data-server-id="' + escapeHtml(a.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + escapeHtml(a.url) + '">' + escapeHtml(a.name) + '</button>';
+            }).join('') + '</div>';
+        }
         if (types.length > 1) {
           html += '<div class="env-banner-switch" role="group" aria-label="Alternar ambiente">' +
             '<button type="button" class="env-chip' + (cur ? '' : ' active') + '" data-env-ctx="" aria-pressed="' + (cur ? 'false' : 'true') + '">Todos</button>' +
@@ -2857,8 +2942,150 @@
         renderEnvironments();
       }
       $('env-banner').addEventListener('click', function (e) {
+        const s = e.target.closest('[data-server-id]');
+        if (s) { setActiveServer(s.dataset.serverId); return; }
         const b = e.target.closest('[data-env-ctx]');
         if (b) setEnvCtx(b.dataset.envCtx);
+      });
+
+      /* ---------- Servidores remotos (agentes): cadastro em Configurações + troca de servidor ---------- */
+      function setActiveServer(id) {
+        if ((id || '') === activeServerId) return;
+        try { if (id) localStorage.setItem(SERVER_KEY, id); else localStorage.removeItem(SERVER_KEY); } catch { /* storage indisponível */ }
+        location.reload();
+      }
+      function apiMessage(d, fallback) {
+        if (d && Array.isArray(d.message)) return d.message.join(' ');
+        return (d && d.message) || fallback;
+      }
+      async function loadAgentServers() {
+        let loaded = false;
+        try {
+          const r = await fetch('/api/agents');
+          if (r.ok) { agentServers = await r.json(); loaded = true; }
+        } catch { /* mantém a lista anterior */ }
+        // Só desiste do servidor remoto quando a lista veio de verdade e ele não está mais nela (removido);
+        // erro de rede ou sessão expirada não pode mandar a tela de volta para "este servidor".
+        if (loaded && activeServerId && !agentServers.some(function (a) { return a.id === activeServerId; })) {
+          setActiveServer('');
+          return;
+        }
+        renderAgentList();
+        renderEnvBanner();
+        if (activeServerId) {
+          // Sem await: um agente fora do ar não pode atrasar a abertura da tela; o aviso entra quando o teste volta.
+          void (async function () {
+            try {
+              const r = await fetch('/api/agents/' + encodeURIComponent(activeServerId) + '/test', { method: 'POST' });
+              remoteStatus = await r.json();
+            } catch (e) {
+              remoteStatus = { ok: false, message: 'Não consegui falar com o servidor remoto: ' + e.message };
+            }
+            try { renderEnvBanner(); renderEnvironments(); } catch { /* tela ainda carregando */ }
+          })();
+        }
+      }
+      function renderAgentList() {
+        const box = $('agent-list');
+        if (!box) return;
+        if (!agentServers.length) {
+          box.innerHTML = '<div class="empty">Nenhum servidor remoto cadastrado — tudo roda neste servidor. Cadastre acima um agente para operar outro servidor por aqui.</div>';
+          return;
+        }
+        box.innerHTML = '<table class="env-table"><thead><tr><th>Servidor</th><th>Endereço</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' +
+          agentServers.map(function (a) {
+            return '<tr><td data-label="Servidor"><div class="env-name">' + escapeHtml(a.name) + '</div></td>' +
+              '<td data-label="Endereço"><span class="type-tag">' + escapeHtml(a.url) + '</span></td>' +
+              '<td data-label="Estado"><span id="agent-state-' + escapeHtml(a.id) + '"><span class="pill neutral">não testado</span></span></td>' +
+              '<td class="cell-actions" data-label="Ações"><div class="btn-group">' +
+              '<button type="button" class="small ghost" data-agent-test="' + escapeHtml(a.id) + '">Testar conexão</button>' +
+              '<button type="button" class="small ghost" data-agent-edit="' + escapeHtml(a.id) + '" data-require="config.manage">Editar</button>' +
+              '<button type="button" class="small danger-ghost" data-agent-del="' + escapeHtml(a.id) + '" data-require="config.manage">Remover</button>' +
+              '</div></td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      function agentResult(msg, kind) {
+        const el = $('agent-result');
+        if (!el) return;
+        if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+        el.textContent = msg;
+        el.className = 'confirm-detail' + (kind === 'error' ? ' error' : '');
+      }
+      async function testAgentServer(id) {
+        const st = document.getElementById('agent-state-' + id);
+        if (st) st.innerHTML = '<span class="pill neutral">testando…</span>';
+        try {
+          const r = await fetch('/api/agents/' + encodeURIComponent(id) + '/test', { method: 'POST' });
+          const d = await r.json();
+          if (d && d.ok) {
+            if (st) st.innerHTML = '<span class="pill ok">no ar · v' + escapeHtml(d.version) + ' · ' + escapeHtml(d.hostname) + ' · ' + escapeHtml(String(d.ms)) + ' ms</span>';
+            agentResult('');
+          } else {
+            if (st) st.innerHTML = '<span class="pill bad">sem conexão</span>';
+            agentResult(apiMessage(d, 'Falha ao testar o servidor.'), 'error');
+          }
+        } catch (e) {
+          if (st) st.innerHTML = '<span class="pill bad">sem conexão</span>';
+          agentResult('Falha ao testar o servidor: ' + e.message, 'error');
+        }
+      }
+      function agentFormReset() {
+        $('agent-id').value = '';
+        $('agent-name').value = '';
+        $('agent-url').value = '';
+        $('agent-token').value = '';
+        $('agent-token').placeholder = 'conteúdo do agent-token.txt do servidor remoto…';
+        $('agent-cancel-btn').classList.add('hidden');
+        $('agent-save-btn').textContent = 'Salvar e testar';
+      }
+      async function saveAgentServer() {
+        const body = { id: $('agent-id').value || undefined, name: $('agent-name').value, url: $('agent-url').value, token: $('agent-token').value };
+        agentResult('');
+        try {
+          const r = await fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const d = await r.json();
+          if (!r.ok || !d.ok) { agentResult(apiMessage(d, 'Não foi possível salvar o servidor.'), 'error'); return; }
+          agentFormReset();
+          await loadAgentServers();
+          void testAgentServer(d.agent.id);
+        } catch (e) {
+          agentResult('Não foi possível salvar o servidor: ' + e.message, 'error');
+        }
+      }
+      async function removeAgentServer(id) {
+        const a = agentServers.find(function (x) { return x.id === id; });
+        if (!a) return;
+        const ok = await confirmAction({
+          title: 'Remover servidor ' + a.name,
+          body: 'Isso remove o cadastro do servidor ' + a.name + ' (' + a.url + ') deste PACA.',
+          detail: 'Nada é parado, desinstalado ou apagado no servidor remoto; só deixa de ser operado por aqui.',
+          okLabel: 'Remover servidor',
+        });
+        if (!ok) return;
+        try {
+          const r = await fetch('/api/agents/' + encodeURIComponent(id), { method: 'DELETE' });
+          if (!r.ok) { agentResult(apiMessage(await r.json(), 'Não foi possível remover.'), 'error'); return; }
+        } catch (e) { agentResult('Não foi possível remover: ' + e.message, 'error'); return; }
+        await loadAgentServers();
+      }
+      $('agent-save-btn').addEventListener('click', function () { void saveAgentServer(); });
+      $('agent-cancel-btn').addEventListener('click', function () { agentFormReset(); agentResult(''); });
+      $('agent-list').addEventListener('click', function (e) {
+        const t = e.target.closest('[data-agent-test]');
+        if (t) { void testAgentServer(t.dataset.agentTest); return; }
+        const ed = e.target.closest('[data-agent-edit]');
+        if (ed) {
+          const a = agentServers.find(function (x) { return x.id === ed.dataset.agentEdit; });
+          if (!a) return;
+          $('agent-id').value = a.id; $('agent-name').value = a.name; $('agent-url').value = a.url; $('agent-token').value = '';
+          $('agent-token').placeholder = 'deixe em branco para manter o token salvo';
+          $('agent-cancel-btn').classList.remove('hidden');
+          $('agent-save-btn').textContent = 'Salvar alterações';
+          $('agent-name').focus();
+          return;
+        }
+        const d = e.target.closest('[data-agent-del]');
+        if (d) void removeAgentServer(d.dataset.agentDel);
       });
       $('env-theme-colors').addEventListener('change', function (e) {
         const inp = e.target.closest('[data-env-color]');
@@ -4439,6 +4666,10 @@
         const el = $('env-body');
         if (allEnvs.length && !list.length) {
           el.innerHTML = '<div class="empty" aria-live="polite">Nenhum serviço classificado neste ambiente — escolha "Todos" na faixa do topo ou classifique serviços em Configurações.</div>';
+          return;
+        }
+        if ((!list || !list.length) && activeServerId && remoteStatus && !remoteStatus.ok) {
+          el.innerHTML = '<div class="empty" aria-live="polite">Servidor remoto sem conexão — ' + escapeHtml(remoteStatus.message) + ' Escolha "Este servidor" na faixa do topo para voltar ao PACA local.</div>';
           return;
         }
         if (!list || !list.length) {
@@ -9533,6 +9764,8 @@ async function rpoRestart(...args) {
         } catch {
           /* servidor indisponível */
         }
+         // Servidores remotos primeiro: define de onde vêm as configurações e os serviços desta sessão.
+         await loadAgentServers();
          await loadSettingsPaths();
          // Navega para a página ANTES das varreduras de boot: a tela fica
          // utilizável na hora (deep-link preservado); os resultados chegam
@@ -10751,8 +10984,8 @@ async function rpoRestart(...args) {
         const svc = sel ? sel.value : '';
         if (!svc || !file) return;
         window.open(
-          '/api/svc-logs/download?service=' + encodeURIComponent(svc) +
-          '&file=' + encodeURIComponent(file),
+          toRemote('/api/svc-logs/download?service=' + encodeURIComponent(svc) +
+          '&file=' + encodeURIComponent(file)),
           '_blank',
         );
       }

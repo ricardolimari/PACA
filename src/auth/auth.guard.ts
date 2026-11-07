@@ -3,10 +3,14 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import { isAgentMode } from '../agent/agent-mode';
+import { AgentTokenService } from '../agent/agent-token.service';
+import { unwrapRemotePath } from '../agent/remote-path';
 import { AuthService } from './auth.service';
 import { IS_PUBLIC_KEY, REQUIRE_PERM_KEY } from './require-perm.decorator';
 import { hasPerm, requiredPermFor, type Permission } from './roles';
@@ -65,7 +69,44 @@ export class AuthGuard implements CanActivate {
     private readonly auth: AuthService,
     private readonly reflector: Reflector,
     private readonly rolePermissions: RolePermissionsService,
+    @Optional() private readonly agentToken?: AgentTokenService,
   ) {}
+
+  /**
+   * Modo agente: não há usuários nem login — só o PACA principal, com o token de pareamento, entra (e com
+   * acesso total, como o admin de lá). O nome de quem agiu no principal vem em `x-paca-actor` e vai para a
+   * auditoria do agente como `<usuário>@principal`.
+   */
+  private checkAgent(
+    req: RequestWithUser,
+    method: string,
+    path: string,
+  ): boolean {
+    if (method === 'GET' && path === '/api/health') return true;
+    if (path === '/api/auth' || path.startsWith('/api/auth/')) {
+      throw new ForbiddenException(
+        'Este servidor é um agente PACA: não tem login de usuários.',
+      );
+    }
+    const token = extractToken(req);
+    if (!token || !this.agentToken || !this.agentToken.verify(token)) {
+      throw new UnauthorizedException(
+        'Agente PACA: token de pareamento ausente ou inválido.',
+      );
+    }
+    const raw = req.headers['x-paca-actor'];
+    const actor = (Array.isArray(raw) ? raw[0] : (raw ?? ''))
+      .replace(/[^\w.@ -]/g, '')
+      .trim()
+      .slice(0, 64);
+    req.user = {
+      id: 0,
+      username: `${actor || 'principal'}@principal`,
+      role: 'admin',
+      mustChangePassword: false,
+    };
+    return true;
+  }
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<RequestWithUser>();
@@ -77,6 +118,8 @@ export class AuthGuard implements CanActivate {
 
     // Fora de /api (index.html estático, raiz) não exige autenticação.
     if (!path.startsWith('/api')) return true;
+
+    if (isAgentMode()) return this.checkAgent(req, method, path);
 
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
@@ -111,7 +154,7 @@ export class AuthGuard implements CanActivate {
       this.reflector.getAllAndOverride<Permission | undefined>(
         REQUIRE_PERM_KEY,
         [context.getHandler(), context.getClass()],
-      ) ?? requiredPermFor(method, path);
+      ) ?? requiredPermFor(method, unwrapRemotePath(path) ?? path);
     if (!required) return true;
     if (!hasPerm(user.role, required, this.rolePermissions.get())) {
       throw new ForbiddenException(
