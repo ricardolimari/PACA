@@ -581,6 +581,25 @@
       .pill.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(16,185,129,0.14); }
       .pill.bad { background: var(--critical-bg); color: var(--critical); border-color: rgba(239,68,68,0.14); }
       .pill.warn { background: var(--warn-bg); color: var(--warn); border-color: rgba(245,158,11,0.14); }
+      /* Identidade do ambiente (Produção/Homologação/Desenvolvimento): faixa fixa + cor tema. A cor do ambiente
+         NÃO substitui --accent (botão primário) para não confundir vermelho de Homologação com perigo. */
+      .env-banner { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); }
+      .env-banner.has-ctx { background: var(--env-color); color: var(--env-on); border-color: rgba(255,255,255,0.18); }
+      .env-banner-label { font-size: 15px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+      .env-banner-sub { font-size: 12px; opacity: 0.85; }
+      .env-banner-switch { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+      .env-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
+      .env-chip .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--chip-color, var(--muted)); border: 1px solid rgba(255,255,255,0.45); flex: 0 0 auto; }
+      .env-chip.active { outline: 2px solid var(--text); outline-offset: 1px; }
+      .env-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      html.env-ctx-on .sidebar { box-shadow: inset 4px 0 0 var(--env-color); }
+      html.env-ctx-on .nav-item.active { border-left-color: var(--env-color); }
+      .env-theme-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+      .env-theme-row input[type='color'] { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
+      @media (max-width: 768px) {
+        .env-chip { min-height: 44px; padding: 6px 12px; }
+        .env-banner-switch { margin-left: 0; width: 100%; }
+      }
       .pill.mute { background: var(--neutral-bg); color: var(--faint); }
       /* Seletor de SGBD da Réplica de Base — 3 opções (SQL Server, Postgres, Oracle) */
       .sgbd-picker { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -1146,6 +1165,8 @@
         <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="progress-text" id="progress-text"></div>
       </div>
+
+      <div id="env-banner" class="env-banner hidden" role="status" aria-live="polite"></div>
 
       <!-- ==================== Página Inicial ==================== -->
       <section id="exec" class="page hidden">
@@ -1770,6 +1791,16 @@
           <div style="display:flex; gap:8px; margin-top:12px;">
             <button id="save-pastas-btn" data-require="config.manage">Salvar</button>
           </div>
+        </div>
+
+        <div class="config-section" id="cfg-ambientes">
+          <h3>Identidade dos Ambientes</h3>
+          <p class="field-hint">Indique quais serviços são Produção, Homologação ou Desenvolvimento. A faixa no topo do painel mostra em qual ambiente você está e permite alternar entre eles. A cor de cada tipo é livre; as alterações são salvas ao escolher.</p>
+          <div id="env-theme-colors"></div>
+          <div style="display:flex; gap:8px; margin:8px 0 14px;">
+            <button type="button" id="env-theme-reset" class="ghost small" data-require="config.manage">Restaurar cores padrão</button>
+          </div>
+          <div id="env-identity-list"></div>
         </div>
 
         <div class="config-section" id="cfg-pipeline">
@@ -2676,6 +2707,15 @@
           }
         }
         envTags = next;
+        const theme = {};
+        if (allSettings && typeof allSettings === 'object') {
+          for (const t of ENV_TYPES) {
+            const v = allSettings[ENV_THEME_PREFIX + t.key];
+            if (isHexColor(v)) theme[t.key] = v;
+          }
+        }
+        envThemeColors = theme;
+        try { renderEnvThemeSettings(); renderEnvBanner(); } catch {}
       }
       async function saveEnvTag(serviceName, label) {
         const svc = String(serviceName);
@@ -2689,6 +2729,145 @@
         renderEnvironments();
         refreshDash();
       }
+
+      /* ---------- Identidade visual do ambiente (faixa + cor tema) ---------- */
+      const ENV_THEME_PREFIX = 'envTheme.';
+      const ENV_CTX_KEY = 'paca-env-ctx';
+      const ENV_TYPES = [
+        { tag: 'Produção', key: 'prod', label: 'Produção', short: 'PRD', def: '#2563eb' },
+        { tag: 'Homologação', key: 'hml', label: 'Homologação', short: 'HML', def: '#dc2626' },
+        { tag: 'Desenvolvimento', key: 'dev', label: 'Desenvolvimento', short: 'DEV', def: '#334155' },
+      ];
+      const APP_TITLE = document.title;
+      let envThemeColors = {};
+      let envCtx = (function () { try { return localStorage.getItem(ENV_CTX_KEY) || ''; } catch { return ''; } })();
+      function envTypeOf(tag) { return ENV_TYPES.find(function (t) { return t.tag === tag; }) || null; }
+      function isHexColor(v) { return /^#[0-9a-fA-F]{6}$/.test(String(v || '')); }
+      function envColorOf(type) { const c = envThemeColors[type.key]; return isHexColor(c) ? c : type.def; }
+      /* Texto legível sobre a cor escolhida (branco ou quase-preto, pela luminância relativa). */
+      function colorOnTop(hex) {
+        const n = parseInt(hex.slice(1), 16);
+        const lin = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+        return lum > 0.18 ? '#0b1220' : '#ffffff';
+      }
+      function envCtxCounts() {
+        const counts = {};
+        for (const e of envCache || []) {
+          const t = getEnvTag(e.serviceName);
+          if (envTypeOf(t)) counts[t] = (counts[t] || 0) + 1;
+        }
+        return counts;
+      }
+      /* Contexto efetivo: o escolhido pelo usuário (neste navegador), se ainda existir; senão o único tipo
+         classificado; senão "Todos". */
+      function currentEnvCtx() {
+        const counts = envCtxCounts();
+        const tags = ENV_TYPES.filter(function (t) { return counts[t.tag]; }).map(function (t) { return t.tag; });
+        if (envCtx && tags.includes(envCtx)) return envCtx;
+        if (tags.length === 1) return tags[0];
+        return '';
+      }
+      function setEnvCtx(tag) {
+        envCtx = tag || '';
+        try { localStorage.setItem(ENV_CTX_KEY, envCtx); } catch { /* storage indisponível */ }
+        renderEnvironments();
+      }
+      function filterByEnvCtx(list) {
+        const ctx = currentEnvCtx();
+        return ctx ? list.filter(function (e) { return getEnvTag(e.serviceName) === ctx; }) : list;
+      }
+      function renderEnvBanner() {
+        const bar = $('env-banner');
+        if (!bar) return;
+        const root = document.documentElement;
+        const counts = envCtxCounts();
+        const types = ENV_TYPES.filter(function (t) { return counts[t.tag]; });
+        if (!types.length) {
+          bar.classList.add('hidden');
+          root.classList.remove('env-ctx-on');
+          root.style.removeProperty('--env-color');
+          root.style.removeProperty('--env-on');
+          document.title = APP_TITLE;
+          return;
+        }
+        const ctx = currentEnvCtx();
+        const cur = envTypeOf(ctx);
+        bar.classList.remove('hidden');
+        bar.classList.toggle('has-ctx', !!cur);
+        if (cur) {
+          const c = envColorOf(cur);
+          root.style.setProperty('--env-color', c);
+          root.style.setProperty('--env-on', colorOnTop(c));
+          root.classList.add('env-ctx-on');
+          document.title = '[' + cur.short + '] ' + APP_TITLE;
+        } else {
+          root.classList.remove('env-ctx-on');
+          root.style.removeProperty('--env-color');
+          root.style.removeProperty('--env-on');
+          document.title = APP_TITLE;
+        }
+        const shown = cur ? counts[cur.tag] : types.reduce(function (s, t) { return s + counts[t.tag]; }, 0);
+        let html = '<span class="env-banner-label">' + escapeHtml(cur ? cur.label : 'Todos os ambientes') + '</span>' +
+          '<span class="env-banner-sub">' + shown + ' serviço(s) classificado(s)</span>';
+        if (types.length > 1) {
+          html += '<div class="env-banner-switch" role="group" aria-label="Alternar ambiente">' +
+            '<button type="button" class="env-chip' + (cur ? '' : ' active') + '" data-env-ctx="" aria-pressed="' + (cur ? 'false' : 'true') + '">Todos</button>' +
+            types.map(function (t) {
+              const on = cur && cur.tag === t.tag;
+              return '<button type="button" class="env-chip' + (on ? ' active' : '') + '" data-env-ctx="' + escapeHtml(t.tag) + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="--chip-color:' + envColorOf(t) + ';"><span class="dot" aria-hidden="true"></span>' + escapeHtml(t.label) + ' (' + counts[t.tag] + ')</button>';
+            }).join('') + '</div>';
+        }
+        bar.innerHTML = html;
+      }
+      function renderEnvThemeSettings() {
+        const box = $('env-theme-colors');
+        if (!box) return;
+        box.innerHTML = ENV_TYPES.map(function (t) {
+          return '<div class="env-theme-row"><input type="color" data-env-color="' + t.key + '" value="' + envColorOf(t) + '" aria-label="Cor de ' + escapeHtml(t.label) + '" data-require="config.manage"><strong>' + escapeHtml(t.label) + '</strong><span class="field-hint" style="margin:0;">padrão ' + t.def + '</span></div>';
+        }).join('');
+      }
+      function renderEnvIdentity() {
+        const box = $('env-identity-list');
+        if (!box) return;
+        const list = mergedEnvironments();
+        if (!list.length) {
+          box.innerHTML = '<div class="empty">Nenhum serviço encontrado — configure as pastas acima e escaneie para classificá-los.</div>';
+          return;
+        }
+        const html = '<table class="env-table env-ident-table"><thead><tr><th>Serviço</th><th>Ambiente</th></tr></thead><tbody>' +
+          list.map(function (e) {
+            return '<tr><td data-label="Serviço"><div class="env-name">' + escapeHtml(serviceDisplay(e)) + '</div></td><td data-label="Ambiente">' + tagControlHtml(e.serviceName) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+        // renderEnvironments roda a cada atualização de estado: só refaz a lista se mudou e nunca por cima de um campo em edição.
+        if (box.dataset.sig === html || box.contains(document.activeElement)) return;
+        box.dataset.sig = html;
+        box.innerHTML = html;
+      }
+      async function saveEnvThemeColor(key, value) {
+        if (value === '' || isHexColor(value)) {
+          if (value) envThemeColors[key] = value; else delete envThemeColors[key];
+        } else return;
+        try {
+          await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: ENV_THEME_PREFIX + key, value: value }) });
+        } catch (e) {
+          setStatus('Erro ao salvar cor do ambiente: ' + e.message, 'error');
+        }
+        renderEnvBanner();
+        renderEnvironments();
+      }
+      $('env-banner').addEventListener('click', function (e) {
+        const b = e.target.closest('[data-env-ctx]');
+        if (b) setEnvCtx(b.dataset.envCtx);
+      });
+      $('env-theme-colors').addEventListener('change', function (e) {
+        const inp = e.target.closest('[data-env-color]');
+        if (inp) void saveEnvThemeColor(inp.dataset.envColor, inp.value);
+      });
+      $('env-theme-reset').addEventListener('click', async function () {
+        for (const t of ENV_TYPES) await saveEnvThemeColor(t.key, '');
+        renderEnvThemeSettings();
+      });
 
       /* ---------- Multi-ambiente por INI (SourcePath) ---------- */
       function compilaValue(serviceName, envName) {
@@ -4253,9 +4432,15 @@
       }
 
       function renderEnvironments() {
-        const list = mergedEnvironments();
-        envCache = list;
+        const allEnvs = mergedEnvironments();
+        envCache = allEnvs;
+        try { renderEnvBanner(); renderEnvIdentity(); } catch {}
+        const list = filterByEnvCtx(allEnvs);
         const el = $('env-body');
+        if (allEnvs.length && !list.length) {
+          el.innerHTML = '<div class="empty" aria-live="polite">Nenhum serviço classificado neste ambiente — escolha "Todos" na faixa do topo ou classifique serviços em Configurações.</div>';
+          return;
+        }
         if (!list || !list.length) {
           el.innerHTML =
             '<div class="empty" id="services-empty" data-empty="service" aria-live="polite">Nenhum serviço por aqui — configure as pastas e escaneie para começar.<div class="cta"><button id="serv-first-scan" class="small">Escanear pasta bin do Protheus</button></div></div>';
@@ -4307,7 +4492,9 @@
             const title = getEnvTagDisplay(label);
             const sev = envTagSeverity(label);
             const pillCls = sev === 'bad' ? 'bad' : sev === 'warn' ? 'warn' : sev === 'ok' ? 'ok' : 'neutral';
-            return '<div class="env-group"><div class="env-group-title"><span class="health-dot hidden" data-health-group="' + escapeHtml(label) + '" title="Saúde do grupo" aria-hidden="true"></span><span class="pill ' + pillCls + '">' + escapeHtml(title) + '</span><span style="color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none;font-size:11px;">' + rows.length + ' serviço(s)</span></div><table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
+            const et = envTypeOf(label);
+            const pillStyle = et ? ' style="background:' + envColorOf(et) + ';color:' + colorOnTop(envColorOf(et)) + ';border-color:transparent;"' : '';
+            return '<div class="env-group"><div class="env-group-title"><span class="health-dot hidden" data-health-group="' + escapeHtml(label) + '" title="Saúde do grupo" aria-hidden="true"></span><span class="pill ' + pillCls + '"' + pillStyle + '>' + escapeHtml(title) + '</span><span style="color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none;font-size:11px;">' + rows.length + ' serviço(s)</span></div><table class="env-table"><thead><tr><th>Serviço</th><th>Tipo</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
           }).join('');
         }
         try { paintHealthDots(); } catch {}
@@ -5150,13 +5337,15 @@
           const env = envCache.find((e) => encodeURIComponent(e.serviceName) === serviceName);
           const name = env ? (serviceDisplay(env)) : decodeURIComponent(serviceName);
           const type = env ? ` (${env.type})` : '';
+          const envTagName = env ? getEnvTag(env.serviceName) : '';
+          const inEnv = envTagName ? ` do ambiente ${envTagName.toUpperCase()}` : '';
           let body;
           let detail = '';
           if (action === 'stop') {
-            body = `Isso vai parar o serviço ${name}${type}.`;
+            body = `Isso vai parar o serviço ${name}${type}${inEnv}.`;
             detail = `Usuários conectados ao ${name} serão desconectados.\nO ambiente fica fora do ar até você iniciar o serviço novamente.`;
           } else {
-            body = `Isso vai reiniciar o serviço ${name}${type}.`;
+            body = `Isso vai reiniciar o serviço ${name}${type}${inEnv}.`;
             detail = `Sessões ativas serão encerradas durante o restart.\nUsuários reconectam quando o serviço voltar ao ar.`;
           }
           if (env && env.type === 'appserver') {
@@ -5170,7 +5359,7 @@
             } catch { /* impacto indisponível: segue com texto padrão */ }
           }
           const ok = await confirmAction({
-            title: `${ACTION_LABEL[action]} ${name}`,
+            title: `${ACTION_LABEL[action]} ${name}${envTagName ? ' — ' + envTagName.toUpperCase() : ''}`,
             body,
             detail,
             okLabel: action === 'stop' ? 'Parar serviço' : 'Reiniciar serviço',
@@ -9700,7 +9889,7 @@ async function rpoRestart(...args) {
         try { e.target.setSelectionRange(pos, pos); } catch {}
       });
       // Etiqueta de ambiente: select + custom input
-      $('env-body').addEventListener('change', (e) => {
+      $('main-content').addEventListener('change', (e) => {
         const sel = e.target.closest('[data-tag-service]');
         if (sel) {
           const svc = sel.dataset.tagService;
@@ -9718,13 +9907,13 @@ async function rpoRestart(...args) {
           void saveEnvTag(inp.dataset.tagCustom, inp.value.trim());
         }
       });
-      $('env-body').addEventListener('keydown', (e) => {
+      $('main-content').addEventListener('keydown', (e) => {
         const inp = e.target.closest('[data-tag-custom]');
         if (!inp) return;
         if (e.key === 'Enter') { e.preventDefault(); void saveEnvTag(inp.dataset.tagCustom, inp.value.trim()); }
         if (e.key === 'Escape') { inp.value = getEnvTag(inp.dataset.tagCustom); inp.classList.toggle('hidden', !inp.value || ENV_TAG_OPTIONS.includes(inp.value)); }
       });
-      $('env-body').addEventListener('focusout', (e) => {
+      $('main-content').addEventListener('focusout', (e) => {
         const inp = e.target.closest('[data-tag-custom]');
         if (!inp || inp.classList.contains('hidden')) return;
         // salva ao sair do campo se houver valor custom
