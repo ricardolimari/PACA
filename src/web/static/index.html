@@ -1662,15 +1662,6 @@
           <div id="utils-sx6-result" class="empty" aria-live="polite">Informe o parâmetro e clique em Consultar.</div>
         </div>
 
-        <div class="config-section" id="utils-defrag-card">
-          <h3>Desfragmentar RPO <span class="h3-note">— RPO do compila (ação defragRPO)</span></h3>
-          <p class="field-hint">Reorganiza o RPO do ambiente de compilação via ação oficial <code style="font-family:var(--font-mono);">defragRPO</code>. Pode demorar em RPOs grandes; o serviço do compila deve estar parado.</p>
-          <div class="form-row">
-            <button id="utils-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO do compila</button>
-          </div>
-          <div id="utils-defrag-result" class="empty" aria-live="polite">Nenhuma desfragmentação executada.</div>
-        </div>
-
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -8207,12 +8198,6 @@
             const s = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
             return !!(s && s.tskBusy);
           }
-          if (kind === 'defrag') {
-            const env = key || opRpoEnv() || (await opLastRpoEnv());
-            if (!env) return false;
-            const s = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-            return !!(s && s.busyKinds && s.busyKinds[env] === 'defrag');
-          }
         } catch {}
         return false;
       }
@@ -8291,16 +8276,6 @@
             const last = st && st.lastTsk ? st.lastTsk : null;
             if (!opFresh(last, startedAt)) return false;
             renderTskResult(last.result);
-            return true;
-          }
-          if (kind === 'defrag') {
-            const env = key || opRpoEnv() || (await opLastRpoEnv());
-            if (!env) return false;
-            const lr = await fetch('/api/compile/defrag-last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-            const last = lr && lr.last ? lr.last : null;
-            if (!opFresh(last, startedAt)) return false;
-            renderDefragResult({ ok: !!last.result.ok, log: last.result.log, error: last.result.error });
-            setStatus(last.result.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', last.result.ok ? 'ok' : 'error');
             return true;
           }
         } catch {}
@@ -13088,76 +13063,11 @@ async function rpoRestart(...args) {
         }
       }
 
-      /* ---------- Desfragmentar RPO ----------
-         Backend: POST /api/compile/defrag + GET defrag-log/last-result
-         (rpo-deploy.service.ts, ação oficial defragRPO). */
-      function renderDefragResult(data) {
-        const resultEl = $('utils-defrag-result');
-        if (!resultEl) return;
-        const log = String((data && data.log) || '');
-        const logHtml = log
-          ? '<pre class="log">' + escapeHtml(log.slice(-6000)) + '</pre>'
-          : '';
-        resultEl.className = '';
-        resultEl.innerHTML =
-          '<div class="patch-summary">' +
-            ((data && data.ok)
-              ? 'Desfragmentação concluída.'
-              : 'Desfragmentação falhou: ' + escapeHtml((data && data.error) || 'ver log.')) +
-          '</div>' + logHtml;
-      }
-      async function utilsDefragRun() {
-        if (!(await guardIdle())) return;
-        const resultEl = $('utils-defrag-result');
-        const btn = $('utils-defrag-run');
-        const env = await objResolveEnv();
-        if (!env) {
-          setStatus('Selecione o AppServer de compilação antes de desfragmentar.', 'error');
-          return;
-        }
-        const okToGo = await confirmAction({
-          title: 'Desfragmentar RPO do compila',
-          body: 'Isso vai reorganizar o RPO do ambiente de compilação (' + env + '). Pode demorar em RPOs grandes e o serviço do compila deve estar parado.',
-          detail: 'Ação oficial defragRPO, com backup e auditoria automáticos.',
-          variant: 'error',
-          okLabel: 'Desfragmentar agora',
-        });
-        if (!okToGo) return;
-        if (btn) btn.disabled = true;
-        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Desfragmentando RPO…'; }
-        try {
-          opMark('defrag', env);
-          const res = await fetch('/api/compile/defrag', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ environmentId: env }),
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data) {
-            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
-          }
-          if (data && data.ok === false && !data.started) {
-            renderDefragResult({ ok: false, error: data.error || 'Falha na desfragmentação.' });
-            setStatus('Desfragmentação falhou: ' + (data.error || 'falha'), 'error');
-            opUnmark();
-            return;
-          }
-          if (data && data.ok && data.started) {
-            setStatus('Desfragmentação iniciada — acompanhando...', 'ok');
-            return;
-          }
-          renderDefragResult({ ok: !!data.ok, log: data.log, error: data.error });
-          setStatus(data.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', data.ok ? 'ok' : 'error');
-          opUnmark();
-        } catch (e) {
-          const msg = (e && e.message) ? e.message : String(e);
-          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
-          setStatus('Falha na desfragmentação: ' + msg, 'error');
-          opUnmark();
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      }
+      /* Desfragmentar RPO existe só em Patchs / Fontes (rpoDefragFlow, que
+         desfragmenta e promove o resultado como versão nova). O fluxo antigo
+         de Utilitários (POST /api/compile/defrag, sem promover) foi removido —
+         o endpoint continua no backend. Abaixo, a retomada pós-F5, que agora
+         escreve no log de Patchs / Fontes. */
       /* Retomada de defrag após F5: espelho do clone (indeterminado + última
          linha do log; o formato do log só se conhece no run real). */
       let resumeDefragTimer = null;
@@ -13168,7 +13078,8 @@ async function rpoRestart(...args) {
           if (!env) return;
           const st = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!st || !(st.busyKinds && st.busyKinds[env] === 'defrag')) return;
-          const btn = $('utils-defrag-run');
+          const btn = $('rpo-defrag-run');
+          const logEl = $('rpo-defrag-log');
           if (btn) btn.disabled = true;
           setStatus('Desfragmentação em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showResumeProgress('defrag', 'Desfragmentação em andamento...', null);
@@ -13177,6 +13088,7 @@ async function rpoRestart(...args) {
             try {
               const lg = await fetch('/api/compile/defrag-log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
               if (lg && lg.ok && typeof lg.lines === 'string' && lg.lines.trim()) {
+                if (logEl) rpoOpLog(logEl, lg.lines.slice(-6000), true);
                 const lastLine = lg.lines.split('\n').map((l) => l.trim()).filter(Boolean).pop();
                 showResumeProgress('defrag', 'Desfragmentação em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
               }
@@ -13202,10 +13114,15 @@ async function rpoRestart(...args) {
                   const lr = await fetch('/api/compile/defrag-last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
                   const last = lr && lr.last ? lr.last : null;
                   if (last && last.result) {
-                    renderDefragResult({ ok: !!last.result.ok, log: last.result.log, error: last.result.error });
-                    setStatus(last.result.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', last.result.ok ? 'ok' : 'error');
+                    const txt = String(last.result.log || '').trim();
+                    if (logEl) {
+                      rpoOpLog(logEl, txt
+                        ? txt.slice(-6000)
+                        : ((last.result.ok ? 'Desfragmentação concluída.' : 'ERRO: ' + (last.result.error || 'falha não especificada')) + '\n'), true);
+                    }
+                    setStatus(last.result.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou — ver Patchs / Fontes.', last.result.ok ? 'ok' : 'error');
                   } else {
-                    setStatus('Desfragmentação concluída — ver Utilitários.', 'ok');
+                    setStatus('Desfragmentação concluída — ver Patchs / Fontes.', 'ok');
                   }
                 } catch {}
                 if (btn) btn.disabled = false;
@@ -13290,8 +13207,6 @@ async function rpoRestart(...args) {
       if (_utilsTskBtn) _utilsTskBtn.addEventListener('click', function(){ void utilsPreviewTsk(); });
       const _utilsSx6Run = $('utils-sx6-run');
       if (_utilsSx6Run) _utilsSx6Run.addEventListener('click', function(){ void utilsSx6Run(); });
-      const _utilsDefragRun = $('utils-defrag-run');
-      if (_utilsDefragRun) _utilsDefragRun.addEventListener('click', function(){ void utilsDefragRun(); });
       const _utilsMemRefresh = $('utils-mem-refresh');
       if (_utilsMemRefresh) _utilsMemRefresh.addEventListener('click', function(){ void loadUtilsMemory(); });
       const _utilsMemPeriod = $('utils-mem-period');
