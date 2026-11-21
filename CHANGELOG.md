@@ -1,4 +1,5 @@
 ## [não lançado]
+- fix(ui): **removido "Desfragmentar RPO" da página Utilitários** — a ação já existe em Patchs / Fontes (com promoção versionada, histórico e rollback); o cartão duplicado e o código de retomada dele saíram do painel.
 - chore: instalador 0.4.68.
 - fix(rpo): **"Secundário fora de sincronia" aparecia mesmo com tudo igual (REST do GMS)** — o preflight trata a pasta sem `RpoCustom` declarado (ex.: `;RpoCustom=` comentado) como conjunto próprio de RPO e não pede confirmação, mas o deploy comparava o hash da pasta inteira (com o `tttm120.rpo` próprio) com o do principal, que nunca bate, e abortava na promoção. Agora o deploy usa o mesmo critério: não bloqueia, avisa no log e sobrepõe com backup para rollback.
 - fix(ui): **"RPOs separados detectados" sem quebra de linha** — ambiente + serviço (ex.: `IMPORTADOR_XML — .08 TOTVS | Appserver 12 | Importador XML`) ficam numa linha só, na caixa larga.

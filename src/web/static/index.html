@@ -1645,15 +1645,6 @@
           <div id="utils-sx6-result" class="empty" aria-live="polite">Informe o parâmetro e clique em Consultar.</div>
         </div>
 
-        <div class="config-section" id="utils-defrag-card">
-          <h3>Desfragmentar RPO <span class="h3-note">— RPO do compila (ação defragRPO)</span></h3>
-          <p class="field-hint">Reorganiza o RPO do ambiente de compilação via ação oficial <code style="font-family:var(--font-mono);">defragRPO</code> do TDS-CLI. Pode demorar em RPOs grandes; o serviço do compila deve estar parado.</p>
-          <div class="form-row">
-            <button id="utils-defrag-run" class="danger-ghost" data-require="rpo.defrag">Desfragmentar RPO do compila</button>
-          </div>
-          <div id="utils-defrag-result" class="empty" aria-live="polite">Nenhuma desfragmentação executada.</div>
-        </div>
-
       </section>
 
       <!-- ==================== Auditoria ==================== -->
@@ -2842,7 +2833,6 @@
         try { void resumeBulkWatch(); } catch {}
         try { void resumeUtilsWatch(); } catch {}
         try { void resumeTskWatch(); } catch {}
-        try { void resumeDefragWatch(); } catch {}
         try { void opResumeIdle(); } catch {}
       }
       /* Navegação inicial pelo hash: executada no fim do script (ver bloco
@@ -4439,7 +4429,7 @@
         // ignorado — sem isso, um hide tardio de outro fluxo apaga a barra
         // da operação em curso. Os dones limpam o próprio timer/dono antes
         // de esconder, então passam normalmente.
-        if (progressOwner || resumeDeployTimer || resumeCloneTimer || resumeBulkTimer || resumeUtilsTimer || resumeTskTimer || resumeDefragTimer) return;
+        if (progressOwner || resumeDeployTimer || resumeCloneTimer || resumeBulkTimer || resumeUtilsTimer || resumeTskTimer) return;
         progressFloorPct = 0;
         const wrap = $('action-progress');
         if (!wrap) return;
@@ -7375,7 +7365,6 @@
             void resumeBulkWatch();
             void resumeUtilsWatch();
             void resumeTskWatch();
-            void resumeDefragWatch();
             void opResumeIdle();
           }
         } catch {}
@@ -7779,12 +7768,6 @@
             const s = await fetch('/api/utils/cleanup-status').then(r=>r.json()).catch(()=>null);
             return !!(s && s.tskBusy);
           }
-          if (kind === 'defrag') {
-            const env = key || opRpoEnv() || (await opLastRpoEnv());
-            if (!env) return false;
-            const s = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-            return !!(s && s.busyKinds && s.busyKinds[env] === 'defrag');
-          }
         } catch {}
         return false;
       }
@@ -7863,16 +7846,6 @@
             const last = st && st.lastTsk ? st.lastTsk : null;
             if (!opFresh(last, startedAt)) return false;
             renderTskResult(last.result);
-            return true;
-          }
-          if (kind === 'defrag') {
-            const env = key || opRpoEnv() || (await opLastRpoEnv());
-            if (!env) return false;
-            const lr = await fetch('/api/compile/defrag-last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-            const last = lr && lr.last ? lr.last : null;
-            if (!opFresh(last, startedAt)) return false;
-            renderDefragResult({ ok: !!last.result.ok, log: last.result.log, error: last.result.error });
-            setStatus(last.result.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', last.result.ok ? 'ok' : 'error');
             return true;
           }
         } catch {}
@@ -12786,136 +12759,6 @@ async function rpoRestart(...args) {
         }
       }
 
-      /* ---------- Desfragmentar RPO ----------
-         Backend: POST /api/compile/defrag + GET defrag-log/last-result
-         (rpo-deploy.service.ts, ação oficial defragRPO do TDS-CLI). */
-      function renderDefragResult(data) {
-        const resultEl = $('utils-defrag-result');
-        if (!resultEl) return;
-        const log = String((data && data.log) || '');
-        const logHtml = log
-          ? '<pre class="log">' + escapeHtml(log.slice(-6000)) + '</pre>'
-          : '';
-        resultEl.className = '';
-        resultEl.innerHTML =
-          '<div class="patch-summary">' +
-            ((data && data.ok)
-              ? 'Desfragmentação concluída.'
-              : 'Desfragmentação falhou: ' + escapeHtml((data && data.error) || 'ver log.')) +
-          '</div>' + logHtml;
-      }
-      async function utilsDefragRun() {
-        if (!(await guardIdle())) return;
-        const resultEl = $('utils-defrag-result');
-        const btn = $('utils-defrag-run');
-        const env = await objResolveEnv();
-        if (!env) {
-          setStatus('Selecione o AppServer de compilação antes de desfragmentar.', 'error');
-          return;
-        }
-        const okToGo = await confirmAction({
-          title: 'Desfragmentar RPO do compila',
-          body: 'Isso vai reorganizar o RPO do ambiente de compilação (' + env + '). Pode demorar em RPOs grandes e o serviço do compila deve estar parado.',
-          detail: 'Ação oficial defragRPO do TDS-CLI, com backup e auditoria automáticos.',
-          variant: 'error',
-          okLabel: 'Desfragmentar agora',
-        });
-        if (!okToGo) return;
-        if (btn) btn.disabled = true;
-        if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Desfragmentando RPO…'; }
-        try {
-          opMark('defrag', env);
-          const res = await fetch('/api/compile/defrag', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ environmentId: env }),
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data) {
-            throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
-          }
-          if (data && data.ok === false && !data.started) {
-            renderDefragResult({ ok: false, error: data.error || 'Falha na desfragmentação.' });
-            setStatus('Desfragmentação falhou: ' + (data.error || 'falha'), 'error');
-            opUnmark();
-            return;
-          }
-          if (data && data.ok && data.started) {
-            setStatus('Desfragmentação iniciada — acompanhando...', 'ok');
-            return;
-          }
-          renderDefragResult({ ok: !!data.ok, log: data.log, error: data.error });
-          setStatus(data.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', data.ok ? 'ok' : 'error');
-          opUnmark();
-        } catch (e) {
-          const msg = (e && e.message) ? e.message : String(e);
-          if (resultEl) { resultEl.className = 'empty'; resultEl.textContent = 'Erro: ' + msg; }
-          setStatus('Falha na desfragmentação: ' + msg, 'error');
-          opUnmark();
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      }
-      /* Retomada de defrag após F5: espelho do clone (indeterminado + última
-         linha do log; o formato do log só se conhece no run real). */
-      let resumeDefragTimer = null;
-      async function resumeDefragWatch() {
-        if (resumeDefragTimer) return;
-        try {
-          const env = await objResolveEnv();
-          if (!env) return;
-          const st = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-          if (!st || !(st.busyKinds && st.busyKinds[env] === 'defrag')) return;
-          const btn = $('utils-defrag-run');
-          if (btn) btn.disabled = true;
-          setStatus('Desfragmentação em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
-          showResumeProgress('defrag', 'Desfragmentação em andamento...', null);
-          let fails = 0;
-          const tick = async () => {
-            try {
-              const lg = await fetch('/api/compile/defrag-log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-              if (lg && lg.ok && typeof lg.lines === 'string' && lg.lines.trim()) {
-                const lastLine = lg.lines.split('\n').map((l) => l.trim()).filter(Boolean).pop();
-                showResumeProgress('defrag', 'Desfragmentação em andamento' + (lastLine ? ' — ' + lastLine : '') + '...', null);
-              }
-              const s2 = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-              if (!s2) {
-                fails += 1;
-                if (fails >= 5) {
-                  clearInterval(resumeDefragTimer); resumeDefragTimer = null;
-                  releaseProgress('defrag');
-                  opUnmark();
-                  if (btn) btn.disabled = false;
-                  hideProgress();
-                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
-                }
-                return;
-              }
-              fails = 0;
-              if (!(s2.busyKinds && s2.busyKinds[env] === 'defrag')) {
-                clearInterval(resumeDefragTimer); resumeDefragTimer = null;
-                releaseProgress('defrag');
-                opUnmark();
-                try {
-                  const lr = await fetch('/api/compile/defrag-last-result?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-                  const last = lr && lr.last ? lr.last : null;
-                  if (last && last.result) {
-                    renderDefragResult({ ok: !!last.result.ok, log: last.result.log, error: last.result.error });
-                    setStatus(last.result.ok ? 'Desfragmentação concluída.' : 'Desfragmentação falhou.', last.result.ok ? 'ok' : 'error');
-                  } else {
-                    setStatus('Desfragmentação concluída — ver Utilitários.', 'ok');
-                  }
-                } catch {}
-                if (btn) btn.disabled = false;
-                hideProgress();
-              }
-            } catch { /* polling best-effort */ }
-          };
-          resumeDefragTimer = setInterval(tick, 2000);
-          await tick();
-        } catch { /* nunca quebra a página */ }
-      }
-
       async function utilsDisableIndexing(drive) {
         drive = (typeof drive === 'string' ? drive : '').replace(':', '').trim();
         if (!drive) {
@@ -12988,8 +12831,6 @@ async function rpoRestart(...args) {
       if (_utilsTskBtn) _utilsTskBtn.addEventListener('click', function(){ void utilsPreviewTsk(); });
       const _utilsSx6Run = $('utils-sx6-run');
       if (_utilsSx6Run) _utilsSx6Run.addEventListener('click', function(){ void utilsSx6Run(); });
-      const _utilsDefragRun = $('utils-defrag-run');
-      if (_utilsDefragRun) _utilsDefragRun.addEventListener('click', function(){ void utilsDefragRun(); });
       const _utilsDiskRefresh = $('utils-disk-refresh');
       if (_utilsDiskRefresh) _utilsDiskRefresh.addEventListener('click', function(){ void loadUtilsDisk(true); });
       const _utilsMemRefresh = $('utils-mem-refresh');

@@ -137,7 +137,6 @@ describe('index.html — regressões de tela', () => {
       'async function rpoRestartCore(stamp) {',
       'async function rpoRollbackCore(stamp) {',
       'async function rpoDefragFlow() {',
-      'async function utilsDefragRun() {',
       'async function objRemoveFlow() {',
     ]) {
       const i = html.indexOf(fn);
