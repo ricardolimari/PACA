@@ -10,6 +10,8 @@ import {
   UseInterceptors,
   Req,
 } from '@nestjs/common';
+import { currentEnvOrUndefined } from '../persistence/env-context';
+import { deployModeOf } from '../persistence/env-settings';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -689,6 +691,15 @@ export class RpoController {
     if (!environmentId) {
       throw new BadRequestException('Informe \"environmentId\".');
     }
+    // Só a Produção guarda histórico; Homologação/Desenvolvimento não.
+    if (deployModeOf(currentEnvOrUndefined() ?? 'prod') !== 'history') {
+      return {
+        ok: true,
+        environmentId,
+        historyEnabled: false,
+        history: [],
+      };
+    }
     const entries = await this.rpo.listHistory(environmentId);
     // Determina qual versão está ativa agora comparando SourcePath do Principal
     const normalize = (p: string) =>
@@ -708,6 +719,7 @@ export class RpoController {
     return {
       ok: true,
       environmentId,
+      historyEnabled: true,
       history: entries.map((e) => {
         const norm = e.manifest.rpoFolder
           ? normalize(e.manifest.rpoFolder)

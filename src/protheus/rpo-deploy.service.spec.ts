@@ -25,6 +25,7 @@ import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
+import { runWithEnv } from '../persistence/env-context';
 
 function makeSettings(initial?: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial ?? {}));
@@ -316,6 +317,23 @@ describe('RpoDeployService', () => {
       true,
       expect.any(String),
     );
+  });
+
+  it('Homologação/Desenvolvimento não têm rollback nem retenção além de 1 versão', async () => {
+    const retention = (): number =>
+      (
+        service as unknown as { getRetentionLimit(id: string): number }
+      ).getRetentionLimit('ENV1');
+    expect(retention()).toBe(10); // Produção / sem etiqueta: padrão
+    runWithEnv('prod', () => expect(retention()).toBe(10));
+    for (const env of ['hml', 'dev'] as const) {
+      await runWithEnv(env, async () => {
+        expect(retention()).toBe(1);
+        const rolled = await service.rollback('ENV1', '2026-01-01_0000');
+        expect(rolled.ok).toBe(false);
+        expect(String(rolled.error)).toContain('não guardam histórico');
+      });
+    }
   });
 
   it('rollback reaponta o SourcePath para a pasta do manifest e reinicia', async () => {

@@ -47,6 +47,8 @@ import {
 import { ScService, StuckServiceError, stuckContext } from './sc.service';
 import { stuckDecisions } from './stuck-decisions';
 import { AuditLogService, SettingsRepository } from '../persistence';
+import { currentEnvOrUndefined } from '../persistence/env-context';
+import { deployModeOf } from '../persistence/env-settings';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
 
@@ -6842,7 +6844,18 @@ ${removed.stderr}`;
     } catch {}
   }
 
+  /**
+   * Só a Produção mantém histórico de versões e rollback. Em Homologação e
+   * Desenvolvimento (etiqueta ativa da operação) o deploy usa o mesmo caminho
+   * atômico (pasta nova + reapontar), mas nada fica guardado além da versão
+   * em uso: retenção 1, sem rollback.
+   */
+  private historyEnabled(): boolean {
+    return deployModeOf(currentEnvOrUndefined() ?? 'prod') === 'history';
+  }
+
   private getRetentionLimit(environmentId: string): number {
+    if (!this.historyEnabled()) return 1;
     const DEFAULT_N = 10;
     const rawGlobal =
       this.settings.get('rpo.retention') ?? this.settings.get('rpoRetention');
@@ -7232,6 +7245,13 @@ ${removed.stderr}`;
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRollbackResult> {
+    if (!this.historyEnabled()) {
+      return {
+        ok: false,
+        error:
+          'Homologação e Desenvolvimento não guardam histórico de versões, então não há rollback. Aplique o RPO desejado de novo (ou promova o RPO de outro ambiente).',
+      };
+    }
     if (!this.acquireLock(environmentId, 'rollback')) {
       return {
         ok: false,

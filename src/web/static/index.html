@@ -2858,6 +2858,8 @@
         renderEnvironments();
         const cfgPage = $('config');
         if (cfgPage && !cfgPage.classList.contains('hidden')) void loadSettingsPaths();
+        const rpoPage = $('rpo');
+        if (rpoPage && !rpoPage.classList.contains('hidden')) void loadRpoHistory();
       }
       function filterByEnvCtx(list) {
         const ctx = currentEnvCtx();
@@ -9619,6 +9621,10 @@
           );
           const data = await res.json();
           const rows = data.history || [];
+          // Só a Produção guarda histórico/rollback; em Homologação e Desenvolvimento a seção some.
+          const histSec = el.closest('.config-section');
+          if (histSec) histSec.classList.toggle('hidden', data.historyEnabled === false);
+          if (data.historyEnabled === false) return;
           if (!rows.length) {
             el.className = 'empty';
             el.innerHTML = 'Nenhum deploy registrado para ' + escapeHtml(fetchEnv) + '.';
