@@ -57,6 +57,10 @@ export class RemoteProxyController {
       authorization: `Bearer ${token}`,
       'x-paca-actor': actorFromRequest(req),
       accept: String(req.headers.accept ?? '*/*'),
+      // Etiqueta de ambiente ativa no painel: o agente resolve pastas/RPO por ela.
+      ...(typeof req.headers['x-paca-env'] === 'string'
+        ? { 'x-paca-env': req.headers['x-paca-env'] }
+        : {}),
     };
     let payload: Buffer | null = null;
     let pipeBody = false;
