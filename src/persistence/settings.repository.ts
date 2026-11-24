@@ -100,6 +100,13 @@ export class SettingsRepository {
     return isEnvKey(v) ? v : DEFAULT_ENV_KEY;
   }
 
+  /** Etiqueta pedida pelo painel (cabeçalho `X-PACA-Env`); ausente/inválida = padrão. */
+  envFromHeader(header?: string | string[]): EnvKey {
+    const h = (Array.isArray(header) ? header[0] : header) ?? '';
+    const v = h.trim().toLowerCase();
+    return isEnvKey(v) ? v : this.defaultEnv();
+  }
+
   /** Mapa campo → etiqueta de origem ("igual a Produção"). */
   getEnvInherit(env: EnvKey): Partial<Record<EnvField, EnvKey>> {
     const raw = this.get(envInheritKey(env));
@@ -164,16 +171,77 @@ export class SettingsRepository {
     let cur: EnvKey = env;
     while (!visited.has(cur)) {
       visited.add(cur);
-      const own = isList
-        ? this.getEnvOwn(cur, field as EnvListField)
-        : this.getEnvOwn(cur, field as EnvStringField);
-      if (Array.isArray(own) ? own.length > 0 : own) return own;
+      // TRANSIÇÃO (até as operações lerem só `envset.*`): na etiqueta padrão
+      // as chaves globais antigas continuam sendo a fonte — vários pontos do
+      // código ainda as gravam — e o `envset` da padrão é só o espelho.
+      const val: string | string[] =
+        cur === this.defaultEnv()
+          ? this.nonEmpty(this.legacyGlobal(field)) || this.ownValue(cur, field)
+          : this.ownValue(cur, field);
+      if (Array.isArray(val) ? val.length > 0 : val) return val;
       const src = this.getEnvInherit(cur)[field];
       if (!src) break;
       cur = src;
     }
-    if (env === this.defaultEnv()) return this.legacyGlobal(field);
     return isList ? [] : '';
+  }
+
+  private ownValue(env: EnvKey, field: EnvField): string | string[] {
+    return (ENV_LIST_FIELDS as readonly string[]).includes(field)
+      ? this.getEnvOwn(env, field as EnvListField)
+      : this.getEnvOwn(env, field as EnvStringField);
+  }
+
+  private nonEmpty(v: string | string[]): string | string[] {
+    return Array.isArray(v) ? (v.length ? v : '') : v;
+  }
+
+  /**
+   * Grava um campo para a etiqueta. Na etiqueta padrão grava também nas
+   * chaves globais antigas (que o restante do código ainda lê); nas demais
+   * grava só no `envset.*` — nunca toca na configuração da Produção.
+   */
+  writeEnvField(env: EnvKey, field: EnvStringField, value: string): void;
+  writeEnvField(env: EnvKey, field: EnvListField, value: string[]): void;
+  writeEnvField(env: EnvKey, field: EnvField, value: string | string[]): void {
+    if (Array.isArray(value)) {
+      const list = [
+        ...new Set(value.map((p) => String(p).trim()).filter(Boolean)),
+      ];
+      this.setEnvOwn(env, field as EnvListField, list);
+      if (env === this.defaultEnv()) {
+        const [plural, singular] = legacyGlobalKeys(field);
+        this.setArray(plural, list);
+        if (list.length) this.set(singular, list[0]);
+      }
+      return;
+    }
+    const v = String(value ?? '').trim();
+    this.setEnvOwn(env, field as EnvStringField, v);
+    if (env === this.defaultEnv()) this.set(legacyGlobalKeys(field)[0], v);
+  }
+
+  /**
+   * Devolve `all` com as chaves globais antigas trocadas pelos valores da
+   * etiqueta, para a tela de Configurações mostrar o conjunto certo sem
+   * mudar de formato. Na etiqueta padrão devolve `all` como está.
+   */
+  overlayForEnv(
+    all: Record<string, string>,
+    env: EnvKey,
+  ): Record<string, string> {
+    if (env === this.defaultEnv()) return all;
+    const eff = this.forEnv(env);
+    return {
+      ...all,
+      lastBinPath: eff.binPath,
+      lastLicensePath: eff.licensePath,
+      lastRpoEnv: eff.rpoEnv,
+      lastDbaPaths: JSON.stringify(eff.dbaPaths),
+      lastDbaPath: eff.dbaPaths[0] ?? '',
+      lastTssPaths: JSON.stringify(eff.tssPaths),
+      lastTssPath: eff.tssPaths[0] ?? '',
+    };
   }
 
   private legacyGlobal(field: EnvField): string | string[] {

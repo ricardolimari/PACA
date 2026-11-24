@@ -1748,6 +1748,9 @@
         </div>
         <div class="config-section" id="cfg-pastas">
           <h3>Definição de Pastas do Ambiente</h3>
+          <p class="field-hint">Cada ambiente (Produção, Homologação, Desenvolvimento) tem o seu próprio conjunto de pastas. Escolha abaixo qual está editando; um ambiente pode usar "igual a Produção" nas pastas que compartilha.</p>
+          <div id="cfg-env-bar" class="env-banner-switch" role="group" aria-label="Ambiente em configuração"></div>
+          <div id="cfg-env-inherit" class="field-hint" style="margin:6px 0 12px;"></div>
           <div class="form-row">
             <label class="path-label" for="path">Pasta bin do Protheus</label>
             <div class="path-group">
@@ -2250,7 +2253,21 @@
         Object.keys(ls).forEach(function (k) { if (k.indexOf('envTheme.') === 0) rs[k] = ls[k]; });
         return new Response(JSON.stringify(rs), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
+      /* Etiqueta ativa (Produção/Homologação/Desenvolvimento): toda chamada /api/ leva X-PACA-Env, e o servidor
+         devolve/grava o conjunto de configuração daquela etiqueta (sem etiqueta = a padrão, Produção). */
+      function withEnvHeader(input, init) {
+        if (typeof input !== 'string' || input.indexOf('/api/') !== 0 || LOCAL_ONLY_API.test(input)) return init;
+        let key = '';
+        try { key = envHeaderKey(); } catch { key = ''; }
+        if (!key) return init;
+        const next = Object.assign({}, init || {});
+        const h = new Headers(next.headers || {});
+        h.set('X-PACA-Env', key);
+        next.headers = h;
+        return next;
+      }
       window.fetch = function (input, init) {
+        init = withEnvHeader(input, init);
         if (activeServerId && typeof input === 'string') {
           if (input.split('?')[0] === '/api/settings') {
             const method = String((init && init.method) || 'GET').toUpperCase();
@@ -2836,8 +2853,11 @@
       }
       function setEnvCtx(tag) {
         envCtx = tag || '';
+        cfgEnvTag = '';
         try { localStorage.setItem(ENV_CTX_KEY, envCtx); } catch { /* storage indisponível */ }
         renderEnvironments();
+        const cfgPage = $('config');
+        if (cfgPage && !cfgPage.classList.contains('hidden')) void loadSettingsPaths();
       }
       function filterByEnvCtx(list) {
         const ctx = currentEnvCtx();
@@ -2906,6 +2926,66 @@
         }
         bar.innerHTML = html;
       }
+      /* ---------- Configurações por ambiente (conjunto de pastas por etiqueta) ----------
+         A página Configurações segue a etiqueta ativa da faixa; as abas dela permitem editar outro conjunto sem
+         mudar o resto do painel (cfgEnvTag vale só enquanto a página Configurações está aberta). */
+      const CFG_INHERIT_FIELDS = [
+        { field: 'binPath', label: 'Pasta bin', rowId: 'path' },
+        { field: 'dbaPaths', label: 'DBAccess', rowId: 'dba-paths-container' },
+        { field: 'licensePath', label: 'License Server', rowId: 'lic-path' },
+        { field: 'tssPaths', label: 'TSS', rowId: 'tss-paths-container' },
+      ];
+      let cfgEnvTag = '';
+      function cfgActiveType() { return envTypeOf(cfgEnvTag || currentEnvCtx()) || ENV_TYPES[0]; }
+      function envHeaderKey() {
+        const t = envTypeOf(cfgEnvTag || currentEnvCtx());
+        return t ? t.key : '';
+      }
+      async function renderCfgEnvBar() {
+        const bar = $('cfg-env-bar');
+        const inh = $('cfg-env-inherit');
+        if (!bar || !inh) return;
+        const act = cfgActiveType();
+        bar.innerHTML = ENV_TYPES.map(function (t) {
+          const on = t.key === act.key;
+          return '<button type="button" class="env-chip' + (on ? ' active' : '') + '" data-cfg-env="' + escapeHtml(t.tag) + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="--chip-color:' + envColorOf(t) + ';"><span class="dot" aria-hidden="true"></span>' + escapeHtml(t.label) + '</button>';
+        }).join('');
+        CFG_INHERIT_FIELDS.forEach(function (f) {
+          const el = $(f.rowId);
+          const row = el && el.closest('.form-row');
+          if (row) { row.inert = false; row.style.opacity = ''; }
+        });
+        if (act.key === 'prod') { inh.innerHTML = ''; return; }
+        let eff = null;
+        try {
+          const r = await fetch('/api/settings/env-set');
+          if (r.ok) eff = (await r.json()).effective;
+        } catch { eff = null; }
+        if (!eff) { inh.innerHTML = ''; return; }
+        const prodLabel = ENV_TYPES[0].label;
+        inh.innerHTML = '<strong>' + escapeHtml(act.label) + ':</strong> ' + CFG_INHERIT_FIELDS.map(function (f) {
+          const on = !!(eff.inherit && eff.inherit[f.field]);
+          const el = $(f.rowId);
+          const row = el && el.closest('.form-row');
+          if (row) { row.inert = on; row.style.opacity = on ? '.55' : ''; }
+          return '<label style="margin-right:14px;white-space:nowrap;"><input type="checkbox" data-cfg-inherit="' + f.field + '"' + (on ? ' checked' : '') + ' data-require="config.manage"> ' + escapeHtml(f.label) + ' igual a ' + escapeHtml(prodLabel) + '</label>';
+        }).join('');
+      }
+      document.addEventListener('click', function (ev) {
+        const btn = ev.target && ev.target.closest && ev.target.closest('[data-cfg-env]');
+        if (!btn) return;
+        cfgEnvTag = btn.getAttribute('data-cfg-env') || '';
+        void loadSettingsPaths();
+      });
+      document.addEventListener('change', async function (ev) {
+        const cb = ev.target && ev.target.matches && ev.target.matches('[data-cfg-inherit]') ? ev.target : null;
+        if (!cb) return;
+        try {
+          const r = await fetch('/api/settings/env-set/inherit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ field: cb.getAttribute('data-cfg-inherit'), from: cb.checked ? 'prod' : null }) });
+          if (!r.ok) { const j = await r.json().catch(function () { return {}; }); setStatus(j.message || 'Não foi possível alterar a herança.', 'error'); }
+        } catch (e) { setStatus('Erro ao salvar: ' + e.message, 'error'); }
+        void loadSettingsPaths();
+      });
       function renderEnvThemeSettings() {
         const box = $('env-theme-colors');
         if (!box) return;
@@ -3182,6 +3262,7 @@
         } else if (location.hash !== '#' + page) {
           try { history.replaceState(null, '', '#' + page); } catch { location.hash = page; }
         }
+        cfgEnvTag = ''; // o conjunto escolhido nas abas de Configurações vale só dentro dela
         if (page === 'audit') loadAudit();
         if (page === 'schedules') loadSchedules();
         if (page === 'services') { renderEnvironments(); void refreshExclusiveStatus(); }
@@ -6586,11 +6667,12 @@
             try { refreshEnvTagsFromSettings(_settings); } catch {}
             // (a) preenchimento dos campos SEMPRE primeiro — cada campo isolado
             // em try próprio para que uma falha nunca apague os demais
-            try { if (_settings.lastBinPath) $('path').value = _settings.lastBinPath; } catch {}
+            try { $('path').value = _settings.lastBinPath || ''; } catch {}
             try { renderDbaPaths(settingsPathArray(_settings.lastDbaPaths, _settings.lastDbaPath)); } catch {}
-            try { if (_settings.lastLicensePath) $('lic-path').value = _settings.lastLicensePath; } catch {}
+            try { $('lic-path').value = _settings.lastLicensePath || ''; } catch {}
             try { renderTssPaths(settingsPathArray(_settings.lastTssPaths, _settings.lastTssPath)); } catch {}
-            try { if (_settings.lastRpoEnv) { rpoEnv = _settings.lastRpoEnv; } } catch {}
+            try { if (_settings.lastRpoEnv) { rpoEnv = _settings.lastRpoEnv; } else if (envHeaderKey() && envHeaderKey() !== 'prod') { rpoEnv = ''; } } catch {}
+            try { void renderCfgEnvBar(); } catch {}
             // Retenção de backups (Item 4)
             try {
               const retEl = $('config-rpo-retention');

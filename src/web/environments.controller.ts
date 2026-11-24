@@ -4,6 +4,7 @@ import {
   Post,
   Body,
   Query,
+  Headers,
   Param,
   BadRequestException,
   Logger,
@@ -74,16 +75,26 @@ export class EnvironmentsController {
   }
 
   @Get('scan')
-  async scan(@Query('path') path?: string) {
-    return this.doScan(path, 'services.scan');
+  async scan(
+    @Query('path') path?: string,
+    @Headers('x-paca-env') envHeader?: string,
+  ) {
+    return this.doScan(path, 'services.scan', envHeader);
   }
 
   @Get('refresh')
-  async refresh(@Query('path') path?: string) {
-    return this.doScan(path, 'services.refresh');
+  async refresh(
+    @Query('path') path?: string,
+    @Headers('x-paca-env') envHeader?: string,
+  ) {
+    return this.doScan(path, 'services.refresh', envHeader);
   }
 
-  private async doScan(path: string | undefined, action: string) {
+  private async doScan(
+    path: string | undefined,
+    action: string,
+    envHeader?: string,
+  ) {
     if (!path) {
       throw new BadRequestException(
         'Informe o parâmetro "path" com a pasta bin do Protheus.',
@@ -135,7 +146,12 @@ export class EnvironmentsController {
     );
 
     if (action === 'services.scan') {
-      this.settings.set('lastBinPath', path);
+      // Pasta bin da etiqueta ativa (Produção também mantém a chave global).
+      this.settings.writeEnvField(
+        this.settings.envFromHeader(envHeader),
+        'binPath',
+        path,
+      );
     }
 
     return {
@@ -150,7 +166,9 @@ export class EnvironmentsController {
   async discover(
     @Query('kind') kindParam?: string,
     @Query('path') path?: string,
+    @Headers('x-paca-env') envHeader?: string,
   ) {
+    const envKey = this.settings.envFromHeader(envHeader);
     const kind = kindParam as SpecialKind;
     if (!kind || !(kind in SETTING_FOR_KIND)) {
       throw new BadRequestException(
@@ -164,8 +182,8 @@ export class EnvironmentsController {
       const paths = path
         ? [path]
         : kind === 'dbaccess'
-          ? this.settings.dbaPaths()
-          : this.settings.tssPaths();
+          ? this.settings.resolveEnv(envKey, 'dbaPaths')
+          : this.settings.resolveEnv(envKey, 'tssPaths');
       if (!paths.length) {
         throw new BadRequestException(
           `Nenhum path de ${kind === 'dbaccess' ? 'DBAccess' : 'TSS'} configurado.`,
@@ -179,12 +197,13 @@ export class EnvironmentsController {
       }
       // Salva o array atualizado (inclui o path passado se novo)
       const uniquePaths = [...new Set([...paths, ...(path ? [path] : [])])];
-      const settingKey = kind === 'dbaccess' ? 'lastDbaPaths' : 'lastTssPaths';
-      const legacyKey = kind === 'dbaccess' ? 'lastDbaPath' : 'lastTssPath';
-      this.settings.setArray(settingKey, uniquePaths);
-      // Mantém o legado no primeiro da lista — consumidores antigos
-      // (checkup, exclusivo, ini-edit, binary-update) ainda o leem.
-      this.settings.set(legacyKey, uniquePaths[0]);
+      // Grava na etiqueta ativa; na Produção mantém também as chaves globais
+      // (`lastDbaPath(s)`/`lastTssPath(s)`) que consumidores antigos ainda leem.
+      this.settings.writeEnvField(
+        envKey,
+        kind === 'dbaccess' ? 'dbaPaths' : 'tssPaths',
+        uniquePaths,
+      );
       return {
         ok: true,
         kind,
@@ -199,7 +218,7 @@ export class EnvironmentsController {
     }
     this.logger.log(`Descobrindo ${SPECIAL_LABEL[kind]} em "${path}".`);
     const env = await this.discovery.discoverSpecial(kind, path);
-    this.settings.set(SETTING_FOR_KIND[kind], path);
+    this.settings.writeEnvField(envKey, 'licensePath', path);
     return {
       ok: true,
       kind,

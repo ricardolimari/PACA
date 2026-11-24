@@ -5,6 +5,10 @@ function makeController(all: Record<string, string>) {
   const settings = {
     all: () => all,
     set: jest.fn(),
+    envFromHeader: () => 'prod',
+    defaultEnv: () => 'prod',
+    overlayForEnv: (a: Record<string, string>) => a,
+    writeEnvField: jest.fn(),
   } as unknown as SettingsRepository & { set: jest.Mock };
   return {
     ctl: new SettingsController(settings),
@@ -79,17 +83,21 @@ describe('SettingsController.all (redact de segredos)', () => {
 describe('SettingsController.set (write-only de segredos)', () => {
   it('senha vazia, "***" ou máscara mantém a salva (não apaga)', () => {
     const { ctl, set } = makeController({});
-    expect(ctl.set({ key: 'pgclone.password', value: '' })).toEqual({
+    expect(ctl.set(undefined, { key: 'pgclone.password', value: '' })).toEqual({
       ok: true,
       key: 'pgclone.password',
       kept: true,
     });
-    expect(ctl.set({ key: 'pgclone.password', value: '***' })).toEqual({
+    expect(
+      ctl.set(undefined, { key: 'pgclone.password', value: '***' }),
+    ).toEqual({
       ok: true,
       key: 'pgclone.password',
       kept: true,
     });
-    expect(ctl.set({ key: 'pgclone.password', value: '********' })).toEqual({
+    expect(
+      ctl.set(undefined, { key: 'pgclone.password', value: '********' }),
+    ).toEqual({
       ok: true,
       key: 'pgclone.password',
       kept: true,
@@ -99,12 +107,14 @@ describe('SettingsController.set (write-only de segredos)', () => {
 
   it('senha não-vazia grava; chave comum grava mesmo vazia', () => {
     const { ctl, set } = makeController({});
-    expect(ctl.set({ key: 'pgclone.password', value: 'nova' })).toEqual({
+    expect(
+      ctl.set(undefined, { key: 'pgclone.password', value: 'nova' }),
+    ).toEqual({
       ok: true,
       key: 'pgclone.password',
     });
     expect(set).toHaveBeenCalledWith('pgclone.password', 'nova');
-    expect(ctl.set({ key: 'pgclone.host', value: '' })).toEqual({
+    expect(ctl.set(undefined, { key: 'pgclone.host', value: '' })).toEqual({
       ok: true,
       key: 'pgclone.host',
     });
@@ -113,6 +123,6 @@ describe('SettingsController.set (write-only de segredos)', () => {
 
   it('sem key rejeita', () => {
     const { ctl } = makeController({});
-    expect(() => ctl.set({ value: 'x' })).toThrow();
+    expect(() => ctl.set(undefined, { value: 'x' })).toThrow();
   });
 });

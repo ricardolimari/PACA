@@ -61,12 +61,22 @@ describe('migrateGlobalToEnvset', () => {
 });
 
 describe('SettingsRepository — conjunto por etiqueta', () => {
-  it('valor próprio vence herança e global', () => {
+  it('hml: valor próprio vence herança e global', () => {
     const db = memDb();
     const r = repo(db);
-    put(db, 'lastBinPath', 'C:\\global');
-    r.setEnvOwn('prod', 'binPath', 'C:\\prod');
-    expect(r.resolveEnv('prod', 'binPath')).toBe('C:\\prod');
+    put(db, 'lastBinPath', 'C:\global');
+    r.setEnvOwn('prod', 'binPath', 'C:\prod');
+    r.setEnvInherit('hml', 'binPath', 'prod');
+    r.setEnvOwn('hml', 'binPath', 'C:\hml');
+    expect(r.resolveEnv('hml', 'binPath')).toBe('C:\hml');
+  });
+
+  it('transição: na padrão a chave global vence o espelho envset', () => {
+    const db = memDb();
+    const r = repo(db);
+    put(db, 'lastBinPath', 'C:\global-novo');
+    r.setEnvOwn('prod', 'binPath', 'C:\espelho-velho');
+    expect(r.resolveEnv('prod', 'binPath')).toBe('C:\global-novo');
   });
 
   it('herda de outra etiqueta quando o campo está vazio', () => {
@@ -128,5 +138,41 @@ describe('SettingsRepository — conjunto por etiqueta', () => {
       JSON.stringify({ binPath: 'xyz', foo: 'prod' }),
     );
     expect(repo(db).getEnvInherit('hml')).toEqual({});
+  });
+
+  it('writeEnvField: prod grava global + espelho; hml grava só envset', () => {
+    const db = memDb();
+    const r = repo(db);
+    r.writeEnvField('prod', 'dbaPaths', ['C:\a', 'C:\b', 'C:\a']);
+    expect(r.get('lastDbaPath')).toBe('C:\a');
+    expect(r.getArray('lastDbaPaths')).toEqual(['C:\a', 'C:\b']);
+    expect(r.getEnvOwn('prod', 'dbaPaths')).toEqual(['C:\a', 'C:\b']);
+    r.writeEnvField('hml', 'dbaPaths', ['C:\h']);
+    r.writeEnvField('hml', 'binPath', 'C:\hbin');
+    expect(r.getArray('lastDbaPaths')).toEqual(['C:\a', 'C:\b']); // intacto
+    expect(r.get('lastBinPath')).toBeNull();
+    expect(r.resolveEnv('hml', 'dbaPaths')).toEqual(['C:\h']);
+  });
+
+  it('overlayForEnv: prod devolve igual; hml troca as chaves de pasta', () => {
+    const db = memDb();
+    const r = repo(db);
+    put(db, 'lastBinPath', 'C:\PROD');
+    put(db, 'envTag.svc', 'Produção');
+    r.writeEnvField('hml', 'tssPaths', ['C:\htss']);
+    const all = r.all();
+    expect(r.overlayForEnv(all, 'prod')).toBe(all);
+    const hml = r.overlayForEnv(all, 'hml');
+    expect(hml.lastBinPath).toBe('');
+    expect(hml.lastTssPath).toBe('C:\htss');
+    expect(JSON.parse(hml.lastTssPaths)).toEqual(['C:\htss']);
+    expect(hml['envTag.svc']).toBe('Produção'); // outras chaves intactas
+  });
+
+  it('envFromHeader: inválido/ausente cai na padrão', () => {
+    const r = repo(memDb());
+    expect(r.envFromHeader('HML')).toBe('hml');
+    expect(r.envFromHeader('xyz')).toBe('prod');
+    expect(r.envFromHeader(undefined)).toBe('prod');
   });
 });
