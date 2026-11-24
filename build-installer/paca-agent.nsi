@@ -13,7 +13,7 @@
 Name "PACA Agente"
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "..\INSTALADOR\PACA-Agent-Setup-1.4.71.exe"
+OutFile "..\INSTALADOR\PACA-Agent-Setup-1.4.72.exe"
 InstallDir "$PROGRAMFILES64\PACA-Agent"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -328,7 +328,7 @@ Section "Instalar PACA Agente" SEC_MAIN
 
   ; --- Registra em Programas e Recursos ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA Agente - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "1.4.71"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "1.4.72"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
