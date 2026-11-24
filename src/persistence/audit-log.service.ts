@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { OperationLogService } from '../logging/operation-log.service';
 import { DatabaseService } from './database.service';
+import { currentEnvOrUndefined } from './env-context';
 
 export interface AuditEntry {
   actor: string;
@@ -195,6 +196,22 @@ export class AuditLogService {
   ) {}
 
   record(entry: AuditEntry): void {
+    // Ambiente (etiqueta) em que a ação rodou, quando o painel/agendamento a
+    // informou: entra no detalhe para a auditoria dizer "em Homologação".
+    const env = currentEnvOrUndefined();
+    if (
+      env &&
+      (entry.detail === undefined ||
+        (entry.detail !== null &&
+          typeof entry.detail === 'object' &&
+          !Array.isArray(entry.detail) &&
+          !('env' in entry.detail)))
+    ) {
+      entry = {
+        ...entry,
+        detail: { ...(entry.detail ?? {}), env },
+      };
+    }
     this.db.instance
       .prepare(
         `INSERT INTO audit_log (timestamp, actor, action, target, result, detail)

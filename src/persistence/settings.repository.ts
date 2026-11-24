@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from './database.service';
+import { currentEnvOrUndefined } from './env-context';
 import {
   DEFAULT_ENV_KEY,
   DeployMode,
@@ -71,6 +72,10 @@ export class SettingsRepository {
    * `lastDbaPaths` com fallback ao `lastDbaPath` legado (string única).
    */
   dbaPaths(): string[] {
+    return this.resolveEnv(this.activeEnv(), 'dbaPaths');
+  }
+
+  private legacyDbaPaths(): string[] {
     const arr = this.getArray('lastDbaPaths')
       .map((p) => p.trim())
       .filter(Boolean);
@@ -84,6 +89,10 @@ export class SettingsRepository {
    * novo `lastTssPaths` com fallback ao `lastTssPath` legado (string única).
    */
   tssPaths(): string[] {
+    return this.resolveEnv(this.activeEnv(), 'tssPaths');
+  }
+
+  private legacyTssPaths(): string[] {
     const arr = this.getArray('lastTssPaths')
       .map((p) => p.trim())
       .filter(Boolean);
@@ -93,6 +102,26 @@ export class SettingsRepository {
   }
 
   // ------------------------------------------------- conjunto por etiqueta
+
+  /** Etiqueta da operação em curso (requisição/agendamento); sem contexto = padrão. */
+  activeEnv(): EnvKey {
+    return currentEnvOrUndefined() ?? this.defaultEnv();
+  }
+
+  /** Pasta bin da etiqueta ativa. */
+  binPath(): string {
+    return this.resolveEnv(this.activeEnv(), 'binPath');
+  }
+
+  /** Pasta do License Server da etiqueta ativa. */
+  licensePath(): string {
+    return this.resolveEnv(this.activeEnv(), 'licensePath');
+  }
+
+  /** environmentId do RPO (compila) da etiqueta ativa; '' se não definido. */
+  rpoEnvId(): string {
+    return this.resolveEnv(this.activeEnv(), 'rpoEnv');
+  }
 
   /** Etiqueta padrão (a que recebe a migração e o fallback legado). */
   defaultEnv(): EnvKey {
@@ -245,8 +274,8 @@ export class SettingsRepository {
   }
 
   private legacyGlobal(field: EnvField): string | string[] {
-    if (field === 'dbaPaths') return this.dbaPaths();
-    if (field === 'tssPaths') return this.tssPaths();
+    if (field === 'dbaPaths') return this.legacyDbaPaths();
+    if (field === 'tssPaths') return this.legacyTssPaths();
     for (const k of legacyGlobalKeys(field)) {
       const v = (this.get(k) ?? '').trim();
       if (v) return v;

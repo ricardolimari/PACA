@@ -62,6 +62,22 @@ function makeSettings(initial?: Record<string, string>) {
       map.set(key, value);
     },
     all: () => Object.fromEntries(map),
+    binPath: () => (map.get('lastBinPath') ?? '').trim(),
+    licensePath: () => (map.get('lastLicensePath') ?? '').trim(),
+    rpoEnvId: () => (map.get('lastRpoEnv') ?? '').trim(),
+    dbaPaths: () => {
+      const raw = map.get('lastDbaPaths');
+      let arr: string[] = [];
+      try {
+        arr = raw ? (JSON.parse(raw) as string[]) : [];
+      } catch {
+        arr = [];
+      }
+      arr = arr.map((p) => String(p).trim()).filter(Boolean);
+      if (arr.length) return arr;
+      const legacy = (map.get('lastDbaPath') ?? '').trim();
+      return legacy ? [legacy] : [];
+    },
   } as unknown as SettingsRepository;
 }
 

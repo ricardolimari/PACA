@@ -85,8 +85,8 @@ export class MetricsController {
   private async discoverServices(): Promise<MetricsServiceState[]> {
     // Mesmo conjunto do card "Serviços" do painel: bin + License + DBAccess + TSS.
     const paths = [
-      this.settings.get('lastBinPath')?.trim(),
-      this.settings.get('lastLicensePath')?.trim(),
+      this.settings.binPath()?.trim(),
+      this.settings.licensePath()?.trim(),
       ...this.settings.dbaPaths(),
       ...this.settings.tssPaths(),
     ].filter((p): p is string => !!p);
@@ -131,7 +131,7 @@ export class MetricsController {
     if (!disks?.length) return null;
 
     try {
-      const binPath = this.settings.get('lastBinPath')?.trim();
+      const binPath = this.settings.binPath()?.trim();
       if (!binPath) return null;
 
       const envs = await this.discovery.discoverFolder(binPath);

@@ -1123,8 +1123,8 @@ export class UtilsService {
   async getCheckup(): Promise<CheckupReport> {
     const envs = await this.discoveredEnvironments();
     const [licenseIni, dbaccessIni] = await Promise.all([
-      this.loadSpecialIni('license', 'lastLicensePath'),
-      this.loadSpecialIni('dbaccess', 'lastDbaPath'),
+      this.loadSpecialIni('license'),
+      this.loadSpecialIni('dbaccess'),
     ]);
     const checks: Array<{
       id: string;
@@ -1687,7 +1687,7 @@ export class UtilsService {
     source: string;
   } | null> {
     try {
-      const lastEnv = (this.settings.get('lastRpoEnv') ?? '').trim();
+      const lastEnv = (this.settings.rpoEnvId() ?? '').trim();
       if (!lastEnv) return null;
       const raw = (this.settings.get(`rpo.${lastEnv}`) ?? '').trim();
       if (!raw) return null;
@@ -2254,7 +2254,7 @@ export class UtilsService {
     folders: string[];
     files: TskFileEntry[];
   }> {
-    const binPath = (this.settings.get('lastBinPath') ?? '').trim();
+    const binPath = (this.settings.binPath() ?? '').trim();
     if (!binPath) {
       throw new BadRequestException(
         'Nenhuma pasta bin configurada — escaneie os ambientes em Serviços primeiro.',
@@ -3649,7 +3649,7 @@ export class UtilsService {
    * do appserver.ini.
    */
   private async resolveDbTarget(): Promise<DbTarget | null> {
-    const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
+    const dbaccessIni = await this.loadSpecialIni('dbaccess');
     const envs = await this.discoveredEnvironments();
     if (dbaccessIni) {
       const target = detectDbTargetFromIni(
@@ -4430,7 +4430,7 @@ export class UtilsService {
 
   /** Ambientes descobertos da última pasta bin salva (varredura silenciosa). */
   private async discoveredEnvironments(): Promise<ProtheusEnvironment[]> {
-    const binPath = (this.settings.get('lastBinPath') ?? '').trim();
+    const binPath = (this.settings.binPath() ?? '').trim();
     if (!binPath) return [];
     try {
       return await this.discovery.discoverFolder(binPath);
@@ -4445,9 +4445,13 @@ export class UtilsService {
    */
   private async loadSpecialIni(
     kind: 'license' | 'dbaccess',
-    settingKey: string,
   ): Promise<IniFile | null> {
-    const raw = (this.settings.get(settingKey) ?? '').trim();
+    // Pasta da etiqueta ativa (DBAccess: o master, primeiro da lista).
+    const raw = (
+      kind === 'license'
+        ? this.settings.licensePath()
+        : (this.settings.dbaPaths()[0] ?? '')
+    ).trim();
     if (!raw) return null;
     if (raw.toLowerCase().endsWith('.ini')) {
       try {

@@ -188,6 +188,7 @@ describe('IniEditService — temas (theme por ambiente)', () => {
     } as unknown as import('./discovery.service').ProtheusDiscoveryService;
     const settings = {
       get: (key: string) => (key === 'lastBinPath' ? base : null),
+      binPath: () => base,
     } as unknown as import('../persistence').SettingsRepository;
     service = new IniEditService(audit, discovery, settings);
   });

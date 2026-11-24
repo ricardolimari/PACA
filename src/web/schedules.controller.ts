@@ -10,6 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
+import { currentEnvOrUndefined } from '../persistence/env-context';
 import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
 import { ScService } from '../protheus/sc.service';
 
@@ -140,9 +141,12 @@ export class SchedulesController {
       action,
       scheduledFor: new Date(scheduledFor).toISOString(),
       createdBy: actorFromRequest(req ?? {}),
+      // A etiqueta ativa quando o agendamento foi criado vai no payload: o
+      // daemon executa na mesma etiqueta (nunca cai em Produção por padrão
+      // quando foi criado em Homologação/Desenvolvimento).
       payload:
         action === 'rpoDeploy' || action === 'dictionaryRun'
-          ? body.payload
+          ? { ...body.payload, env: currentEnvOrUndefined() }
           : undefined,
     });
     this.logger.log(

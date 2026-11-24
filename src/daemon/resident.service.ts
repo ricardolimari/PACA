@@ -20,6 +20,7 @@ import {
 } from '../protheus/disk-retention';
 import { ActivityService } from '../protheus/activity.service';
 import { pacaConfig } from '../config/paca.config';
+import { enterEnv, envFromPayload } from '../persistence/env-context';
 import { join } from 'node:path';
 
 type WorkFoldersReportLike = ReturnType<typeof purgeWorkFolders>;
@@ -229,6 +230,9 @@ export class ResidentService implements OnApplicationShutdown {
         const id = Number(schedule.id);
         const serviceName = String(schedule.environment_id);
         const action = String(schedule.action);
+        // Cada agendamento roda na etiqueta em que foi criado (payload.env);
+        // sem ela (antigos), na padrão. Limpa o que o anterior deixou.
+        enterEnv(envFromPayload(schedule.payload));
         // Autoria: mostra quem CRIOU o agendamento (cai em
         // 'resident-service' só nos antigos sem created_by).
         const scheduleActor =

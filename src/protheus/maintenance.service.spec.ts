@@ -30,6 +30,8 @@ function makeSettings(initial?: Record<string, string>) {
       return legacy ? [legacy] : [];
     },
     all: () => Object.fromEntries(map),
+    binPath: () => (map.get('lastBinPath') ?? '').trim(),
+    licensePath: () => (map.get('lastLicensePath') ?? '').trim(),
     _map: map,
   } as unknown as SettingsRepository & { _map: Map<string, string> };
 }

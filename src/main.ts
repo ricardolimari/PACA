@@ -6,10 +6,13 @@ import { AppModule } from './app.module';
 import { pacaConfig } from './config/paca.config';
 import { isAgentMode } from './agent/agent-mode';
 import { OperationLogService } from './logging/operation-log.service';
+import { envContextMiddleware } from './persistence/env-context.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
+  // Etiqueta de ambiente (X-PACA-Env) disponível para toda a operação da requisição.
+  app.use(envContextMiddleware);
 
   const distStatic = join(__dirname, 'web', 'static');
   const srcStatic = join(__dirname, '..', 'src', 'web', 'static');

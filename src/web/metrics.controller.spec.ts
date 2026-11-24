@@ -40,6 +40,8 @@ function makeController(
           : key === 'lastLicensePath'
             ? (extra.license ?? null)
             : null,
+      binPath: () => binPath ?? '',
+      licensePath: () => extra.license ?? '',
       dbaPaths: () => extra.dba ?? [],
       tssPaths: () => extra.tss ?? [],
     } as unknown as SettingsRepository,
