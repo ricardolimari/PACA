@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { pacaConfig } from '../config/paca.config';
+import { migrateGlobalToEnvset } from './env-settings';
 
 /**
  * Backfill de rótulos amigáveis da auditoria: código técnico gravado no
@@ -221,6 +222,9 @@ export class DatabaseService implements OnModuleDestroy {
           .run('lastDbaPaths', JSON.stringify([oldDbaPath.value]));
       }
     }
+    // Configuração por etiqueta de ambiente: copia as chaves globais antigas
+    // para a etiqueta padrão (Produção) uma única vez.
+    migrateGlobalToEnvset(this.db);
     // Backfill idempotente dos rótulos amigáveis da auditoria (histórico
     // com códigos técnicos → mesmos textos PT-BR das gravações novas).
     backfillAuditActionLabels(this.db);

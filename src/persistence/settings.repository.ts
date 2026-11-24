@@ -1,5 +1,32 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from './database.service';
+import {
+  DEFAULT_ENV_KEY,
+  DeployMode,
+  ENV_LIST_FIELDS,
+  EnvField,
+  EnvKey,
+  EnvListField,
+  EnvStringField,
+  deployModeOf,
+  envFieldKey,
+  envInheritKey,
+  isEnvField,
+  isEnvKey,
+  legacyGlobalKeys,
+} from './env-settings';
+
+/** Valores efetivos da configuração de uma etiqueta. */
+export interface EnvSettings {
+  env: EnvKey;
+  binPath: string;
+  licensePath: string;
+  rpoEnv: string;
+  dbaPaths: string[];
+  tssPaths: string[];
+  deployMode: DeployMode;
+  inherit: Partial<Record<EnvField, EnvKey>>;
+}
 
 @Injectable()
 export class SettingsRepository {
@@ -63,6 +90,114 @@ export class SettingsRepository {
     if (arr.length) return arr;
     const legacy = (this.get('lastTssPath') ?? '').trim();
     return legacy ? [legacy] : [];
+  }
+
+  // ------------------------------------------------- conjunto por etiqueta
+
+  /** Etiqueta padrão (a que recebe a migração e o fallback legado). */
+  defaultEnv(): EnvKey {
+    const v = (this.get('env.default') ?? '').trim();
+    return isEnvKey(v) ? v : DEFAULT_ENV_KEY;
+  }
+
+  /** Mapa campo → etiqueta de origem ("igual a Produção"). */
+  getEnvInherit(env: EnvKey): Partial<Record<EnvField, EnvKey>> {
+    const raw = this.get(envInheritKey(env));
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const out: Partial<Record<EnvField, EnvKey>> = {};
+      for (const [f, src] of Object.entries(parsed ?? {})) {
+        if (isEnvField(f) && isEnvKey(src) && src !== env) out[f] = src;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  /** Define (ou remove, com `from` nulo) a herança de um campo. */
+  setEnvInherit(env: EnvKey, field: EnvField, from: EnvKey | null): void {
+    if (from === env) throw new Error('Uma etiqueta não herda dela mesma.');
+    const map = this.getEnvInherit(env);
+    if (from) map[field] = from;
+    else delete map[field];
+    this.set(envInheritKey(env), JSON.stringify(map));
+  }
+
+  /** Valor gravado na própria etiqueta (sem herança nem fallback). */
+  getEnvOwn(env: EnvKey, field: EnvStringField): string;
+  getEnvOwn(env: EnvKey, field: EnvListField): string[];
+  getEnvOwn(env: EnvKey, field: EnvField): string | string[] {
+    const key = envFieldKey(env, field);
+    if ((ENV_LIST_FIELDS as readonly string[]).includes(field)) {
+      return this.getArray(key)
+        .map((p) => p.trim())
+        .filter(Boolean);
+    }
+    return (this.get(key) ?? '').trim();
+  }
+
+  setEnvOwn(env: EnvKey, field: EnvStringField, value: string): void;
+  setEnvOwn(env: EnvKey, field: EnvListField, value: string[]): void;
+  setEnvOwn(env: EnvKey, field: EnvField, value: string | string[]): void {
+    const key = envFieldKey(env, field);
+    if (Array.isArray(value)) {
+      this.setArray(key, value.map((p) => String(p).trim()).filter(Boolean));
+    } else {
+      this.set(key, String(value ?? '').trim());
+    }
+  }
+
+  /**
+   * Valor efetivo de um campo para a etiqueta: próprio → herdado (segue a
+   * cadeia, sem ciclo) → chave global antiga SÓ para a etiqueta padrão.
+   * Etiquetas não padrão nunca caem na configuração global (que é da
+   * Produção): sem valor, devolve vazio e quem chama deve falhar com
+   * mensagem clara em vez de adivinhar.
+   */
+  resolveEnv(env: EnvKey, field: EnvStringField): string;
+  resolveEnv(env: EnvKey, field: EnvListField): string[];
+  resolveEnv(env: EnvKey, field: EnvField): string | string[] {
+    const isList = (ENV_LIST_FIELDS as readonly string[]).includes(field);
+    const visited = new Set<EnvKey>();
+    let cur: EnvKey = env;
+    while (!visited.has(cur)) {
+      visited.add(cur);
+      const own = isList
+        ? this.getEnvOwn(cur, field as EnvListField)
+        : this.getEnvOwn(cur, field as EnvStringField);
+      if (Array.isArray(own) ? own.length > 0 : own) return own;
+      const src = this.getEnvInherit(cur)[field];
+      if (!src) break;
+      cur = src;
+    }
+    if (env === this.defaultEnv()) return this.legacyGlobal(field);
+    return isList ? [] : '';
+  }
+
+  private legacyGlobal(field: EnvField): string | string[] {
+    if (field === 'dbaPaths') return this.dbaPaths();
+    if (field === 'tssPaths') return this.tssPaths();
+    for (const k of legacyGlobalKeys(field)) {
+      const v = (this.get(k) ?? '').trim();
+      if (v) return v;
+    }
+    return '';
+  }
+
+  /** Visão da configuração de uma etiqueta (valores efetivos). */
+  forEnv(env: EnvKey): EnvSettings {
+    return {
+      env,
+      binPath: this.resolveEnv(env, 'binPath'),
+      licensePath: this.resolveEnv(env, 'licensePath'),
+      rpoEnv: this.resolveEnv(env, 'rpoEnv'),
+      dbaPaths: this.resolveEnv(env, 'dbaPaths'),
+      tssPaths: this.resolveEnv(env, 'tssPaths'),
+      deployMode: deployModeOf(env),
+      inherit: this.getEnvInherit(env),
+    };
   }
 
   all(): Record<string, string> {
