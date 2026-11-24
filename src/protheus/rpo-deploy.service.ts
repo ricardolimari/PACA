@@ -94,6 +94,20 @@ const ENV_LABEL: Record<EnvKey, string> = {
   dev: 'Desenvolvimento',
 };
 
+/** Resumo do RPO em uso (visão consolidada). */
+export interface RpoSummary {
+  rpoEnv: string;
+  folder: string;
+  files: Array<{ name: string; size: number; mtime: string }>;
+  latestMtime: string | null;
+  lastDeploy: {
+    stamp: string;
+    createdAt: string;
+    actor: string;
+    description: string;
+  } | null;
+}
+
 /** Plano de uma promoção de RPO entre etiquetas (não altera nada). */
 export interface RpoPromotePlan {
   from: EnvKey;
@@ -1071,6 +1085,45 @@ export class RpoDeployService {
     // Fallback: se não conseguiu resolver seções mas há histórico, o caller
     // decide fallback para history[0].distinctPaths; aqui retorna vazio.
     return out;
+  }
+
+  /**
+   * Resumo do RPO em uso (visão consolidada): pasta do Principal, arquivos
+   * .rpo (nome/tamanho/data) e, na Produção, o último deploy registrado.
+   * Só leitura; devolve null quando não há Principal resolvível.
+   */
+  async getRpoSummary(
+    environmentId: string,
+    withLastDeploy = false,
+  ): Promise<RpoSummary | null> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg || !cfg.prodInis.length) return null;
+    const folder = (await this.principalSourceFolders(cfg))[0];
+    if (!folder || !existsSync(folder)) return null;
+    const files = this.listSiblingRpoFiles(folder).map((name) => {
+      const st = statSync(join(folder, name));
+      return { name, size: st.size, mtime: st.mtime.toISOString() };
+    });
+    const latest = files.reduce((m, f) => (f.mtime > m ? f.mtime : m), '');
+    let lastDeploy: RpoSummary['lastDeploy'] = null;
+    if (withLastDeploy) {
+      const m = (await this.listManifests(environmentId))[0];
+      if (m) {
+        lastDeploy = {
+          stamp: m.stamp,
+          createdAt: m.manifest.createdAt,
+          actor: m.manifest.actor,
+          description: m.manifest.description ?? '',
+        };
+      }
+    }
+    return {
+      rpoEnv: environmentId,
+      folder,
+      files,
+      latestMtime: latest || null,
+      lastDeploy,
+    };
   }
 
   /** SourcePath(s) atuais dos Principais, com a caixa original do .ini. */

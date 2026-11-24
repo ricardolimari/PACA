@@ -37,10 +37,10 @@ export class MetricsController {
    * com no máximo ~25s de atraso, irrelevante para o card de métricas, e
    * single-flight evita varreduras duplicadas quando dois polls se
    * sobrepõem. Falha não cacheia. */
-  private servicesCache: {
-    at: number;
-    promise: Promise<MetricsServiceState[]>;
-  } | null = null;
+  private readonly servicesCache = new Map<
+    string,
+    { at: number; promise: Promise<MetricsServiceState[]> }
+  >();
   private static readonly SERVICES_TTL_MS = 15_000;
 
   constructor(
@@ -70,19 +70,19 @@ export class MetricsController {
   }
 
   private safeServices(): Promise<MetricsServiceState[]> {
+    // Um cache por etiqueta: as pastas (e portanto os serviços) mudam com ela.
+    const env = this.settings.activeEnv();
     const now = Date.now();
-    if (
-      this.servicesCache &&
-      now - this.servicesCache.at < MetricsController.SERVICES_TTL_MS
-    ) {
-      return this.servicesCache.promise;
+    const cached = this.servicesCache.get(env);
+    if (cached && now - cached.at < MetricsController.SERVICES_TTL_MS) {
+      return cached.promise;
     }
-    const promise = this.discoverServices();
-    this.servicesCache = { at: now, promise };
+    const promise = this.discoverServices(env);
+    this.servicesCache.set(env, { at: now, promise });
     return promise;
   }
 
-  private async discoverServices(): Promise<MetricsServiceState[]> {
+  private async discoverServices(env: string): Promise<MetricsServiceState[]> {
     // Mesmo conjunto do card "Serviços" do painel: bin + License + DBAccess + TSS.
     const paths = [
       this.settings.binPath()?.trim(),
@@ -114,7 +114,7 @@ export class MetricsController {
       }
     }
     // Falha não cacheia (a próxima chamada tenta de novo).
-    if (failed) this.servicesCache = null;
+    if (failed) this.servicesCache.delete(env);
     return services;
   }
 

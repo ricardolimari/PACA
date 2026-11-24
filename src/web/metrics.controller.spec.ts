@@ -40,6 +40,7 @@ function makeController(
           : key === 'lastLicensePath'
             ? (extra.license ?? null)
             : null,
+      activeEnv: () => 'prod',
       binPath: () => binPath ?? '',
       licensePath: () => extra.license ?? '',
       dbaPaths: () => extra.dba ?? [],

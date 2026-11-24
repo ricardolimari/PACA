@@ -607,6 +607,17 @@
       .env-theme-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
       .env-theme-row input[type='color'] { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
       .env-banner-switch + .env-banner-switch { margin-left: 0; }
+      .env-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+      .env-card { border: 1px solid var(--border); border-top: 4px solid var(--env-card-color, var(--border)); border-radius: 8px; background: var(--panel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+      .env-card.dim { opacity: .6; }
+      .env-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+      .env-card-head h4 { margin: 0; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; }
+      .env-card-head button { margin-left: auto; min-height: 44px; }
+      .env-card-srv { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+      .env-card table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      .env-card td { padding: 3px 4px; border-top: 1px solid var(--border); }
+      .env-card td.mono, .env-card .mono { font-family: var(--font-mono); font-size: 11.5px; overflow-wrap: anywhere; }
+      .env-card-alerts { display: flex; flex-direction: column; gap: 4px; }
       .env-banner.down { background: var(--critical-bg); border-color: var(--critical); color: var(--text); }
       @media (max-width: 768px) {
         .env-chip { min-height: 44px; padding: 6px 12px; }
@@ -1199,6 +1210,10 @@
           <div class="stat-card" id="exec-disk-card"><div class="stat-num" id="exec-num-disk" aria-live="polite">—</div><div class="stat-label">Disco Protheus</div><div class="exec-sub" id="exec-disk-label">—</div></div>
           <div class="stat-card"><div class="stat-num" id="exec-num-mem" aria-live="polite">—</div><div class="stat-label">Memória em uso</div><div class="exec-sub" id="exec-mem-label">—</div></div>
           <div class="stat-card"><div class="stat-num" id="exec-num-envs" aria-live="polite">—</div><div class="stat-label">Serviços</div></div>
+        </div>
+        <div class="panel hidden" id="exec-envs-panel" style="margin-top:10px;">
+          <div class="panel-head"><h3>Ambientes</h3><span class="exec-updated" id="exec-envs-updated" aria-live="polite">—</span></div>
+          <div id="exec-envs" class="env-cards" aria-live="polite"></div>
         </div>
         <div class="panel">
           <div class="panel-head"><h3>Métricas do servidor</h3></div>
@@ -4005,7 +4020,86 @@
           showWarn('Resposta de métricas em formato inesperado — tentando de novo em 10 s.');
         }
         try { paintHealthDots(); } catch (e2) {}
+        try { void loadExecEnvs(); } catch (e3) {}
       }
+      /* ---------- Visão consolidada dos ambientes (Página Inicial) ----------
+         Um cartão por etiqueta (Produção/Homologação/Desenvolvimento) juntando este servidor e os agentes.
+         Só leitura; some quando há um único ambiente e nenhum agente (nada a comparar). */
+      async function fetchOverview(url) {
+        const ctl = new AbortController();
+        const t = setTimeout(function () { ctl.abort(); }, 7000);
+        try {
+          const r = await _nativeFetch(url, { signal: ctl.signal });
+          const j = await r.json();
+          if (!r.ok || !j || !j.ok) throw new Error((j && (j.message || j.error)) || ('HTTP ' + r.status));
+          return j.environments || [];
+        } finally { clearTimeout(t); }
+      }
+      function ovStatePill(st) {
+        const cls = st === 'RUNNING' ? 'ok' : (st === 'STOPPED' ? 'bad' : 'warn');
+        return '<span class="pill ' + cls + '">' + escapeHtml(st === 'RUNNING' ? 'Em execução' : st === 'STOPPED' ? 'Parado' : st) + '</span>';
+      }
+      function ovAlertPill(a, srv) {
+        const cls = a.level === 'error' ? 'bad' : (a.level === 'warn' ? 'warn' : '');
+        return '<div><span class="pill ' + cls + '">' + escapeHtml((srv ? srv + ': ' : '') + a.message) + '</span></div>';
+      }
+      async function loadExecEnvs() {
+        const panel = $('exec-envs-panel');
+        const box = $('exec-envs');
+        if (!panel || !box) return;
+        const sources = [{ name: 'Este servidor', url: '/api/overview/environments', envs: null, error: '' }]
+          .concat(agentServers.map(function (a) { return { name: a.name, url: '/api/remote/' + a.id + '/overview/environments', envs: null, error: '' }; }));
+        await Promise.all(sources.map(async function (src) {
+          try { src.envs = await fetchOverview(src.url); } catch (e) { src.error = String((e && e.message) || e); }
+        }));
+        const multi = sources.length > 1;
+        const configuredKeys = new Set();
+        sources.forEach(function (src) { (src.envs || []).forEach(function (e) { if (e.configured) configuredKeys.add(e.key); }); });
+        if (!multi && configuredKeys.size < 2) { panel.classList.add('hidden'); return; }
+        panel.classList.remove('hidden');
+        box.innerHTML = ENV_TYPES.map(function (t) {
+          const parts = sources.map(function (src) {
+            const e = (src.envs || []).find(function (x) { return x.key === t.key; });
+            return { src: src, e: e && e.configured ? e : null };
+          });
+          const live = parts.filter(function (x) { return x.e; });
+          const running = live.reduce(function (n, x) { return n + x.e.running; }, 0);
+          const stopped = live.reduce(function (n, x) { return n + x.e.stopped; }, 0);
+          let body = '';
+          if (!live.length) {
+            body = '<div class="empty">Ambiente não configurado — defina as pastas em Configurações › ' + escapeHtml(t.label) + '.</div>';
+          }
+          live.forEach(function (x) {
+            const e = x.e;
+            if (multi) body += '<div class="env-card-srv">' + escapeHtml(x.src.name) + '</div>';
+            if (e.services.length) {
+              body += '<table><tbody>' + e.services.slice(0, 6).map(function (s) {
+                return '<tr><td class="mono">' + escapeHtml(s.name) + '</td><td style="text-align:right;">' + ovStatePill(s.state) + '</td></tr>';
+              }).join('') + (e.services.length > 6 ? '<tr><td colspan="2" style="color:var(--muted);">+ ' + (e.services.length - 6) + ' serviço(s)</td></tr>' : '') + '</tbody></table>';
+            }
+            if (e.rpo) {
+              const when = e.rpo.latestMtime ? new Date(e.rpo.latestMtime).toLocaleString('pt-BR') : '—';
+              body += '<div class="mono" title="' + escapeHtml(e.rpo.folder) + '">RPO: ' + escapeHtml(e.rpo.folder.split(/[\\/]/).slice(-2).join('\\')) + ' · ' + escapeHtml(when) + '</div>';
+              if (e.rpo.lastDeploy) body += '<div class="mono" style="color:var(--muted);">Último deploy: ' + escapeHtml(e.rpo.lastDeploy.stamp) + (e.rpo.lastDeploy.description ? ' — ' + escapeHtml(e.rpo.lastDeploy.description) : '') + '</div>';
+              if (e.rpoVsProd === 'same') body += '<div><span class="pill ok">RPO igual ao de Produção</span></div>';
+            }
+            if (e.alerts.length) body += '<div class="env-card-alerts">' + e.alerts.map(function (a) { return ovAlertPill(a, multi ? x.src.name : ''); }).join('') + '</div>';
+          });
+          parts.filter(function (x) { return x.src.error; }).forEach(function (x) {
+            body += '<div class="env-card-alerts">' + ovAlertPill({ level: 'warn', message: 'sem resposta (' + x.src.error + ')' }, x.src.name) + '</div>';
+          });
+          const head = '<div class="env-card-head"><h4>' + escapeHtml(t.label) + '</h4>' +
+            (live.length ? '<span class="pill' + (running ? ' ok' : '') + '">' + running + ' em execução</span>' + (stopped ? '<span class="pill bad">' + stopped + ' parado(s)</span>' : '') : '') +
+            '<button type="button" class="ghost small" data-ov-env="' + escapeHtml(t.tag) + '" aria-label="Trabalhar em ' + escapeHtml(t.label) + '">Abrir</button></div>';
+          return '<div class="env-card' + (live.length ? '' : ' dim') + '" style="--env-card-color:' + envColorOf(t) + ';">' + head + body + '</div>';
+        }).join('');
+        const u = $('exec-envs-updated');
+        if (u) u.textContent = 'Atualizado em ' + new Date().toLocaleTimeString('pt-BR');
+      }
+      document.addEventListener('click', function (ev) {
+        const b = ev.target && ev.target.closest && ev.target.closest('[data-ov-env]');
+        if (b) { setEnvCtx(b.getAttribute('data-ov-env')); void loadExecMetrics(); void loadExecEnvs(); }
+      });
       function execPageVisible() {
         const pg = $('exec');
         return !!pg && pg.classList.contains('hidden') === false && document.visibilityState === 'visible';
