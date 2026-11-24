@@ -1331,6 +1331,16 @@
           <h3>Histórico de deploys <span class="h3-note">— rollback disponível por versão</span></h3>
           <div id="rpo-history" class="empty">Nenhum deploy registrado. Salve a configuração e aplique um patch.</div>
         </div>
+        <div class="config-section hidden" id="rpo-promote-card" data-require="rpo.deploy">
+          <h3>Promover RPO <span class="h3-note">— só Homologação e Desenvolvimento</span></h3>
+          <p class="field-hint">Leva o RPO já validado de outro ambiente (normalmente Produção) para este, sem reaplicar patch e sem guardar histórico: copia os arquivos .rpo, para os serviços do ambiente durante a troca e sobe de volta os que estavam rodando. Não há rollback — para voltar, promova ou aplique o RPO desejado de novo.</p>
+          <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+            <label class="path-label" for="promote-from" style="margin:0;">Origem</label>
+            <select id="promote-from" aria-label="Ambiente de origem do RPO"></select>
+            <button id="promote-btn" class="danger small" title="Copia o RPO do ambiente de origem para este ambiente">Promover RPO…</button>
+          </div>
+          <div id="promote-message" class="empty" aria-live="polite"></div>
+        </div>
         <div class="config-section" id="rpo-remove-card" data-require="rpo.remove">
           <h3>Remover fonte do RPO <span class="h3-note">— só administrador</span></h3>
           <p class="field-hint">Remove um fonte/recurso do RPO do compila (ação <code style="font-family:var(--font-mono);">deleteProg</code>) e promove o resultado como uma versão nova, com histórico e rollback, no mesmo fluxo do deploy. Digite o nome exato do fonte (não diferencia maiúsculas/minúsculas).</p>
@@ -2859,7 +2869,7 @@
         const cfgPage = $('config');
         if (cfgPage && !cfgPage.classList.contains('hidden')) void loadSettingsPaths();
         const rpoPage = $('rpo');
-        if (rpoPage && !rpoPage.classList.contains('hidden')) void loadRpoHistory();
+        if (rpoPage && !rpoPage.classList.contains('hidden')) { void loadRpoHistory(); try { renderPromoteCard(); } catch {} }
       }
       function filterByEnvCtx(list) {
         const ctx = currentEnvCtx();
@@ -2987,6 +2997,75 @@
           if (!r.ok) { const j = await r.json().catch(function () { return {}; }); setStatus(j.message || 'Não foi possível alterar a herança.', 'error'); }
         } catch (e) { setStatus('Erro ao salvar: ' + e.message, 'error'); }
         void loadSettingsPaths();
+      });
+      /* ---------- Promover RPO (Homologação/Desenvolvimento) ---------- */
+      function renderPromoteCard() {
+        const card = $('rpo-promote-card');
+        if (!card) return;
+        const cur = envHeaderKey();
+        const show = cur === 'hml' || cur === 'dev';
+        card.classList.toggle('hidden', !show);
+        if (!show) return;
+        const sel = $('promote-from');
+        const prev = sel.value;
+        sel.innerHTML = ENV_TYPES.filter(function (t) { return t.key !== cur; }).map(function (t) {
+          return '<option value="' + t.key + '">' + escapeHtml(t.label) + '</option>';
+        }).join('');
+        if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) sel.value = prev;
+      }
+      function fmtMb(n) { return (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; }
+      async function promoteRpoFlow() {
+        const to = envHeaderKey();
+        const from = $('promote-from').value;
+        const msg = $('promote-message');
+        const btn = $('promote-btn');
+        const toT = envTypeOf(ENV_TYPES.find(function (t) { return t.key === to; }).tag);
+        const fromT = ENV_TYPES.find(function (t) { return t.key === from; });
+        msg.className = 'empty'; msg.style.color = '';
+        msg.textContent = 'Verificando origem e destino…';
+        btn.disabled = true;
+        try {
+          const post = function (extra) {
+            return fetch('/api/rpo/promote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ from: from, to: to }, extra)) }).then(function (r) { return r.json(); });
+          };
+          const pv = await post({ preview: true });
+          if (!pv.ok) { msg.className = 'empty'; msg.style.color = 'var(--danger)'; msg.textContent = pv.error || pv.message || 'Não foi possível montar o plano da promoção.'; return; }
+          const plan = pv.plan;
+          const total = plan.rpoFiles.reduce(function (a, f) { return a + f.size; }, 0);
+          const services = Array.from(new Set(plan.targets.flatMap(function (t) { return t.services; })));
+          const detailHtml =
+            '<div><strong>Origem (' + escapeHtml(fromT.label) + '):</strong></div><div style="font-family:var(--font-mono);font-size:12px;margin:2px 0 8px;">' + escapeHtml(plan.sourceFolder) + '</div>' +
+            '<div><strong>RPO que será copiado:</strong> ' + plan.rpoFiles.length + ' arquivo(s) .rpo, ' + fmtMb(total) + '</div>' +
+            '<ul style="margin:4px 0 8px 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' + plan.rpoFiles.map(function (f) { return '<li>' + escapeHtml(f.name) + ' — ' + fmtMb(f.size) + ' — ' + escapeHtml(new Date(f.mtime).toLocaleString('pt-BR')) + '</li>'; }).join('') + '</ul>' +
+            '<div><strong>Será sobrescrito (' + escapeHtml(toT.label) + '):</strong></div>' +
+            '<ul style="margin:4px 0 8px 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' + plan.targets.map(function (t) { return '<li>' + escapeHtml(t.folder) + '</li>'; }).join('') + '</ul>' +
+            '<div><strong>Serviços que serão parados e religados:</strong> ' + (services.length ? services.map(escapeHtml).join(', ') : 'nenhum') + '</div>' +
+            '<div style="margin-top:8px;color:var(--muted);">Quem estiver conectado nesses serviços será desconectado. O RPO atual de ' + escapeHtml(toT.label) + ' é substituído e não há rollback.</div>';
+          const ok = await confirmAction({
+            title: 'Promover RPO de ' + fromT.label + ' para ' + toT.label,
+            body: 'O RPO de ' + toT.label + ' será substituído pelo RPO de ' + fromT.label + '.',
+            detailHtml: detailHtml, variant: 'warn', okLabel: 'Promover RPO', wide: true,
+          });
+          if (!ok) { msg.textContent = ''; return; }
+          msg.textContent = 'Promovendo RPO… copiando arquivos e trocando com os serviços parados.';
+          const res = await post({});
+          if (res.ok) {
+            msg.className = 'empty';
+            msg.textContent = 'RPO de ' + fromT.label + ' promovido para ' + toT.label + (res.restarted && res.restarted.length ? ' — serviço(s) religado(s): ' + res.restarted.join(', ') : '') + '.';
+            setStatus('RPO promovido para ' + toT.label + '.', 'ok');
+          } else {
+            msg.className = 'empty'; msg.style.color = 'var(--danger)';
+            msg.textContent = res.error || res.message || 'Falha ao promover o RPO.';
+          }
+        } catch (e) {
+          msg.className = 'empty'; msg.style.color = 'var(--danger)';
+          msg.textContent = 'Erro ao promover o RPO: ' + (e && e.message ? e.message : e);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      document.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#promote-btn')) void promoteRpoFlow();
       });
       function renderEnvThemeSettings() {
         const box = $('env-theme-colors');
@@ -3269,6 +3348,7 @@
         if (page === 'schedules') loadSchedules();
         if (page === 'services') { renderEnvironments(); void refreshExclusiveStatus(); }
         if (page === 'rpo') {
+          try { renderPromoteCard(); } catch {}
           // Sem seletor visível: carrega histórico para o ambiente ativo automaticamente
           void loadRpoHistory();
           // Botão reflete o busy de imediato (sem esperar o tick de 3s pós-F5)

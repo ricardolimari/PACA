@@ -48,7 +48,7 @@ import { ScService, StuckServiceError, stuckContext } from './sc.service';
 import { stuckDecisions } from './stuck-decisions';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { currentEnvOrUndefined } from '../persistence/env-context';
-import { deployModeOf } from '../persistence/env-settings';
+import { deployModeOf, type EnvKey } from '../persistence/env-settings';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
 
@@ -86,6 +86,33 @@ export interface RpoConfig {
    * nome de pasta quando o SourcePath atual está dentro dela. Vazio = heurística.
    */
   versionsBaseFolder?: string;
+}
+
+const ENV_LABEL: Record<EnvKey, string> = {
+  prod: 'Produção',
+  hml: 'Homologação',
+  dev: 'Desenvolvimento',
+};
+
+/** Plano de uma promoção de RPO entre etiquetas (não altera nada). */
+export interface RpoPromotePlan {
+  from: EnvKey;
+  to: EnvKey;
+  fromRpoEnv: string;
+  toRpoEnv: string;
+  /** Pasta do RPO do Principal da origem. */
+  sourceFolder: string;
+  rpoFiles: Array<{ name: string; size: number; mtime: string }>;
+  /** Pastas de RPO do destino (com os serviços que as usam). */
+  targets: Array<{ folder: string; services: string[]; inis: string[] }>;
+}
+
+export interface RpoPromoteResult {
+  ok: boolean;
+  error?: string;
+  plan?: RpoPromotePlan;
+  restarted?: string[];
+  log?: string[];
 }
 
 export interface RpoCheckItem {
@@ -7238,6 +7265,284 @@ ${removed.stderr}`;
   // -------------------------------------------------------------- rollback
 
   /** Avisa quem guarda cópia do conteúdo do RPO (ex.: Inspetor de Objetos) que ele mudou. */
+  // ------------------------------------------------------- promover RPO
+
+  /**
+   * Plano da promoção: de onde vem o RPO (pasta do Principal da etiqueta de
+   * origem) e para onde vai (cada pasta de RPO de produção da etiqueta de
+   * destino, com os serviços que a usam). Não altera nada.
+   */
+  async planPromote(
+    from: EnvKey,
+    to: EnvKey,
+  ): Promise<
+    { ok: true; plan: RpoPromotePlan } | { ok: false; error: string }
+  > {
+    if (from === to) {
+      return { ok: false, error: 'Origem e destino precisam ser diferentes.' };
+    }
+    if (to === 'prod') {
+      return {
+        ok: false,
+        error:
+          'Promover RPO para Produção não existe: a Produção só recebe RPO validado no compila (Aplicar patch/fonte), com histórico e rollback.',
+      };
+    }
+    const label = (k: EnvKey): string => ENV_LABEL[k];
+    const fromRpoEnv = this.settings.resolveEnv(from, 'rpoEnv');
+    const toRpoEnv = this.settings.resolveEnv(to, 'rpoEnv');
+    if (!fromRpoEnv) {
+      return {
+        ok: false,
+        error: `${label(from)} não tem ambiente de RPO configurado (Configurações › ${label(from)}).`,
+      };
+    }
+    if (!toRpoEnv) {
+      return {
+        ok: false,
+        error: `${label(to)} não tem ambiente de RPO configurado (Configurações › ${label(to)}).`,
+      };
+    }
+    const srcCfg = this.getConfig(fromRpoEnv);
+    const dstCfg = this.getConfig(toRpoEnv);
+    if (!srcCfg || !srcCfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label(from)} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    if (!dstCfg || !dstCfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label(to)} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    const sourceFolders = await this.principalSourceFolders(srcCfg);
+    const sourceFolder = sourceFolders[0];
+    if (!sourceFolder || !existsSync(sourceFolder)) {
+      return {
+        ok: false,
+        error: `Pasta de RPO de ${label(from)} não encontrada${sourceFolder ? `: ${sourceFolder}` : ''}.`,
+      };
+    }
+    const rpoNames = this.listSiblingRpoFiles(sourceFolder);
+    if (!rpoNames.length) {
+      return {
+        ok: false,
+        error: `A pasta de RPO de ${label(from)} não tem arquivos .rpo: ${sourceFolder}.`,
+      };
+    }
+    const rpoFiles = rpoNames.map((name) => {
+      const st = statSync(join(sourceFolder, name));
+      return { name, size: st.size, mtime: st.mtime.toISOString() };
+    });
+    let prod: Array<{ ini: string; sections: RpoSectionRef[] }>;
+    try {
+      prod = await this.resolveProd(dstCfg);
+    } catch (e) {
+      return {
+        ok: false,
+        error: `Appservers de ${label(to)} sem RPO válido: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+    const byFolder = new Map<
+      string,
+      { folder: string; services: Set<string>; inis: Set<string> }
+    >();
+    for (const entry of prod) {
+      const svc = this.servicesOfInis(dstCfg, [entry.ini])[0];
+      for (const s of entry.sections) {
+        const key = this.normalizeRpoPath(s.folder);
+        const t = byFolder.get(key) ?? {
+          folder: s.folder,
+          services: new Set<string>(),
+          inis: new Set<string>(),
+        };
+        if (svc) t.services.add(svc);
+        t.inis.add(entry.ini);
+        byFolder.set(key, t);
+      }
+    }
+    if (byFolder.has(this.normalizeRpoPath(sourceFolder))) {
+      return {
+        ok: false,
+        error: `${label(to)} usa a mesma pasta de RPO de ${label(from)} (${sourceFolder}); não há o que promover.`,
+      };
+    }
+    return {
+      ok: true,
+      plan: {
+        from,
+        to,
+        fromRpoEnv,
+        toRpoEnv,
+        sourceFolder,
+        rpoFiles,
+        targets: [...byFolder.values()].map((t) => ({
+          folder: t.folder,
+          services: [...t.services],
+          inis: [...t.inis],
+        })),
+      },
+    };
+  }
+
+  /**
+   * Promover RPO (como no TCloud): copia o RPO já validado de uma etiqueta
+   * (normalmente Produção) por cima do RPO de Homologação/Desenvolvimento,
+   * sem reaplicar patch e sem guardar histórico. Troca atômica por arquivo:
+   * copia para `*.paca-new` com serviços ainda no ar, confere tamanho, só
+   * então para os serviços, troca (`.paca-old` guarda o anterior até o fim) e
+   * sobe de volta os que estavam rodando. Qualquer falha desfaz a troca.
+   */
+  async promoteRpo(
+    from: EnvKey,
+    to: EnvKey,
+    actor = 'web-ui',
+  ): Promise<RpoPromoteResult> {
+    const planned = await this.planPromote(from, to);
+    if (!planned.ok) return { ok: false, error: planned.error };
+    const plan = planned.plan;
+    if (!this.acquireLock(plan.toRpoEnv, 'deploy')) {
+      return {
+        ok: false,
+        error: `Já existe uma operação de RPO em andamento para "${plan.toRpoEnv}". Aguarde a conclusão antes de tentar novamente.`,
+      };
+    }
+    const log: string[] = [];
+    const say = (m: string): void => {
+      log.push(m);
+      this.logger.log(`Promover RPO ${from}→${to}: ${m}`);
+    };
+    const staged: Array<{ dir: string; name: string }> = [];
+    const swapped: Array<{ dir: string; name: string; hadOld: boolean }> = [];
+    const wasRunning: string[] = [];
+    const stopped: string[] = [];
+    let result: RpoPromoteResult;
+    try {
+      // 1) Espaço livre: o novo RPO fica ao lado do atual até a troca.
+      const need = plan.rpoFiles.reduce((s, f) => s + f.size, 0);
+      for (const t of plan.targets) {
+        const free = await this.freeBytesOn(t.folder);
+        if (free !== null && free < need * 1.05) {
+          throw new Error(
+            `Espaço insuficiente em ${this.driveOf(t.folder)}: livre ${Math.round(free / 1048576)} MB, necessário ${Math.round((need * 1.05) / 1048576)} MB.`,
+          );
+        }
+      }
+      // 2) Copia para *.paca-new (serviços seguem no ar) e confere o tamanho.
+      for (const t of plan.targets) {
+        await mkdir(t.folder, { recursive: true });
+        for (const f of plan.rpoFiles) {
+          const tmp = join(t.folder, `${f.name}.paca-new`);
+          say(`copiando ${f.name} para ${t.folder}`);
+          staged.push({ dir: t.folder, name: f.name });
+          await copyFile(join(plan.sourceFolder, f.name), tmp);
+          const got = statSync(tmp).size;
+          if (got !== f.size) {
+            throw new Error(
+              `cópia de ${f.name} para "${t.folder}" ficou com ${got} bytes (origem ${f.size}).`,
+            );
+          }
+        }
+      }
+      // 3) Para os serviços que estavam rodando.
+      const services = [...new Set(plan.targets.flatMap((t) => t.services))];
+      for (const svc of services) {
+        const st = await this.sc.query(svc);
+        if (st.found && st.state === 'RUNNING') wasRunning.push(svc);
+      }
+      for (const t of plan.targets) {
+        for (const svc of t.services) {
+          if (!wasRunning.includes(svc) || stopped.includes(svc)) continue;
+          await this.stopServiceForRpoOverwrite(
+            svc,
+            t.inis[0] ?? '',
+            undefined,
+            'de destino',
+          );
+          stopped.push(svc);
+          say(`serviço ${svc} parado`);
+        }
+      }
+      // 4) Troca: atual → .paca-old, novo → nome final.
+      for (const t of plan.targets) {
+        for (const f of plan.rpoFiles) {
+          const finalPath = join(t.folder, f.name);
+          const hadOld = existsSync(finalPath);
+          if (hadOld) await rename(finalPath, `${finalPath}.paca-old`);
+          swapped.push({ dir: t.folder, name: f.name, hadOld });
+          await rename(`${finalPath}.paca-new`, finalPath);
+        }
+      }
+      say('arquivos trocados');
+      // 5) Limpa os .paca-old (best-effort) e sobe o que estava rodando.
+      for (const s of swapped) {
+        if (!s.hadOld) continue;
+        try {
+          await rm(join(s.dir, `${s.name}.paca-old`), { force: true });
+        } catch {
+          /* resto inofensivo: não é lido pelo appserver */
+        }
+      }
+      const restarted = await this.restartServicesParallel(wasRunning);
+      if (restarted.failed.length) {
+        result = {
+          ok: false,
+          plan,
+          error: `RPO promovido, mas falhou ao reiniciar: ${restarted.failed.map((x) => `${x.service} (${x.error})`).join('; ')}.`,
+          log,
+        };
+      } else {
+        result = { ok: true, plan, restarted: restarted.ok, log };
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.error(`Promover RPO ${from}→${to} falhou: ${message}`);
+      // Desfaz a troca (do último para o primeiro) e limpa a área de cópia.
+      for (const s of swapped.reverse()) {
+        const finalPath = join(s.dir, s.name);
+        try {
+          if (s.hadOld) await rename(`${finalPath}.paca-old`, finalPath);
+        } catch (re) {
+          this.logger.error(
+            `Falha ao restaurar ${finalPath}: ${String(re)} (a cópia anterior está em ${finalPath}.paca-old)`,
+          );
+        }
+      }
+      for (const s of staged) {
+        try {
+          await rm(join(s.dir, `${s.name}.paca-new`), { force: true });
+        } catch {
+          /* best-effort */
+        }
+      }
+      try {
+        if (stopped.length) await this.restartServicesParallel(stopped);
+      } catch {
+        /* já registrado pelo restart */
+      }
+      result = { ok: false, plan, error: message, log };
+    } finally {
+      this.releaseLock(plan.toRpoEnv);
+      this.rpoChanged.emit('changed', plan.toRpoEnv);
+    }
+    this.audit.record({
+      actor,
+      action: 'Promoção de RPO',
+      target: `${from} → ${to}`,
+      result: result.ok ? 'success' : 'failure',
+      detail: {
+        origem: plan.sourceFolder,
+        destinos: plan.targets.map((t) => t.folder),
+        arquivos: plan.rpoFiles.map((f) => f.name),
+        servicosReiniciados: result.restarted ?? [],
+        erro: result.error,
+      },
+    });
+    return result;
+  }
+
   readonly rpoChanged = new EventEmitter();
 
   async rollback(

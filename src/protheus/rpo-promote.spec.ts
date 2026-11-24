@@ -1,0 +1,177 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { RpoDeployService } from './rpo-deploy.service';
+import { ScService } from './sc.service';
+import { NotifyService } from './notify.service';
+import { AuditLogService, SettingsRepository } from '../persistence';
+import { DatabaseService } from '../persistence/database.service';
+import { pacaConfig } from '../config/paca.config';
+
+function realSettings(): SettingsRepository {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+  return new SettingsRepository({ instance: db } as unknown as DatabaseService);
+}
+
+function cfg(ini: string, svc: string): string {
+  return JSON.stringify({
+    compilaService: 'compila',
+    compilaIni: '',
+    compilaServer: 'localhost',
+    prodServices: [svc],
+    prodInis: [ini],
+    iniServices: { [ini]: svc },
+    advplsPath: '',
+    advplsArgs: '{script}',
+    validateAction: 'patchValidate',
+    applyAction: 'patchApply',
+    includesDir: '',
+  });
+}
+
+describe('RpoDeployService — Promover RPO', () => {
+  let base: string;
+  let prodRpo: string;
+  let hmlRpo: string;
+  let settings: SettingsRepository;
+  let audit: { record: jest.Mock };
+  let sc: { query: jest.Mock; stop: jest.Mock; restart: jest.Mock };
+  let service: RpoDeployService;
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'paca-promote-'));
+    prodRpo = join(base, 'prod', 'rpo');
+    hmlRpo = join(base, 'hml', 'rpo');
+    mkdirSync(prodRpo, { recursive: true });
+    mkdirSync(hmlRpo, { recursive: true });
+    mkdirSync(join(base, 'prod', 'BIN'), { recursive: true });
+    mkdirSync(join(base, 'hml', 'BIN'), { recursive: true });
+    const prodIni = join(base, 'prod', 'BIN', 'appserver.ini');
+    const hmlIni = join(base, 'hml', 'BIN', 'appserver.ini');
+    writeFileSync(prodIni, `[ENVP]\r\nSourcePath=${prodRpo}\r\n`);
+    writeFileSync(hmlIni, `[ENVH]\r\nSourcePath=${hmlRpo}\r\n`);
+    writeFileSync(join(prodRpo, 'tttp120.rpo'), 'RPO-DE-PRODUCAO');
+    writeFileSync(join(prodRpo, 'tttm120.rpo'), 'MENUS-PROD');
+    writeFileSync(join(hmlRpo, 'tttp120.rpo'), 'RPO-ANTIGO-HML');
+    writeFileSync(join(hmlRpo, 'notas.txt'), 'não mexer');
+
+    settings = realSettings();
+    settings.set('rpo.PRODENV', cfg(prodIni, 'svcprod'));
+    settings.set('rpo.HMLENV', cfg(hmlIni, 'svchml'));
+    settings.writeEnvField('prod', 'rpoEnv', 'PRODENV');
+    settings.writeEnvField('hml', 'rpoEnv', 'HMLENV');
+
+    audit = { record: jest.fn() };
+    sc = {
+      query: jest.fn().mockResolvedValue({ found: true, state: 'RUNNING' }),
+      stop: jest.fn().mockResolvedValue({ found: true, state: 'STOPPED' }),
+      restart: jest.fn().mockResolvedValue({ found: true, state: 'RUNNING' }),
+    };
+    service = new RpoDeployService(
+      sc as unknown as ScService,
+      audit as unknown as AuditLogService,
+      settings,
+      { notify: jest.fn().mockResolvedValue([]) } as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('plano: origem, arquivos .rpo e destinos com serviço', async () => {
+    const r = await service.planPromote('prod', 'hml');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sourceFolder).toBe(prodRpo);
+    expect(r.plan.rpoFiles.map((f) => f.name).sort()).toEqual([
+      'tttm120.rpo',
+      'tttp120.rpo',
+    ]);
+    expect(r.plan.targets).toHaveLength(1);
+    expect(r.plan.targets[0].folder).toBe(hmlRpo);
+    expect(r.plan.targets[0].services).toEqual(['svchml']);
+  });
+
+  it('recusa destino Produção, mesma etiqueta e etiqueta sem ambiente de RPO', async () => {
+    const toProd = await service.planPromote('hml', 'prod');
+    expect(toProd.ok).toBe(false);
+    expect(toProd.ok === false && toProd.error).toContain('Produção');
+    expect((await service.planPromote('hml', 'hml')).ok).toBe(false);
+    const noEnv = await service.planPromote('prod', 'dev');
+    expect(noEnv.ok).toBe(false);
+    expect(noEnv.ok === false && noEnv.error).toContain('Desenvolvimento');
+  });
+
+  it('promove: Homologação passa a ter o RPO da Produção, sem sobras e sem histórico', async () => {
+    const r = await service.promoteRpo('prod', 'hml', 'ana');
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(hmlRpo, 'tttp120.rpo'), 'utf8')).toBe(
+      'RPO-DE-PRODUCAO',
+    );
+    expect(readFileSync(join(hmlRpo, 'tttm120.rpo'), 'utf8')).toBe(
+      'MENUS-PROD',
+    );
+    // arquivo alheio ao RPO intocado; nenhum resto da troca
+    expect(readFileSync(join(hmlRpo, 'notas.txt'), 'utf8')).toBe('não mexer');
+    expect(readdirSync(hmlRpo).filter((n) => n.includes('.paca-'))).toEqual([]);
+    // Produção (origem) intocada
+    expect(readFileSync(join(prodRpo, 'tttp120.rpo'), 'utf8')).toBe(
+      'RPO-DE-PRODUCAO',
+    );
+    // serviço de Homologação parado e religado; o de Produção nem foi tocado
+    expect(sc.stop).toHaveBeenCalledWith('svchml');
+    expect(sc.restart).toHaveBeenCalledWith('svchml');
+    expect(sc.stop).not.toHaveBeenCalledWith('svcprod');
+    // sem histórico de versões
+    expect(await service.listHistory('HMLENV')).toEqual([]);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'ana',
+        action: 'Promoção de RPO',
+        target: 'prod → hml',
+        result: 'success',
+      }),
+    );
+  });
+
+  it('serviço que já estava parado continua parado', async () => {
+    sc.query.mockResolvedValue({ found: true, state: 'STOPPED' });
+    const r = await service.promoteRpo('prod', 'hml');
+    expect(r.ok).toBe(true);
+    expect(sc.stop).not.toHaveBeenCalled();
+    expect(sc.restart).not.toHaveBeenCalled();
+    expect(readFileSync(join(hmlRpo, 'tttp120.rpo'), 'utf8')).toBe(
+      'RPO-DE-PRODUCAO',
+    );
+  });
+
+  it('falha ao parar o serviço: destino fica como estava, sem sobras', async () => {
+    sc.stop.mockResolvedValue({
+      found: true,
+      state: 'STOP_PENDING',
+      stuck: { pid: 4321 },
+    });
+    const r = await service.promoteRpo('prod', 'hml');
+    expect(r.ok).toBe(false);
+    expect(readFileSync(join(hmlRpo, 'tttp120.rpo'), 'utf8')).toBe(
+      'RPO-ANTIGO-HML',
+    );
+    expect(existsSync(join(hmlRpo, 'tttm120.rpo'))).toBe(false);
+    expect(readdirSync(hmlRpo).filter((n) => n.includes('.paca-'))).toEqual([]);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'Promoção de RPO', result: 'failure' }),
+    );
+  });
+});

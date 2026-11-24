@@ -10,8 +10,8 @@ import {
   UseInterceptors,
   Req,
 } from '@nestjs/common';
-import { currentEnvOrUndefined } from '../persistence/env-context';
-import { deployModeOf } from '../persistence/env-settings';
+import { currentEnvOrUndefined, runWithEnv } from '../persistence/env-context';
+import { deployModeOf, isEnvKey } from '../persistence/env-settings';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -676,6 +676,41 @@ export class RpoController {
       `Rollback de RPO solicitado: \"${environmentId}\" para \"${stamp}\".`,
     );
     return this.rpo.rollback(environmentId, stamp, actorFromRequest(req ?? {}));
+  }
+
+  /**
+   * Promover RPO (como no TCloud): leva o RPO de uma etiqueta (ex.: Produção)
+   * para Homologação/Desenvolvimento, sem patch e sem histórico. `preview`
+   * só devolve o plano (origem, destinos, serviços) para a confirmação.
+   */
+  @Post('promote')
+  async promote(
+    @Body() body: { from?: string; to?: string; preview?: boolean },
+    @Req() req?: Request,
+  ) {
+    const from = body.from?.trim().toLowerCase();
+    const to = body.to?.trim().toLowerCase();
+    if (!isEnvKey(from) || !isEnvKey(to)) {
+      throw new BadRequestException(
+        'Informe "from" e "to" (prod, hml ou dev).',
+      );
+    }
+    if (body.preview) {
+      return this.rpo.planPromote(from, to);
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar antes de promover o RPO.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
+    }
+    this.logger.log(`Promover RPO solicitado: ${from} → ${to}.`);
+    // A auditoria registra a etiqueta de destino (onde o RPO muda).
+    return runWithEnv(to, () =>
+      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {})),
+    );
   }
 
   @Get('log')
