@@ -8799,8 +8799,9 @@
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
           const opKind = (busyData.busyKinds && busyData.busyKinds[env]) || 'deploy';
-          // Operação iniciada por OUTRO usuário: não reanexa progresso nem mostra popup/resultado aqui.
-          if (isForeignOp(busyData.busyActors && busyData.busyActors[env])) return;
+          // Operação iniciada por OUTRO usuário: só a barra de progresso do topo acompanha; log, status, botão,
+          // popup, resultado e histórico são de quem iniciou.
+          const foreign = isForeignOp(busyData.busyActors && busyData.busyActors[env]);
           // Só os kinds com log/last-result próprios neste watcher; defrag e
           // compile têm watcher/endpoints próprios.
           if (opKind !== 'deploy' && opKind !== 'rollback' && opKind !== 'restart') return;
@@ -8809,16 +8810,15 @@
             : opKind === 'restart' ? '/api/rpo/restart/last-result' : '/api/rpo/deploy/last-result';
           const btn = $('rpo-deploy');
           const logEl = $('rpo-deploy-log');
-          if (btn && opKind === 'deploy') { btn.disabled = true; btn.textContent = 'Aplicando...'; }
-          setStatus(opLabel + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
+          if (!foreign && btn && opKind === 'deploy') { btn.disabled = true; btn.textContent = 'Aplicando...'; }
+          if (!foreign) setStatus(opLabel + ' em andamento (retomado após recarregar) — acompanhando...', '', { silent: true });
           showResumeProgress(opKind, opLabel + ' em andamento...', null);
           let fails = 0;
           const tick = async () => {
             try {
               const log = await fetch('/api/rpo/log?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
-              if (logEl && log && log.ok && typeof log.lines === 'string' && log.lines) {
-                logEl.textContent = log.lines;
-                logEl.scrollTop = logEl.scrollHeight;
+              if (log && log.ok && typeof log.lines === 'string' && log.lines) {
+                if (logEl && !foreign) { logEl.textContent = log.lines; logEl.scrollTop = logEl.scrollHeight; }
                 if (opKind === 'deploy') resumeDeployProgress(opKind, log.lines);
                 else if (opKind === 'rollback') resumeRollbackProgress(opKind, log.lines);
               }
@@ -8840,9 +8840,9 @@
                   releaseProgress(opKind);
                   opUnmark();
                   const b2 = $('rpo-deploy');
-                  if (b2) { b2.disabled = false; b2.textContent = 'Aplicar Agora'; }
+                  if (!foreign && b2) { b2.disabled = false; b2.textContent = 'Aplicar Agora'; }
                   hideProgress();
-                  setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
+                  if (!foreign) setStatus('Acompanhamento interrompido (falha de comunicação) — verifique a operação na página.', 'warn');
                 }
                 return;
               }
@@ -8850,6 +8850,7 @@
               if (!busy.busy && !busy.anyBusy) {
                 clearInterval(resumeDeployTimer); resumeDeployTimer = null;
                 releaseProgress(opKind);
+                if (foreign) { hideProgress(); return; }
                 opUnmark();
                 try {
                   const lr = await fetch(lastResultUrl + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);

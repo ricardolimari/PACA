@@ -118,8 +118,11 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain('function isForeignOp(actor)');
     // retomada após F5 / watcher global: dono vem de busyActors
     expect(html).toContain(
-      'if (isForeignOp(busyData.busyActors && busyData.busyActors[env])) return;',
+      'const foreign = isForeignOp(busyData.busyActors && busyData.busyActors[env]);',
     );
+    // outro usuário: só a barra de progresso; sem resultado/histórico ao terminar
+    expect(html).toContain('if (foreign) { hideProgress(); return; }');
+    expect(html).toContain("if (!foreign) setStatus(opLabel + ' em andamento");
     // retomada ociosa pelo último resultado: dono vem de last.actor
     expect(html).toContain('if (isForeignOp(last.actor)) return false;');
     // sem sessão carregada nunca consome o marcador nem mostra o resultado
