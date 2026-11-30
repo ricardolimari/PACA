@@ -250,6 +250,27 @@ SourcePath=${wsRpo}
       expect(excl?.services).toEqual(['svcB']);
     });
 
+    it('inclui ambientes de .ini da pasta bin que não estão cadastrados como produção', async () => {
+      const extraRpo = join(base, 'prod', 'extra');
+      mkdirSync(extraRpo, { recursive: true });
+      writeFileSync(
+        join(base, 'prod', 'BIN', 'c.ini'),
+        `[EXTRA]
+SourcePath=${extraRpo}
+`,
+      );
+      const before = await service.listPromoteEnvironments('prod');
+      expect(before.ok && before.environments.map((e) => e.name)).not.toContain(
+        'EXTRA',
+      );
+      settings.writeEnvField('prod', 'binPath', join(base, 'prod', 'BIN'));
+      const r = await service.listPromoteEnvironments('prod');
+      expect(r.ok && r.environments.map((e) => e.name)).toContain('EXTRA');
+      expect(r.ok && r.environments.map((e) => e.name)).not.toContain(
+        'COMPILA',
+      );
+    });
+
     it('origem escolhida: copia o RPO daquele ambiente', async () => {
       const envs = await service.listPromoteEnvironments('prod');
       if (!envs.ok) throw new Error(envs.error);

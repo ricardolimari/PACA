@@ -7397,18 +7397,29 @@ ${removed.stderr}`;
     }
     const seen = new Set<string>();
     const environments: RpoPromoteEnvironment[] = [];
-    for (const raw of cfg.prodInis) {
-      const { ini } = parseProdIniEntry(raw);
+    // Appservers configurados como produção + todo .ini com SourcePath na pasta
+    // bin da etiqueta (o operador pode não ter cadastrado todos em Patchs / Fontes).
+    const iniList = [
+      ...cfg.prodInis.map((r) => parseProdIniEntry(r).ini),
+      ...this.scanIniFiles(this.settings.resolveEnv(tag, 'binPath')),
+    ];
+    for (const ini of iniList) {
       const key = this.normalizeRpoPath(ini);
       if (seen.has(key)) continue;
       seen.add(key);
       let sections: RpoSectionRef[];
+      let iniFile: IniFile;
       try {
-        sections = this.sectionsWithFolder((await IniFile.read(ini)).document);
+        iniFile = await IniFile.read(ini);
+        sections = this.sectionsWithFolder(iniFile.document);
       } catch {
         continue;
       }
-      const services = this.servicesOfInis(cfg, [ini]);
+      if (!sections.length) continue;
+      const configured = cfg.iniServices?.[ini]?.trim();
+      const services = configured
+        ? [configured]
+        : [iniFile.getServiceName()?.trim() || basename(dirname(ini))];
       for (const s of sections) {
         const isCompila =
           compilaIni !== '' &&
@@ -7426,6 +7437,30 @@ ${removed.stderr}`;
       }
     }
     return { ok: true, rpoEnv, environments };
+  }
+
+  /** .ini sob a pasta bin (até 3 níveis), para enumerar ambientes não cadastrados. */
+  private scanIniFiles(binPath: string | undefined, maxDepth = 3): string[] {
+    const out: string[] = [];
+    if (!binPath?.trim()) return out;
+    const walk = (dir: string, depth: number): void => {
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const full = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (depth < maxDepth) walk(full, depth + 1);
+        } else if (e.isFile() && e.name.toLowerCase().endsWith('.ini')) {
+          out.push(full);
+        }
+      }
+    };
+    walk(binPath, 0);
+    return out.sort();
   }
 
   async planPromote(
