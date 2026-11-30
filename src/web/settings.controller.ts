@@ -10,6 +10,7 @@ import { SettingsRepository } from '../persistence';
 import {
   EnvStringField,
   isEnvField,
+  NEVER_INHERIT,
   isEnvKey,
 } from '../persistence/env-settings';
 
@@ -124,6 +125,11 @@ export class SettingsController {
     const from = body.from ?? null;
     if (from !== null && !isEnvKey(from)) {
       throw new BadRequestException('Informe "from" válido (prod, hml, dev).');
+    }
+    if (NEVER_INHERIT.includes(body.field) && from) {
+      throw new BadRequestException(
+        'Pasta bin e TSS são sempre próprios de cada ambiente.',
+      );
     }
     this.settings.setEnvInherit(env, body.field, from);
     return { ok: true, env, field: body.field, from };

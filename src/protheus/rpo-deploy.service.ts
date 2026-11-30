@@ -47,8 +47,7 @@ import {
 import { ScService, StuckServiceError, stuckContext } from './sc.service';
 import { stuckDecisions } from './stuck-decisions';
 import { AuditLogService, SettingsRepository } from '../persistence';
-import { currentEnvOrUndefined } from '../persistence/env-context';
-import { deployModeOf, type EnvKey } from '../persistence/env-settings';
+import { type EnvKey } from '../persistence/env-settings';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
 
@@ -109,9 +108,18 @@ export interface RpoSummary {
 }
 
 /** Plano de uma promoção de RPO entre etiquetas (não altera nada). */
+/** O que a promoção copia: só o RPO padrão, só o custom, ou ambos. */
+export type RpoPromoteKind = 'standard' | 'custom' | 'both';
+
+/** Arquivo de RPO custom: o nome traz "custom" (ex.: custom.rpo); o resto é o RPO padrão. */
+export function isCustomRpoName(name: string): boolean {
+  return /custom/i.test(name);
+}
+
 export interface RpoPromotePlan {
   from: EnvKey;
   to: EnvKey;
+  kind: RpoPromoteKind;
   fromRpoEnv: string;
   toRpoEnv: string;
   /** Pasta do RPO do Principal da origem. */
@@ -494,6 +502,12 @@ function isConnectionFailureOutput(output: string): boolean {
     lower.includes('unable to connect') ||
     lower.includes('server returned a non numeric') ||
     lower.includes('non numeric value')
+  );
+}
+
+function isInvalidCredentialsOutput(output: string): boolean {
+  return /invalid user and\/or password|could not authenticate|password.{0,20}expired|expired.{0,20}password/i.test(
+    output,
   );
 }
 
@@ -5419,7 +5433,10 @@ ${r.stderr}`;
           return { ok: false, error: message, log: rawOut, check, stamp };
         }
         const exitCode = formatExitCode(auth?.exitCode ?? 1);
-        const message = `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
+        const message =
+          auth && isInvalidCredentialsOutput(`${auth.stdout}\n${auth.stderr}`)
+            ? `A senha do usuário "${cfg.tdsUser}" no Protheus está incorreta ou expirou. Atualize a senha do Protheus (ou a senha TDS salva no PACA) e tente de novo. Nenhum serviço foi parado ou reiniciado.`
+            : `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
         await progress(`ERRO: ${message}`);
         if (auth) await progress(`${auth.stdout}\n${auth.stderr}`.trim());
         this.audit.record({
@@ -6924,18 +6941,7 @@ ${removed.stderr}`;
     } catch {}
   }
 
-  /**
-   * Só a Produção mantém histórico de versões e rollback. Em Homologação e
-   * Desenvolvimento (etiqueta ativa da operação) o deploy usa o mesmo caminho
-   * atômico (pasta nova + reapontar), mas nada fica guardado além da versão
-   * em uso: retenção 1, sem rollback.
-   */
-  private historyEnabled(): boolean {
-    return deployModeOf(currentEnvOrUndefined() ?? 'prod') === 'history';
-  }
-
   private getRetentionLimit(environmentId: string): number {
-    if (!this.historyEnabled()) return 1;
     const DEFAULT_N = 10;
     const rawGlobal =
       this.settings.get('rpo.retention') ?? this.settings.get('rpoRetention');
@@ -7328,18 +7334,12 @@ ${removed.stderr}`;
   async planPromote(
     from: EnvKey,
     to: EnvKey,
+    kind: RpoPromoteKind = 'both',
   ): Promise<
     { ok: true; plan: RpoPromotePlan } | { ok: false; error: string }
   > {
     if (from === to) {
       return { ok: false, error: 'Origem e destino precisam ser diferentes.' };
-    }
-    if (to === 'prod') {
-      return {
-        ok: false,
-        error:
-          'Promover RPO para Produção não existe: a Produção só recebe RPO validado no compila (Aplicar patch/fonte), com histórico e rollback.',
-      };
     }
     const label = (k: EnvKey): string => ENV_LABEL[k];
     const fromRpoEnv = this.settings.resolveEnv(from, 'rpoEnv');
@@ -7378,11 +7378,24 @@ ${removed.stderr}`;
         error: `Pasta de RPO de ${label(from)} não encontrada${sourceFolder ? `: ${sourceFolder}` : ''}.`,
       };
     }
-    const rpoNames = this.listSiblingRpoFiles(sourceFolder);
-    if (!rpoNames.length) {
+    const allNames = this.listSiblingRpoFiles(sourceFolder);
+    if (!allNames.length) {
       return {
         ok: false,
         error: `A pasta de RPO de ${label(from)} não tem arquivos .rpo: ${sourceFolder}.`,
+      };
+    }
+    const rpoNames = allNames.filter((n) =>
+      kind === 'both'
+        ? true
+        : kind === 'custom'
+          ? isCustomRpoName(n)
+          : !isCustomRpoName(n),
+    );
+    if (!rpoNames.length) {
+      return {
+        ok: false,
+        error: `A pasta de RPO de ${label(from)} não tem RPO ${kind === 'custom' ? 'custom' : 'padrão'} (${allNames.join(', ')}).`,
       };
     }
     const rpoFiles = rpoNames.map((name) => {
@@ -7427,6 +7440,7 @@ ${removed.stderr}`;
       plan: {
         from,
         to,
+        kind,
         fromRpoEnv,
         toRpoEnv,
         sourceFolder,
@@ -7452,8 +7466,9 @@ ${removed.stderr}`;
     from: EnvKey,
     to: EnvKey,
     actor = 'web-ui',
+    kind: RpoPromoteKind = 'both',
   ): Promise<RpoPromoteResult> {
-    const planned = await this.planPromote(from, to);
+    const planned = await this.planPromote(from, to, kind);
     if (!planned.ok) return { ok: false, error: planned.error };
     const plan = planned.plan;
     if (!this.acquireLock(plan.toRpoEnv, 'deploy')) {
@@ -7586,6 +7601,7 @@ ${removed.stderr}`;
       target: `${from} → ${to}`,
       result: result.ok ? 'success' : 'failure',
       detail: {
+        tipo: kind,
         origem: plan.sourceFolder,
         destinos: plan.targets.map((t) => t.folder),
         arquivos: plan.rpoFiles.map((f) => f.name),
@@ -7603,13 +7619,6 @@ ${removed.stderr}`;
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRollbackResult> {
-    if (!this.historyEnabled()) {
-      return {
-        ok: false,
-        error:
-          'Homologação e Desenvolvimento não guardam histórico de versões, então não há rollback. Aplique o RPO desejado de novo (ou promova o RPO de outro ambiente).',
-      };
-    }
     if (!this.acquireLock(environmentId, 'rollback')) {
       return {
         ok: false,

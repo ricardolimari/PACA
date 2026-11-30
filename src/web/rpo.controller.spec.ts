@@ -44,7 +44,7 @@ function makeController(current: RpoConfig | null) {
     }),
   } as unknown as RpoDeployService;
   return {
-    ctl: new RpoController(rpo),
+    ctl: new RpoController(rpo, {} as never),
     saved: () => saved,
   };
 }
@@ -182,7 +182,7 @@ describe('RpoController.deploy — confirmação de sobrescrita de RPOs divergen
           return Promise.resolve({ ok: true, folder: 'f', stamp: 's' });
         }),
     } as unknown as RpoDeployService;
-    return { ctl: new RpoController(rpo), calls };
+    return { ctl: new RpoController(rpo, {} as never), calls };
   }
 
   const validBody = {

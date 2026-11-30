@@ -118,6 +118,7 @@ describe('requiredPermFor (método + caminho → funcionalidade)', () => {
       ['POST', '/api/rpo/rollback', 'rpo.rollback'],
       ['POST', '/api/rpo/restart', 'rpo.rollback'],
       ['POST', '/api/rpo/objects', 'rpo.objects'],
+      ['POST', '/api/rpo/functions', 'rpo.objects'],
       ['POST', '/api/rpo/defrag', 'rpo.defrag'],
       ['POST', '/api/compile/defrag', 'rpo.defrag'],
       ['POST', '/api/rpo/remove', 'rpo.remove'],

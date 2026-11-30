@@ -38,6 +38,50 @@ export function parseInspectorObject(line: string): RpoObject | null {
   return { name: m[1], date: m[2], srcStatus: m[3], rpoStatus: m[4] };
 }
 
+/** Uma função do RPO como o "Inspetor de Funções" do VS Code mostra. */
+export interface RpoFunction {
+  /** Nome da função/método (ex.: U_MEUPRG, MATA010). */
+  name: string;
+  /** Fonte (arquivo) onde está, quando o advpls informa. */
+  source: string;
+  /** Linha no fonte, quando o advpls informa. */
+  line: number | null;
+  /** Texto exatamente como o advpls devolveu (nada se perde se o formato variar). */
+  raw: string;
+}
+
+export interface RpoFunctionList {
+  environmentId: string;
+  fetchedAt: string;
+  fromCache: boolean;
+  total: number;
+  functions: RpoFunction[];
+}
+
+/**
+ * Uma linha do `$totvsserver/inspectorFunctions` -> campos. O formato varia com o build do
+ * AppServer, então o parser é tolerante: nome = primeiro termo; fonte = o que parece arquivo
+ * (`MATA010.PRW`); linha = número depois do fonte (`:123`, `(123)` ou ` 123`). `raw` guarda o original.
+ */
+export function parseInspectorFunction(line: string): RpoFunction | null {
+  const raw = line.trim();
+  if (!raw) return null;
+  const name = /^[^\s(,;|:]+/.exec(raw)?.[0] ?? raw;
+  const src =
+    /([\w.\-\\/]+\.(?:prw|prx|prg|tlpp|ch|apw|aph|apl|4gl|ptm|tres)\b)/i.exec(
+      raw,
+    );
+  const lineNo = src
+    ? /^[\s:(,|-]*(\d+)/.exec(raw.slice(src.index + src[0].length))
+    : null;
+  return {
+    name,
+    source: src ? src[1] : '',
+    line: lineNo ? Number(lineNo[1]) : null,
+    raw,
+  };
+}
+
 /** Cliente JSON-RPC (LSP) mínimo sobre os pipes de um processo filho. */
 export class LspPipeClient {
   private buf = Buffer.alloc(0);
@@ -160,6 +204,7 @@ const CACHE_TTL_MS = 60 * 60_000;
 const IDLE_MS = 12 * 60 * 60_000;
 
 type Cached = { at: number; list: RpoObject[]; includeTres: boolean };
+type CachedFunctions = { at: number; list: RpoFunction[] };
 
 type Conn = { server: string; environment: string; user: string; psw: string };
 
@@ -193,6 +238,8 @@ export class ObjectInspectorService
   private readonly logger = new Logger(ObjectInspectorService.name);
   private readonly cache = new Map<string, Cached>();
   private readonly inflight = new Map<string, Promise<RpoObject[]>>();
+  private readonly fnCache = new Map<string, CachedFunctions>();
+  private readonly fnInflight = new Map<string, Promise<RpoFunction[]>>();
   private session: WarmSession | null = null;
   /** advpls já inicializado, sem conexão, pronto para substituir o principal. */
   private spare: WarmSession | null = null;
@@ -332,6 +379,63 @@ export class ObjectInspectorService
     for (const key of [...this.cache.keys()]) {
       if (key.startsWith(`${environmentId}|`)) this.cache.delete(key);
     }
+    this.fnCache.delete(environmentId);
+  }
+
+  /** Troca nos testes para não subir o advpls de verdade. */
+  fetchFunctions: (advpls: string, conn: Conn) => Promise<RpoFunction[]> = (
+    advpls,
+    conn,
+  ) => this.fetchFunctionsViaAdvpls(advpls, conn);
+
+  /** Lista as funções do RPO do compila (Inspetor de Funções do VS Code). */
+  async listFunctions(
+    environmentId: string,
+    opts: { refresh?: boolean } = {},
+  ): Promise<RpoFunctionList> {
+    const toResult = (
+      entry: CachedFunctions,
+      fromCache: boolean,
+    ): RpoFunctionList => ({
+      environmentId,
+      fetchedAt: new Date(entry.at).toISOString(),
+      fromCache,
+      total: entry.list.length,
+      functions: entry.list,
+    });
+    const hit = this.fnCache.get(environmentId);
+    if (!opts.refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      return toResult(hit, true);
+    }
+    const advpls = this.advplsPath();
+    if (!existsSync(advpls)) {
+      throw new Error(
+        'Compilador do Inspetor não encontrado na instalação (bin\\advpls21). Reinstale ou atualize o PACA.',
+      );
+    }
+    const conn = await this.rpo.getCompilaConnection(environmentId);
+    let pending = this.fnInflight.get(environmentId);
+    if (!pending) {
+      pending = this.fetchFunctions(advpls, conn).finally(() =>
+        this.fnInflight.delete(environmentId),
+      );
+      this.fnInflight.set(environmentId, pending);
+    }
+    let list: RpoFunction[];
+    try {
+      list = await pending;
+    } catch (e) {
+      if (this.rpo.isBusy?.(environmentId)) {
+        const message = e instanceof Error ? e.message : String(e);
+        throw new Error(
+          `${message} Há uma aplicação em andamento: o compila pode estar reiniciando; tente de novo em instantes.`,
+        );
+      }
+      throw e;
+    }
+    const entry: CachedFunctions = { at: Date.now(), list };
+    if (list.length > 0) this.fnCache.set(environmentId, entry);
+    return toResult(entry, false);
   }
 
   private toResult(
@@ -540,6 +644,60 @@ export class ObjectInspectorService
       tokenPromise.catch(() => session.tokens.delete(key));
     }
     return tokenPromise;
+  }
+
+  private async fetchFunctionsViaAdvpls(
+    advpls: string,
+    conn: Conn,
+  ): Promise<RpoFunction[]> {
+    const started = Date.now();
+    const key = `${conn.server}|${conn.environment}|${conn.user}`;
+    for (let attempt = 0; ; attempt++) {
+      const session = this.ensureSession(advpls);
+      try {
+        await session.ready;
+        const token = await this.connectedToken(session, conn);
+        const res = await session.client.request<Record<string, unknown>>(
+          '$totvsserver/inspectorFunctions',
+          {
+            inspectorFunctionsInfo: {
+              connectionToken: token,
+              environment: conn.environment,
+            },
+          },
+          REQUEST_TIMEOUT_MS,
+        );
+        // O nome do campo da lista varia entre builds do advpls: usa "functions" ou a 1ª lista.
+        let lines: unknown[] = Array.isArray(res?.functions)
+          ? res.functions
+          : [];
+        if (!lines.length && res) {
+          const firstArray = Object.values(res).find((v) => Array.isArray(v));
+          if (Array.isArray(firstArray)) lines = firstArray;
+        }
+        const functions: RpoFunction[] = [];
+        for (const l of lines) {
+          const parsed = parseInspectorFunction(
+            typeof l === 'string' ? l : JSON.stringify(l),
+          );
+          if (parsed) functions.push(parsed);
+        }
+        this.touchIdle();
+        this.logger.log(
+          `Inspetor de Funções: ${functions.length} funções de "${conn.environment}" em ${Date.now() - started} ms. Amostra: ${functions
+            .slice(0, 3)
+            .map((f) => JSON.stringify(f.raw))
+            .join(' | ')}`,
+        );
+        return functions;
+      } catch (e) {
+        session.tokens.delete(key);
+        const message = e instanceof Error ? e.message : String(e);
+        if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
+        this.logger.warn(`Inspetor de Funções: ${message} — tentando de novo.`);
+        this.dropSession();
+      }
+    }
   }
 
   private async fetchViaAdvpls(

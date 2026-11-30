@@ -66,7 +66,6 @@ describe('SettingsRepository — conjunto por etiqueta', () => {
     const r = repo(db);
     put(db, 'lastBinPath', 'C:\global');
     r.setEnvOwn('prod', 'binPath', 'C:\prod');
-    r.setEnvInherit('hml', 'binPath', 'prod');
     r.setEnvOwn('hml', 'binPath', 'C:\hml');
     expect(r.resolveEnv('hml', 'binPath')).toBe('C:\hml');
   });
@@ -100,14 +99,25 @@ describe('SettingsRepository — conjunto por etiqueta', () => {
 
   it('ciclo de herança não trava e devolve vazio', () => {
     const r = repo(memDb());
-    r.setEnvInherit('hml', 'binPath', 'dev');
-    r.setEnvInherit('dev', 'binPath', 'hml');
+    r.setEnvInherit('hml', 'licensePath', 'dev');
+    r.setEnvInherit('dev', 'licensePath', 'hml');
+    expect(r.resolveEnv('hml', 'licensePath')).toBe('');
+  });
+
+  it('pasta bin nunca herda: recusa gravar e ignora valor legado', () => {
+    const db = memDb();
+    const r = repo(db);
+    r.setEnvOwn('prod', 'binPath', 'C:\prod');
+    expect(() => r.setEnvInherit('hml', 'binPath', 'prod')).toThrow();
+    expect(() => r.setEnvInherit('hml', 'tssPaths', 'prod')).toThrow();
+    put(db, 'envset.hml.inherit', JSON.stringify({ binPath: 'prod' }));
+    expect(r.getEnvInherit('hml')).toEqual({});
     expect(r.resolveEnv('hml', 'binPath')).toBe('');
   });
 
   it('etiqueta não herda dela mesma', () => {
     expect(() =>
-      repo(memDb()).setEnvInherit('hml', 'binPath', 'hml'),
+      repo(memDb()).setEnvInherit('hml', 'licensePath', 'hml'),
     ).toThrow();
   });
 
@@ -121,13 +131,6 @@ describe('SettingsRepository — conjunto por etiqueta', () => {
     // a padrão ainda enxerga o global (instalação não migrada / escrita antiga)
     expect(r.resolveEnv('prod', 'binPath')).toBe('C:\\PRODUCAO\\bin');
     expect(r.resolveEnv('prod', 'dbaPaths')).toEqual(['C:\\PRODUCAO\\dba']);
-  });
-
-  it('forEnv expõe deployMode: histórico só na Produção', () => {
-    const r = repo(memDb());
-    expect(r.forEnv('prod').deployMode).toBe('history');
-    expect(r.forEnv('hml').deployMode).toBe('promote');
-    expect(r.forEnv('dev').deployMode).toBe('promote');
   });
 
   it('herança inválida gravada à mão é ignorada', () => {

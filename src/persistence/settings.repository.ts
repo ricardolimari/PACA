@@ -3,16 +3,15 @@ import { DatabaseService } from './database.service';
 import { currentEnvOrUndefined } from './env-context';
 import {
   DEFAULT_ENV_KEY,
-  DeployMode,
   ENV_LIST_FIELDS,
   EnvField,
   EnvKey,
   EnvListField,
   EnvStringField,
-  deployModeOf,
   envFieldKey,
   envInheritKey,
   isEnvField,
+  NEVER_INHERIT,
   isEnvKey,
   legacyGlobalKeys,
 } from './env-settings';
@@ -25,7 +24,6 @@ export interface EnvSettings {
   rpoEnv: string;
   dbaPaths: string[];
   tssPaths: string[];
-  deployMode: DeployMode;
   inherit: Partial<Record<EnvField, EnvKey>>;
 }
 
@@ -144,7 +142,15 @@ export class SettingsRepository {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const out: Partial<Record<EnvField, EnvKey>> = {};
       for (const [f, src] of Object.entries(parsed ?? {})) {
-        if (isEnvField(f) && isEnvKey(src) && src !== env) out[f] = src;
+        // Pasta bin e TSS nunca herdam: são sempre próprios de cada ambiente
+        // (valor legado gravado antes dessa regra é ignorado).
+        if (
+          isEnvField(f) &&
+          !NEVER_INHERIT.includes(f) &&
+          isEnvKey(src) &&
+          src !== env
+        )
+          out[f] = src;
       }
       return out;
     } catch {
@@ -154,6 +160,8 @@ export class SettingsRepository {
 
   /** Define (ou remove, com `from` nulo) a herança de um campo. */
   setEnvInherit(env: EnvKey, field: EnvField, from: EnvKey | null): void {
+    if (NEVER_INHERIT.includes(field) && from)
+      throw new Error('Este campo é sempre próprio de cada ambiente.');
     if (from === env) throw new Error('Uma etiqueta não herda dela mesma.');
     const map = this.getEnvInherit(env);
     if (from) map[field] = from;
@@ -292,7 +300,6 @@ export class SettingsRepository {
       rpoEnv: this.resolveEnv(env, 'rpoEnv'),
       dbaPaths: this.resolveEnv(env, 'dbaPaths'),
       tssPaths: this.resolveEnv(env, 'tssPaths'),
-      deployMode: deployModeOf(env),
       inherit: this.getEnvInherit(env),
     };
   }

@@ -37,11 +37,8 @@ export function isEnvField(v: unknown): v is EnvField {
   );
 }
 
-/** Modo de deploy: só a Produção mantém histórico/rollback. */
-export type DeployMode = 'history' | 'promote';
-export function deployModeOf(env: EnvKey): DeployMode {
-  return env === 'prod' ? 'history' : 'promote';
-}
+/** Campos que nunca herdam de outra etiqueta (sempre próprios de cada ambiente). */
+export const NEVER_INHERIT: readonly EnvField[] = ['binPath', 'tssPaths'];
 
 export const envFieldKey = (env: EnvKey, field: EnvField): string =>
   `envset.${env}.${field}`;

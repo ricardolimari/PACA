@@ -74,11 +74,16 @@ export function escapeAuditCsvField(value: unknown): string {
 
 /** Serializa linhas de auditoria em CSV (`;`, com cabeçalho). */
 export function auditRowsToCsv(rows: Array<Record<string, unknown>>): string {
-  const header = 'id;timestamp;actor;action;target;result;detail';
+  const header = 'id;timestamp;ambiente;actor;action;target;result;detail';
   const lines = rows.map((r) =>
     [
       escapeAuditCsvField(r.id),
       escapeAuditCsvField(r.timestamp),
+      escapeAuditCsvField(
+        typeof r.detail === 'object' && r.detail !== null
+          ? ((r.detail as { env?: unknown }).env ?? '')
+          : '',
+      ),
       escapeAuditCsvField(r.actor),
       escapeAuditCsvField(r.action),
       escapeAuditCsvField(r.target ?? ''),

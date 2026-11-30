@@ -86,20 +86,14 @@ describe('OverviewController', () => {
     expect(hml.alerts).toEqual([expect.objectContaining({ level: 'warn' })]);
   });
 
-  it('classificação manual (envTag) manda sobre a pasta que descobriu o serviço', async () => {
+  it('o ambiente é sempre o da pasta bin que descobriu o serviço (envTag antigo é ignorado)', async () => {
     s.set('envTag.PROD_JOB', 'Desenvolvimento');
     const r = await make({}).environments();
-    expect(r.environments[0].services.map((x) => x.name)).toEqual(['PROD_APP']);
-    expect(r.environments[2].services.map((x) => x.name)).toEqual(['PROD_JOB']);
-    expect(r.environments[2].configured).toBe(true);
-  });
-
-  it('pasta herdada de Produção não repete os serviços compartilhados', async () => {
-    s.setEnvInherit('hml', 'binPath', 'prod');
-    s.writeEnvField('hml', 'binPath', ''); // sem valor próprio
-    const r = await make({}).environments();
-    expect(r.environments[1].services).toEqual([]);
-    expect(r.environments[0].services).toHaveLength(2);
+    expect(r.environments[0].services.map((x) => x.name)).toEqual([
+      'PROD_APP',
+      'PROD_JOB',
+    ]);
+    expect(r.environments[2].services).toEqual([]);
   });
 
   it('sameRpo compara nome e tamanho', () => {

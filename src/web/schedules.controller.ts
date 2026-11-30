@@ -10,7 +10,11 @@ import {
   Req,
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
-import { currentEnvOrUndefined } from '../persistence/env-context';
+import {
+  currentEnvOrUndefined,
+  envFromPayload,
+} from '../persistence/env-context';
+import { DEFAULT_ENV_KEY } from '../persistence/env-settings';
 import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
 import { ScService } from '../protheus/sc.service';
 
@@ -36,7 +40,13 @@ export class SchedulesController {
 
   @Get()
   list() {
-    return this.schedules.list();
+    // Só os agendamentos da etiqueta ativa; os sem etiqueta (antigos) são de Produção.
+    const active = currentEnvOrUndefined() ?? DEFAULT_ENV_KEY;
+    return this.schedules
+      .list()
+      .filter(
+        (s) => (envFromPayload(s.payload) ?? DEFAULT_ENV_KEY) === active,
+      );
   }
 
   @Post()
@@ -144,10 +154,8 @@ export class SchedulesController {
       // A etiqueta ativa quando o agendamento foi criado vai no payload: o
       // daemon executa na mesma etiqueta (nunca cai em Produção por padrão
       // quando foi criado em Homologação/Desenvolvimento).
-      payload:
-        action === 'rpoDeploy' || action === 'dictionaryRun'
-          ? { ...body.payload, env: currentEnvOrUndefined() }
-          : undefined,
+      // Vale para todas as ações: a lista de Agendamentos filtra por esta etiqueta.
+      payload: { ...body.payload, env: currentEnvOrUndefined() },
     });
     this.logger.log(
       `Agendamento #${id} criado: ${action} em ${environmentId} para ${scheduledFor}.`,

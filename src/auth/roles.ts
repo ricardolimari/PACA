@@ -68,7 +68,7 @@ export const FEATURES: FeatureDef[] = [
   },
   {
     key: 'rpo.objects',
-    label: 'Inspetor de Objetos (listar os fontes do RPO)',
+    label: 'Inspetor de Objetos e de Funções (listar fontes e funções do RPO)',
     group: 'Patchs / Fontes',
     operatorDefault: true,
   },
@@ -81,6 +81,12 @@ export const FEATURES: FeatureDef[] = [
   {
     key: 'rpo.remove',
     label: 'Remover fonte do RPO',
+    group: 'Patchs / Fontes',
+    operatorDefault: false,
+  },
+  {
+    key: 'rpo.environments',
+    label: 'Gerenciar ambientes de RPO (clonar, renomear e excluir cópias)',
     group: 'Patchs / Fontes',
     operatorDefault: false,
   },
@@ -244,7 +250,9 @@ export function requiredPermFor(
 
   // Funcionalidades
   if (path === '/api/rpo/remove') return 'rpo.remove';
-  if (path === '/api/rpo/objects') return 'rpo.objects';
+  if (path.startsWith('/api/rpo/library/')) return 'rpo.environments';
+  if (path === '/api/rpo/objects' || path === '/api/rpo/functions')
+    return 'rpo.objects';
   if (path === '/api/rpo/defrag' || path === '/api/compile/defrag') {
     return 'rpo.defrag';
   }

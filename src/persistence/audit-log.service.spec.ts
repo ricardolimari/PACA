@@ -261,7 +261,7 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
       },
     ]);
     const lines = csv.split('\r\n');
-    expect(lines[0]).toBe('id;timestamp;actor;action;target;result;detail');
+    expect(lines[0]).toBe('id;timestamp;ambiente;actor;action;target;result;detail');
     // `;` força aspas; `"` interna dobra.
     expect(lines[1]).toContain('"ENV1; filial ""01"""');
     // detail é objeto → JSON com `;` também vai quotado (com as aspas do JSON dobradas).
@@ -284,7 +284,7 @@ describe('AuditLogService (filtros + paginação + CSV)', () => {
     ]);
     const lines = csv.split('\r\n');
     expect(lines[1]).toBe(
-      '2;2026-09-10T10:00:00.000Z;ana;patch.apply;ENV1;success;',
+      '2;2026-09-10T10:00:00.000Z;;ana;patch.apply;ENV1;success;',
     );
   });
 

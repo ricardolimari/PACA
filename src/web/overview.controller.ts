@@ -6,12 +6,6 @@ import { SettingsRepository } from '../persistence';
 import { runWithEnv } from '../persistence/env-context';
 import { ENV_KEYS, type EnvKey } from '../persistence/env-settings';
 
-/** Rótulo gravado em `envTag.<serviço>` (Fase 1) → etiqueta. */
-const TAG_LABEL_TO_KEY: Record<string, EnvKey> = {
-  Produção: 'prod',
-  Homologação: 'hml',
-  Desenvolvimento: 'dev',
-};
 const ENV_LABEL: Record<EnvKey, string> = {
   prod: 'Produção',
   hml: 'Homologação',
@@ -133,18 +127,14 @@ export class OverviewController {
       });
     }
 
-    // Etiqueta final do serviço: a classificação manual (envTag.*) manda;
-    // sem ela, vale a etiqueta cujas pastas o descobriram.
+    // O ambiente do serviço é o da pasta bin em que ele foi descoberto
+    // (não existe classificação manual por serviço).
     const byTag = new Map<EnvKey, OverviewService[]>(
       ENV_KEYS.map((k) => [k, []]),
     );
-    for (const [id, { svc, from }] of discovered) {
-      const manual =
-        TAG_LABEL_TO_KEY[this.settings.get(`envTag.${svc.name}`) ?? ''];
-      void id;
-      byTag.get(manual ?? from)!.push(svc);
+    for (const { svc, from } of discovered.values()) {
+      byTag.get(from)!.push(svc);
     }
-    // Classificados que nenhuma pasta descobriu (ex.: pasta herdada) também contam.
     const environments: OverviewEnvironment[] = [];
     const rpoByTag = new Map<EnvKey, RpoSummary | null>();
     for (const key of ENV_KEYS) {

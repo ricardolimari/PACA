@@ -104,14 +104,32 @@ describe('RpoDeployService — Promover RPO', () => {
     expect(r.plan.targets[0].services).toEqual(['svchml']);
   });
 
-  it('recusa destino Produção, mesma etiqueta e etiqueta sem ambiente de RPO', async () => {
-    const toProd = await service.planPromote('hml', 'prod');
-    expect(toProd.ok).toBe(false);
-    expect(toProd.ok === false && toProd.error).toContain('Produção');
+  it('recusa mesma etiqueta e etiqueta sem ambiente de RPO', async () => {
     expect((await service.planPromote('hml', 'hml')).ok).toBe(false);
     const noEnv = await service.planPromote('prod', 'dev');
     expect(noEnv.ok).toBe(false);
     expect(noEnv.ok === false && noEnv.error).toContain('Desenvolvimento');
+  });
+
+  it('permite promover para Produção (a confirmação reforçada fica na tela)', async () => {
+    const r = await service.planPromote('hml', 'prod');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.to).toBe('prod');
+    expect(r.plan.targets[0].folder).toBe(prodRpo);
+  });
+
+  it('escolhe RPO padrão, custom ou ambos', async () => {
+    writeFileSync(join(prodRpo, 'custom.rpo'), 'CUSTOM-PROD');
+    const names = async (k: 'standard' | 'custom' | 'both') => {
+      const r = await service.planPromote('prod', 'hml', k);
+      return r.ok ? r.plan.rpoFiles.map((f) => f.name).sort() : r.error;
+    };
+    expect(await names('both')).toEqual(['custom.rpo', 'tttm120.rpo', 'tttp120.rpo']);
+    expect(await names('standard')).toEqual(['tttm120.rpo', 'tttp120.rpo']);
+    expect(await names('custom')).toEqual(['custom.rpo']);
+    rmSync(join(prodRpo, 'custom.rpo'));
+    expect(await names('custom')).toContain('não tem RPO custom');
   });
 
   it('promove: Homologação passa a ter o RPO da Produção, sem sobras e sem histórico', async () => {

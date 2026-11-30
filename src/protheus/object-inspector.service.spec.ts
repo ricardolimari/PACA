@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import {
   ObjectInspectorService,
   parseInspectorObject,
+  parseInspectorFunction,
 } from './object-inspector.service';
 import type { RpoDeployService } from './rpo-deploy.service';
 import { explainInspectorError } from '../web/objects.controller';
@@ -239,5 +240,34 @@ describe('explainInspectorError', () => {
 
   it('mantém as demais mensagens', () => {
     expect(explainInspectorError('algo raro')).toBe('algo raro');
+  });
+});
+
+describe('parseInspectorFunction', () => {
+  it('separa função, fonte e linha quando o texto traz o arquivo', () => {
+    expect(parseInspectorFunction('U_MEUPRG MEUPRG.PRW 123')).toMatchObject({
+      name: 'U_MEUPRG',
+      source: 'MEUPRG.PRW',
+      line: 123,
+    });
+    expect(parseInspectorFunction('MATA010 (MATA010.PRX:45)')).toMatchObject({
+      name: 'MATA010',
+      source: 'MATA010.PRX',
+      line: 45,
+    });
+  });
+
+  it('sem fonte no texto: só o nome, e o texto original é mantido', () => {
+    const f = parseInspectorFunction('  MATA010  ');
+    expect(f).toEqual({
+      name: 'MATA010',
+      source: '',
+      line: null,
+      raw: 'MATA010',
+    });
+  });
+
+  it('linha vazia = null', () => {
+    expect(parseInspectorFunction('   ')).toBeNull();
   });
 });

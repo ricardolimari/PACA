@@ -10,8 +10,8 @@ import {
   UseInterceptors,
   Req,
 } from '@nestjs/common';
-import { currentEnvOrUndefined, runWithEnv } from '../persistence/env-context';
-import { deployModeOf, isEnvKey } from '../persistence/env-settings';
+import { runWithEnv } from '../persistence/env-context';
+import { isEnvKey } from '../persistence/env-settings';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -47,6 +47,7 @@ import {
   normalizeVersionsBase,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
+import { RpoLibraryService } from '../protheus/rpo-library.service';
 
 const MAX_REMOVE_SOURCES = 200;
 
@@ -99,7 +100,73 @@ function resolveTdsPsw(incoming: unknown, current: string | undefined): string {
 export class RpoController {
   private readonly logger = new Logger(RpoController.name);
 
-  constructor(private readonly rpo: RpoDeployService) {}
+  constructor(
+    private readonly rpo: RpoDeployService,
+    private readonly library: RpoLibraryService,
+  ) {}
+
+  /** Gerenciar Ambientes: cópias de RPO (pastas) ao lado do RPO atual. */
+  @Get('library')
+  libraryList(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return this.library.list(environmentId);
+  }
+
+  @Post('library/clone')
+  libraryClone(
+    @Body() body: { environmentId?: string; name?: string; newName?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name, newName } = body;
+    if (!environmentId || !name || !newName) {
+      throw new BadRequestException(
+        'Informe "environmentId", "name" e "newName".',
+      );
+    }
+    return this.library.clone(
+      environmentId,
+      name,
+      newName,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  @Post('library/rename')
+  libraryRename(
+    @Body() body: { environmentId?: string; name?: string; newName?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name, newName } = body;
+    if (!environmentId || !name || !newName) {
+      throw new BadRequestException(
+        'Informe "environmentId", "name" e "newName".',
+      );
+    }
+    return this.library.rename(
+      environmentId,
+      name,
+      newName,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  @Post('library/remove')
+  libraryRemove(
+    @Body() body: { environmentId?: string; name?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name } = body;
+    if (!environmentId || !name) {
+      throw new BadRequestException('Informe "environmentId" e "name".');
+    }
+    return this.library.remove(
+      environmentId,
+      name,
+      actorFromRequest(req ?? {}),
+    );
+  }
 
   @Get('config')
   config(@Query('environmentId') environmentId?: string) {
@@ -680,12 +747,14 @@ export class RpoController {
 
   /**
    * Promover RPO (como no TCloud): leva o RPO de uma etiqueta (ex.: Produção)
-   * para Homologação/Desenvolvimento, sem patch e sem histórico. `preview`
-   * só devolve o plano (origem, destinos, serviços) para a confirmação.
+   * para outra etiqueta (inclusive Produção, com confirmação reforçada na tela),
+   * sem patch e sem histórico. `kind` escolhe RPO padrão, custom ou ambos.
+   * `preview` só devolve o plano (origem, destinos, serviços) para a confirmação.
    */
   @Post('promote')
   async promote(
-    @Body() body: { from?: string; to?: string; preview?: boolean },
+    @Body()
+    body: { from?: string; to?: string; preview?: boolean; kind?: string },
     @Req() req?: Request,
   ) {
     const from = body.from?.trim().toLowerCase();
@@ -695,8 +764,10 @@ export class RpoController {
         'Informe "from" e "to" (prod, hml ou dev).',
       );
     }
+    const kind =
+      body.kind === 'standard' || body.kind === 'custom' ? body.kind : 'both';
     if (body.preview) {
-      return this.rpo.planPromote(from, to);
+      return this.rpo.planPromote(from, to, kind);
     }
     if (this.rpo.isAnyBusy()) {
       return {
@@ -709,7 +780,7 @@ export class RpoController {
     this.logger.log(`Promover RPO solicitado: ${from} → ${to}.`);
     // A auditoria registra a etiqueta de destino (onde o RPO muda).
     return runWithEnv(to, () =>
-      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {})),
+      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {}), kind),
     );
   }
 
@@ -725,15 +796,6 @@ export class RpoController {
   async history(@Query('environmentId') environmentId?: string) {
     if (!environmentId) {
       throw new BadRequestException('Informe \"environmentId\".');
-    }
-    // Só a Produção guarda histórico; Homologação/Desenvolvimento não.
-    if (deployModeOf(currentEnvOrUndefined() ?? 'prod') !== 'history') {
-      return {
-        ok: true,
-        environmentId,
-        historyEnabled: false,
-        history: [],
-      };
     }
     const entries = await this.rpo.listHistory(environmentId);
     // Determina qual versão está ativa agora comparando SourcePath do Principal
@@ -754,7 +816,6 @@ export class RpoController {
     return {
       ok: true,
       environmentId,
-      historyEnabled: true,
       history: entries.map((e) => {
         const norm = e.manifest.rpoFolder
           ? normalize(e.manifest.rpoFolder)

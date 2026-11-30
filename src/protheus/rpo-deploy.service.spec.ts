@@ -319,20 +319,14 @@ describe('RpoDeployService', () => {
     );
   });
 
-  it('Homologação/Desenvolvimento não têm rollback nem retenção além de 1 versão', async () => {
+  it('Homologação/Desenvolvimento guardam histórico com a mesma retenção da Produção', () => {
     const retention = (): number =>
       (
         service as unknown as { getRetentionLimit(id: string): number }
       ).getRetentionLimit('ENV1');
-    expect(retention()).toBe(10); // Produção / sem etiqueta: padrão
-    runWithEnv('prod', () => expect(retention()).toBe(10));
-    for (const env of ['hml', 'dev'] as const) {
-      await runWithEnv(env, async () => {
-        expect(retention()).toBe(1);
-        const rolled = await service.rollback('ENV1', '2026-01-01_0000');
-        expect(rolled.ok).toBe(false);
-        expect(String(rolled.error)).toContain('não guardam histórico');
-      });
+    expect(retention()).toBe(10); // sem etiqueta: padrão
+    for (const env of ['prod', 'hml', 'dev'] as const) {
+      runWithEnv(env, () => expect(retention()).toBe(10));
     }
   });
 
