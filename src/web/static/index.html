@@ -1342,9 +1342,15 @@
           <p class="field-hint">Leva o RPO já validado de outro ambiente para este, sem reaplicar patch e sem guardar histórico: copia os arquivos .rpo escolhidos, para os serviços do ambiente durante a troca (o Windows trava o .rpo em uso) e sobe de volta os que estavam rodando. Não há rollback — para voltar, promova ou aplique o RPO desejado de novo. Promover para Produção exige uma segunda confirmação.</p>
           <div class="form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
             <label class="path-label" for="promote-from" style="margin:0;">Origem</label>
-            <select id="promote-from" aria-label="Ambiente de origem do RPO"></select>
+            <select id="promote-from" aria-label="Etiqueta de origem do RPO"></select>
+            <label class="path-label" for="promote-from-env" style="margin:0;">Ambiente</label>
+            <select id="promote-from-env" aria-label="Ambiente de RPO de origem" style="min-width:220px;"></select>
             <button id="promote-btn" class="danger small" title="Copia o RPO do ambiente de origem para este ambiente">Promover RPO…</button>
           </div>
+          <fieldset class="form-row" style="gap:6px 16px;align-items:center;flex-wrap:wrap;border:0;padding:0;margin:8px 0 0;">
+            <legend class="path-label" style="padding:0;margin-bottom:4px;">Ambientes de destino (neste ambiente do painel)</legend>
+            <div id="promote-to-list" style="display:flex;flex-direction:column;gap:4px;width:100%;"></div>
+          </fieldset>
           <fieldset class="form-row" style="gap:12px;align-items:center;flex-wrap:wrap;border:0;padding:0;margin:8px 0 0;">
             <legend class="path-label" style="padding:0;margin-bottom:4px;">O que copiar</legend>
             <label><input type="radio" name="promote-kind" value="standard" /> RPO padrão</label>
@@ -3018,7 +3024,50 @@
           return '<option value="' + t.key + '">' + escapeHtml(t.label) + '</option>';
         }).join('');
         if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) sel.value = prev;
+        void loadPromoteEnvs();
       }
+      /* Ambientes (seções com SourcePath, sem o compila) da etiqueta de origem e da de destino. */
+      let promoteEnvsAvail = { from: false, to: false };
+      async function fetchPromoteEnvs(tag) {
+        try {
+          const r = await fetch('/api/rpo/promote/environments?tag=' + encodeURIComponent(tag));
+          const j = await r.json();
+          return j && j.ok ? j.environments : { error: (j && (j.error || j.message)) || 'Não foi possível listar os ambientes.' };
+        } catch (e) { return { error: e.message }; }
+      }
+      async function loadPromoteEnvs() {
+        const fromSel = $('promote-from-env');
+        const toBox = $('promote-to-list');
+        if (!fromSel || !toBox) return;
+        const prevFrom = fromSel.value;
+        const prevTo = Array.prototype.map.call(toBox.querySelectorAll('input:checked'), function (i) { return i.value; });
+        const fromTag = $('promote-from').value;
+        const toTag = envHeaderKey();
+        const [fromEnvs, toEnvs] = await Promise.all([fetchPromoteEnvs(fromTag), fetchPromoteEnvs(toTag)]);
+        promoteEnvsAvail.from = Array.isArray(fromEnvs) && fromEnvs.length > 0;
+        promoteEnvsAvail.to = Array.isArray(toEnvs) && toEnvs.length > 0;
+        if (promoteEnvsAvail.from) {
+          fromSel.innerHTML = fromEnvs.map(function (e) {
+            return '<option value="' + escapeHtml(e.id) + '">' + escapeHtml(e.name) + ' — ' + escapeHtml(e.folder) + '</option>';
+          }).join('');
+          if (prevFrom && Array.prototype.some.call(fromSel.options, function (o) { return o.value === prevFrom; })) fromSel.value = prevFrom;
+          fromSel.disabled = false;
+        } else {
+          fromSel.innerHTML = '<option value="">' + escapeHtml(Array.isArray(fromEnvs) ? 'nenhum ambiente' : (fromEnvs.error || 'indisponível')) + '</option>';
+          fromSel.disabled = true;
+        }
+        if (promoteEnvsAvail.to) {
+          toBox.innerHTML = toEnvs.map(function (e, i) {
+            const checked = prevTo.indexOf(e.id) >= 0 || (toEnvs.length === 1);
+            return '<label style="display:flex;gap:8px;align-items:center;min-height:32px;"><input type="checkbox" name="promote-to-env" value="' + escapeHtml(e.id) + '"' + (checked ? ' checked' : '') + ' /> <span><strong>' + escapeHtml(e.name) + '</strong> <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">' + escapeHtml(e.folder) + '</span>' + (e.services.length ? ' <span style="color:var(--muted);">— serviço ' + e.services.map(escapeHtml).join(', ') + '</span>' : '') + (e.sharedWith.length ? ' <span style="color:var(--warn,#d97706);">(mesmo processo que ' + e.sharedWith.map(escapeHtml).join(', ') + ')</span>' : '') + '</span></label>';
+          }).join('');
+        } else {
+          toBox.innerHTML = '<span class="empty">' + escapeHtml(Array.isArray(toEnvs) ? 'Nenhum ambiente encontrado nos appservers configurados.' : (toEnvs.error || 'indisponível')) + '</span>';
+        }
+      }
+      document.addEventListener('change', function (ev) {
+        if (ev.target && ev.target.id === 'promote-from') void loadPromoteEnvs();
+      });
       function fmtMb(n) { return (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; }
       async function promoteRpoFlow() {
         const to = envHeaderKey();
@@ -3028,6 +3077,16 @@
         const kindLabel = { standard: 'RPO padrão', custom: 'RPO custom', both: 'RPO padrão e custom' }[kind];
         const msg = $('promote-message');
         const btn = $('promote-btn');
+        const choice = {};
+        if (promoteEnvsAvail.from && $('promote-from-env').value) choice.fromEnv = $('promote-from-env').value;
+        if (promoteEnvsAvail.to) {
+          choice.toEnvs = Array.prototype.map.call(document.querySelectorAll('input[name="promote-to-env"]:checked'), function (i) { return i.value; });
+          if (!choice.toEnvs.length) {
+            msg.className = 'empty'; msg.style.color = 'var(--danger)';
+            msg.textContent = 'Marque pelo menos um ambiente de destino.';
+            return;
+          }
+        }
         const toT = envTypeOf(ENV_TYPES.find(function (t) { return t.key === to; }).tag);
         const fromT = ENV_TYPES.find(function (t) { return t.key === from; });
         msg.className = 'empty'; msg.style.color = '';
@@ -3035,7 +3094,7 @@
         btn.disabled = true;
         try {
           const post = function (extra) {
-            return fetch('/api/rpo/promote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ from: from, to: to, kind: kind }, extra)) }).then(function (r) { return r.json(); });
+            return fetch('/api/rpo/promote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ from: from, to: to, kind: kind }, choice, extra)) }).then(function (r) { return r.json(); });
           };
           const pv = await post({ preview: true });
           if (!pv.ok) { msg.className = 'empty'; msg.style.color = 'var(--danger)'; msg.textContent = pv.error || pv.message || 'Não foi possível montar o plano da promoção.'; return; }
@@ -3043,12 +3102,13 @@
           const total = plan.rpoFiles.reduce(function (a, f) { return a + f.size; }, 0);
           const services = Array.from(new Set(plan.targets.flatMap(function (t) { return t.services; })));
           const detailHtml =
-            '<div><strong>Origem (' + escapeHtml(fromT.label) + '):</strong></div><div style="font-family:var(--font-mono);font-size:12px;margin:2px 0 8px;">' + escapeHtml(plan.sourceFolder) + '</div>' +
+            '<div><strong>Origem (' + escapeHtml(fromT.label) + (plan.sourceEnvName ? ' › ' + escapeHtml(plan.sourceEnvName) : '') + '):</strong></div><div style="font-family:var(--font-mono);font-size:12px;margin:2px 0 8px;">' + escapeHtml(plan.sourceFolder) + '</div>' +
             '<div><strong>RPO que será copiado (' + escapeHtml(kindLabel) + '):</strong> ' + plan.rpoFiles.length + ' arquivo(s) .rpo, ' + fmtMb(total) + '</div>' +
             '<ul style="margin:4px 0 8px 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' + plan.rpoFiles.map(function (f) { return '<li>' + escapeHtml(f.name) + ' — ' + fmtMb(f.size) + ' — ' + escapeHtml(new Date(f.mtime).toLocaleString('pt-BR')) + '</li>'; }).join('') + '</ul>' +
-            '<div><strong>Será sobrescrito (' + escapeHtml(toT.label) + '):</strong></div>' +
+            '<div><strong>Será sobrescrito (' + escapeHtml(toT.label) + (plan.targetEnvNames ? ' › ' + plan.targetEnvNames.map(escapeHtml).join(', ') : '') + '):</strong></div>' +
             '<ul style="margin:4px 0 8px 16px;padding:0;font-family:var(--font-mono);font-size:12px;">' + plan.targets.map(function (t) { return '<li>' + escapeHtml(t.folder) + '</li>'; }).join('') + '</ul>' +
             '<div><strong>Serviços que serão parados e religados:</strong> ' + (services.length ? services.map(escapeHtml).join(', ') : 'nenhum') + '</div>' +
+            (plan.alsoRestarted && plan.alsoRestarted.length ? '<div style="margin-top:8px;color:var(--warn,#d97706);"><strong>Reinício colateral:</strong> ' + plan.alsoRestarted.map(escapeHtml).join(', ') + ' roda no mesmo processo e será reiniciado junto, mas não recebe RPO novo.</div>' : '') +
             '<div style="margin-top:8px;color:var(--muted);">Quem estiver conectado nesses serviços será desconectado. O RPO atual de ' + escapeHtml(toT.label) + ' é substituído e não há rollback.</div>' +
             (to === 'prod' ? '<div style="margin-top:8px;color:var(--danger);"><strong>Atenção — é a Produção.</strong> O RPO entra sem passar pelo compila e sem gerar versão no histórico: o rollback por versão não cobre esta troca.</div>' : '');
           const ok = await confirmAction({

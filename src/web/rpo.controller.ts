@@ -754,7 +754,14 @@ export class RpoController {
   @Post('promote')
   async promote(
     @Body()
-    body: { from?: string; to?: string; preview?: boolean; kind?: string },
+    body: {
+      from?: string;
+      to?: string;
+      preview?: boolean;
+      kind?: string;
+      fromEnv?: string;
+      toEnvs?: string[];
+    },
     @Req() req?: Request,
   ) {
     const from = body.from?.trim().toLowerCase();
@@ -766,8 +773,14 @@ export class RpoController {
     }
     const kind =
       body.kind === 'standard' || body.kind === 'custom' ? body.kind : 'both';
+    const choice = {
+      fromEnv: body.fromEnv?.trim() || undefined,
+      toEnvs: Array.isArray(body.toEnvs)
+        ? body.toEnvs.filter((x) => typeof x === 'string' && x.trim())
+        : undefined,
+    };
     if (body.preview) {
-      return this.rpo.planPromote(from, to, kind);
+      return this.rpo.planPromote(from, to, kind, choice);
     }
     if (this.rpo.isAnyBusy()) {
       return {
@@ -780,8 +793,18 @@ export class RpoController {
     this.logger.log(`Promover RPO solicitado: ${from} → ${to}.`);
     // A auditoria registra a etiqueta de destino (onde o RPO muda).
     return runWithEnv(to, () =>
-      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {}), kind),
+      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {}), kind, choice),
     );
+  }
+
+  /** Ambientes (seções com SourcePath) de uma etiqueta, sem o compila — origem/destino da promoção. */
+  @Get('promote/environments')
+  async promoteEnvironments(@Query('tag') tag?: string) {
+    const key = tag?.trim().toLowerCase();
+    if (!isEnvKey(key)) {
+      throw new BadRequestException('Informe "tag" (prod, hml ou dev).');
+    }
+    return this.rpo.listPromoteEnvironments(key);
   }
 
   @Get('log')

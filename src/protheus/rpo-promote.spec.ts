@@ -192,4 +192,100 @@ describe('RpoDeployService — Promover RPO', () => {
       expect.objectContaining({ action: 'Promoção de RPO', result: 'failure' }),
     );
   });
+  describe('escolha de ambientes (origem e destino)', () => {
+    let limaRpo: string;
+    let exclRpo: string;
+    let compRpo: string;
+    let wsRpo: string;
+    let hmlIni: string;
+
+    beforeEach(() => {
+      limaRpo = join(base, 'prod', 'lima');
+      exclRpo = join(base, 'prod', 'excl');
+      compRpo = join(base, 'prod', 'compila');
+      wsRpo = join(base, 'prod', 'ws');
+      for (const d of [limaRpo, exclRpo, compRpo, wsRpo]) {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'tttp120.rpo'), `RPO-${d.split(/[\/]/).pop()}`);
+      }
+      const iniA = join(base, 'prod', 'BIN', 'a.ini');
+      const iniB = join(base, 'prod', 'BIN', 'b.ini');
+      writeFileSync(iniA, `[LIMA]
+SourcePath=${limaRpo}
+`);
+      writeFileSync(
+        iniB,
+        `[LIMA_EXCLUSIVO]
+SourcePath=${exclRpo}
+[COMPILA]
+SourcePath=${compRpo}
+[LIMA_WS]
+SourcePath=${wsRpo}
+`,
+      );
+      settings.set(
+        'rpo.PRODENV',
+        JSON.stringify({
+          ...JSON.parse(cfg(iniA, 'svcA')),
+          prodInis: [iniA, iniB],
+          iniServices: { [iniA]: 'svcA', [iniB]: 'svcB' },
+          compilaIni: iniB,
+          compilaEnvironment: 'COMPILA',
+        }),
+      );
+      hmlIni = join(base, 'hml', 'BIN', 'appserver.ini');
+    });
+
+    it('lista todos os ambientes dos appservers, menos o compila', async () => {
+      const r = await service.listPromoteEnvironments('prod');
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.environments.map((e) => e.name)).toEqual([
+        'LIMA',
+        'LIMA_EXCLUSIVO',
+        'LIMA_WS',
+      ]);
+      const excl = r.environments.find((e) => e.name === 'LIMA_EXCLUSIVO');
+      expect(excl?.sharedWith).toEqual(['COMPILA', 'LIMA_WS']);
+      expect(excl?.services).toEqual(['svcB']);
+    });
+
+    it('origem escolhida: copia o RPO daquele ambiente', async () => {
+      const envs = await service.listPromoteEnvironments('prod');
+      if (!envs.ok) throw new Error(envs.error);
+      const ws = envs.environments.find((e) => e.name === 'LIMA_WS')!;
+      const r = await service.planPromote('prod', 'hml', 'both', {
+        fromEnv: ws.id,
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.plan.sourceFolder).toBe(wsRpo);
+      expect(r.plan.sourceEnvName).toBe('LIMA_WS');
+    });
+
+    it('recusa o compila como origem', async () => {
+      const r = await service.planPromote('prod', 'hml', 'both', {
+        fromEnv: `${join(base, 'prod', 'BIN', 'b.ini')}::COMPILA`,
+      });
+      expect(r.ok).toBe(false);
+    });
+
+    it('destino escolhido: só aquele ambiente e avisa o reinício colateral', async () => {
+      const envs = await service.listPromoteEnvironments('prod');
+      if (!envs.ok) throw new Error(envs.error);
+      const lima = envs.environments.find((e) => e.name === 'LIMA')!;
+      const excl = envs.environments.find((e) => e.name === 'LIMA_EXCLUSIVO')!;
+      // hml → prod, só LIMA_EXCLUSIVO como destino
+      const r = await service.planPromote('hml', 'prod', 'both', {
+        toEnvs: [excl.id],
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.plan.targets.map((t) => t.folder)).toEqual([exclRpo]);
+      expect(r.plan.targetEnvNames).toEqual(['LIMA_EXCLUSIVO']);
+      expect(r.plan.alsoRestarted).toEqual(['COMPILA', 'LIMA_WS']);
+      expect(lima.folder).toBe(limaRpo);
+      void hmlIni;
+    });
+  });
 });

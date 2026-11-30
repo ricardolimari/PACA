@@ -116,14 +116,39 @@ export function isCustomRpoName(name: string): boolean {
   return /custom/i.test(name);
 }
 
+/** Um ambiente (seção com SourcePath) de um appserver, candidato a origem/destino da promoção. */
+export interface RpoPromoteEnvironment {
+  /** `<ini>::<seção>` — identifica o ambiente na API. */
+  id: string;
+  ini: string;
+  name: string;
+  folder: string;
+  /** Serviço(s) do appserver que serve este ambiente. */
+  services: string[];
+  /** Outros ambientes do MESMO .ini (mesmo processo): reiniciar um reinicia estes juntos. */
+  sharedWith: string[];
+}
+
+/** Escolha opcional de ambiente na origem e nos destinos (ids de `RpoPromoteEnvironment`). */
+export interface RpoPromoteChoice {
+  fromEnv?: string;
+  toEnvs?: string[];
+}
+
 export interface RpoPromotePlan {
   from: EnvKey;
   to: EnvKey;
   kind: RpoPromoteKind;
   fromRpoEnv: string;
   toRpoEnv: string;
-  /** Pasta do RPO do Principal da origem. */
+  /** Pasta do RPO de origem (ambiente escolhido, ou o Principal quando nada foi escolhido). */
   sourceFolder: string;
+  /** Nome do ambiente de origem escolhido. */
+  sourceEnvName?: string;
+  /** Ambientes de destino escolhidos (nomes). */
+  targetEnvNames?: string[];
+  /** Ambientes que dividem processo com os destinos e reiniciam junto (não recebem RPO novo se não escolhidos). */
+  alsoRestarted?: string[];
   rpoFiles: Array<{ name: string; size: number; mtime: string }>;
   /** Pastas de RPO do destino (com os serviços que as usam). */
   targets: Array<{ folder: string; services: string[]; inis: string[] }>;
@@ -7331,10 +7356,83 @@ ${removed.stderr}`;
    * origem) e para onde vai (cada pasta de RPO de produção da etiqueta de
    * destino, com os serviços que a usam). Não altera nada.
    */
+  /**
+   * Ambientes que podem ser origem/destino numa etiqueta: toda seção com
+   * SourcePath de todos os .ini de produção configurados, EXCETO o que está
+   * definido como compila (compila nunca é promovido nem sobrescrito aqui).
+   */
+  async listPromoteEnvironments(
+    tag: EnvKey,
+  ): Promise<
+    | { ok: true; rpoEnv: string; environments: RpoPromoteEnvironment[] }
+    | { ok: false; error: string }
+  > {
+    const label = ENV_LABEL[tag];
+    const rpoEnv = this.settings.resolveEnv(tag, 'rpoEnv');
+    if (!rpoEnv) {
+      return {
+        ok: false,
+        error: `${label} não tem ambiente de RPO configurado (Configurações › ${label}).`,
+      };
+    }
+    const cfg = this.getConfig(rpoEnv);
+    if (!cfg || !cfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    let compilaIni = '';
+    let compilaName = '';
+    if (cfg.compilaIni?.trim()) {
+      compilaIni = this.normalizeRpoPath(cfg.compilaIni);
+      compilaName = (cfg.compilaEnvironment ?? '').trim().toLowerCase();
+      try {
+        compilaName = (
+          await this.resolveCompila(cfg)
+        ).sectionName.toLowerCase();
+      } catch {
+        /* usa o que está configurado */
+      }
+    }
+    const seen = new Set<string>();
+    const environments: RpoPromoteEnvironment[] = [];
+    for (const raw of cfg.prodInis) {
+      const { ini } = parseProdIniEntry(raw);
+      const key = this.normalizeRpoPath(ini);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let sections: RpoSectionRef[];
+      try {
+        sections = this.sectionsWithFolder((await IniFile.read(ini)).document);
+      } catch {
+        continue;
+      }
+      const services = this.servicesOfInis(cfg, [ini]);
+      for (const s of sections) {
+        const isCompila =
+          compilaIni !== '' &&
+          key === compilaIni &&
+          (compilaName === '' || s.name.toLowerCase() === compilaName);
+        if (isCompila) continue;
+        environments.push({
+          id: `${ini}::${s.name}`,
+          ini,
+          name: s.name,
+          folder: s.folder,
+          services,
+          sharedWith: sections.filter((o) => o !== s).map((o) => o.name),
+        });
+      }
+    }
+    return { ok: true, rpoEnv, environments };
+  }
+
   async planPromote(
     from: EnvKey,
     to: EnvKey,
     kind: RpoPromoteKind = 'both',
+    choice: RpoPromoteChoice = {},
   ): Promise<
     { ok: true; plan: RpoPromotePlan } | { ok: false; error: string }
   > {
@@ -7370,8 +7468,23 @@ ${removed.stderr}`;
         error: `${label(to)} não tem appservers de produção configurados em Patchs / Fontes.`,
       };
     }
-    const sourceFolders = await this.principalSourceFolders(srcCfg);
-    const sourceFolder = sourceFolders[0];
+    let sourceFolder: string | undefined;
+    let sourceEnvName: string | undefined;
+    if (choice.fromEnv) {
+      const listed = await this.listPromoteEnvironments(from);
+      if (!listed.ok) return listed;
+      const env = listed.environments.find((e) => e.id === choice.fromEnv);
+      if (!env) {
+        return {
+          ok: false,
+          error: `O ambiente de origem escolhido não existe em ${label(from)} (ou é o compila, que não pode ser promovido).`,
+        };
+      }
+      sourceFolder = env.folder;
+      sourceEnvName = env.name;
+    } else {
+      sourceFolder = (await this.principalSourceFolders(srcCfg))[0];
+    }
     if (!sourceFolder || !existsSync(sourceFolder)) {
       return {
         ok: false,
@@ -7402,31 +7515,67 @@ ${removed.stderr}`;
       const st = statSync(join(sourceFolder, name));
       return { name, size: st.size, mtime: st.mtime.toISOString() };
     });
-    let prod: Array<{ ini: string; sections: RpoSectionRef[] }>;
-    try {
-      prod = await this.resolveProd(dstCfg);
-    } catch (e) {
-      return {
-        ok: false,
-        error: `Appservers de ${label(to)} sem RPO válido: ${e instanceof Error ? e.message : String(e)}`,
-      };
-    }
     const byFolder = new Map<
       string,
       { folder: string; services: Set<string>; inis: Set<string> }
     >();
-    for (const entry of prod) {
-      const svc = this.servicesOfInis(dstCfg, [entry.ini])[0];
-      for (const s of entry.sections) {
-        const key = this.normalizeRpoPath(s.folder);
+    let targetEnvNames: string[] | undefined;
+    let alsoRestarted: string[] | undefined;
+    if (choice.toEnvs?.length) {
+      const listed = await this.listPromoteEnvironments(to);
+      if (!listed.ok) return listed;
+      const chosen: RpoPromoteEnvironment[] = [];
+      for (const id of choice.toEnvs) {
+        const env = listed.environments.find((e) => e.id === id);
+        if (!env) {
+          return {
+            ok: false,
+            error: `O ambiente de destino escolhido não existe em ${label(to)} (ou é o compila, que não recebe RPO por aqui).`,
+          };
+        }
+        chosen.push(env);
+      }
+      const names = chosen.map((e) => e.name);
+      for (const env of chosen) {
+        const key = this.normalizeRpoPath(env.folder);
         const t = byFolder.get(key) ?? {
-          folder: s.folder,
+          folder: env.folder,
           services: new Set<string>(),
           inis: new Set<string>(),
         };
-        if (svc) t.services.add(svc);
-        t.inis.add(entry.ini);
+        env.services.forEach((s) => t.services.add(s));
+        t.inis.add(env.ini);
         byFolder.set(key, t);
+      }
+      targetEnvNames = names;
+      alsoRestarted = [
+        ...new Set(
+          chosen.flatMap((e) => e.sharedWith).filter((n) => !names.includes(n)),
+        ),
+      ];
+    } else {
+      let prod: Array<{ ini: string; sections: RpoSectionRef[] }>;
+      try {
+        prod = await this.resolveProd(dstCfg);
+      } catch (e) {
+        return {
+          ok: false,
+          error: `Appservers de ${label(to)} sem RPO válido: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+      for (const entry of prod) {
+        const svc = this.servicesOfInis(dstCfg, [entry.ini])[0];
+        for (const s of entry.sections) {
+          const key = this.normalizeRpoPath(s.folder);
+          const t = byFolder.get(key) ?? {
+            folder: s.folder,
+            services: new Set<string>(),
+            inis: new Set<string>(),
+          };
+          if (svc) t.services.add(svc);
+          t.inis.add(entry.ini);
+          byFolder.set(key, t);
+        }
       }
     }
     if (byFolder.has(this.normalizeRpoPath(sourceFolder))) {
@@ -7444,6 +7593,9 @@ ${removed.stderr}`;
         fromRpoEnv,
         toRpoEnv,
         sourceFolder,
+        sourceEnvName,
+        targetEnvNames,
+        alsoRestarted,
         rpoFiles,
         targets: [...byFolder.values()].map((t) => ({
           folder: t.folder,
@@ -7467,8 +7619,9 @@ ${removed.stderr}`;
     to: EnvKey,
     actor = 'web-ui',
     kind: RpoPromoteKind = 'both',
+    choice: RpoPromoteChoice = {},
   ): Promise<RpoPromoteResult> {
-    const planned = await this.planPromote(from, to, kind);
+    const planned = await this.planPromote(from, to, kind, choice);
     if (!planned.ok) return { ok: false, error: planned.error };
     const plan = planned.plan;
     if (!this.acquireLock(plan.toRpoEnv, 'deploy')) {
@@ -7602,6 +7755,8 @@ ${removed.stderr}`;
       result: result.ok ? 'success' : 'failure',
       detail: {
         tipo: kind,
+        ambienteOrigem: plan.sourceEnvName,
+        ambientesDestino: plan.targetEnvNames,
         origem: plan.sourceFolder,
         destinos: plan.targets.map((t) => t.folder),
         arquivos: plan.rpoFiles.map((f) => f.name),
