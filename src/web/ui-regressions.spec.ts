@@ -122,6 +122,8 @@ describe('index.html — regressões de tela', () => {
     );
     // retomada ociosa pelo último resultado: dono vem de last.actor
     expect(html).toContain('if (isForeignOp(last.actor)) return false;');
+    // sem sessão carregada nunca consome o marcador nem mostra o resultado
+    expect(html).toContain('if (!AuthSession) return; // sem sessão');
   });
 
   it('"Deploy concluído" não repete: a retomada fica quieta enquanto o deploy desta aba é acompanhado, e toast igual em 8 s vira um só', () => {

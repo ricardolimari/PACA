@@ -8633,7 +8633,8 @@
         const a = String(actor || '').trim();
         if (!a || a === 'web-ui') return false;
         const me = AuthSession && AuthSession.username ? String(AuthSession.username).trim() : '';
-        return !!me && a.toLowerCase() !== me.toLowerCase();
+        // Sem sessão carregada ainda: não dá para provar que é meu — trata como de outro (nunca mostra por engano).
+        return !me || a.toLowerCase() !== me.toLowerCase();
       }
       function opFresh(last, startedAt) {
         return !!(last && last.result && last.at && last.at > (startedAt || ''));
@@ -8722,6 +8723,7 @@
          o watcher assume e o marcador fica. */
       async function opResumeIdle() {
         if (deployCoreRunning) return;
+        if (!AuthSession) return; // sem sessão não há dono para comparar; o marcador fica para o próximo ciclo
         const pending = opPeek();
         if (!pending) return;
         try {
