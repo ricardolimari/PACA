@@ -1017,6 +1017,28 @@ describe('RpoDeployService', () => {
       expect(second.ok).toBe(true);
     });
 
+    it('multiusuário: o deploy registra QUEM o iniciou (busyActors durante, last.actor depois)', async () => {
+      let during: Record<string, string> = {};
+      const { incDir, prw } = setupSourceDeploy((dir) => {
+        during = service.getBusyActors();
+        return existsSync(join(dir, 'ATFR072C.ch'))
+          ? null
+          : INCLUDE_FAIL_OUTPUT;
+      });
+      expect(incDir).toBeTruthy();
+
+      const result = await service.deploy('ENV1', prw, 'operador1', {
+        confirmCloneCompila: true,
+      });
+      await settle();
+      expect(result.missingIncludes?.length).toBe(1);
+      expect(during).toEqual({ ENV1: 'operador1' });
+      expect(service.getLastDeployResult('ENV1')?.actor).toBe('operador1');
+      // lock liberado: ninguém é dono de mais nada
+      expect(service.getBusyActors()).toEqual({});
+      expect(service.getDeployStatus('ENV1').busyActors).toEqual({});
+    });
+
     it('qualquer falha MANTÉM o upload (nova tentativa sem reenviar); só o descarte ou o sucesso apagam', async () => {
       const { uploadDir, prw } = setupSourceDeploy(
         () => '[SERVER MESSAGE] MATA010.PRW(10) Error C2001  Syntax error\n',

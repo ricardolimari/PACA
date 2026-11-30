@@ -114,6 +114,16 @@ describe('index.html — regressões de tela', () => {
     expect(branch).not.toContain('setStatus');
   });
 
+  it('multiusuário: popup/resultado de deploy só aparece para quem iniciou (retomada ignora operação de outro usuário)', () => {
+    expect(html).toContain('function isForeignOp(actor)');
+    // retomada após F5 / watcher global: dono vem de busyActors
+    expect(html).toContain(
+      'if (isForeignOp(busyData.busyActors && busyData.busyActors[env])) return;',
+    );
+    // retomada ociosa pelo último resultado: dono vem de last.actor
+    expect(html).toContain('if (isForeignOp(last.actor)) return false;');
+  });
+
   it('"Deploy concluído" não repete: a retomada fica quieta enquanto o deploy desta aba é acompanhado, e toast igual em 8 s vira um só', () => {
     expect(html).toContain('let deployCoreRunning = false;');
     expect(html).toContain('if (deployCoreRunning) return;');

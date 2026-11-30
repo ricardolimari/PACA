@@ -357,6 +357,7 @@ export class RpoController {
         anyBusy: this.rpo.isAnyBusy(),
         busyEnvironments: this.rpo.getBusyEnvironments(),
         busyKinds: this.rpo.getBusyKinds(),
+        busyActors: this.rpo.getBusyActors(),
         pendingStuck: stuckDecisions.list(),
       };
     }

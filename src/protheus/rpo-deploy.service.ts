@@ -632,7 +632,12 @@ export class RpoDeployService {
   // invisível para quem só usa o navegador (sem console).
   private readonly lastDeployResult = new Map<
     string,
-    { result: RpoDeployResult; at: string; stamp: string | null }
+    {
+      result: RpoDeployResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
   // Último resultado de compilação de fontes por ambiente — mesmo padrão
   // fire-and-forget do deploy (GET /api/compile/last-result).
@@ -652,13 +657,26 @@ export class RpoDeployService {
   // GET /api/rpo/rollback/last-result e /restart/last-result para retomada.
   private readonly busyKind = new Map<string, RpoOperationKind>();
   private readonly busySince = new Map<string, string>();
+  // Quem iniciou a operação que ocupa o lock (usuário logado; 'agendador' etc.).
+  // O painel só reanexa/mostra avisos da operação para o próprio dono.
+  private readonly busyActor = new Map<string, string>();
   private readonly lastRollbackResult = new Map<
     string,
-    { result: RpoRollbackResult; at: string; stamp: string | null }
+    {
+      result: RpoRollbackResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
   private readonly lastRestartResult = new Map<
     string,
-    { result: RpoRestartResult; at: string; stamp: string | null }
+    {
+      result: RpoRestartResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
 
   // Diretório base para uploads temporários
@@ -723,12 +741,14 @@ export class RpoDeployService {
   private acquireLock(
     environmentId: string,
     kind: RpoOperationKind = 'deploy',
+    actor?: string,
   ): boolean {
     if (this.busyEnvironments.size > 0) {
       return false;
     }
     this.busyEnvironments.add(environmentId);
     this.busyKind.set(environmentId, kind);
+    if (actor) this.busyActor.set(environmentId, actor);
     this.busySince.set(environmentId, new Date().toISOString());
     return true;
   }
@@ -737,6 +757,7 @@ export class RpoDeployService {
     this.busyEnvironments.delete(environmentId);
     this.busyKind.delete(environmentId);
     this.busySince.delete(environmentId);
+    this.busyActor.delete(environmentId);
   }
 
   /** ISO de quando cada operação em andamento começou (por ambiente). */
@@ -801,13 +822,20 @@ export class RpoDeployService {
     anyBusy: boolean;
     busyEnvironments: string[];
     busyKinds: Record<string, RpoOperationKind>;
+    busyActors: Record<string, string>;
   } {
     return {
       busy: this.busyEnvironments.has(environmentId),
       anyBusy: this.busyEnvironments.size > 0,
       busyEnvironments: [...this.busyEnvironments],
       busyKinds: this.getBusyKinds(),
+      busyActors: this.getBusyActors(),
     };
+  }
+
+  /** Dono (quem iniciou) de cada operação em andamento, por ambiente. */
+  getBusyActors(): Record<string, string> {
+    return Object.fromEntries(this.busyActor);
   }
 
   getBusyKinds(): Record<string, RpoOperationKind> {
@@ -818,6 +846,7 @@ export class RpoDeployService {
     result: RpoDeployResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastDeployResult.get(environmentId) ?? null;
   }
@@ -826,6 +855,7 @@ export class RpoDeployService {
     result: RpoRollbackResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastRollbackResult.get(environmentId) ?? null;
   }
@@ -834,6 +864,7 @@ export class RpoDeployService {
     result: RpoRestartResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastRestartResult.get(environmentId) ?? null;
   }
@@ -870,6 +901,7 @@ export class RpoDeployService {
       result,
       at: new Date().toISOString(),
       stamp: opStamp,
+      actor: this.busyActor.get(environmentId) ?? null,
     });
   }
 
@@ -887,6 +919,7 @@ export class RpoDeployService {
       result,
       at: new Date().toISOString(),
       stamp: opStamp,
+      actor: this.busyActor.get(environmentId) ?? null,
     });
   }
 
@@ -4625,7 +4658,7 @@ ${r.stderr}`;
       : typeof patchPaths === 'string' && patchPaths
         ? [patchPaths]
         : [];
-    if (!this.acquireLock(environmentId, 'deploy')) {
+    if (!this.acquireLock(environmentId, 'deploy', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -4654,6 +4687,7 @@ ${r.stderr}`;
         result,
         at: new Date().toISOString(),
         stamp: lockStamp,
+        actor: this.busyActor.get(environmentId) ?? null,
       });
       return result;
     } catch (e) {
@@ -4686,6 +4720,7 @@ ${r.stderr}`;
         result,
         at: new Date().toISOString(),
         stamp: lockStamp,
+        actor: this.busyActor.get(environmentId) ?? null,
       });
       return result;
     } finally {
@@ -7659,7 +7694,7 @@ ${removed.stderr}`;
     const planned = await this.planPromote(from, to, kind, choice);
     if (!planned.ok) return { ok: false, error: planned.error };
     const plan = planned.plan;
-    if (!this.acquireLock(plan.toRpoEnv, 'deploy')) {
+    if (!this.acquireLock(plan.toRpoEnv, 'deploy', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${plan.toRpoEnv}". Aguarde a conclusão antes de tentar novamente.`,
@@ -7809,7 +7844,7 @@ ${removed.stderr}`;
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRollbackResult> {
-    if (!this.acquireLock(environmentId, 'rollback')) {
+    if (!this.acquireLock(environmentId, 'rollback', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -8212,7 +8247,7 @@ ${removed.stderr}`;
     stamp: string,
     actor: string,
   ): Promise<RpoRestartResult> {
-    if (!this.acquireLock(environmentId, 'restart')) {
+    if (!this.acquireLock(environmentId, 'restart', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,

@@ -8627,6 +8627,14 @@
         } catch {}
         return false;
       }
+      /* Multiusuário: aviso/popup de uma operação só aparece para QUEM a iniciou. O servidor devolve o dono
+         (busyActors / last.actor); 'web-ui' = dono desconhecido (agente remoto sem usuário) e segue como antes. */
+      function isForeignOp(actor) {
+        const a = String(actor || '').trim();
+        if (!a || a === 'web-ui') return false;
+        const me = AuthSession && AuthSession.username ? String(AuthSession.username).trim() : '';
+        return !!me && a.toLowerCase() !== me.toLowerCase();
+      }
       function opFresh(last, startedAt) {
         return !!(last && last.result && last.at && last.at > (startedAt || ''));
       }
@@ -8639,6 +8647,7 @@
             const lr = await fetch(url + '?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
             const last = lr && lr.last ? lr.last : null;
             if (!opFresh(last, startedAt)) return false;
+            if (isForeignOp(last.actor)) return false;
             if (kind === 'deploy') {
               if (last.result.ok) {
                 renderResultSummary({ ok: true, folder: last.result.folder, summaryLine: 'Deploy concluído.', note: 'Verifique o histórico abaixo.' });
@@ -8788,6 +8797,8 @@
           const busyData = await fetch('/api/rpo/deploy/status?environmentId=' + encodeURIComponent(env)).then(r=>r.json()).catch(()=>null);
           if (!busyData || (!busyData.busy && !busyData.anyBusy)) return;
           const opKind = (busyData.busyKinds && busyData.busyKinds[env]) || 'deploy';
+          // Operação iniciada por OUTRO usuário: não reanexa progresso nem mostra popup/resultado aqui.
+          if (isForeignOp(busyData.busyActors && busyData.busyActors[env])) return;
           // Só os kinds com log/last-result próprios neste watcher; defrag e
           // compile têm watcher/endpoints próprios.
           if (opKind !== 'deploy' && opKind !== 'rollback' && opKind !== 'restart') return;
