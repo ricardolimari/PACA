@@ -7801,6 +7801,47 @@
         }
       }
 
+      // Ao escolher o compila: se o appserver.ini não tem [TDS] AllowApplyPatch (o AppServer
+      // recusa patchApply sem ela), avisa e oferece acrescentar a chave na hora.
+      async function offerTdsKeyIfMissing(serviceName) {
+        if (!serviceName || !canPerm('ini.edit')) return;
+        try {
+          const res = await fetch('/api/utils/tds-key?serviceName=' + encodeURIComponent(serviceName));
+          const st = await res.json();
+          if (!st || st.ok !== true || st.enabled) return;
+          const ok = await confirmAction({
+            title: 'Chave [TDS] ausente no appserver.ini',
+            body: st.present
+              ? 'O appserver.ini do compila tem AllowApplyPatch=' + st.value + ', que bloqueia a aplicação de patch (.ptm/.upd). Deseja liberar agora?'
+              : 'O appserver.ini do compila não tem a chave AllowApplyPatch na seção [TDS]. Sem ela o AppServer recusa a aplicação de patch (compilar fontes funciona sem a chave). Deseja acrescentar agora?',
+            detail: st.iniPath + '\n\n[TDS]\nAllowApplyPatch=*\n\nO PACA grava um backup do .ini antes. A chave só vale depois de reiniciar o serviço ' + st.serviceName + '; o restart não é feito automaticamente.',
+            variant: 'warn',
+            okLabel: 'Sim, acrescentar',
+            cancelLabel: 'Não',
+            okClass: '',
+          });
+          if (!ok) return;
+          const r = await fetch('/api/utils/tds-key', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ serviceName: st.serviceName }),
+          });
+          const data = await r.json();
+          if (!r.ok || !data.ok) {
+            await showSaveResult({ title: 'Não foi possível gravar a chave', body: data.message || 'Falha ao editar o appserver.ini.', detail: st.iniPath, variant: 'error' });
+            return;
+          }
+          await showSaveResult({
+            title: 'Chave [TDS] acrescentada',
+            body: 'AllowApplyPatch=* gravado no appserver.ini do compila. Reinicie o serviço ' + data.serviceName + ' para a chave valer.',
+            detail: data.iniPath + (data.backupPath ? '\nBackup: ' + data.backupPath : ''),
+            variant: 'ok',
+          });
+        } catch (e) {
+          /* verificação best-effort: não atrapalha a seleção do compila */
+        }
+      }
+
       function collectRpoConfig() {
         const compilaEl = $('config-rpo-compila');
         const raw = compilaEl ? compilaEl.value : '';
@@ -10604,6 +10645,7 @@ async function rpoRestart(...args) {
         rpoEnv = parsed.serviceName;
         await persistLastRpoEnv(rpoEnv);
         await loadRpoConfig(chosenRaw);
+        await offerTdsKeyIfMissing(parsed.serviceName);
       });
       const cfgPipelineSave = $('config-pipeline-save');
       if (cfgPipelineSave) cfgPipelineSave.addEventListener('click', () => void savePipeline());

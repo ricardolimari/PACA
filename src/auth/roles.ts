@@ -249,6 +249,7 @@ export function requiredPermFor(
   }
 
   // Funcionalidades
+  if (path === '/api/utils/tds-key') return 'ini.edit';
   if (path === '/api/rpo/remove') return 'rpo.remove';
   if (path.startsWith('/api/rpo/library/')) return 'rpo.environments';
   if (path === '/api/rpo/objects' || path === '/api/rpo/functions')

@@ -2642,6 +2642,93 @@ export class UtilsService {
   }
 
   /**
+   * Situação da chave `[TDS] AllowApplyPatch` no appserver.ini do serviço
+   * (necessária para o AppServer aceitar patchApply). Só leitura.
+   */
+  async tdsApplyPatchStatus(serviceName: string): Promise<{
+    ok: true;
+    serviceName: string;
+    iniPath: string;
+    present: boolean;
+    value: string;
+    enabled: boolean;
+  }> {
+    const env = await this.findDiscoveredService(serviceName);
+    const ini = await IniFile.read(env.iniPath);
+    const value = (ini.get('TDS', 'AllowApplyPatch') ?? '').trim();
+    return {
+      ok: true,
+      serviceName: env.serviceName,
+      iniPath: env.iniPath,
+      present: value !== '',
+      value,
+      enabled: value !== '' && value !== '0' && value.toLowerCase() !== 'false',
+    };
+  }
+
+  /**
+   * Acrescenta `[TDS] AllowApplyPatch=*` ao appserver.ini quando a chave não
+   * existe (backup + escrita atômica). Chave já presente com valor próprio
+   * (ex.: IP da estação) é preservada; só `0`/`false` são trocados por `*`.
+   */
+  async enableTdsApplyPatch(
+    serviceName: string,
+    actor = 'web-ui',
+  ): Promise<{
+    ok: true;
+    already: boolean;
+    serviceName: string;
+    iniPath: string;
+    restartRequired: boolean;
+    restartMessage: string;
+    backupPath: string | null;
+  }> {
+    const env = await this.findDiscoveredService(serviceName);
+    const before = await this.tdsApplyPatchStatus(env.serviceName);
+    if (before.enabled) {
+      return {
+        ok: true,
+        already: true,
+        serviceName: env.serviceName,
+        iniPath: env.iniPath,
+        restartRequired: false,
+        restartMessage: '',
+        backupPath: null,
+      };
+    }
+    const { backupPath } = await this.mutateIniKeys(
+      env.iniPath,
+      'TDS',
+      [{ key: 'AllowApplyPatch', value: '*' }],
+      { createSection: true },
+    );
+    this.audit.record({
+      actor,
+      action: 'Liberar AllowApplyPatch no .ini',
+      target: `${env.serviceName} / TDS / AllowApplyPatch`,
+      result: 'success',
+      detail: {
+        serviceName: env.serviceName,
+        iniPath: env.iniPath,
+        antes: before.present ? before.value : '(ausente)',
+        depois: '*',
+      },
+    });
+    this.logger.log(
+      `[TDS] AllowApplyPatch=* gravado em "${env.iniPath}" por "${actor}" (restart pendente).`,
+    );
+    return {
+      ok: true,
+      already: false,
+      serviceName: env.serviceName,
+      iniPath: env.iniPath,
+      restartRequired: true,
+      restartMessage: `A chave só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`,
+      backupPath,
+    };
+  }
+
+  /**
    * Aplica a correção de um achado de lentidão no .ini (remoção ou gravação
    * da chave via `mutateIniKeys`, com backup e escrita atômica). A chave só
    * passa a valer após restart do serviço (o operador decide).

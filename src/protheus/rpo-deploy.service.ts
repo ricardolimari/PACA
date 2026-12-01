@@ -2988,7 +2988,15 @@ export class RpoDeployService {
     return { buildKillUsers, totalConnections: total, inis };
   }
 
-  async check(environmentId: string): Promise<RpoCheck> {
+  /**
+   * `needsPatchApply=false` (só fontes .prw/.tlpp, compilação): o AppServer NÃO
+   * exige `[TDS] AllowApplyPatch` — só patchApply (.ptm/.upd/.pak) exige. Nesse
+   * caso a ausência da chave vira aviso, não bloqueio.
+   */
+  async check(
+    environmentId: string,
+    needsPatchApply = true,
+  ): Promise<RpoCheck> {
     const items: RpoCheckItem[] = [];
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
@@ -3099,9 +3107,10 @@ export class RpoDeployService {
         const allow = allowKey ? String(tds![allowKey]).trim() : '';
         if (!allow || allow === '0' || allow.toLowerCase() === 'false') {
           items.push({
-            level: 'block',
-            message:
-              '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*"). Conectar via TDS/VS Code funciona sem essa chave, mas a APLICAÇÃO de patch é bloqueada pelo AppServer sem ela.',
+            level: needsPatchApply ? 'block' : 'warn',
+            message: needsPatchApply
+              ? '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*"). Conectar via TDS/VS Code funciona sem essa chave, mas a APLICAÇÃO de patch é bloqueada pelo AppServer sem ela.'
+              : '[TDS] AllowApplyPatch ausente no ini do compila — dispensável para compilar fontes (só patch .ptm/.upd exige).',
           });
         } else {
           items.push({
@@ -3740,7 +3749,18 @@ export class RpoDeployService {
       };
     }
 
-    const check = await this.check(environmentId);
+    let dryNeedsPatchApply = true;
+    try {
+      const paths = Array.isArray(patchPaths)
+        ? patchPaths.filter((p) => p?.trim())
+        : [];
+      if (paths.length > 0) {
+        dryNeedsPatchApply = this.normalizePatchFiles(paths).type !== 'source';
+      }
+    } catch {
+      dryNeedsPatchApply = true;
+    }
+    const check = await this.check(environmentId, dryNeedsPatchApply);
     const discovery = await this.discover(environmentId);
     // RPOs separados (cenário 2) para a confirmação bloqueante do agendamento.
     let separateRpos: RpoSeparateEnvironment[] = [];
@@ -5144,7 +5164,18 @@ ${r.stderr}`;
       );
     }
 
-    const check = await this.check(environmentId);
+    let needsPatchApply = true;
+    if (noPatchFiles) {
+      needsPatchApply = false;
+    } else if (patchPaths?.length) {
+      try {
+        needsPatchApply =
+          this.normalizePatchFiles(patchPaths).type !== 'source';
+      } catch {
+        needsPatchApply = true; // erro real aparece adiante
+      }
+    }
+    const check = await this.check(environmentId, needsPatchApply);
     if (!check.ok) {
       const msg =
         'Pré-condições bloqueiam a aplicação: ' +
