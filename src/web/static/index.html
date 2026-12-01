@@ -1473,18 +1473,7 @@
         </div>
 
         <div class="config-section">
-          <h3>3. Backups de .ini</h3>
-          <p class="field-hint">Também há uma cópia de segurança local junto ao arquivo original (<code>appserver.ini.paca-bak-*.bak</code> na mesma pasta do .ini), útil para restauração rápida manual.</p>
-          <p class="field-hint">Histórico versionado de backups (mais recentes primeiro). <code>Ver diff</code> compara o .ini de origem com o backup; <code>Restaurar</code> substitui o conteúdo atual pelo backup, com backup automático do estado atual antes da troca.</p>
-          <div class="form-row" style="margin-top:8px;">
-            <button id="ini-backups-reload" class="ghost">Atualizar backups</button>
-          </div>
-          <div id="ini-backups-list" class="empty" aria-live="polite">Clique em Atualizar backups para ver o histórico.</div>
-          <div id="ini-backup-diff" class="empty" style="margin-top:8px;" aria-live="polite">Escolha Ver diff em um backup para comparar com o .ini atual.</div>
-        </div>
-
-        <div class="config-section">
-          <h3>4. Aplicar em lote</h3>
+          <h3>3. Aplicar em lote</h3>
           <p class="field-hint">Marque os arquivos abaixo e aplique <code>seção + chave=valor</code> em todos de uma vez (tudo-ou-nada, com backup de cada). Use <code>Listar .ini</code> na seção 1 para carregar a lista.</p>
           <div class="form-row" style="margin-bottom:8px;">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="ini-batch-select-all" style="width:auto;" /> Selecionar todos</label>
@@ -1510,7 +1499,7 @@
         </div>
 
         <div class="config-section">
-          <h3>5. Ajustes guiados do ambiente <span class="h3-note">— chaves validadas pela TOTVS/TCloud</span></h3>
+          <h3>4. Ajustes guiados do ambiente <span class="h3-note">— chaves validadas pela TOTVS/TCloud</span></h3>
           <p class="field-hint">Formulário guiado para as chaves do <code>appserver.ini</code> que a própria TOTVS já libera para edição assistida no TCloud — ao contrário das chaves estruturais (<code>SourcePath</code>, conexão com banco, portas), estas são seguras o bastante para edição direta.</p>
           <div class="form-row">
             <label class="path-label" for="ini-guided-env-select">AppServer / ambiente</label>
@@ -3529,7 +3518,6 @@
             }
             const t = $('ini-text');
             if (t) t.readOnly = !canPerm('ini.edit');
-            void iniLoadBackups();
           } catch {}
           try { loadIniGuidedEnvSelect(); } catch {}
         }
@@ -10992,7 +10980,6 @@ async function rpoRestart(...args) {
           iniSavedContent = content;
           iniSyncGutter();
           setStatus('Arquivo salvo com backup em ' + (data.backupPath || '(central)') + (data.sidecarBackupPath ? ' | Cópia local: ' + data.sidecarBackupPath : '') + '.', 'ok');
-          void iniLoadBackups();
         } catch (e) {
           setStatus((e && e.message) || 'Não foi possível salvar o arquivo.', 'error');
         } finally {
@@ -11084,7 +11071,6 @@ async function rpoRestart(...args) {
           if (iniCurrentPath && targets.indexOf(iniCurrentPath) >= 0) {
             try { await iniOpen(iniCurrentPath); } catch (e) {}
           }
-          void iniLoadBackups();
         } catch (e) {
           box.className = '';
           box.innerHTML = '<table class="env-table"><thead><tr><th>Arquivo</th><th>Resultado</th></tr></thead><tbody>' +
@@ -11143,172 +11129,6 @@ async function rpoRestart(...args) {
           iniSyncEditorHeight();
         }
       } catch {}
-      /* ---------- Backups de .ini (seção 3) ----------
-         Backend exato (src/web/ini.controller.ts + src/protheus/ini-edit.service.ts):
-         GET /api/ini/backups -> { ok, count, backups: [{ backupPath, file, size, mtime, originalPath|null }] } (mtime desc)
-         POST /api/ini/diff { a, b } (cada lado: caminho de arquivo OU texto)
-         POST /api/ini/restore { backupPath, targetPath? } -> { ok, path, restoredFrom, novoBackupPath } */
-      let iniBackupsCache = [];
-      function iniFmtSize(n) {
-        const v = Number(n);
-        if (!Number.isFinite(v) || v < 0) return '—';
-        if (v < 1024) return v + ' B';
-        if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
-        return (v / (1024 * 1024)).toFixed(1) + ' MB';
-      }
-      function iniFmtDate(iso) {
-        const d = new Date(String(iso || ''));
-        if (isNaN(d.getTime())) return String(iso || '—');
-        const p = function (x) { return String(x).padStart(2, '0'); };
-        return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' +
-          p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
-      }
-      function iniBackupFind(backupPath) {
-        const bp = String(backupPath || '');
-        return iniBackupsCache.find(function (b) { return b && String(b.backupPath) === bp; }) || null;
-      }
-      function iniBackupOrigin(b) {
-        if (b && b.originalPath) return String(b.originalPath);
-        return iniCurrentPath || '';
-      }
-      async function iniLoadBackups() {
-        const box = $('ini-backups-list');
-        if (!box) return;
-        box.innerHTML = '<div class="fs-empty">Carregando backups…</div>';
-        try {
-          const res = await fetch('/api/ini/backups');
-          if (res.status === 401) return;
-          const data = await iniJson(res);
-          if (!res.ok || !data.ok || !Array.isArray(data.backups)) throw new Error(iniErrMsg(data, 'Não foi possível listar os backups de .ini.'));
-          iniBackupsCache = data.backups;
-          if (!iniBackupsCache.length) {
-            box.innerHTML = '';
-            box.className = 'empty';
-            box.textContent = 'Nenhum backup de .ini ainda — salve um arquivo para gerar o primeiro backup automático.';
-            return;
-          }
-          box.className = '';
-          box.innerHTML = '<table class="env-table"><thead><tr><th>Arquivo</th><th>Data/hora</th><th>Tamanho</th><th>Origem</th><th>Ações</th></tr></thead><tbody>' +
-            iniBackupsCache.map(function (b) {
-              const bp = String((b && b.backupPath) || '');
-              const origin = b && b.originalPath ? String(b.originalPath) : '';
-              return '<tr>' +
-                '<td data-label="Arquivo"><div class="env-name" style="font-family:var(--font-mono);">' + escapeHtml((b && b.file) || iniBasename(bp)) + '</div>' +
-                '<div class="env-meta">' + escapeHtml(bp) + '</div></td>' +
-                '<td data-label="Data/hora" style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(iniFmtDate(b && b.mtime)) + '</td>' +
-                '<td data-label="Tamanho" style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(iniFmtSize(b && b.size)) + '</td>' +
-                '<td data-label="Origem">' + (origin ? '<div class="env-meta">' + escapeHtml(origin) + '</div>' : '<span class="pill neutral">desconhecida</span>') + '</td>' +
-                '<td data-label="Ações" style="white-space:nowrap;"><button class="small ghost" data-ini-bdiff="' + escapeHtml(bp) + '">Ver diff</button> ' +
-                '<button class="small danger-ghost" data-require="ini.edit" data-ini-brestore="' + escapeHtml(bp) + '">Restaurar</button></td></tr>';
-            }).join('') + '</tbody></table>';
-        } catch (e) {
-          box.innerHTML = '';
-          box.className = 'empty';
-          box.textContent = 'Não foi possível listar os backups de .ini.';
-          setStatus((e && e.message) || 'Não foi possível listar os backups de .ini.', 'error');
-        }
-      }
-      async function iniBackupDiff(backupPath) {
-        const bp = String(backupPath || '').trim();
-        if (!bp) return;
-        const box = $('ini-backup-diff');
-        const origin = iniBackupOrigin(iniBackupFind(bp));
-        if (!origin) {
-          if (box) {
-            box.className = 'empty';
-            box.textContent = 'Sem .ini de origem para comparar — abra o arquivo no editor (seção 2) ou escolha um backup com origem conhecida.';
-          }
-          setStatus('Sem .ini de origem para comparar — abra o arquivo no editor (seção 2) ou escolha um backup com origem conhecida.', 'error');
-          return;
-        }
-        if (box) box.innerHTML = '<div class="fs-empty">Comparando…</div>';
-        try {
-          const res = await fetch('/api/ini/diff', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ a: origin, b: bp }),
-          });
-          if (res.status === 401) return;
-          const data = await iniJson(res);
-          const rows = Array.isArray(data.rows) ? data.rows : null;
-          if (!res.ok || !data.ok || !rows) throw new Error(iniErrMsg(data, 'Não foi possível comparar.'));
-          const changed = rows.filter(function (r) { return r && r.type !== 'same'; });
-          if (!box) return;
-          if (!changed.length) {
-            box.className = 'empty';
-            box.textContent = 'Sem diferenças — o backup está igual ao .ini atual.';
-            return;
-          }
-          box.className = '';
-          box.innerHTML = '<div class="patch-summary">' + changed.length + ' linha(s) alterada(s) de ' + rows.length + ' — esquerda: atual (' + escapeHtml(iniBasename(origin)) + '), direita: backup (' + escapeHtml(iniFmtDate((iniBackupFind(bp) || {}).mtime)) + ').</div>' +
-            '<table class="env-table"><thead><tr><th>Linha</th><th>Atual</th><th>Backup</th></tr></thead><tbody>' +
-            changed.map(function (r) {
-              const cls = r.type === 'add' ? 'ini-diff-add' : 'ini-diff-del';
-              const a = r.a != null ? escapeHtml(String(r.a)) : '';
-              const b = r.b != null ? escapeHtml(String(r.b)) : '';
-              return '<tr class="' + cls + '"><td data-label="Linha">' + escapeHtml(String(r.line)) + '</td>' +
-                '<td data-label="Atual" class="ini-diff-cell">' + (a || '—') + '</td>' +
-                '<td data-label="Backup" class="ini-diff-cell">' + (b || '—') + '</td></tr>';
-            }).join('') + '</tbody></table>';
-        } catch (e) {
-          if (box) {
-            box.className = 'empty';
-            box.textContent = 'Não foi possível comparar.';
-          }
-          setStatus((e && e.message) || 'Não foi possível comparar.', 'error');
-        }
-      }
-      async function iniBackupRestore(backupPath) {
-        const bp = String(backupPath || '').trim();
-        if (!bp) return;
-        const found = iniBackupFind(bp);
-        const origin = iniBackupOrigin(found);
-        const when = found && found.mtime ? iniFmtDate(found.mtime) : 'data desconhecida';
-        const targetLabel = origin || '(destino resolvido pelo servidor)';
-        const ok = await confirmAction({
-          title: 'Restaurar backup de .ini',
-          body: 'Substituir o conteúdo atual de ' + targetLabel + ' pelo backup de ' + when + '? O conteúdo atual será salvo como um novo backup antes da substituição.',
-          detail: 'A troca é imediata no disco; o appserver passa a usar o novo conteúdo no próximo reinício do serviço.',
-          variant: 'danger',
-          okLabel: 'Restaurar backup',
-        });
-        if (!ok) return;
-        try {
-          const payload = { backupPath: bp };
-          if (origin) payload.targetPath = origin;
-          const res = await fetch('/api/ini/restore', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (res.status === 401) return;
-          const data = await iniJson(res);
-          if (!res.ok || !data.ok) throw new Error(iniErrMsg(data, 'Não foi possível restaurar o backup.'));
-          setStatus('Backup restaurado em ' + (data.path || origin || bp) + ' — conteúdo anterior salvo como novo backup.', 'ok');
-          if (data.path && data.path === iniCurrentPath) {
-            try { await iniOpen(data.path); } catch (e) {}
-          }
-          await iniLoadBackups();
-        } catch (e) {
-          setStatus((e && e.message) || 'Não foi possível restaurar o backup.', 'error');
-        }
-      }
-      $('ini-save').addEventListener('click', () => void iniSave());
-      $('ini-close').addEventListener('click', () => void iniClose());
-      $('ini-batch-apply').addEventListener('click', () => void iniBatchApply());
-      $('ini-guided-env-select')?.addEventListener('change', () => void loadIniGuidedValues());
-      $('ini-guided-save')?.addEventListener('click', () => void saveIniGuided());
-      $('ini-guided-restart')?.addEventListener('click', () => void restartIniGuided());
-      $('ini-backups-reload')?.addEventListener('click', () => void iniLoadBackups());
-      $('ini-backups-list')?.addEventListener('click', (e) => {
-        const t = e.target && e.target.closest ? e.target.closest('[data-ini-bdiff],[data-ini-brestore]') : null;
-        if (!t) return;
-        const bd = t.getAttribute('data-ini-bdiff');
-        if (bd) { void iniBackupDiff(bd); return; }
-        const br = t.getAttribute('data-ini-brestore');
-        if (br) void iniBackupRestore(br);
-      });
-
       /* ---------- Logs de serviço (svc-logs) ---------- */
       function svcLogsFmt(bytes) {
         const n = Number(bytes);
