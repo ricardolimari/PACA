@@ -10,6 +10,11 @@ import {
   Req,
 } from '@nestjs/common';
 import { ScheduleRepository } from '../persistence';
+import {
+  currentEnvOrUndefined,
+  envFromPayload,
+} from '../persistence/env-context';
+import { DEFAULT_ENV_KEY } from '../persistence/env-settings';
 import { actorFromRequest, type RequestWithUser } from '../auth/current-user';
 import { ScService } from '../protheus/sc.service';
 
@@ -35,7 +40,13 @@ export class SchedulesController {
 
   @Get()
   list() {
-    return this.schedules.list();
+    // Só os agendamentos da etiqueta ativa; os sem etiqueta (antigos) são de Produção.
+    const active = currentEnvOrUndefined() ?? DEFAULT_ENV_KEY;
+    return this.schedules
+      .list()
+      .filter(
+        (s) => (envFromPayload(s.payload) ?? DEFAULT_ENV_KEY) === active,
+      );
   }
 
   @Post()
@@ -60,20 +71,6 @@ export class SchedulesController {
         zipPath?: string;
         companies?: string[];
         jobService?: string;
-        upddistr?: {
-          jobService?: string;
-          companies?: string[];
-          environment?: string;
-          target?: {
-            systemLoadDir?: string;
-            systemDir?: string;
-            appserverDir?: string;
-            startPathDir?: string;
-            jobIniPath?: string;
-            jobService?: string;
-            jobLogPath?: string;
-          };
-        };
       };
     },
     @Req() req?: RequestWithUser,
@@ -148,37 +145,17 @@ export class SchedulesController {
       );
     }
 
-    // Fase UPDDISTR encadeada ao rpoDeploy: só com dicionário selecionado.
-    // O jobService é opcional (default = exclusivo da Config, resolvido na
-    // execução); target é todo opcional (auto-descoberto na execução).
-    if (action === 'rpoDeploy' && body.payload?.upddistr !== undefined) {
-      const up = body.payload.upddistr;
-      if (!up || typeof up !== 'object' || Array.isArray(up)) {
-        throw new BadRequestException(
-          'Bloco "upddistr" inválido: use { jobService?, companies?, environment?, target? }.',
-        );
-      }
-      const hasDict =
-        (Array.isArray(body.payload?.dictPaths) &&
-          body.payload.dictPaths.some((p) => p?.trim())) ||
-        false;
-      if (!hasDict) {
-        throw new BadRequestException(
-          'UPDDISTR encadeado exige dicionário selecionado (payload.dictPaths).',
-        );
-      }
-    }
-
     const id = this.schedules.create({
       name: body.name?.trim() || `${action} ${environmentId}`,
       environmentId,
       action,
       scheduledFor: new Date(scheduledFor).toISOString(),
       createdBy: actorFromRequest(req ?? {}),
-      payload:
-        action === 'rpoDeploy' || action === 'dictionaryRun'
-          ? body.payload
-          : undefined,
+      // A etiqueta ativa quando o agendamento foi criado vai no payload: o
+      // daemon executa na mesma etiqueta (nunca cai em Produção por padrão
+      // quando foi criado em Homologação/Desenvolvimento).
+      // Vale para todas as ações: a lista de Agendamentos filtra por esta etiqueta.
+      payload: { ...body.payload, env: currentEnvOrUndefined() },
     });
     this.logger.log(
       `Agendamento #${id} criado: ${action} em ${environmentId} para ${scheduledFor}.`,

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProtheusDiscoveryService } from './discovery.service';
 import { ScService } from './sc.service';
 import { RpoDeployService } from './rpo-deploy.service';
+import { RpoLibraryService } from './rpo-library.service';
 import { DictionaryService } from './dictionary.service';
 import { NotifyService } from './notify.service';
 import { MetricsService } from './metrics.service';
@@ -25,6 +26,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     ScService,
     ProtheusDiscoveryService,
     RpoDeployService,
+    RpoLibraryService,
     DictionaryService,
     NotifyService,
     MetricsService,
@@ -45,6 +47,7 @@ import { PersistenceModule } from '../persistence/persistence.module';
     ScService,
     ProtheusDiscoveryService,
     RpoDeployService,
+    RpoLibraryService,
     DictionaryService,
     NotifyService,
     MetricsService,

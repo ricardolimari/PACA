@@ -215,6 +215,26 @@ export class UtilsController {
     return this.utils.getIniPerfFindings();
   }
 
+  /** Situação de `[TDS] AllowApplyPatch` no appserver.ini do compila (leitura). */
+  @Get('tds-key')
+  async tdsKeyStatus(@Query('serviceName') serviceName?: string) {
+    return this.utils.tdsApplyPatchStatus(
+      this.requiredString(serviceName, 'serviceName'),
+    );
+  }
+
+  /** Acrescenta `[TDS] AllowApplyPatch=*` ao appserver.ini do compila. */
+  @Post('tds-key')
+  async enableTdsKey(
+    @Body() body: { serviceName?: string },
+    @Req() req?: Request,
+  ) {
+    return this.utils.enableTdsApplyPatch(
+      this.requiredString(body?.serviceName, 'serviceName'),
+      actorFromRequest(req ?? {}),
+    );
+  }
+
   /** Aplica a correção de um achado de lentidão no .ini (operator). */
   @Post('ini-perf-fix')
   async fixIniPerf(

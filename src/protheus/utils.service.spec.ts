@@ -62,6 +62,22 @@ function makeSettings(initial?: Record<string, string>) {
       map.set(key, value);
     },
     all: () => Object.fromEntries(map),
+    binPath: () => (map.get('lastBinPath') ?? '').trim(),
+    licensePath: () => (map.get('lastLicensePath') ?? '').trim(),
+    rpoEnvId: () => (map.get('lastRpoEnv') ?? '').trim(),
+    dbaPaths: () => {
+      const raw = map.get('lastDbaPaths');
+      let arr: string[] = [];
+      try {
+        arr = raw ? (JSON.parse(raw) as string[]) : [];
+      } catch {
+        arr = [];
+      }
+      arr = arr.map((p) => String(p).trim()).filter(Boolean);
+      if (arr.length) return arr;
+      const legacy = (map.get('lastDbaPath') ?? '').trim();
+      return legacy ? [legacy] : [];
+    },
   } as unknown as SettingsRepository;
 }
 
@@ -1789,6 +1805,60 @@ describe('UtilsService — análise de lentidão no appserver.ini', () => {
         detail: expect.objectContaining({ depois: '(removida)' }),
       }),
     );
+  });
+
+  it('TDS: sem [TDS], status acusa ausência e enable acrescenta AllowApplyPatch=* preservando o resto', async () => {
+    const original =
+      '[General]\r\nApp_Environment=ENV1\r\n\r\n[ENV1]\r\nSourcePath=C:\\protheus_data\\apo\r\n';
+    const env = makeAppserverIni('APP_COMPILA', original);
+    const { service, audit } = makeService({ envs: [env] });
+
+    const before = await service.tdsApplyPatchStatus('APP_COMPILA');
+    expect(before.present).toBe(false);
+    expect(before.enabled).toBe(false);
+
+    const result = await service.enableTdsApplyPatch('APP_COMPILA', 'tester');
+
+    expect(result.already).toBe(false);
+    expect(result.restartRequired).toBe(true);
+    const content = readIni(env.iniPath);
+    expect(content).toContain('[TDS]\r\nAllowApplyPatch=*');
+    for (const line of original.split('\r\n').filter(Boolean)) {
+      expect(content.split('\r\n')).toContain(line);
+    }
+    expect((await service.tdsApplyPatchStatus('APP_COMPILA')).enabled).toBe(
+      true,
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'tester',
+        action: 'Liberar AllowApplyPatch no .ini',
+      }),
+    );
+  });
+
+  it('TDS: chave já liberada (ex.: IP) não é tocada', async () => {
+    const original = '[TDS]\r\nAllowApplyPatch=10.0.0.5\r\n[ENV1]\r\nSourcePath=x\r\n';
+    const env = makeAppserverIni('APP_COMPILA', original);
+    const { service } = makeService({ envs: [env] });
+
+    const result = await service.enableTdsApplyPatch('APP_COMPILA', 'tester');
+
+    expect(result.already).toBe(true);
+    expect(readIni(env.iniPath)).toBe(original);
+  });
+
+  it('TDS: AllowApplyPatch=0 é trocado por *', async () => {
+    const env = makeAppserverIni(
+      'APP_COMPILA',
+      '[TDS]\r\nAllowApplyPatch=0\r\n[ENV1]\r\nSourcePath=x\r\n',
+    );
+    const { service } = makeService({ envs: [env] });
+
+    await service.enableTdsApplyPatch('APP_COMPILA', 'tester');
+
+    expect(readIni(env.iniPath)).toContain('AllowApplyPatch=*');
+    expect(readIni(env.iniPath)).not.toContain('AllowApplyPatch=0');
   });
 
   it('fix limita o console.log gravando ConsoleMaxSize=52428800', async () => {

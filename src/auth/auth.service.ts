@@ -37,8 +37,9 @@ export interface AuthToken {
 }
 
 const SECRET_SETTING_KEY = 'auth.secret';
-const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas
-const INACTIVITY_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas de inatividade
+/** Teto absoluto da sessão. A sessão NÃO cai por tempo de uso: só por inatividade (abaixo) ou ao passar deste teto. */
+export const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+export const INACTIVITY_TTL_MS = 2 * 60 * 60 * 1000; // 2 horas sem nenhuma requisição
 /** Janela em que o fechamento da aba pode ser desfeito pela volta da página
  * (F5/reabrir) — depois dela a sessão marcada é apagada pelo prune. */
 const PAGE_CLOSE_GRACE_MS = 30 * 1000; // 30 segundos
@@ -430,12 +431,29 @@ export class AuthService {
       if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
       const session = this.db.instance
         .prepare(
-          `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`,
+          `SELECT user_id, expires_at, last_activity, created_at FROM sessions WHERE token_hash = ?`,
         )
         .get(sha256Hex(token)) as
-        { user_id: number; expires_at: string } | undefined;
+        | {
+            user_id: number;
+            expires_at: string;
+            last_activity: string | null;
+            created_at: string | null;
+          }
+        | undefined;
       if (!session) return null;
       if (Date.parse(session.expires_at) <= Date.now()) {
+        this.deleteSessionByHash(sha256Hex(token));
+        return null;
+      }
+      // Ociosa de verdade: sem requisição há mais de INACTIVITY_TTL_MS (checado aqui, não só na limpeza periódica).
+      const lastSeen = Date.parse(
+        session.last_activity ?? session.created_at ?? '',
+      );
+      if (
+        Number.isFinite(lastSeen) &&
+        Date.now() - lastSeen > INACTIVITY_TTL_MS
+      ) {
         this.deleteSessionByHash(sha256Hex(token));
         return null;
       }

@@ -26,6 +26,8 @@ describe('IniController', () => {
   describe('restrição de pasta para quem não é admin', () => {
     const settings = {
       get: (k: string) => (k === 'lastBinPath' ? 'C:\\TOTVS\\bin' : null),
+      binPath: () => 'C:\\TOTVS\\bin',
+      licensePath: () => '',
       dbaPaths: () => [] as string[],
       tssPaths: () => [] as string[],
     } as unknown as SettingsRepository;

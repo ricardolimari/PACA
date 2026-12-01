@@ -4,16 +4,21 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { pacaConfig } from './config/paca.config';
+import { isAgentMode } from './agent/agent-mode';
 import { OperationLogService } from './logging/operation-log.service';
+import { envContextMiddleware } from './persistence/env-context.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
+  // Etiqueta de ambiente (X-PACA-Env) disponível para toda a operação da requisição.
+  app.use(envContextMiddleware);
 
   const distStatic = join(__dirname, 'web', 'static');
   const srcStatic = join(__dirname, '..', 'src', 'web', 'static');
   const staticPath = existsSync(distStatic) ? distStatic : srcStatic;
-  app.useStaticAssets(staticPath);
+  // Agente não serve o painel: só a API, para o PACA principal.
+  if (!isAgentMode()) app.useStaticAssets(staticPath);
 
   await app.listen(pacaConfig.port, pacaConfig.host);
   // Evita "Failed to fetch" por timeouts implícitos quando o deploy fica minutos em aberto:
@@ -35,7 +40,9 @@ async function bootstrap() {
     }
     // eslint-disable-next-line no-empty
   } catch {}
-  console.log(`PACA ouvindo em http://${pacaConfig.host}:${pacaConfig.port}`);
+  console.log(
+    `PACA${isAgentMode() ? ' AGENTE' : ''} ouvindo em http://${pacaConfig.host}:${pacaConfig.port}`,
+  );
 }
 
 // Falha de boot (porta em uso, banco inacessível...) precisa ficar no paca.log,

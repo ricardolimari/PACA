@@ -2,10 +2,24 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Post,
   BadRequestException,
 } from '@nestjs/common';
 import { SettingsRepository } from '../persistence';
+import {
+  EnvStringField,
+  isEnvField,
+  NEVER_INHERIT,
+  isEnvKey,
+} from '../persistence/env-settings';
+
+/** Chaves antigas de valor único que pertencem ao conjunto da etiqueta. */
+const ENV_STRING_FIELD_FOR_KEY: Record<string, EnvStringField> = {
+  lastBinPath: 'binPath',
+  lastLicensePath: 'licensePath',
+  lastRpoEnv: 'rpoEnv',
+};
 
 /** Trechos (case-insensitive) que marcam uma chave como sensível. */
 const SENSITIVE_KEY_PARTS = [
@@ -74,17 +88,70 @@ export class SettingsController {
   constructor(private readonly settings: SettingsRepository) {}
 
   @Get()
-  all() {
-    return redactSettings(this.settings.all());
+  all(@Headers('x-paca-env') envHeader?: string) {
+    const env = this.settings.envFromHeader(envHeader);
+    return redactSettings(
+      this.settings.overlayForEnv(this.settings.all(), env),
+    );
+  }
+
+  /** Conjunto da etiqueta: valor próprio, efetivo (com herança) e herança. */
+  @Get('env-set')
+  envSet(@Headers('x-paca-env') envHeader?: string) {
+    const env = this.settings.envFromHeader(envHeader);
+    return {
+      env,
+      isDefault: env === this.settings.defaultEnv(),
+      defaultEnv: this.settings.defaultEnv(),
+      effective: this.settings.forEnv(env),
+    };
+  }
+
+  /** Marca/desmarca "igual a <etiqueta>" para um campo (só etiqueta não padrão). */
+  @Post('env-set/inherit')
+  envSetInherit(
+    @Headers('x-paca-env') envHeader: string | undefined,
+    @Body() body: { field?: string; from?: string | null },
+  ) {
+    const env = this.settings.envFromHeader(envHeader);
+    if (env === this.settings.defaultEnv()) {
+      throw new BadRequestException(
+        'A etiqueta padrão (Produção) é a origem da configuração e não herda de outra.',
+      );
+    }
+    if (!isEnvField(body?.field)) {
+      throw new BadRequestException('Informe "field" válido.');
+    }
+    const from = body.from ?? null;
+    if (from !== null && !isEnvKey(from)) {
+      throw new BadRequestException('Informe "from" válido (prod, hml, dev).');
+    }
+    if (NEVER_INHERIT.includes(body.field) && from) {
+      throw new BadRequestException(
+        'Pasta bin e TSS são sempre próprios de cada ambiente.',
+      );
+    }
+    this.settings.setEnvInherit(env, body.field, from);
+    return { ok: true, env, field: body.field, from };
   }
 
   @Post()
-  set(@Body() body: { key?: string; value?: string }) {
+  set(
+    @Headers('x-paca-env') envHeader: string | undefined,
+    @Body() body: { key?: string; value?: string },
+  ) {
     const key = body.key?.trim();
     if (!key) {
       throw new BadRequestException('Informe "key".');
     }
     const value = body.value ?? '';
+    // Chaves de pastas/RPO pertencem ao conjunto da etiqueta ativa.
+    const env = this.settings.envFromHeader(envHeader);
+    const stringField = ENV_STRING_FIELD_FOR_KEY[key];
+    if (stringField) {
+      this.settings.writeEnvField(env, stringField, value);
+      return { ok: true, key, env };
+    }
     // Write-only para segredos (mesmo padrão do tdsPsw do RPO): vazio ou
     // só-asteriscos (máscara visual `********`) mantém o valor salvo — nunca
     // apaga credencial sem querer (ex.: formulário enviado sem digitar).
@@ -104,15 +171,19 @@ export class SettingsController {
    * continuam funcionando apontando para ele.
    */
   @Post('dba-paths')
-  setDbaPaths(@Body() body: { paths?: unknown }) {
+  setDbaPaths(
+    @Headers('x-paca-env') envHeader: string | undefined,
+    @Body() body: { paths?: unknown },
+  ) {
     const raw = Array.isArray(body?.paths) ? body.paths : [];
     const paths = [
       ...new Set(raw.map((p) => String(p).trim()).filter(Boolean)),
     ];
-    if (paths.length) {
-      this.settings.set('lastDbaPath', paths[0]);
-    }
-    this.settings.setArray('lastDbaPaths', paths);
+    this.settings.writeEnvField(
+      this.settings.envFromHeader(envHeader),
+      'dbaPaths',
+      paths,
+    );
     return { ok: true, paths };
   }
 
@@ -122,15 +193,19 @@ export class SettingsController {
    * continuam funcionando apontando para ela.
    */
   @Post('tss-paths')
-  setTssPaths(@Body() body: { paths?: unknown }) {
+  setTssPaths(
+    @Headers('x-paca-env') envHeader: string | undefined,
+    @Body() body: { paths?: unknown },
+  ) {
     const raw = Array.isArray(body?.paths) ? body.paths : [];
     const paths = [
       ...new Set(raw.map((p) => String(p).trim()).filter(Boolean)),
     ];
-    if (paths.length) {
-      this.settings.set('lastTssPath', paths[0]);
-    }
-    this.settings.setArray('lastTssPaths', paths);
+    this.settings.writeEnvField(
+      this.settings.envFromHeader(envHeader),
+      'tssPaths',
+      paths,
+    );
     return { ok: true, paths };
   }
 }

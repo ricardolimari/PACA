@@ -396,7 +396,7 @@ export class MaintenanceService {
     license?: string;
     dbaccess: string[];
   }> {
-    const binPath = this.settings.get('lastBinPath')?.trim();
+    const binPath = this.settings.binPath()?.trim();
     let appservers: string[] = [];
     if (binPath) {
       try {
@@ -409,7 +409,7 @@ export class MaintenanceService {
     }
     const license = await this.discoverSpecialName(
       'license',
-      this.settings.get('lastLicensePath')?.trim(),
+      this.settings.licensePath()?.trim(),
     );
     const dbaccess: string[] = [];
     for (const dbaPath of this.settings.dbaPaths()) {

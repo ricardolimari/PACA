@@ -38,6 +38,50 @@ export function parseInspectorObject(line: string): RpoObject | null {
   return { name: m[1], date: m[2], srcStatus: m[3], rpoStatus: m[4] };
 }
 
+/** Uma função do RPO como o "Inspetor de Funções" do VS Code mostra. */
+export interface RpoFunction {
+  /** Nome da função/método (ex.: U_MEUPRG, MATA010). */
+  name: string;
+  /** Fonte (arquivo) onde está, quando o advpls informa. */
+  source: string;
+  /** Linha no fonte, quando o advpls informa. */
+  line: number | null;
+  /** Texto exatamente como o advpls devolveu (nada se perde se o formato variar). */
+  raw: string;
+}
+
+export interface RpoFunctionList {
+  environmentId: string;
+  fetchedAt: string;
+  fromCache: boolean;
+  total: number;
+  functions: RpoFunction[];
+}
+
+/**
+ * Uma linha do `$totvsserver/inspectorFunctions` -> campos. O formato varia com o build do
+ * AppServer, então o parser é tolerante: nome = primeiro termo; fonte = o que parece arquivo
+ * (`MATA010.PRW`); linha = número depois do fonte (`:123`, `(123)` ou ` 123`). `raw` guarda o original.
+ */
+export function parseInspectorFunction(line: string): RpoFunction | null {
+  const raw = line.trim();
+  if (!raw) return null;
+  const name = /^[^\s(,;|:]+/.exec(raw)?.[0] ?? raw;
+  const src =
+    /([\w.\-\\/]+\.(?:prw|prx|prg|tlpp|ch|apw|aph|apl|4gl|ptm|tres)\b)/i.exec(
+      raw,
+    );
+  const lineNo = src
+    ? /^[\s:(,|-]*(\d+)/.exec(raw.slice(src.index + src[0].length))
+    : null;
+  return {
+    name,
+    source: src ? src[1] : '',
+    line: lineNo ? Number(lineNo[1]) : null,
+    raw,
+  };
+}
+
 /** Cliente JSON-RPC (LSP) mínimo sobre os pipes de um processo filho. */
 export class LspPipeClient {
   private buf = Buffer.alloc(0);
@@ -55,7 +99,7 @@ export class LspPipeClient {
   constructor(private readonly child: ChildProcess) {
     child.stdout?.on('data', (d: Buffer) => this.onData(d));
     child.on('exit', (code) =>
-      this.fail(new Error(`advpls encerrou (código ${String(code)}).`)),
+      this.fail(new Error(`O compilador encerrou (código ${String(code)}).`)),
     );
     child.on('error', (e) => this.fail(e));
   }
@@ -105,7 +149,7 @@ export class LspPipeClient {
         if (!p) continue;
         this.pending.delete(msg.id);
         if (msg.error) {
-          p.reject(new Error(msg.error.message || 'Erro do advpls.'));
+          p.reject(new Error(msg.error.message || 'Erro do compilador.'));
         } else {
           p.resolve(msg.result);
         }
@@ -122,7 +166,7 @@ export class LspPipeClient {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`advpls não respondeu a "${method}" a tempo.`));
+        reject(new Error(`O compilador não respondeu a "${method}" a tempo.`));
       }, timeoutMs);
       this.pending.set(id, {
         resolve: (v) => {
@@ -160,6 +204,7 @@ const CACHE_TTL_MS = 60 * 60_000;
 const IDLE_MS = 12 * 60 * 60_000;
 
 type Cached = { at: number; list: RpoObject[]; includeTres: boolean };
+type CachedFunctions = { at: number; list: RpoFunction[] };
 
 type Conn = { server: string; environment: string; user: string; psw: string };
 
@@ -180,8 +225,11 @@ interface WarmSession {
  * O advpls leva ~30 s só para subir e mais alguns segundos para conectar e
  * autenticar; a leitura em si é ~2 s. Por isso, como o VS Code, o processo
  * fica **aquecido**: sobe em segundo plano quando o PACA inicia, guarda a
- * conexão autenticada e só é encerrado depois de 30 min sem uso. Resultado
- * também em cache por 5 min; pedidos simultâneos compartilham a mesma conexão.
+ * conexão autenticada e só é encerrado depois de 12 h sem uso. Além dele há
+ * um advpls **reserva**, já inicializado e sem conexão nenhuma: quando um
+ * deploy reinicia o compila (a conexão do principal fica inválida), a reserva
+ * assume na hora em vez de a próxima listagem esperar os 30 s de partida.
+ * Resultado em cache por 60 min; pedidos simultâneos compartilham a conexão.
  */
 @Injectable()
 export class ObjectInspectorService
@@ -190,8 +238,13 @@ export class ObjectInspectorService
   private readonly logger = new Logger(ObjectInspectorService.name);
   private readonly cache = new Map<string, Cached>();
   private readonly inflight = new Map<string, Promise<RpoObject[]>>();
+  private readonly fnCache = new Map<string, CachedFunctions>();
+  private readonly fnInflight = new Map<string, Promise<RpoFunction[]>>();
   private session: WarmSession | null = null;
+  /** advpls já inicializado, sem conexão, pronto para substituir o principal. */
+  private spare: WarmSession | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private rewarmTimer: NodeJS.Timeout | null = null;
 
   /** Troca nos testes para não subir o advpls de verdade. */
   fetchObjects: (
@@ -271,7 +324,7 @@ export class ObjectInspectorService
     const advpls = this.advplsPath();
     if (!existsSync(advpls)) {
       throw new Error(
-        'advpls 2.1 não encontrado na instalação (bin\\advpls21\\advpls.exe). Reinstale ou atualize o PACA.',
+        'Compilador do Inspetor não encontrado na instalação (bin\\advpls21). Reinstale ou atualize o PACA.',
       );
     }
     const conn = await this.rpo.getCompilaConnection(environmentId);
@@ -305,14 +358,20 @@ export class ObjectInspectorService
   /**
    * Depois de um deploy/rollback os appservers são reiniciados e a conexão que o advpls guardava com o
    * compila cai: ele religa sozinho (autoReconnect), mas SEM autenticação — e pedir a lista nessa conexão
-   * dá "Connection is not authenticated". Descarta o advpls e sobe um novo, em segundo plano, quando o
-   * compila já deve estar de pé.
+   * dá "Connection is not authenticated". Descarta esse advpls e põe a reserva (já inicializada) no
+   * lugar na hora; a conexão ao compila é refeita em segundo plano, quando ele já deve estar de pé.
    */
   private recycleSession(): void {
-    if (process.env.JEST_WORKER_ID || !this.session) return;
-    this.shutdown();
-    const timer = setTimeout(() => void this.warm(), 20_000);
-    timer.unref();
+    if (!this.session) return;
+    this.dropSession();
+    const advpls = this.advplsPath();
+    if (existsSync(advpls)) this.ensureSession(advpls);
+    if (this.rewarmTimer) clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = setTimeout(() => {
+      this.rewarmTimer = null;
+      void this.warm();
+    }, 20_000);
+    this.rewarmTimer.unref();
   }
 
   /** Esquece o que foi listado (depois de apagar/compilar algo no RPO). */
@@ -320,6 +379,63 @@ export class ObjectInspectorService
     for (const key of [...this.cache.keys()]) {
       if (key.startsWith(`${environmentId}|`)) this.cache.delete(key);
     }
+    this.fnCache.delete(environmentId);
+  }
+
+  /** Troca nos testes para não subir o advpls de verdade. */
+  fetchFunctions: (advpls: string, conn: Conn) => Promise<RpoFunction[]> = (
+    advpls,
+    conn,
+  ) => this.fetchFunctionsViaAdvpls(advpls, conn);
+
+  /** Lista as funções do RPO do compila (Inspetor de Funções do VS Code). */
+  async listFunctions(
+    environmentId: string,
+    opts: { refresh?: boolean } = {},
+  ): Promise<RpoFunctionList> {
+    const toResult = (
+      entry: CachedFunctions,
+      fromCache: boolean,
+    ): RpoFunctionList => ({
+      environmentId,
+      fetchedAt: new Date(entry.at).toISOString(),
+      fromCache,
+      total: entry.list.length,
+      functions: entry.list,
+    });
+    const hit = this.fnCache.get(environmentId);
+    if (!opts.refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      return toResult(hit, true);
+    }
+    const advpls = this.advplsPath();
+    if (!existsSync(advpls)) {
+      throw new Error(
+        'Compilador do Inspetor não encontrado na instalação (bin\\advpls21). Reinstale ou atualize o PACA.',
+      );
+    }
+    const conn = await this.rpo.getCompilaConnection(environmentId);
+    let pending = this.fnInflight.get(environmentId);
+    if (!pending) {
+      pending = this.fetchFunctions(advpls, conn).finally(() =>
+        this.fnInflight.delete(environmentId),
+      );
+      this.fnInflight.set(environmentId, pending);
+    }
+    let list: RpoFunction[];
+    try {
+      list = await pending;
+    } catch (e) {
+      if (this.rpo.isBusy?.(environmentId)) {
+        const message = e instanceof Error ? e.message : String(e);
+        throw new Error(
+          `${message} Há uma aplicação em andamento: o compila pode estar reiniciando; tente de novo em instantes.`,
+        );
+      }
+      throw e;
+    }
+    const entry: CachedFunctions = { at: Date.now(), list };
+    if (list.length > 0) this.fnCache.set(environmentId, entry);
+    return toResult(entry, false);
   }
 
   private toResult(
@@ -337,9 +453,20 @@ export class ObjectInspectorService
     };
   }
 
+  /** Encerra tudo: o advpls principal e a reserva. */
   private shutdown(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    if (this.rewarmTimer) clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
+    this.dropSession();
+    const spare = this.spare;
+    this.spare = null;
+    spare?.client.dispose();
+  }
+
+  /** Descarta só o advpls principal (conexão inválida); a reserva continua. */
+  private dropSession(): void {
     const s = this.session;
     this.session = null;
     s?.client.dispose();
@@ -348,18 +475,61 @@ export class ObjectInspectorService
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      this.logger.log('advpls 2.1 sem uso há 30 min: encerrado.');
+      this.logger.log('advpls 2.1 sem uso há 12 h: encerrado.');
       this.shutdown();
     }, IDLE_MS);
     this.idleTimer.unref();
   }
 
-  /** Devolve o advpls aquecido, subindo um novo se não houver (ou se morreu). */
+  /**
+   * Devolve o advpls principal. Se não houver (ou se morreu), promove a reserva
+   * — sem os 30 s de partida — ou, sem reserva, sobe um novo. Depois que o
+   * principal fica pronto, garante uma reserva nova para a próxima troca.
+   */
   private ensureSession(advpls: string): WarmSession {
     if (this.session && !this.session.client.isClosed) {
       this.touchIdle();
       return this.session;
     }
+    const spare = this.spare;
+    this.spare = null;
+    const session =
+      spare && !spare.client.isClosed
+        ? spare
+        : this.spawnSession(advpls, 'principal');
+    if (session === spare) {
+      this.logger.log('advpls 2.1 reserva assumiu como principal.');
+    } else {
+      spare?.client.dispose();
+    }
+    // Falha ao subir: descarta, para a próxima chamada tentar de novo.
+    session.ready.then(
+      () => {
+        if (this.session === session) this.ensureSpare(advpls);
+      },
+      () => {
+        if (this.session === session) this.dropSession();
+        else session.client.dispose();
+      },
+    );
+    this.session = session;
+    this.touchIdle();
+    return session;
+  }
+
+  /** Sobe a reserva (só `initialize`, sem conectar a nada), se ainda não houver. */
+  private ensureSpare(advpls: string): void {
+    if (this.spare && !this.spare.client.isClosed) return;
+    const spare = this.spawnSession(advpls, 'reserva');
+    this.spare = spare;
+    spare.ready.catch(() => {
+      if (this.spare === spare) this.spare = null;
+      spare.client.dispose();
+    });
+  }
+
+  /** Inicia um advpls em modo language-server e faz o `initialize` (~30 s). */
+  private spawnSession(advpls: string, role: string): WarmSession {
     // O advpls exige uma pasta de trabalho real no `initialize`; `null` o derruba.
     const workspace = join(pacaConfig.workDir, 'lsp-workspace');
     mkdirSync(workspace, { recursive: true });
@@ -399,17 +569,10 @@ export class ObjectInspectorService
         .then(() => {
           client.notify('initialized', {});
           this.logger.log(
-            `advpls 2.1 aquecido em ${Math.round((Date.now() - started) / 1000)} s.`,
+            `advpls 2.1 (${role}) aquecido em ${Math.round((Date.now() - started) / 1000)} s.`,
           );
         }),
     };
-    // Falha ao subir: descarta, para a próxima chamada tentar de novo.
-    session.ready.catch(() => {
-      if (this.session === session) this.shutdown();
-      else client.dispose();
-    });
-    this.session = session;
-    this.touchIdle();
     return session;
   }
 
@@ -483,6 +646,60 @@ export class ObjectInspectorService
     return tokenPromise;
   }
 
+  private async fetchFunctionsViaAdvpls(
+    advpls: string,
+    conn: Conn,
+  ): Promise<RpoFunction[]> {
+    const started = Date.now();
+    const key = `${conn.server}|${conn.environment}|${conn.user}`;
+    for (let attempt = 0; ; attempt++) {
+      const session = this.ensureSession(advpls);
+      try {
+        await session.ready;
+        const token = await this.connectedToken(session, conn);
+        const res = await session.client.request<Record<string, unknown>>(
+          '$totvsserver/inspectorFunctions',
+          {
+            inspectorFunctionsInfo: {
+              connectionToken: token,
+              environment: conn.environment,
+            },
+          },
+          REQUEST_TIMEOUT_MS,
+        );
+        // O nome do campo da lista varia entre builds do advpls: usa "functions" ou a 1ª lista.
+        let lines: unknown[] = Array.isArray(res?.functions)
+          ? res.functions
+          : [];
+        if (!lines.length && res) {
+          const firstArray = Object.values(res).find((v) => Array.isArray(v));
+          if (Array.isArray(firstArray)) lines = firstArray;
+        }
+        const functions: RpoFunction[] = [];
+        for (const l of lines) {
+          const parsed = parseInspectorFunction(
+            typeof l === 'string' ? l : JSON.stringify(l),
+          );
+          if (parsed) functions.push(parsed);
+        }
+        this.touchIdle();
+        this.logger.log(
+          `Inspetor de Funções: ${functions.length} funções de "${conn.environment}" em ${Date.now() - started} ms. Amostra: ${functions
+            .slice(0, 3)
+            .map((f) => JSON.stringify(f.raw))
+            .join(' | ')}`,
+        );
+        return functions;
+      } catch (e) {
+        session.tokens.delete(key);
+        const message = e instanceof Error ? e.message : String(e);
+        if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
+        this.logger.warn(`Inspetor de Funções: ${message} — tentando de novo.`);
+        this.dropSession();
+      }
+    }
+  }
+
   private async fetchViaAdvpls(
     advpls: string,
     conn: Conn,
@@ -524,8 +741,8 @@ export class ObjectInspectorService
         if (attempt >= 1 || /MS_DBGPSWADM/i.test(message)) throw e;
         this.logger.warn(`Inspetor de Objetos: ${message} — tentando de novo.`);
         // Conexão caída/sem autenticação (appserver reiniciado): refazer só o token não basta, o advpls
-        // segue com a conexão velha; recomeça com um advpls novo.
-        this.shutdown();
+        // segue com a conexão velha; recomeça com outro advpls (a reserva, se já houver).
+        this.dropSession();
       }
     }
   }

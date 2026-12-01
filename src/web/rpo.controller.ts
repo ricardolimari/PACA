@@ -10,6 +10,8 @@ import {
   UseInterceptors,
   Req,
 } from '@nestjs/common';
+import { runWithEnv } from '../persistence/env-context';
+import { isEnvKey } from '../persistence/env-settings';
 import type { Request } from 'express';
 import { actorFromRequest } from '../auth/current-user';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -45,10 +47,7 @@ import {
   normalizeVersionsBase,
   type RpoConfig,
 } from '../protheus/rpo-deploy.service';
-import {
-  UpddistrPipelineService,
-  type UpddistrPhaseInput,
-} from '../protheus/upddistr-pipeline.service';
+import { RpoLibraryService } from '../protheus/rpo-library.service';
 
 const MAX_REMOVE_SOURCES = 200;
 
@@ -67,7 +66,6 @@ interface DeployBody {
   confirmCloneCompila?: boolean;
   confirmDivergentOverwrite?: boolean;
   applyOldProgram?: boolean;
-  upddistr?: UpddistrPhaseInput;
 }
 
 /** Configuração segura para respostas HTTP: sem `tdsPsw`, com `hasTdsPsw`. */
@@ -104,8 +102,71 @@ export class RpoController {
 
   constructor(
     private readonly rpo: RpoDeployService,
-    private readonly upddistr: UpddistrPipelineService,
+    private readonly library: RpoLibraryService,
   ) {}
+
+  /** Gerenciar Ambientes: cópias de RPO (pastas) ao lado do RPO atual. */
+  @Get('library')
+  libraryList(@Query('environmentId') environmentId?: string) {
+    if (!environmentId) {
+      throw new BadRequestException('Informe "environmentId".');
+    }
+    return this.library.list(environmentId);
+  }
+
+  @Post('library/clone')
+  libraryClone(
+    @Body() body: { environmentId?: string; name?: string; newName?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name, newName } = body;
+    if (!environmentId || !name || !newName) {
+      throw new BadRequestException(
+        'Informe "environmentId", "name" e "newName".',
+      );
+    }
+    return this.library.clone(
+      environmentId,
+      name,
+      newName,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  @Post('library/rename')
+  libraryRename(
+    @Body() body: { environmentId?: string; name?: string; newName?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name, newName } = body;
+    if (!environmentId || !name || !newName) {
+      throw new BadRequestException(
+        'Informe "environmentId", "name" e "newName".',
+      );
+    }
+    return this.library.rename(
+      environmentId,
+      name,
+      newName,
+      actorFromRequest(req ?? {}),
+    );
+  }
+
+  @Post('library/remove')
+  libraryRemove(
+    @Body() body: { environmentId?: string; name?: string },
+    @Req() req?: Request,
+  ) {
+    const { environmentId, name } = body;
+    if (!environmentId || !name) {
+      throw new BadRequestException('Informe "environmentId" e "name".');
+    }
+    return this.library.remove(
+      environmentId,
+      name,
+      actorFromRequest(req ?? {}),
+    );
+  }
 
   @Get('config')
   config(@Query('environmentId') environmentId?: string) {
@@ -296,6 +357,7 @@ export class RpoController {
         anyBusy: this.rpo.isAnyBusy(),
         busyEnvironments: this.rpo.getBusyEnvironments(),
         busyKinds: this.rpo.getBusyKinds(),
+        busyActors: this.rpo.getBusyActors(),
         pendingStuck: stuckDecisions.list(),
       };
     }
@@ -427,12 +489,6 @@ export class RpoController {
         'Informe "patchPath" ou "patchPaths" (arquivo(s) de patch/fonte).',
       );
     }
-    // Fase UPDDISTR encadeada só faz sentido com dicionário selecionado.
-    if (body.upddistr !== undefined && dictPaths.length === 0) {
-      throw new BadRequestException(
-        'UPDDISTR encadeado exige dicionário selecionado (dictPaths).',
-      );
-    }
     const description =
       typeof body.description === 'string' ? body.description.trim() : '';
     if (!description) {
@@ -527,40 +583,6 @@ export class RpoController {
     // e estar no `error` da resposta). Se não concluir em 8s, considera que o
     // deploy entrou em fase longa (clone, advpls, restart) e retorna started:true
     // para o frontend acompanhar via polling de log/last-result.
-    // Fase UPDDISTR "na hora" = emenda após o deploy na mesma requisição
-    // (sem segundo agendamento manual). Normaliza o bloco opcional.
-    const actor = actorFromRequest(req ?? {});
-    const wantUpddistr: UpddistrPhaseInput | undefined = body.upddistr
-      ? {
-          jobService: body.upddistr.jobService?.trim() || undefined,
-          companies: Array.isArray(body.upddistr.companies)
-            ? body.upddistr.companies.map(String).filter(Boolean)
-            : undefined,
-          environment: body.upddistr.environment?.trim() || undefined,
-          target: body.upddistr.target,
-          timeoutMs:
-            typeof body.upddistr.timeoutMs === 'number' &&
-            body.upddistr.timeoutMs > 0
-              ? body.upddistr.timeoutMs
-              : undefined,
-        }
-      : undefined;
-    const chainUpddistr = (deployStamp?: string): void => {
-      if (!wantUpddistr) return;
-      this.logger.log(
-        `UPDDISTR encadeado ao deploy de "${environmentId}" (deploy ${deployStamp ?? 'em andamento'}).`,
-      );
-      void this.upddistr
-        .runAfterDeploy(environmentId, dictPaths, wantUpddistr, actor)
-        .then((phase) => {
-          this.logger.log(
-            `UPDDISTR encadeado de "${environmentId}" concluído: ${phase.ok ? 'ok' : `falha: ${phase.error ?? ''}`}`,
-          );
-        })
-        .catch((e) =>
-          this.logger.error(`UPDDISTR encadeado falhou: ${String(e)}`),
-        );
-    };
     const deployPromise = this.rpo.deploy(
       environmentId,
       patchPaths,
@@ -594,25 +616,12 @@ export class RpoController {
     );
     const raced = await Promise.race([deployPromise, timeoutPromise]);
     if (raced && typeof raced === 'object' && 'timeout' in raced) {
-      // Deploy ainda em andamento após timeout → modo background. A fase
-      // UPDDISTR emenda sozinha quando o deploy terminar com sucesso.
-      if (wantUpddistr) {
-        void deployPromise.then((result) => {
-          if (result && result.ok && !result.requireConfirmation) {
-            chainUpddistr(result.stamp);
-          } else {
-            this.logger.warn(
-              `UPDDISTR encadeado de "${environmentId}" pulado: deploy não concluiu com sucesso.`,
-            );
-          }
-        });
-      }
+      // Deploy ainda em andamento após timeout → modo background.
       return {
         ok: true,
         started: true,
         environmentId,
         message: 'Deploy iniciado. Acompanhe o progresso pelo log (polling).',
-        ...(wantUpddistr ? { upddistrQueued: true } : {}),
       };
     }
     // Deploy terminou rapidamente (sucesso, falha de pré-condição, auth, etc.)
@@ -639,7 +648,6 @@ export class RpoController {
     }
     // Sucesso rápido (ex.: hot patch pequeno) — devolve ok direto para feedback imediato
     if (result && result.ok) {
-      if (wantUpddistr) chainUpddistr(result.stamp);
       return {
         ok: true,
         environmentId,
@@ -651,7 +659,6 @@ export class RpoController {
         ...(result.dictCopyError
           ? { dictCopyError: result.dictCopyError }
           : {}),
-        ...(wantUpddistr ? { upddistrStarted: true } : {}),
         message: 'Deploy concluído.',
       };
     }
@@ -682,33 +689,6 @@ export class RpoController {
       const message = e instanceof Error ? e.message : String(e);
       this.logger.warn(
         `dict-preview de "${environmentId}" não resolveu o principal: ${message}`,
-      );
-      return { ok: false, environmentId, error: message };
-    }
-  }
-
-  /**
-   * Defaults da fase UPDDISTR para a confirmação do deploy: job padrão
-   * (exclusivo da Config), systemload do principal e target auto-descoberto.
-   * Tudo best-effort — a UI mostra "não resolvido" e deixa confirmar mesmo
-   * assim; o erro real aparece na execução. Nunca 500.
-   */
-  @Post('upddistr-preview')
-  async upddistrPreview(@Body() body: { environmentId?: string }) {
-    const environmentId = body.environmentId?.trim();
-    if (!environmentId) {
-      throw new BadRequestException('Informe "environmentId".');
-    }
-    try {
-      const jobService = this.upddistr.defaultJobService();
-      const target = jobService
-        ? await this.upddistr.resolveTarget(environmentId, jobService)
-        : await this.upddistr.resolveTarget(environmentId, '');
-      return { ok: true, environmentId, jobService, target };
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn(
-        `upddistr-preview de "${environmentId}" falhou: ${message}`,
       );
       return { ok: false, environmentId, error: message };
     }
@@ -764,6 +744,68 @@ export class RpoController {
       `Rollback de RPO solicitado: \"${environmentId}\" para \"${stamp}\".`,
     );
     return this.rpo.rollback(environmentId, stamp, actorFromRequest(req ?? {}));
+  }
+
+  /**
+   * Promover RPO (como no TCloud): leva o RPO de uma etiqueta (ex.: Produção)
+   * para outra etiqueta (inclusive Produção, com confirmação reforçada na tela),
+   * sem patch e sem histórico. `kind` escolhe RPO padrão, custom ou ambos.
+   * `preview` só devolve o plano (origem, destinos, serviços) para a confirmação.
+   */
+  @Post('promote')
+  async promote(
+    @Body()
+    body: {
+      from?: string;
+      to?: string;
+      preview?: boolean;
+      kind?: string;
+      fromEnv?: string;
+      toEnvs?: string[];
+    },
+    @Req() req?: Request,
+  ) {
+    const from = body.from?.trim().toLowerCase();
+    const to = body.to?.trim().toLowerCase();
+    if (!isEnvKey(from) || !isEnvKey(to)) {
+      throw new BadRequestException(
+        'Informe "from" e "to" (prod, hml ou dev).',
+      );
+    }
+    const kind =
+      body.kind === 'standard' || body.kind === 'custom' ? body.kind : 'both';
+    const choice = {
+      fromEnv: body.fromEnv?.trim() || undefined,
+      toEnvs: Array.isArray(body.toEnvs)
+        ? body.toEnvs.filter((x) => typeof x === 'string' && x.trim())
+        : undefined,
+    };
+    if (body.preview) {
+      return this.rpo.planPromote(from, to, kind, choice);
+    }
+    if (this.rpo.isAnyBusy()) {
+      return {
+        ok: false,
+        error:
+          'Já existe uma aplicação em andamento. Aguarde ela terminar antes de promover o RPO.',
+        busyEnvironments: this.rpo.getBusyEnvironments(),
+      };
+    }
+    this.logger.log(`Promover RPO solicitado: ${from} → ${to}.`);
+    // A auditoria registra a etiqueta de destino (onde o RPO muda).
+    return runWithEnv(to, () =>
+      this.rpo.promoteRpo(from, to, actorFromRequest(req ?? {}), kind, choice),
+    );
+  }
+
+  /** Ambientes (seções com SourcePath) de uma etiqueta, sem o compila — origem/destino da promoção. */
+  @Get('promote/environments')
+  async promoteEnvironments(@Query('tag') tag?: string) {
+    const key = tag?.trim().toLowerCase();
+    if (!isEnvKey(key)) {
+      throw new BadRequestException('Informe "tag" (prod, hml ou dev).');
+    }
+    return this.rpo.listPromoteEnvironments(key);
   }
 
   @Get('log')

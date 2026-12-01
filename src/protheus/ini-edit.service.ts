@@ -338,7 +338,7 @@ export class IniEditService {
    * `SourcePath`) de todos os `.ini` descobertos. Só leitura.
    */
   async listThemes(): Promise<{ ok: true; items: IniThemeEntry[] }> {
-    const binPath = (this.settings?.get('lastBinPath') ?? '').trim();
+    const binPath = (this.settings?.binPath() ?? '').trim();
     if (!binPath) {
       throw new BadRequestException(
         'Nenhuma pasta bin configurada — escaneie os ambientes em Serviços primeiro.',

@@ -25,6 +25,7 @@ import { ScService } from './sc.service';
 import { AuditLogService, SettingsRepository } from '../persistence';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
+import { runWithEnv } from '../persistence/env-context';
 
 function makeSettings(initial?: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial ?? {}));
@@ -57,6 +58,7 @@ function buildConfigObject(basePath: string) {
     advplsArgs: '{script}',
     validateAction: 'patchValidate',
     applyAction: 'patchApply',
+    includesDir: join(basePath, 'includes'),
   };
 }
 
@@ -315,6 +317,17 @@ describe('RpoDeployService', () => {
       true,
       expect.any(String),
     );
+  });
+
+  it('Homologação/Desenvolvimento guardam histórico com a mesma retenção da Produção', () => {
+    const retention = (): number =>
+      (
+        service as unknown as { getRetentionLimit(id: string): number }
+      ).getRetentionLimit('ENV1');
+    expect(retention()).toBe(10); // sem etiqueta: padrão
+    for (const env of ['prod', 'hml', 'dev'] as const) {
+      runWithEnv(env, () => expect(retention()).toBe(10));
+    }
   });
 
   it('rollback reaponta o SourcePath para a pasta do manifest e reinicia', async () => {
@@ -809,7 +822,7 @@ describe('RpoDeployService', () => {
     expect(result.missingIncludes).toEqual([
       { file: 'ATFR072C.ch', from: '', line: 2 },
     ]);
-    expect(result.includesDir).toBe('');
+    expect(result.includesDir).toBe(join(base, 'protheus-test', 'includes'));
     expect(result.error).toContain('Nada foi promovido');
     // a linha ERRO: do log de deploy também carrega o motivo (é de onde o painel o extrai)
     const logDir = join(base, 'data', 'rpo-logs', 'ENV1');
@@ -818,6 +831,39 @@ describe('RpoDeployService', () => {
     expect(logText).toMatch(
       /\[\d{2}:\d{2}:\d{2}\] ERRO: include "ATFR072C\.ch" não encontrado/,
     );
+  });
+
+  it('fonte sem pasta de Includes configurada é barrado antes de autenticar ou parar serviço (GMS, 03/11)', async () => {
+    const srcDir = join(base, 'protheus-test', 'src-sem-includes');
+    mkdirSync(srcDir, { recursive: true });
+    const prw = join(srcDir, 'PRODQUALT.PRW');
+    writeFileSync(prw, 'User Function PRODQUALT()\r\nReturn\r\n');
+    const cfgObj = {
+      ...buildConfigObject(join(base, 'protheus-test')),
+      validateAction: 'compile',
+      applyAction: 'compile',
+      includesDir: '',
+    };
+    settings = makeSettings({ 'rpo.ENV1': JSON.stringify(cfgObj) });
+    service = new RpoDeployService(
+      fakeSc,
+      audit as unknown as AuditLogService,
+      settings,
+      notify as unknown as NotifyService,
+    );
+    pacaConfig.dataDir = join(base, 'data');
+    const runner = jest.fn();
+    service.runner = runner;
+
+    const result = await service.deploy('ENV1', prw, 'web-ui', {
+      confirmCloneCompila: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(
+      /^A pasta de Includes não está configurada .*Nada foi alterado\.$/,
+    );
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it('reaplicar no mesmo minuto depois de uma falha começa um log limpo (o painel não confunde o ERRO antigo com o deploy novo)', async () => {
@@ -969,6 +1015,28 @@ describe('RpoDeployService', () => {
       expect(second.error ?? '').not.toMatch(/Arquivo não encontrado/);
       expect(second.missingIncludes).toBeUndefined();
       expect(second.ok).toBe(true);
+    });
+
+    it('multiusuário: o deploy registra QUEM o iniciou (busyActors durante, last.actor depois)', async () => {
+      let during: Record<string, string> = {};
+      const { incDir, prw } = setupSourceDeploy((dir) => {
+        during = service.getBusyActors();
+        return existsSync(join(dir, 'ATFR072C.ch'))
+          ? null
+          : INCLUDE_FAIL_OUTPUT;
+      });
+      expect(incDir).toBeTruthy();
+
+      const result = await service.deploy('ENV1', prw, 'operador1', {
+        confirmCloneCompila: true,
+      });
+      await settle();
+      expect(result.missingIncludes?.length).toBe(1);
+      expect(during).toEqual({ ENV1: 'operador1' });
+      expect(service.getLastDeployResult('ENV1')?.actor).toBe('operador1');
+      // lock liberado: ninguém é dono de mais nada
+      expect(service.getBusyActors()).toEqual({});
+      expect(service.getDeployStatus('ENV1').busyActors).toEqual({});
     });
 
     it('qualquer falha MANTÉM o upload (nova tentativa sem reenviar); só o descarte ou o sucesso apagam', async () => {
@@ -3370,6 +3438,25 @@ describe('RpoDeployService', () => {
       expect(result.error).toMatch(/MANTIDA/);
     });
 
+    it('cleanupNewFolders apaga a pasta nova da tentativa desfeita e devolve vazio; pasta ausente não é erro', async () => {
+      setupSecondary('cleanup-new');
+      const dir = join(base, 'cleanup-new', 'prod', 'rpo_novo');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'custom.rpo'), 'x');
+      const priv = service as unknown as {
+        cleanupNewFolders: (
+          f: Array<{ oldFolder: string; newFolder: string }>,
+          p?: (m: string) => Promise<void>,
+        ) => Promise<string[]>;
+      };
+      const left = await priv.cleanupNewFolders([
+        { oldFolder: 'a', newFolder: dir },
+        { oldFolder: 'b', newFolder: join(base, 'nao-existe') },
+      ]);
+      expect(left).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    });
+
     it('serviço do secundário travado ao parar: reversão não reinicia a produção e religa o secundário', async () => {
       const { sc } = setupSecondary('stuck-stop');
       sc.stop.mockImplementation(() =>
@@ -3542,7 +3629,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3619,7 +3706,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3672,7 +3759,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });
@@ -3729,7 +3816,7 @@ describe('RpoDeployService', () => {
       ...buildConfigObject(join(base, 'protheus-test')),
       tdsUser: 'admin',
       tdsPsw: 'senha',
-      includesDir: '',
+      includesDir: join(base, 'protheus-test', 'includes'),
       validateAction: 'compile',
       applyAction: 'compile',
     });

@@ -5,12 +5,14 @@
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+${StrStr}
 
 Name "PACA"
 ; Use a logo como ícone do instalador
 !define MUI_ICON "paca.ico"
 !define MUI_UNICON "paca.ico"
-OutFile "..\INSTALADOR\PACA-Setup-0.4.68.exe"
+OutFile "..\INSTALADOR\PACA-Setup-1.4.72.exe"
 InstallDir "$PROGRAMFILES64\PACA"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -19,14 +21,30 @@ ManifestDPIAware true
 ; Variáveis do formulário de porta
 Var PortField
 Var PortValue
+; Atualização: 1 quando já existe uma instalação (em qualquer disco)
+Var IsUpgrade
+Var WelcomeText
+Var FinishText
+
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PACA"
+!define PACA_KEY "Software\PACA"
+!define SVC_PARAMS_KEY "SYSTEM\CurrentControlSet\Services\PACA\Parameters"
 
 ; ---------- Configuração do MUI ----------
 !define MUI_ABORTWARNING
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Escolha a pasta onde o PACA será instalado."
 !define MUI_DIRECTORYPAGE_TEXT_DESTINATION "Pasta de instalação"
+!define MUI_WELCOMEPAGE_TEXT "$WelcomeText"
+
+; Tela final: a opção de abrir o painel fica junto do botão Concluir.
+!define MUI_FINISHPAGE_TEXT "$FinishText"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir o painel do PACA no navegador"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenPanel
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "license.txt"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPagePre
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom PortPage PortPageLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -38,9 +56,149 @@ Page custom PortPage PortPageLeave
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 !insertmacro MUI_LANGUAGE "English"
 
+; ---------- Detecção de instalação existente ----------
+; O cliente pode ter instalado em qualquer disco/pasta (ex.: P:\PACA). Antes só
+; a pasta padrão (Program Files) era conferida, e uma atualização virava uma
+; instalação nova em paralelo. A pasta real é procurada, nesta ordem, em:
+;   1. HKLM\Software\PACA "InstallDir" (gravado a partir da 0.4.69)
+;   2. parâmetro AppDirectory do serviço NSSM (<pasta>\app)
+;   3. UninstallString de "Programas e Recursos" (<pasta>\uninstall.exe)
+; e só vale se a pasta tiver nssm.exe (ou o PACAService.exe legado).
+
+; Retorna 1 em $R9 se $R8 é uma pasta de instalação do PACA.
+Function IsPacaDir
+  StrCpy $R9 0
+  StrCmp $R8 "" done
+  IfFileExists "$R8\nssm.exe" 0 +3
+    StrCpy $R9 1
+    Goto done
+  IfFileExists "$R8\PACAService.exe" 0 done
+    StrCpy $R9 1
+  done:
+FunctionEnd
+
+; Tira um sufixo ($R7) do fim de $R8, se estiver lá (sem diferenciar maiúsculas).
+Function TrimSuffix
+  StrLen $0 $R7
+  StrLen $1 $R8
+  IntCmp $1 $0 0 done 0
+  IntOp $2 $1 - $0
+  StrCpy $3 $R8 "" $2
+  StrCmp $3 $R7 0 done
+  StrCpy $R8 $R8 $2
+  done:
+FunctionEnd
+
+Function DetectExistingInstall
+  StrCpy $IsUpgrade 0
+  SetRegView 64
+
+  ; 1. Chave própria do PACA
+  ReadRegStr $R8 HKLM "${PACA_KEY}" "InstallDir"
+  Call IsPacaDir
+  StrCmp $R9 1 found
+
+  ; 2. Serviço NSSM: AppDirectory = <pasta>\app
+  ReadRegStr $R8 HKLM "${SVC_PARAMS_KEY}" "AppDirectory"
+  StrCpy $R7 "\app"
+  Call TrimSuffix
+  Call IsPacaDir
+  StrCmp $R9 1 found
+
+  ; 3. Programas e Recursos (64 e 32 bits): "<pasta>\uninstall.exe"
+  ReadRegStr $R8 HKLM "${UNINST_KEY}" "UninstallString"
+  StrCmp $R8 "" 0 +3
+    SetRegView 32
+    ReadRegStr $R8 HKLM "${UNINST_KEY}" "UninstallString"
+  SetRegView 64
+  StrCpy $0 $R8 1
+  StrCmp $0 '"' 0 +2
+    StrCpy $R8 $R8 "" 1
+  StrCpy $R7 '"'
+  Call TrimSuffix
+  StrCpy $R7 "\uninstall.exe"
+  Call TrimSuffix
+  Call IsPacaDir
+  StrCmp $R9 1 found
+
+  ; 4. Pasta padrão
+  StrCpy $R8 $INSTDIR
+  Call IsPacaDir
+  StrCmp $R9 1 found
+  Return
+
+  found:
+    StrCpy $INSTDIR $R8
+    StrCpy $IsUpgrade 1
+FunctionEnd
+
+; Lê a porta da instalação existente para não trocá-la sem querer na atualização.
+Function DetectExistingPort
+  StrCpy $PortValue "1010"
+  SetRegView 64
+  ReadRegStr $0 HKLM "${PACA_KEY}" "Port"
+  StrCmp $0 "" fromService 0
+    StrCpy $PortValue $0
+    Return
+  fromService:
+  ; AppEnvironmentExtra é REG_MULTI_SZ: lido via reg.exe ("...\0PACA_PORT=1010\0...")
+  nsExec::ExecToStack 'reg.exe query "HKLM\${SVC_PARAMS_KEY}" /v AppEnvironmentExtra'
+  Pop $0
+  Pop $1
+  StrCmp $0 0 0 done
+  ${StrStr} $2 $1 "PACA_PORT="
+  StrCmp $2 "" done
+  StrCpy $2 $2 "" 10
+  StrCpy $3 ""
+  StrCpy $4 0
+  digits:
+    StrCpy $5 $2 1 $4
+    StrCmp $5 "" endDigits
+    Push $5
+    Call isDigit
+    Pop $6
+    StrCmp $6 1 0 endDigits
+    StrCpy $3 "$3$5"
+    IntOp $4 $4 + 1
+    IntCmp $4 5 endDigits digits endDigits
+  endDigits:
+  StrCmp $3 "" done
+  StrCpy $PortValue $3
+  done:
+FunctionEnd
+
+Function .onInit
+  Call DetectExistingInstall
+  ${If} $IsUpgrade == 1
+    Call DetectExistingPort
+    StrCpy $WelcomeText "O PACA já está instalado nesta máquina em:$\r$\n$INSTDIR$\r$\n$\r$\nEsta instalação será uma ATUALIZAÇÃO na mesma pasta. O serviço PACA será parado antes da cópia dos arquivos e religado no final. Configurações, usuários e auditoria são mantidos.$\r$\n$\r$\nClique em Avançar para continuar."
+  ${Else}
+    StrCpy $PortValue "1010"
+    StrCpy $WelcomeText "Este assistente vai instalar o PACA - Protheus Administration & Control Agent nesta máquina, como serviço do Windows.$\r$\n$\r$\nClique em Avançar para continuar."
+  ${EndIf}
+FunctionEnd
+
+; Na atualização a pasta é a da instalação existente: não pergunta de novo.
+Function DirectoryPagePre
+  ${If} $IsUpgrade == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Botão Concluir com "Abrir o painel" marcado: o instalador fecha na hora e um
+; PowerShell oculto espera a porta responder (até ~45 s, o serviço ainda está
+; subindo) e então abre o navegador — sem tela de "conexão recusada".
+Function OpenPanel
+  ExecShell "open" "powershell.exe" `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "for($$i=0;$$i -lt 90;$$i++){try{$$c=New-Object Net.Sockets.TcpClient('127.0.0.1',$PortValue);$$c.Close();break}catch{Start-Sleep -Milliseconds 500}};Start-Process 'http://127.0.0.1:$PortValue'"` SW_HIDE
+FunctionEnd
+
 ; ---------- Página de seleção de porta ----------
 Function PortPage
-  !insertmacro MUI_HEADER_TEXT "Porta de acesso" "Escolha a porta do painel web do PACA."
+  ${If} $IsUpgrade == 1
+    !insertmacro MUI_HEADER_TEXT "Porta de acesso" "Porta atual do painel web do PACA (mantenha para não mudar o endereço)."
+  ${Else}
+    !insertmacro MUI_HEADER_TEXT "Porta de acesso" "Escolha a porta do painel web do PACA."
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
@@ -49,10 +207,10 @@ Function PortPage
 
   ${NSD_CreateLabel} 0 20u 100% 12u "Porta do painel web (padrão: 1010):"
   Pop $0
-  ${NSD_CreateText} 0 34u 120u 12u "1010"
+  ${NSD_CreateText} 0 34u 120u 12u "$PortValue"
   Pop $PortField
 
-  ${NSD_CreateLabel} 0 54u 100% 24u "O PACA será acessado em http://<IP-da-máquina>:$PortValue (rede) ou http://127.0.0.1:$PortValue (local)."
+  ${NSD_CreateLabel} 0 54u 100% 24u "O PACA será acessado em http://<IP-da-máquina>:<porta> (rede) ou http://127.0.0.1:<porta> (local)."
   Pop $0
 
   nsDialogs::Show
@@ -111,20 +269,16 @@ Function isDigit
   Exch $R0
 FunctionEnd
 
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PACA"
-
 Section "Instalar PACA" SEC_MAIN
   SetRegView 64
   ; --- Detecta instalação existente (upgrade) ---
-  ; Suporta migracao de PACAService.exe legado para NSSM
+  ; $INSTDIR já aponta para a instalação existente (DetectExistingInstall, em
+  ; qualquer disco). Suporta migracao de PACAService.exe legado para NSSM.
   IfFileExists "$INSTDIR\PACAService.exe" isUpgrade 0
   IfFileExists "$INSTDIR\nssm.exe" isUpgrade 0
   Goto freshInstall
   isUpgrade:
-    MessageBox MB_OK|MB_ICONINFORMATION "O PACA já está instalado nesta máquina.$\n$\nEsta instalação será uma ATUALIZAÇÃO.$\nO instalador irá parar o serviço automaticamente antes de copiar os novos arquivos." IDOK upgradeDetected
-    Abort
-  upgradeDetected:
-    DetailPrint "Atualização detectada: parando o serviço PACA..."
+    DetailPrint "Atualização detectada em $INSTDIR: parando o serviço PACA..."
     nsExec::ExecToLog 'sc.exe stop PACA'
     Pop $0
     Sleep 3000
@@ -206,9 +360,13 @@ Section "Instalar PACA" SEC_MAIN
 
   ; --- Registra no Adicionar/Remover Programas ---
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "PACA - Protheus Administration & Control Agent"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "0.4.68"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "1.4.72"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "PACA"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\paca.ico,0"
+  WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  ; Pasta e porta para a próxima atualização achar esta instalação (qualquer disco)
+  WriteRegStr HKLM "${PACA_KEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "${PACA_KEY}" "Port" "$PortValue"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
@@ -233,16 +391,12 @@ Section "Instalar PACA" SEC_MAIN
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="PACA Web Panel" dir=in action=allow protocol=TCP localport=$PortValue'
   Pop $0
 
-  ; --- Pergunta se deseja abrir o painel ---
-  MessageBox MB_YESNO|MB_ICONQUESTION \
-    "A instalação foi concluída com sucesso!$\n$\n\
-    O serviço PACA está iniciando (pode levar alguns segundos).$\n$\n\
-    Deseja abrir o painel web agora?" \
-    IDYES OpenPanel IDNO Done
-
-  OpenPanel:
-    ExecShell "open" "http://127.0.0.1:$PortValue"
-  Done:
+  ; A opção de abrir o painel fica na tela final, junto do botão Concluir.
+  ${If} $IsUpgrade == 1
+    StrCpy $FinishText "O PACA foi atualizado em $INSTDIR.$\r$\n$\r$\nO serviço PACA está iniciando (pode levar alguns segundos). Painel: http://127.0.0.1:$PortValue$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+  ${Else}
+    StrCpy $FinishText "O PACA foi instalado em $INSTDIR.$\r$\n$\r$\nO serviço PACA está iniciando (pode levar alguns segundos). Painel: http://127.0.0.1:$PortValue$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

@@ -30,6 +30,12 @@ try {
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+# O npm escreve "npm notice ... To update run: npm install -g npm@X" no STDERR quando sai versão nova. No Windows
+# PowerShell 5.1 com ErrorActionPreference=Stop isso vira NativeCommandError e derruba o deploy (aconteceu em
+# 03/11/2026, "Último resultado: 1" sem nenhuma falha real). Desliga o aviso para o npm e os scripts filhos.
+$env:NPM_CONFIG_UPDATE_NOTIFIER = "false"
+$env:NO_UPDATE_NOTIFIER = "1"
+
 function Test-Administrator {
   $id = [Security.Principal.WindowsIdentity]::GetCurrent()
   $p = New-Object Security.Principal.WindowsPrincipal($id)
@@ -61,7 +67,10 @@ Write-Host ""
 Write-Host "[1/6] npm run build ..." -ForegroundColor Cyan
 Push-Location $projectRoot
 try {
-  $buildOut = & npm run build 2>&1 | Out-String
+  # stderr do npm (avisos) não pode derrubar o deploy: o que vale é o código de saída
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try { $buildOut = & npm run build 2>&1 | Out-String } finally { $ErrorActionPreference = $prevEap }
   if ($LASTEXITCODE -ne 0) {
     Write-Host $buildOut -ForegroundColor Red
     throw "npm run build falhou (exit $LASTEXITCODE)"

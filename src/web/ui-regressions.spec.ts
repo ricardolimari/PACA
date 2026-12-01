@@ -114,6 +114,21 @@ describe('index.html — regressões de tela', () => {
     expect(branch).not.toContain('setStatus');
   });
 
+  it('multiusuário: popup/resultado de deploy só aparece para quem iniciou (retomada ignora operação de outro usuário)', () => {
+    expect(html).toContain('function isForeignOp(actor)');
+    // retomada após F5 / watcher global: dono vem de busyActors
+    expect(html).toContain(
+      'const foreign = isForeignOp(busyData.busyActors && busyData.busyActors[env]);',
+    );
+    // outro usuário: só a barra de progresso; sem resultado/histórico ao terminar
+    expect(html).toContain('if (foreign) { hideProgress(); return; }');
+    expect(html).toContain("if (!foreign) setStatus(opLabel + ' em andamento");
+    // retomada ociosa pelo último resultado: dono vem de last.actor
+    expect(html).toContain('if (isForeignOp(last.actor)) return false;');
+    // sem sessão carregada nunca consome o marcador nem mostra o resultado
+    expect(html).toContain('if (!AuthSession) return; // sem sessão');
+  });
+
   it('"Deploy concluído" não repete: a retomada fica quieta enquanto o deploy desta aba é acompanhado, e toast igual em 8 s vira um só', () => {
     expect(html).toContain('let deployCoreRunning = false;');
     expect(html).toContain('if (deployCoreRunning) return;');
@@ -137,7 +152,6 @@ describe('index.html — regressões de tela', () => {
       'async function rpoRestartCore(stamp) {',
       'async function rpoRollbackCore(stamp) {',
       'async function rpoDefragFlow() {',
-      'async function utilsDefragRun() {',
       'async function objRemoveFlow() {',
     ]) {
       const i = html.indexOf(fn);
@@ -179,20 +193,15 @@ describe('index.html — regressões de tela', () => {
     expect(html).toContain('okLabel: o.okLabel, wide: dests.length > 0 });');
   });
 
-  it('"RPOs separados detectados": caixa larga e ambiente + serviço na mesma linha', () => {
+  it('"RPOs separados detectados": caixa do tamanho da lista e ambiente + serviço na mesma linha', () => {
     expect(html).toContain('<span class="nowrap-line"><strong>');
+    expect(html).toContain('fit: true, // caixa do tamanho da lista');
     expect(html).toContain(
-      'wide: true, // nome do ambiente + serviço numa linha só',
+      '#confirm-modal.fit .modal-box { width: fit-content;',
     );
     expect(html).toContain(
-      '#confirm-modal.wide .nowrap-line { white-space: nowrap; }',
+      '#confirm-modal.wide .nowrap-line, #confirm-modal.fit .nowrap-line { white-space: nowrap; }',
     );
-  });
-
-  it('cartão "Uso de disco do PACA" nos Utilitários usa /api/system/disk-usage', () => {
-    expect(html).toContain('id="utils-disk-card"');
-    expect(html).toContain("fetch('/api/system/disk-usage'");
-    expect(html).toContain('void loadUtilsDisk(false);');
   });
 
   it('só quem edita configuração grava as pastas de DBAccess/TSS (varredura do login do operador dava 403)', () => {

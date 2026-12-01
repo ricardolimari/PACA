@@ -1,6 +1,6 @@
 {
   "name": "paca",
-  "version": "0.4.68",
+  "version": "1.4.72",
   "description": "",
   "author": "",
   "private": true,
@@ -13,6 +13,7 @@
     "copy-assets": "xcopy /E /I /Y dist content\\app\\dist 2>nul || robocopy dist content\\app\\dist /E /NFL /NDL /NJH /NP && xcopy /E /I /Y dist build-installer\\content\\app\\dist 2>nul || robocopy dist build-installer\\content\\app\\dist /E /NFL /NDL /NJH /NP && xcopy /E /I /Y scripts content\\app\\scripts 2>nul || robocopy scripts content\\app\\scripts /E /NFL /NDL /NJH /NP && xcopy /E /I /Y scripts build-installer\\content\\app\\scripts 2>nul || robocopy scripts build-installer\\content\\app\\scripts /E /NFL /NDL /NJH /NP",
     "sync:installer-deps": "powershell -ExecutionPolicy Bypass -File build-installer/sync-installer-deps.ps1",
     "build:installer": "npm run build && npm run mirror:installer-dist && npm run sync:installer-deps && \"%PROGRAMFILES(X86)%\\NSIS\\makensis.exe\" build-installer/paca.nsi",
+    "build:installer:agent": "npm run build && npm run mirror:installer-dist && npm run sync:installer-deps && \"%PROGRAMFILES(X86)%\\NSIS\\makensis.exe\" build-installer/paca-agent.nsi",
     "mirror:installer-dist": "robocopy dist build-installer/content/app/dist /MIR /NJH /NJS & if %ERRORLEVEL% LEQ 7 exit 0",
     "fix-encoding": "node fix-encoding.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

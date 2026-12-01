@@ -35,6 +35,7 @@ import {
 } from './ini-io';
 import {
   failureDetails,
+  INCLUDES_NOT_CONFIGURED_MSG,
   failureReasonPrefix,
   type MissingInclude,
 } from './advpls-output';
@@ -46,6 +47,7 @@ import {
 import { ScService, StuckServiceError, stuckContext } from './sc.service';
 import { stuckDecisions } from './stuck-decisions';
 import { AuditLogService, SettingsRepository } from '../persistence';
+import { type EnvKey } from '../persistence/env-settings';
 import { NotifyService } from './notify.service';
 import { pacaConfig } from '../config/paca.config';
 
@@ -83,6 +85,81 @@ export interface RpoConfig {
    * nome de pasta quando o SourcePath atual está dentro dela. Vazio = heurística.
    */
   versionsBaseFolder?: string;
+}
+
+const ENV_LABEL: Record<EnvKey, string> = {
+  prod: 'Produção',
+  hml: 'Homologação',
+  dev: 'Desenvolvimento',
+};
+
+/** Resumo do RPO em uso (visão consolidada). */
+export interface RpoSummary {
+  rpoEnv: string;
+  folder: string;
+  files: Array<{ name: string; size: number; mtime: string }>;
+  latestMtime: string | null;
+  lastDeploy: {
+    stamp: string;
+    createdAt: string;
+    actor: string;
+    description: string;
+  } | null;
+}
+
+/** Plano de uma promoção de RPO entre etiquetas (não altera nada). */
+/** O que a promoção copia: só o RPO padrão, só o custom, ou ambos. */
+export type RpoPromoteKind = 'standard' | 'custom' | 'both';
+
+/** Arquivo de RPO custom: o nome traz "custom" (ex.: custom.rpo); o resto é o RPO padrão. */
+export function isCustomRpoName(name: string): boolean {
+  return /custom/i.test(name);
+}
+
+/** Um ambiente (seção com SourcePath) de um appserver, candidato a origem/destino da promoção. */
+export interface RpoPromoteEnvironment {
+  /** `<ini>::<seção>` — identifica o ambiente na API. */
+  id: string;
+  ini: string;
+  name: string;
+  folder: string;
+  /** Serviço(s) do appserver que serve este ambiente. */
+  services: string[];
+  /** Outros ambientes do MESMO .ini (mesmo processo): reiniciar um reinicia estes juntos. */
+  sharedWith: string[];
+}
+
+/** Escolha opcional de ambiente na origem e nos destinos (ids de `RpoPromoteEnvironment`). */
+export interface RpoPromoteChoice {
+  fromEnv?: string;
+  toEnvs?: string[];
+}
+
+export interface RpoPromotePlan {
+  from: EnvKey;
+  to: EnvKey;
+  kind: RpoPromoteKind;
+  fromRpoEnv: string;
+  toRpoEnv: string;
+  /** Pasta do RPO de origem (ambiente escolhido, ou o Principal quando nada foi escolhido). */
+  sourceFolder: string;
+  /** Nome do ambiente de origem escolhido. */
+  sourceEnvName?: string;
+  /** Ambientes de destino escolhidos (nomes). */
+  targetEnvNames?: string[];
+  /** Ambientes que dividem processo com os destinos e reiniciam junto (não recebem RPO novo se não escolhidos). */
+  alsoRestarted?: string[];
+  rpoFiles: Array<{ name: string; size: number; mtime: string }>;
+  /** Pastas de RPO do destino (com os serviços que as usam). */
+  targets: Array<{ folder: string; services: string[]; inis: string[] }>;
+}
+
+export interface RpoPromoteResult {
+  ok: boolean;
+  error?: string;
+  plan?: RpoPromotePlan;
+  restarted?: string[];
+  log?: string[];
 }
 
 export interface RpoCheckItem {
@@ -453,6 +530,12 @@ function isConnectionFailureOutput(output: string): boolean {
   );
 }
 
+function isInvalidCredentialsOutput(output: string): boolean {
+  return /invalid user and\/or password|could not authenticate|password.{0,20}expired|expired.{0,20}password/i.test(
+    output,
+  );
+}
+
 function isAllConnectionAttemptsFailed(output: string): boolean {
   return (
     output.includes('Trying to connect to server using the build') &&
@@ -549,7 +632,12 @@ export class RpoDeployService {
   // invisível para quem só usa o navegador (sem console).
   private readonly lastDeployResult = new Map<
     string,
-    { result: RpoDeployResult; at: string; stamp: string | null }
+    {
+      result: RpoDeployResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
   // Último resultado de compilação de fontes por ambiente — mesmo padrão
   // fire-and-forget do deploy (GET /api/compile/last-result).
@@ -569,13 +657,26 @@ export class RpoDeployService {
   // GET /api/rpo/rollback/last-result e /restart/last-result para retomada.
   private readonly busyKind = new Map<string, RpoOperationKind>();
   private readonly busySince = new Map<string, string>();
+  // Quem iniciou a operação que ocupa o lock (usuário logado; 'agendador' etc.).
+  // O painel só reanexa/mostra avisos da operação para o próprio dono.
+  private readonly busyActor = new Map<string, string>();
   private readonly lastRollbackResult = new Map<
     string,
-    { result: RpoRollbackResult; at: string; stamp: string | null }
+    {
+      result: RpoRollbackResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
   private readonly lastRestartResult = new Map<
     string,
-    { result: RpoRestartResult; at: string; stamp: string | null }
+    {
+      result: RpoRestartResult;
+      at: string;
+      stamp: string | null;
+      actor: string | null;
+    }
   >();
 
   // Diretório base para uploads temporários
@@ -640,12 +741,14 @@ export class RpoDeployService {
   private acquireLock(
     environmentId: string,
     kind: RpoOperationKind = 'deploy',
+    actor?: string,
   ): boolean {
     if (this.busyEnvironments.size > 0) {
       return false;
     }
     this.busyEnvironments.add(environmentId);
     this.busyKind.set(environmentId, kind);
+    if (actor) this.busyActor.set(environmentId, actor);
     this.busySince.set(environmentId, new Date().toISOString());
     return true;
   }
@@ -654,6 +757,7 @@ export class RpoDeployService {
     this.busyEnvironments.delete(environmentId);
     this.busyKind.delete(environmentId);
     this.busySince.delete(environmentId);
+    this.busyActor.delete(environmentId);
   }
 
   /** ISO de quando cada operação em andamento começou (por ambiente). */
@@ -718,13 +822,20 @@ export class RpoDeployService {
     anyBusy: boolean;
     busyEnvironments: string[];
     busyKinds: Record<string, RpoOperationKind>;
+    busyActors: Record<string, string>;
   } {
     return {
       busy: this.busyEnvironments.has(environmentId),
       anyBusy: this.busyEnvironments.size > 0,
       busyEnvironments: [...this.busyEnvironments],
       busyKinds: this.getBusyKinds(),
+      busyActors: this.getBusyActors(),
     };
+  }
+
+  /** Dono (quem iniciou) de cada operação em andamento, por ambiente. */
+  getBusyActors(): Record<string, string> {
+    return Object.fromEntries(this.busyActor);
   }
 
   getBusyKinds(): Record<string, RpoOperationKind> {
@@ -735,6 +846,7 @@ export class RpoDeployService {
     result: RpoDeployResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastDeployResult.get(environmentId) ?? null;
   }
@@ -743,6 +855,7 @@ export class RpoDeployService {
     result: RpoRollbackResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastRollbackResult.get(environmentId) ?? null;
   }
@@ -751,6 +864,7 @@ export class RpoDeployService {
     result: RpoRestartResult;
     at: string;
     stamp: string | null;
+    actor: string | null;
   } | null {
     return this.lastRestartResult.get(environmentId) ?? null;
   }
@@ -787,6 +901,7 @@ export class RpoDeployService {
       result,
       at: new Date().toISOString(),
       stamp: opStamp,
+      actor: this.busyActor.get(environmentId) ?? null,
     });
   }
 
@@ -804,6 +919,7 @@ export class RpoDeployService {
       result,
       at: new Date().toISOString(),
       stamp: opStamp,
+      actor: this.busyActor.get(environmentId) ?? null,
     });
   }
 
@@ -860,7 +976,7 @@ export class RpoDeployService {
 
   /** Último ambiente de RPO escolhido no painel (Configurações), se houver. */
   getLastRpoEnvironmentId(): string | undefined {
-    return this.settings.get('lastRpoEnv')?.trim() || undefined;
+    return this.settings.rpoEnvId()?.trim() || undefined;
   }
 
   getConfig(environmentId: string): RpoConfig | null {
@@ -1041,6 +1157,45 @@ export class RpoDeployService {
     // Fallback: se não conseguiu resolver seções mas há histórico, o caller
     // decide fallback para history[0].distinctPaths; aqui retorna vazio.
     return out;
+  }
+
+  /**
+   * Resumo do RPO em uso (visão consolidada): pasta do Principal, arquivos
+   * .rpo (nome/tamanho/data) e, na Produção, o último deploy registrado.
+   * Só leitura; devolve null quando não há Principal resolvível.
+   */
+  async getRpoSummary(
+    environmentId: string,
+    withLastDeploy = false,
+  ): Promise<RpoSummary | null> {
+    const cfg = this.getConfig(environmentId);
+    if (!cfg || !cfg.prodInis.length) return null;
+    const folder = (await this.principalSourceFolders(cfg))[0];
+    if (!folder || !existsSync(folder)) return null;
+    const files = this.listSiblingRpoFiles(folder).map((name) => {
+      const st = statSync(join(folder, name));
+      return { name, size: st.size, mtime: st.mtime.toISOString() };
+    });
+    const latest = files.reduce((m, f) => (f.mtime > m ? f.mtime : m), '');
+    let lastDeploy: RpoSummary['lastDeploy'] = null;
+    if (withLastDeploy) {
+      const m = (await this.listManifests(environmentId))[0];
+      if (m) {
+        lastDeploy = {
+          stamp: m.stamp,
+          createdAt: m.manifest.createdAt,
+          actor: m.manifest.actor,
+          description: m.manifest.description ?? '',
+        };
+      }
+    }
+    return {
+      rpoEnv: environmentId,
+      folder,
+      files,
+      latestMtime: latest || null,
+      lastDeploy,
+    };
   }
 
   /** SourcePath(s) atuais dos Principais, com a caixa original do .ini. */
@@ -2833,7 +2988,15 @@ export class RpoDeployService {
     return { buildKillUsers, totalConnections: total, inis };
   }
 
-  async check(environmentId: string): Promise<RpoCheck> {
+  /**
+   * `needsPatchApply=false` (só fontes .prw/.tlpp, compilação): o AppServer NÃO
+   * exige `[TDS] AllowApplyPatch` — só patchApply (.ptm/.upd/.pak) exige. Nesse
+   * caso a ausência da chave vira aviso, não bloqueio.
+   */
+  async check(
+    environmentId: string,
+    needsPatchApply = true,
+  ): Promise<RpoCheck> {
     const items: RpoCheckItem[] = [];
     const cfg = this.getConfig(environmentId);
     if (!cfg) {
@@ -2854,18 +3017,18 @@ export class RpoDeployService {
       if (existsSync(embedded)) {
         items.push({
           level: 'ok',
-          message: `Usando o advpls embarcado na instalação (${embedded}).`,
+          message: `Usando o compilador embarcado na instalação (${embedded}).`,
         });
       } else {
         items.push({
           level: 'block',
-          message: 'Caminho do advpls (TDS-CLI) não definido.',
+          message: 'Caminho do compilador não definido.',
         });
       }
     } else if (!existsSync(cfg.advplsPath)) {
       items.push({
         level: 'block',
-        message: `advpls não encontrado em "${cfg.advplsPath}".`,
+        message: `Compilador não encontrado em "${cfg.advplsPath}".`,
       });
     }
     if (cfg.prodInis.length === 0) {
@@ -2899,7 +3062,7 @@ export class RpoDeployService {
         // outra checagem estática (evita diagnóstico enganoso).
         items.push({
           level: 'block',
-          message: `Serviço do compila "${cfg.compilaService}" está ${query.state} — inicie o serviço antes de aplicar (o advpls precisa do AppServer no ar).`,
+          message: `Serviço do compila "${cfg.compilaService}" está ${query.state} — inicie o serviço antes de aplicar (o compilador precisa do AppServer no ar).`,
         });
       } else {
         items.push({
@@ -2944,9 +3107,10 @@ export class RpoDeployService {
         const allow = allowKey ? String(tds![allowKey]).trim() : '';
         if (!allow || allow === '0' || allow.toLowerCase() === 'false') {
           items.push({
-            level: 'block',
-            message:
-              '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*"). Conectar via TDS/VS Code funciona sem essa chave, mas a APLICAÇÃO de patch é bloqueada pelo AppServer sem ela.',
+            level: needsPatchApply ? 'block' : 'warn',
+            message: needsPatchApply
+              ? '[TDS] AllowApplyPatch não liberado no ini do compila (libere a estação/IP ou use "*"). Conectar via TDS/VS Code funciona sem essa chave, mas a APLICAÇÃO de patch é bloqueada pelo AppServer sem ela.'
+              : '[TDS] AllowApplyPatch ausente no ini do compila — dispensável para compilar fontes (só patch .ptm/.upd exige).',
           });
         } else {
           items.push({
@@ -3585,7 +3749,18 @@ export class RpoDeployService {
       };
     }
 
-    const check = await this.check(environmentId);
+    let dryNeedsPatchApply = true;
+    try {
+      const paths = Array.isArray(patchPaths)
+        ? patchPaths.filter((p) => p?.trim())
+        : [];
+      if (paths.length > 0) {
+        dryNeedsPatchApply = this.normalizePatchFiles(paths).type !== 'source';
+      }
+    } catch {
+      dryNeedsPatchApply = true;
+    }
+    const check = await this.check(environmentId, dryNeedsPatchApply);
     const discovery = await this.discover(environmentId);
     // RPOs separados (cenário 2) para a confirmação bloqueante do agendamento.
     let separateRpos: RpoSeparateEnvironment[] = [];
@@ -4503,7 +4678,7 @@ ${r.stderr}`;
       : typeof patchPaths === 'string' && patchPaths
         ? [patchPaths]
         : [];
-    if (!this.acquireLock(environmentId, 'deploy')) {
+    if (!this.acquireLock(environmentId, 'deploy', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -4532,6 +4707,7 @@ ${r.stderr}`;
         result,
         at: new Date().toISOString(),
         stamp: lockStamp,
+        actor: this.busyActor.get(environmentId) ?? null,
       });
       return result;
     } catch (e) {
@@ -4564,6 +4740,7 @@ ${r.stderr}`;
         result,
         at: new Date().toISOString(),
         stamp: lockStamp,
+        actor: this.busyActor.get(environmentId) ?? null,
       });
       return result;
     } finally {
@@ -4987,7 +5164,18 @@ ${r.stderr}`;
       );
     }
 
-    const check = await this.check(environmentId);
+    let needsPatchApply = true;
+    if (noPatchFiles) {
+      needsPatchApply = false;
+    } else if (patchPaths?.length) {
+      try {
+        needsPatchApply =
+          this.normalizePatchFiles(patchPaths).type !== 'source';
+      } catch {
+        needsPatchApply = true; // erro real aparece adiante
+      }
+    }
+    const check = await this.check(environmentId, needsPatchApply);
     if (!check.ok) {
       const msg =
         'Pré-condições bloqueiam a aplicação: ' +
@@ -5168,6 +5356,21 @@ ${r.stderr}`;
         normalized = noPatchFiles
           ? { type: 'source', files: [], patchFiles: [], sourceFiles: [] }
           : this.normalizePatchFiles(patchPaths);
+        // Fonte sem pasta de Includes: o TDS-CLI recusa ("Parameter includes
+        // required not found") e o operador via só "exit code -1" (GMS, 03/11).
+        // Barra antes de autenticar ou parar qualquer serviço.
+        const sourceCount =
+          normalized.type === 'mixed'
+            ? normalized.sourceFiles.length
+            : normalized.type === 'source'
+              ? normalized.files.length
+              : 0;
+        if (sourceCount > 0 && !cfg.includesDir?.trim()) {
+          const msg = INCLUDES_NOT_CONFIGURED_MSG;
+          throw new Error(
+            `${msg.charAt(0).toUpperCase()}${msg.slice(1)}. Nada foi alterado.`,
+          );
+        }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         await progress(`ERRO: ${message}`);
@@ -5321,7 +5524,10 @@ ${r.stderr}`;
           return { ok: false, error: message, log: rawOut, check, stamp };
         }
         const exitCode = formatExitCode(auth?.exitCode ?? 1);
-        const message = `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
+        const message =
+          auth && isInvalidCredentialsOutput(`${auth.stdout}\n${auth.stderr}`)
+            ? `A senha do usuário "${cfg.tdsUser}" no Protheus está incorreta ou expirou. Atualize a senha do Protheus (ou a senha TDS salva no PACA) e tente de novo. Nenhum serviço foi parado ou reiniciado.`
+            : `Autenticação no compila falhou (exit code ${exitCode}). Verifique usuário/senha TDS. Nenhum serviço foi parado ou reiniciado.`;
         await progress(`ERRO: ${message}`);
         if (auth) await progress(`${auth.stdout}\n${auth.stderr}`.trim());
         this.audit.record({
@@ -5989,7 +6195,11 @@ ${removed.stderr}`;
         if (keepWarning) await progress(keepWarning);
         if (secondaryBackups.size > 0)
           await this.restoreSecondaryBackups(secondaryBackups, progress);
-        await this.cleanupNewFolders(newFolders, progress, keepFolders);
+        const leftovers = await this.cleanupNewFolders(
+          newFolders,
+          progress,
+          keepFolders,
+        );
         await this.cleanupBackupDir(backupBase);
         // Serviços que o PACA parou para liberar o RPO de um secundário voltam mesmo com o deploy desfeito
         // (antes ficavam parados: o appserver do RPO separado só voltava com deploy bem-sucedido).
@@ -6017,11 +6227,17 @@ ${removed.stderr}`;
         await progress(
           keepWarning
             ? `Reversão INCOMPLETA — veja o aviso acima. Nenhum histórico foi registrado.`
-            : `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
+            : leftovers.length
+              ? `Reversão concluída (os .ini voltaram ao RPO anterior), mas ficou uma pasta temporária para apagar à mão — veja o aviso acima.`
+              : `Reversão concluída — nenhuma pasta fantasma permanece, nenhum histórico foi registrado.`,
         );
-        const tail = keepWarning
-          ? ` ${keepWarning}`
-          : ' Reversão concluída (tudo ou nada).';
+        const tail =
+          (keepWarning
+            ? ` ${keepWarning}`
+            : ' Reversão concluída (tudo ou nada).') +
+          (leftovers.length
+            ? ` Não consegui apagar a pasta temporária ${leftovers.map((f) => `"${f}"`).join(', ')}: apague manualmente (nenhum serviço usa essa pasta).`
+            : '');
         this.audit.record({
           actor,
           action: 'Aplicação de patch',
@@ -6768,12 +6984,21 @@ ${removed.stderr}`;
     folders: Array<{ oldFolder: string; newFolder: string }>,
     progress?: (msg: string) => Promise<void>,
     keep?: Set<string>,
-  ): Promise<void> {
+  ): Promise<string[]> {
+    // Pastas que NÃO foi possível apagar (arquivo em uso: antivírus/indexador logo após a cópia). Sem isso a pasta
+    // ficava no disco como "sem registro" no histórico e a falha da limpeza passava em branco.
+    const leftovers: string[] = [];
     for (const entry of folders) {
       if (keep?.has(normalizeForCompare(entry.newFolder))) continue;
       try {
         if (existsSync(entry.newFolder)) {
-          await rm(entry.newFolder, { recursive: true, force: true });
+          // maxRetries/retryDelay: o rm repete em EBUSY/EPERM/ENOTEMPTY (bloqueio passageiro logo após copiar ~1 GB)
+          await rm(entry.newFolder, {
+            recursive: true,
+            force: true,
+            maxRetries: 8,
+            retryDelay: 400,
+          });
           this.logger.log(
             `Pasta temporária de deploy removida (rollback): ${entry.newFolder}`,
           );
@@ -6783,11 +7008,19 @@ ${removed.stderr}`;
             );
         }
       } catch (e) {
+        leftovers.push(entry.newFolder);
         this.logger.warn(
           `Falha ao remover pasta temporária ${entry.newFolder}: ${String(e)}`,
         );
+        if (progress) {
+          await progress(
+            `ATENÇÃO: não consegui apagar a pasta temporária "${entry.newFolder}" (arquivo em uso por outro programa?). ` +
+              `Ela NÃO está em uso por nenhum serviço — apague manualmente; no histórico ela aparece como "sem registro".`,
+          );
+        }
       }
     }
+    return leftovers;
   }
 
   private async cleanupBackupDir(backupBase: string): Promise<void> {
@@ -7182,6 +7415,459 @@ ${removed.stderr}`;
   // -------------------------------------------------------------- rollback
 
   /** Avisa quem guarda cópia do conteúdo do RPO (ex.: Inspetor de Objetos) que ele mudou. */
+  // ------------------------------------------------------- promover RPO
+
+  /**
+   * Plano da promoção: de onde vem o RPO (pasta do Principal da etiqueta de
+   * origem) e para onde vai (cada pasta de RPO de produção da etiqueta de
+   * destino, com os serviços que a usam). Não altera nada.
+   */
+  /**
+   * Ambientes que podem ser origem/destino numa etiqueta: toda seção com
+   * SourcePath de todos os .ini de produção configurados, EXCETO o que está
+   * definido como compila (compila nunca é promovido nem sobrescrito aqui).
+   */
+  async listPromoteEnvironments(
+    tag: EnvKey,
+  ): Promise<
+    | { ok: true; rpoEnv: string; environments: RpoPromoteEnvironment[] }
+    | { ok: false; error: string }
+  > {
+    const label = ENV_LABEL[tag];
+    const rpoEnv = this.settings.resolveEnv(tag, 'rpoEnv');
+    if (!rpoEnv) {
+      return {
+        ok: false,
+        error: `${label} não tem ambiente de RPO configurado (Configurações › ${label}).`,
+      };
+    }
+    const cfg = this.getConfig(rpoEnv);
+    if (!cfg || !cfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    let compilaIni = '';
+    let compilaName = '';
+    if (cfg.compilaIni?.trim()) {
+      compilaIni = this.normalizeRpoPath(cfg.compilaIni);
+      compilaName = (cfg.compilaEnvironment ?? '').trim().toLowerCase();
+      try {
+        compilaName = (
+          await this.resolveCompila(cfg)
+        ).sectionName.toLowerCase();
+      } catch {
+        /* usa o que está configurado */
+      }
+    }
+    const seen = new Set<string>();
+    const environments: RpoPromoteEnvironment[] = [];
+    // Appservers configurados como produção + todo .ini com SourcePath na pasta
+    // bin da etiqueta (o operador pode não ter cadastrado todos em Patchs / Fontes).
+    const iniList = [
+      ...cfg.prodInis.map((r) => parseProdIniEntry(r).ini),
+      ...this.scanIniFiles(this.settings.resolveEnv(tag, 'binPath')),
+    ];
+    for (const ini of iniList) {
+      const key = this.normalizeRpoPath(ini);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let sections: RpoSectionRef[];
+      let iniFile: IniFile;
+      try {
+        iniFile = await IniFile.read(ini);
+        sections = this.sectionsWithFolder(iniFile.document);
+      } catch {
+        continue;
+      }
+      if (!sections.length) continue;
+      const configured = cfg.iniServices?.[ini]?.trim();
+      const services = configured
+        ? [configured]
+        : [iniFile.getServiceName()?.trim() || basename(dirname(ini))];
+      for (const s of sections) {
+        const isCompila =
+          compilaIni !== '' &&
+          key === compilaIni &&
+          (compilaName === '' || s.name.toLowerCase() === compilaName);
+        if (isCompila) continue;
+        environments.push({
+          id: `${ini}::${s.name}`,
+          ini,
+          name: s.name,
+          folder: s.folder,
+          services,
+          sharedWith: sections.filter((o) => o !== s).map((o) => o.name),
+        });
+      }
+    }
+    return { ok: true, rpoEnv, environments };
+  }
+
+  /** .ini sob a pasta bin (até 3 níveis), para enumerar ambientes não cadastrados. */
+  private scanIniFiles(binPath: string | undefined, maxDepth = 3): string[] {
+    const out: string[] = [];
+    if (!binPath?.trim()) return out;
+    const walk = (dir: string, depth: number): void => {
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const full = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (depth < maxDepth) walk(full, depth + 1);
+        } else if (e.isFile() && e.name.toLowerCase().endsWith('.ini')) {
+          out.push(full);
+        }
+      }
+    };
+    walk(binPath, 0);
+    return out.sort();
+  }
+
+  async planPromote(
+    from: EnvKey,
+    to: EnvKey,
+    kind: RpoPromoteKind = 'both',
+    choice: RpoPromoteChoice = {},
+  ): Promise<
+    { ok: true; plan: RpoPromotePlan } | { ok: false; error: string }
+  > {
+    if (from === to) {
+      return { ok: false, error: 'Origem e destino precisam ser diferentes.' };
+    }
+    const label = (k: EnvKey): string => ENV_LABEL[k];
+    const fromRpoEnv = this.settings.resolveEnv(from, 'rpoEnv');
+    const toRpoEnv = this.settings.resolveEnv(to, 'rpoEnv');
+    if (!fromRpoEnv) {
+      return {
+        ok: false,
+        error: `${label(from)} não tem ambiente de RPO configurado (Configurações › ${label(from)}).`,
+      };
+    }
+    if (!toRpoEnv) {
+      return {
+        ok: false,
+        error: `${label(to)} não tem ambiente de RPO configurado (Configurações › ${label(to)}).`,
+      };
+    }
+    const srcCfg = this.getConfig(fromRpoEnv);
+    const dstCfg = this.getConfig(toRpoEnv);
+    if (!srcCfg || !srcCfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label(from)} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    if (!dstCfg || !dstCfg.prodInis.length) {
+      return {
+        ok: false,
+        error: `${label(to)} não tem appservers de produção configurados em Patchs / Fontes.`,
+      };
+    }
+    let sourceFolder: string | undefined;
+    let sourceEnvName: string | undefined;
+    if (choice.fromEnv) {
+      const listed = await this.listPromoteEnvironments(from);
+      if (!listed.ok) return listed;
+      const env = listed.environments.find((e) => e.id === choice.fromEnv);
+      if (!env) {
+        return {
+          ok: false,
+          error: `O ambiente de origem escolhido não existe em ${label(from)} (ou é o compila, que não pode ser promovido).`,
+        };
+      }
+      sourceFolder = env.folder;
+      sourceEnvName = env.name;
+    } else {
+      sourceFolder = (await this.principalSourceFolders(srcCfg))[0];
+    }
+    if (!sourceFolder || !existsSync(sourceFolder)) {
+      return {
+        ok: false,
+        error: `Pasta de RPO de ${label(from)} não encontrada${sourceFolder ? `: ${sourceFolder}` : ''}.`,
+      };
+    }
+    const allNames = this.listSiblingRpoFiles(sourceFolder);
+    if (!allNames.length) {
+      return {
+        ok: false,
+        error: `A pasta de RPO de ${label(from)} não tem arquivos .rpo: ${sourceFolder}.`,
+      };
+    }
+    const rpoNames = allNames.filter((n) =>
+      kind === 'both'
+        ? true
+        : kind === 'custom'
+          ? isCustomRpoName(n)
+          : !isCustomRpoName(n),
+    );
+    if (!rpoNames.length) {
+      return {
+        ok: false,
+        error: `A pasta de RPO de ${label(from)} não tem RPO ${kind === 'custom' ? 'custom' : 'padrão'} (${allNames.join(', ')}).`,
+      };
+    }
+    const rpoFiles = rpoNames.map((name) => {
+      const st = statSync(join(sourceFolder, name));
+      return { name, size: st.size, mtime: st.mtime.toISOString() };
+    });
+    const byFolder = new Map<
+      string,
+      { folder: string; services: Set<string>; inis: Set<string> }
+    >();
+    let targetEnvNames: string[] | undefined;
+    let alsoRestarted: string[] | undefined;
+    if (choice.toEnvs?.length) {
+      const listed = await this.listPromoteEnvironments(to);
+      if (!listed.ok) return listed;
+      const chosen: RpoPromoteEnvironment[] = [];
+      for (const id of choice.toEnvs) {
+        const env = listed.environments.find((e) => e.id === id);
+        if (!env) {
+          return {
+            ok: false,
+            error: `O ambiente de destino escolhido não existe em ${label(to)} (ou é o compila, que não recebe RPO por aqui).`,
+          };
+        }
+        chosen.push(env);
+      }
+      const names = chosen.map((e) => e.name);
+      for (const env of chosen) {
+        const key = this.normalizeRpoPath(env.folder);
+        const t = byFolder.get(key) ?? {
+          folder: env.folder,
+          services: new Set<string>(),
+          inis: new Set<string>(),
+        };
+        env.services.forEach((s) => t.services.add(s));
+        t.inis.add(env.ini);
+        byFolder.set(key, t);
+      }
+      targetEnvNames = names;
+      alsoRestarted = [
+        ...new Set(
+          chosen.flatMap((e) => e.sharedWith).filter((n) => !names.includes(n)),
+        ),
+      ];
+    } else {
+      let prod: Array<{ ini: string; sections: RpoSectionRef[] }>;
+      try {
+        prod = await this.resolveProd(dstCfg);
+      } catch (e) {
+        return {
+          ok: false,
+          error: `Appservers de ${label(to)} sem RPO válido: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+      for (const entry of prod) {
+        const svc = this.servicesOfInis(dstCfg, [entry.ini])[0];
+        for (const s of entry.sections) {
+          const key = this.normalizeRpoPath(s.folder);
+          const t = byFolder.get(key) ?? {
+            folder: s.folder,
+            services: new Set<string>(),
+            inis: new Set<string>(),
+          };
+          if (svc) t.services.add(svc);
+          t.inis.add(entry.ini);
+          byFolder.set(key, t);
+        }
+      }
+    }
+    if (byFolder.has(this.normalizeRpoPath(sourceFolder))) {
+      return {
+        ok: false,
+        error: `${label(to)} usa a mesma pasta de RPO de ${label(from)} (${sourceFolder}); não há o que promover.`,
+      };
+    }
+    return {
+      ok: true,
+      plan: {
+        from,
+        to,
+        kind,
+        fromRpoEnv,
+        toRpoEnv,
+        sourceFolder,
+        sourceEnvName,
+        targetEnvNames,
+        alsoRestarted,
+        rpoFiles,
+        targets: [...byFolder.values()].map((t) => ({
+          folder: t.folder,
+          services: [...t.services],
+          inis: [...t.inis],
+        })),
+      },
+    };
+  }
+
+  /**
+   * Promover RPO (como no TCloud): copia o RPO já validado de uma etiqueta
+   * (normalmente Produção) por cima do RPO de Homologação/Desenvolvimento,
+   * sem reaplicar patch e sem guardar histórico. Troca atômica por arquivo:
+   * copia para `*.paca-new` com serviços ainda no ar, confere tamanho, só
+   * então para os serviços, troca (`.paca-old` guarda o anterior até o fim) e
+   * sobe de volta os que estavam rodando. Qualquer falha desfaz a troca.
+   */
+  async promoteRpo(
+    from: EnvKey,
+    to: EnvKey,
+    actor = 'web-ui',
+    kind: RpoPromoteKind = 'both',
+    choice: RpoPromoteChoice = {},
+  ): Promise<RpoPromoteResult> {
+    const planned = await this.planPromote(from, to, kind, choice);
+    if (!planned.ok) return { ok: false, error: planned.error };
+    const plan = planned.plan;
+    if (!this.acquireLock(plan.toRpoEnv, 'deploy', actor)) {
+      return {
+        ok: false,
+        error: `Já existe uma operação de RPO em andamento para "${plan.toRpoEnv}". Aguarde a conclusão antes de tentar novamente.`,
+      };
+    }
+    const log: string[] = [];
+    const say = (m: string): void => {
+      log.push(m);
+      this.logger.log(`Promover RPO ${from}→${to}: ${m}`);
+    };
+    const staged: Array<{ dir: string; name: string }> = [];
+    const swapped: Array<{ dir: string; name: string; hadOld: boolean }> = [];
+    const wasRunning: string[] = [];
+    const stopped: string[] = [];
+    let result: RpoPromoteResult;
+    try {
+      // 1) Espaço livre: o novo RPO fica ao lado do atual até a troca.
+      const need = plan.rpoFiles.reduce((s, f) => s + f.size, 0);
+      for (const t of plan.targets) {
+        const free = await this.freeBytesOn(t.folder);
+        if (free !== null && free < need * 1.05) {
+          throw new Error(
+            `Espaço insuficiente em ${this.driveOf(t.folder)}: livre ${Math.round(free / 1048576)} MB, necessário ${Math.round((need * 1.05) / 1048576)} MB.`,
+          );
+        }
+      }
+      // 2) Copia para *.paca-new (serviços seguem no ar) e confere o tamanho.
+      for (const t of plan.targets) {
+        await mkdir(t.folder, { recursive: true });
+        for (const f of plan.rpoFiles) {
+          const tmp = join(t.folder, `${f.name}.paca-new`);
+          say(`copiando ${f.name} para ${t.folder}`);
+          staged.push({ dir: t.folder, name: f.name });
+          await copyFile(join(plan.sourceFolder, f.name), tmp);
+          const got = statSync(tmp).size;
+          if (got !== f.size) {
+            throw new Error(
+              `cópia de ${f.name} para "${t.folder}" ficou com ${got} bytes (origem ${f.size}).`,
+            );
+          }
+        }
+      }
+      // 3) Para os serviços que estavam rodando.
+      const services = [...new Set(plan.targets.flatMap((t) => t.services))];
+      for (const svc of services) {
+        const st = await this.sc.query(svc);
+        if (st.found && st.state === 'RUNNING') wasRunning.push(svc);
+      }
+      for (const t of plan.targets) {
+        for (const svc of t.services) {
+          if (!wasRunning.includes(svc) || stopped.includes(svc)) continue;
+          await this.stopServiceForRpoOverwrite(
+            svc,
+            t.inis[0] ?? '',
+            undefined,
+            'de destino',
+          );
+          stopped.push(svc);
+          say(`serviço ${svc} parado`);
+        }
+      }
+      // 4) Troca: atual → .paca-old, novo → nome final.
+      for (const t of plan.targets) {
+        for (const f of plan.rpoFiles) {
+          const finalPath = join(t.folder, f.name);
+          const hadOld = existsSync(finalPath);
+          if (hadOld) await rename(finalPath, `${finalPath}.paca-old`);
+          swapped.push({ dir: t.folder, name: f.name, hadOld });
+          await rename(`${finalPath}.paca-new`, finalPath);
+        }
+      }
+      say('arquivos trocados');
+      // 5) Limpa os .paca-old (best-effort) e sobe o que estava rodando.
+      for (const s of swapped) {
+        if (!s.hadOld) continue;
+        try {
+          await rm(join(s.dir, `${s.name}.paca-old`), { force: true });
+        } catch {
+          /* resto inofensivo: não é lido pelo appserver */
+        }
+      }
+      const restarted = await this.restartServicesParallel(wasRunning);
+      if (restarted.failed.length) {
+        result = {
+          ok: false,
+          plan,
+          error: `RPO promovido, mas falhou ao reiniciar: ${restarted.failed.map((x) => `${x.service} (${x.error})`).join('; ')}.`,
+          log,
+        };
+      } else {
+        result = { ok: true, plan, restarted: restarted.ok, log };
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.error(`Promover RPO ${from}→${to} falhou: ${message}`);
+      // Desfaz a troca (do último para o primeiro) e limpa a área de cópia.
+      for (const s of swapped.reverse()) {
+        const finalPath = join(s.dir, s.name);
+        try {
+          if (s.hadOld) await rename(`${finalPath}.paca-old`, finalPath);
+        } catch (re) {
+          this.logger.error(
+            `Falha ao restaurar ${finalPath}: ${String(re)} (a cópia anterior está em ${finalPath}.paca-old)`,
+          );
+        }
+      }
+      for (const s of staged) {
+        try {
+          await rm(join(s.dir, `${s.name}.paca-new`), { force: true });
+        } catch {
+          /* best-effort */
+        }
+      }
+      try {
+        if (stopped.length) await this.restartServicesParallel(stopped);
+      } catch {
+        /* já registrado pelo restart */
+      }
+      result = { ok: false, plan, error: message, log };
+    } finally {
+      this.releaseLock(plan.toRpoEnv);
+      this.rpoChanged.emit('changed', plan.toRpoEnv);
+    }
+    this.audit.record({
+      actor,
+      action: 'Promoção de RPO',
+      target: `${from} → ${to}`,
+      result: result.ok ? 'success' : 'failure',
+      detail: {
+        tipo: kind,
+        ambienteOrigem: plan.sourceEnvName,
+        ambientesDestino: plan.targetEnvNames,
+        origem: plan.sourceFolder,
+        destinos: plan.targets.map((t) => t.folder),
+        arquivos: plan.rpoFiles.map((f) => f.name),
+        servicosReiniciados: result.restarted ?? [],
+        erro: result.error,
+      },
+    });
+    return result;
+  }
+
   readonly rpoChanged = new EventEmitter();
 
   async rollback(
@@ -7189,7 +7875,7 @@ ${removed.stderr}`;
     stamp: string,
     actor = 'web-ui',
   ): Promise<RpoRollbackResult> {
-    if (!this.acquireLock(environmentId, 'rollback')) {
+    if (!this.acquireLock(environmentId, 'rollback', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,
@@ -7592,7 +8278,7 @@ ${removed.stderr}`;
     stamp: string,
     actor: string,
   ): Promise<RpoRestartResult> {
-    if (!this.acquireLock(environmentId, 'restart')) {
+    if (!this.acquireLock(environmentId, 'restart', actor)) {
       return {
         ok: false,
         error: `Já existe uma operação de RPO em andamento para "${environmentId}". Aguarde a conclusão antes de tentar novamente.`,

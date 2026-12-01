@@ -45,8 +45,8 @@ export class IniController {
     const user = (req as RequestWithUser | undefined)?.user;
     if (!this.settings || !user || user.role === 'admin') return;
     const roots = [
-      this.settings.get('lastBinPath') ?? '',
-      this.settings.get('lastLicensePath') ?? '',
+      this.settings.binPath() ?? '',
+      this.settings.licensePath() ?? '',
       ...this.settings.dbaPaths(),
       ...this.settings.tssPaths(),
     ];

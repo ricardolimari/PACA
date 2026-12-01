@@ -1123,8 +1123,8 @@ export class UtilsService {
   async getCheckup(): Promise<CheckupReport> {
     const envs = await this.discoveredEnvironments();
     const [licenseIni, dbaccessIni] = await Promise.all([
-      this.loadSpecialIni('license', 'lastLicensePath'),
-      this.loadSpecialIni('dbaccess', 'lastDbaPath'),
+      this.loadSpecialIni('license'),
+      this.loadSpecialIni('dbaccess'),
     ]);
     const checks: Array<{
       id: string;
@@ -1687,7 +1687,7 @@ export class UtilsService {
     source: string;
   } | null> {
     try {
-      const lastEnv = (this.settings.get('lastRpoEnv') ?? '').trim();
+      const lastEnv = (this.settings.rpoEnvId() ?? '').trim();
       if (!lastEnv) return null;
       const raw = (this.settings.get(`rpo.${lastEnv}`) ?? '').trim();
       if (!raw) return null;
@@ -2254,7 +2254,7 @@ export class UtilsService {
     folders: string[];
     files: TskFileEntry[];
   }> {
-    const binPath = (this.settings.get('lastBinPath') ?? '').trim();
+    const binPath = (this.settings.binPath() ?? '').trim();
     if (!binPath) {
       throw new BadRequestException(
         'Nenhuma pasta bin configurada — escaneie os ambientes em Serviços primeiro.',
@@ -2639,6 +2639,93 @@ export class UtilsService {
       }
     }
     return findings;
+  }
+
+  /**
+   * Situação da chave `[TDS] AllowApplyPatch` no appserver.ini do serviço
+   * (necessária para o AppServer aceitar patchApply). Só leitura.
+   */
+  async tdsApplyPatchStatus(serviceName: string): Promise<{
+    ok: true;
+    serviceName: string;
+    iniPath: string;
+    present: boolean;
+    value: string;
+    enabled: boolean;
+  }> {
+    const env = await this.findDiscoveredService(serviceName);
+    const ini = await IniFile.read(env.iniPath);
+    const value = (ini.get('TDS', 'AllowApplyPatch') ?? '').trim();
+    return {
+      ok: true,
+      serviceName: env.serviceName,
+      iniPath: env.iniPath,
+      present: value !== '',
+      value,
+      enabled: value !== '' && value !== '0' && value.toLowerCase() !== 'false',
+    };
+  }
+
+  /**
+   * Acrescenta `[TDS] AllowApplyPatch=*` ao appserver.ini quando a chave não
+   * existe (backup + escrita atômica). Chave já presente com valor próprio
+   * (ex.: IP da estação) é preservada; só `0`/`false` são trocados por `*`.
+   */
+  async enableTdsApplyPatch(
+    serviceName: string,
+    actor = 'web-ui',
+  ): Promise<{
+    ok: true;
+    already: boolean;
+    serviceName: string;
+    iniPath: string;
+    restartRequired: boolean;
+    restartMessage: string;
+    backupPath: string | null;
+  }> {
+    const env = await this.findDiscoveredService(serviceName);
+    const before = await this.tdsApplyPatchStatus(env.serviceName);
+    if (before.enabled) {
+      return {
+        ok: true,
+        already: true,
+        serviceName: env.serviceName,
+        iniPath: env.iniPath,
+        restartRequired: false,
+        restartMessage: '',
+        backupPath: null,
+      };
+    }
+    const { backupPath } = await this.mutateIniKeys(
+      env.iniPath,
+      'TDS',
+      [{ key: 'AllowApplyPatch', value: '*' }],
+      { createSection: true },
+    );
+    this.audit.record({
+      actor,
+      action: 'Liberar AllowApplyPatch no .ini',
+      target: `${env.serviceName} / TDS / AllowApplyPatch`,
+      result: 'success',
+      detail: {
+        serviceName: env.serviceName,
+        iniPath: env.iniPath,
+        antes: before.present ? before.value : '(ausente)',
+        depois: '*',
+      },
+    });
+    this.logger.log(
+      `[TDS] AllowApplyPatch=* gravado em "${env.iniPath}" por "${actor}" (restart pendente).`,
+    );
+    return {
+      ok: true,
+      already: false,
+      serviceName: env.serviceName,
+      iniPath: env.iniPath,
+      restartRequired: true,
+      restartMessage: `A chave só passa a valer depois de REINICIAR o serviço ${env.serviceName} — o restart não foi feito automaticamente.`,
+      backupPath,
+    };
   }
 
   /**
@@ -3649,7 +3736,7 @@ export class UtilsService {
    * do appserver.ini.
    */
   private async resolveDbTarget(): Promise<DbTarget | null> {
-    const dbaccessIni = await this.loadSpecialIni('dbaccess', 'lastDbaPath');
+    const dbaccessIni = await this.loadSpecialIni('dbaccess');
     const envs = await this.discoveredEnvironments();
     if (dbaccessIni) {
       const target = detectDbTargetFromIni(
@@ -4430,7 +4517,7 @@ export class UtilsService {
 
   /** Ambientes descobertos da última pasta bin salva (varredura silenciosa). */
   private async discoveredEnvironments(): Promise<ProtheusEnvironment[]> {
-    const binPath = (this.settings.get('lastBinPath') ?? '').trim();
+    const binPath = (this.settings.binPath() ?? '').trim();
     if (!binPath) return [];
     try {
       return await this.discovery.discoverFolder(binPath);
@@ -4445,9 +4532,13 @@ export class UtilsService {
    */
   private async loadSpecialIni(
     kind: 'license' | 'dbaccess',
-    settingKey: string,
   ): Promise<IniFile | null> {
-    const raw = (this.settings.get(settingKey) ?? '').trim();
+    // Pasta da etiqueta ativa (DBAccess: o master, primeiro da lista).
+    const raw = (
+      kind === 'license'
+        ? this.settings.licensePath()
+        : (this.settings.dbaPaths()[0] ?? '')
+    ).trim();
     if (!raw) return null;
     if (raw.toLowerCase().endsWith('.ini')) {
       try {
