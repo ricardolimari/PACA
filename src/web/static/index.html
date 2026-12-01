@@ -5082,6 +5082,8 @@
         const allEnvs = mergedEnvironments();
         envCache = allEnvs;
         try { renderEnvBanner(); } catch {}
+        // Ajustes guiados (Arquivos .ini): o seletor só tinha dados se a varredura já tivesse terminado ao abrir a página
+        try { refreshIniGuidedOptionsIfChanged(); } catch {}
         const list = filterByEnvCtx(allEnvs);
         const el = $('env-body');
         if ((!list || !list.length) && activeServerId && remoteStatus && !remoteStatus.ok) {
@@ -12675,10 +12677,21 @@ async function rpoRestart(...args) {
       function iniGuidedOptions() {
         return getCompilaOptions();
       }
+      let iniGuidedOptsSig = null;
+      function iniGuidedOptsSignature() {
+        return iniGuidedOptions().map((o) => o.value).join('|');
+      }
+      // Repovoa o seletor só quando a lista de ambientes mudou (evita recarregar valores e perder edição a cada atualização automática).
+      function refreshIniGuidedOptionsIfChanged() {
+        if (!$('ini-guided-env-select')) return;
+        if (iniGuidedOptsSignature() === iniGuidedOptsSig) return;
+        loadIniGuidedEnvSelect();
+      }
       function loadIniGuidedEnvSelect() {
         const envSelect = $('ini-guided-env-select');
         if (!envSelect) return;
         const opts = iniGuidedOptions();
+        iniGuidedOptsSig = opts.map((o) => o.value).join('|');
         if (opts.length === 0) {
           envSelect.innerHTML = '<option value="">— Escanee ambientes primeiro —</option>';
           envSelect.disabled = true;
